@@ -741,6 +741,7 @@ fn compare_production_traces() {
     let mut correspondence = [0usize; 3];
     let mut proof_tokens = [0usize; 3];
     let mut conditional = 0usize;
+    let mut packed = 0usize;
     for path in std::env::split_paths(&traces) {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
@@ -759,6 +760,7 @@ fn compare_production_traces() {
         }
         let [checked, unsupported] = coverage.correspondence;
         conditional += coverage.conditional;
+        packed += coverage.packed;
         proof_tokens[0] += coverage.proof_tokens[0];
         proof_tokens[1] += coverage.proof_tokens[1];
         proof_tokens[2] += coverage.proof_tokens[2];
@@ -775,12 +777,13 @@ fn compare_production_traces() {
         input - retained
     );
     eprintln!(
-        "DAG scalar_correspondence checked={checked} unsupported={unsupported} missing={missing} of_unsupported_need_entry_range={conditional}"
+        "DAG correspondence checked={checked} scalar={} packed={packed} unsupported={unsupported} missing={missing} of_unsupported_need_entry_range={conditional}",
+        checked - packed
     );
     if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
         assert!(
             checked != 0 && unsupported == 0 && missing == 0,
-            "incomplete scalar correspondence"
+            "incomplete instruction correspondence"
         );
     }
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();

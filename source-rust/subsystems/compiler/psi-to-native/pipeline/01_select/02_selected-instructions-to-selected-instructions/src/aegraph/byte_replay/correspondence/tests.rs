@@ -244,9 +244,45 @@ fn compare_the_flags_predicate_and_both_select_inputs() {
     };
     let verify = |witness: &str, graph: &str| super::verify(witness, 1, graph, &premises, false);
     assert!(verify(witness, graph).is_ok());
+    for condition in [
+        "U64GreaterOrEqual",
+        "U64LessThan",
+        "I64GreaterOrEqual",
+        "I64LessThan",
+    ] {
+        let selected = witness.replace("Equal", condition);
+        let proposal = graph.replace("Equal", condition);
+        assert!(verify(&selected, &proposal).is_ok());
+        assert_eq!(
+            verify(&selected, graph),
+            Err(Invalid("graph output differs"))
+        );
+        assert!(verify(&selected, &proposal.replace("@7,1,2", "@7,2,1")).is_err());
+    }
     assert!(verify(&witness.replace("96", "97"), graph).is_err());
     assert!(verify(witness, &graph.replace("Equal", "NotEqual")).is_err());
     assert!(verify(witness, &graph.replace("@7,1,2", "@7,2,1")).is_err());
+}
+
+#[test]
+fn unsigned_extraction_checks_shift_width_and_alternatives() {
+    let witness = "0![]!!0~ShiftRightU64Immediate{shift:8}~3.0.Use,8.0.Def,~1~4~[]~[]~[]~;1~ZeroExtendU8~8.0.Use,9.0.Def,~1~4~[]~[]~[]~;!3,!1~ExtractBitsU64{shift:8,width:8}~3.0.Use,9.0.Def,~0~4~[]~[]~[]~;";
+    let graph = "rewrite 8 4 0,0,-/,0 0 ExtractBits(_,8,8)~1@4,1;Zext(_,8)~1@4,2|input~0@0|ShrUImm(_,8)~1@4,1";
+    assert_eq!(check(witness, 2, graph), Ok(()));
+    for field in ["7,8", "8,7", "8,9"] {
+        assert_eq!(
+            check(witness, 2, &graph.replace("8,8", field)),
+            Err(Invalid("alternative differs"))
+        );
+    }
+    assert_eq!(
+        check(&witness.replace("width:8", "width:9"), 2, graph),
+        Err(Invalid("retained output differs"))
+    );
+    assert_eq!(
+        check(witness, 2, &graph.replace("8,8", "57,8")),
+        Err(Invalid("field exceeds carrier"))
+    );
 }
 
 #[test]
@@ -404,4 +440,57 @@ fn rewritten_wrapping_product_matches_shift_for_every_word() {
         check(witness, 1, &graph.replace("_,8", "_,9")),
         Err(Invalid("alternative differs"))
     );
+}
+
+#[test]
+fn packed_inputs_require_vector_types_order_and_independent_operations() {
+    let observation = "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~PackedBitXorU64x2Reg~0.5.Use,1.5.Use,2.5.Def,~1~4~[]~[]~[]~;!0,1,!= keep 4 4 0,0,0/,0,0 0 VecXorU64x2(_,_)~2@4,1,2|vector~0@0|vector~0@0";
+    let replay = |bits: u32, observation: &str| {
+        let mut coverage = Coverage::default();
+        let registers = (0..3).map(|index|format!("{index}~5~Integer(IntegerType{{kind:Fixed(Bits({bits})),sign:Unsigned}})~Scratch~None~None~;")).collect::<String>();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 p0,t1, {registers}!PackedBitXorU64x2Reg~0,1,~2,~;~~~;!u2,"
+        ));
+        coverage.read(observation);
+        (coverage.packed, coverage.correspondence)
+    };
+    assert_eq!(replay(128, observation), (1, [1, 0]));
+    assert_eq!(replay(64, observation), (0, [0, 1]));
+    for changed in [
+        observation.replace("!0,1,!", "!1,0,!"),
+        observation.replace("2.5.Def", "3.5.Def"),
+        observation.replace("VecXorU64x2", "VecOrU64x2"),
+        observation.replace("@4,1,2", "@4,1,1"),
+        observation.replace("~[]~;", "~[RegisterUnitId(98)]~;"),
+    ] {
+        assert!(std::panic::catch_unwind(|| replay(128, &changed)).is_err());
+    }
+}
+
+#[test]
+fn packed_copies_and_zero_require_the_observed_result() {
+    let verify = |row: &str, graph: &str| super::packed::verify(5, row, 1, graph);
+    let copy = "0![]!!0~PackedCopy128Reg~1.5.Use,2.5.Def,~1~4~[]~[]~[]~;!1,!0~PackedCopy128Reg~1.5.Use,2.5.Def,~0~4~[]~[]~[]~;";
+    let leaf = "rewrite 4 4 0/,0 0 vector~0@0";
+    let zero = "0![]!!0~PackedMaterializeZero~2.5.Def,~1~4~[]~[]~[]~;!!=";
+    assert!(verify(copy, leaf).is_ok());
+    let repeated = copy.replacen(
+        "PackedCopy128Reg~1.5.Use,",
+        "PackedBitOrU32x4Reg~1.5.Use,1.5.Use,",
+        1,
+    );
+    assert!(verify(&repeated, leaf).is_ok());
+    let doubled = "0![]!!0~PackedAddI16x8Reg~1.5.Use,1.5.Use,2.5.Def,~1~4~[]~[]~[]~;!1,!=";
+    let graph = "keep 4 4 0,0/,0 0 VecAddI16x8(_,_)~2@4,1,1|vector~0@0";
+    assert!(verify(doubled, graph).is_ok());
+    assert!(verify(doubled, &graph.replace("1,1|", "1,0|")).is_err());
+    assert!(
+        verify(
+            &copy.replace("!1,!0~PackedCopy128Reg~1.", "!1,!0~PackedCopy128Reg~2."),
+            leaf
+        )
+        .is_err()
+    );
+    assert!(verify(zero, "keep 4 4 0/ 0 VecZero~1@4").is_ok());
+    assert!(verify(zero, "keep 4 4 0/ 0 Const(0)~1@4").is_err());
 }

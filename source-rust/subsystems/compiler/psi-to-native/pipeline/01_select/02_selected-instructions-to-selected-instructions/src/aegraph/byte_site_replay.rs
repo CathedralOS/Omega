@@ -8,6 +8,7 @@ pub(super) struct Coverage {
     pub(super) correspondence: [usize; 2],
     pub(super) proof_tokens: [usize; 3],
     pub(super) conditional: usize,
+    pub(super) packed: usize,
     legacy: bool,
     serials: Vec<usize>,
     plans: Vec<Plan>,
@@ -274,9 +275,16 @@ impl Coverage {
                 if self.pending[index].consume(&span, witness, &mut premises) {
                     self.pending.swap_remove(index);
                 }
+                if let Some(class) = premises.vector_class {
+                    assert!(
+                        matches!((arch, class), ("X86_64", 5) | ("Aarch64", 2)),
+                        "unexpected vector register class"
+                    );
+                }
                 match verify(witness, span.width, region, &premises, false) {
                     Ok([input, retained, commuted]) => {
                         self.correspondence[0] += 1;
+                        self.packed += usize::from(premises.vector_class.is_some());
                         self.proof_tokens[0] += input;
                         self.proof_tokens[1] += retained;
                         self.proof_tokens[2] += commuted;

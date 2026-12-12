@@ -2,6 +2,7 @@
 //! definitions before grouping, independently of graph construction or DP.
 //! Inputs and use counts are premises, not derived from the graph being tested.
 mod facts;
+mod packed;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -147,6 +148,7 @@ fn execute(
             && !row.kind.starts_with("ZeroExtend")
             && !row.kind.starts_with("SignExtend")
             && !row.kind.starts_with("ShiftRightU64Immediate")
+            && !row.kind.starts_with("ExtractBitsU64{")
         {
             return Err(Unsupported);
         }
@@ -230,8 +232,8 @@ fn evaluate(
                     .iter()
                     .map(|&child| values[child].clone().unwrap())
                     .collect::<Vec<_>>();
-                if name.contains("I64")
-                    || name.contains("U64")
+                if ((name.contains("I64") || name.contains("U64"))
+                    && !name.starts_with("Select{transform:None,cond:"))
                     || name.starts_with("ZeroExtend")
                     || name.starts_with("SignExtend")
                 {
@@ -272,6 +274,7 @@ pub(crate) struct Premises {
     pub(crate) masked: Vec<(u32, u8)>,
     pub(crate) entries: Vec<(u32, i128, i128)>,
     pub(crate) flags: Option<&'static str>,
+    pub(crate) vector_class: Option<u16>,
 }
 
 pub(crate) fn verify(
@@ -291,6 +294,9 @@ pub(crate) fn verify(
     };
     if *mode == "joined" || *payload == "uncaptured" || width > 256 {
         return Err(Unsupported);
+    }
+    if let Some(vector_class) = premises.vector_class {
+        return packed::verify(vector_class, witness, width, observation);
     }
     // A retained isolated select observes the same incoming condition
     // flags for both expressions. No flag-producing row may intervene.

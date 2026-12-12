@@ -224,6 +224,20 @@ impl Algebra {
                 {
                     return value.clone().product(literal(1 << shift(count)?));
                 }
+                // The unsigned field starts at the least significant
+                // bit after a logical shift. Neither field may wrap.
+                if let Some((offset, width)) = field("ExtractBits(_,")
+                    .and_then(|fields| fields.split_once(','))
+                    .or_else(|| integer("ExtractBitsU64{shift:")?.split_once(",width:"))
+                {
+                    let offset = shift(offset)?;
+                    let width = shift(width)?;
+                    if offset + width > 64 {
+                        return Err(super::Failure::Invalid("field exceeds carrier"));
+                    }
+                    let shifted = self.unary("logical", offset, value)?;
+                    return self.unary("mask", width, &shifted);
+                }
                 let (operation, amount) = match name {
                     "Not(_)" | "BitwiseNotI64" => ("not", 0),
                     "ZeroExtendU8" | "Zext(_,8)" => ("mask", 8),
@@ -258,7 +272,12 @@ impl Algebra {
                 }) {
                     if !matches!(
                         condition,
-                        "Equal" | "NotEqual" | "U64GreaterOrEqual" | "U64LessThan"
+                        "Equal"
+                            | "NotEqual"
+                            | "U64GreaterOrEqual"
+                            | "U64LessThan"
+                            | "I64GreaterOrEqual"
+                            | "I64LessThan"
                     ) {
                         return Err(Unsupported);
                     }
