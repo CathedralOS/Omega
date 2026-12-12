@@ -10,6 +10,7 @@ declared-lifetime paths with identical wire tags and refusal semantics.
 
 use error.omg as err;
 use wire.omg as w;
+use integer_types.omg as it;
 
 public const PL_MAX_SEGMENTS: u64 = 16u64;
 
@@ -92,6 +93,40 @@ public data ReadPlaceResult [copy] {
     value: StructuralPlaceWire;
 }
 
+// Integer terms carry this same payload without the enclosing scalar tag.
+public machine decode_integer_type_wire(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> ReadScalarTypeResult {
+    let zero: ScalarTypeWire = ScalarTypeWire { tag: 0, sub_tag: 0, width_bits: 0, contract_id: 0 };
+    let kind: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    transition {
+        kind.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: kind.status, value: zero },
+        kind.value < 1 || kind.value > 5 -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
+        _ -> {
+            let width: |w|::ReadU16Result = match kind.value <= 3 {
+                true -> |w|::read_u16(reader, bytes),
+                false -> |w|::ReadU16Result { status: |err|::CODEC_OK, value: 0 }
+            };
+            transition {
+                width.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: width.status, value: zero },
+                kind.value <= 3 && !|it|::valid_closed_width(kind.value == 3, width.value) ->
+                    ReadScalarTypeResult { status: |err|::CODEC_ERR_MALFORMED_PROPOSITION, value: zero },
+                _ ->
+                    ReadScalarTypeResult {
+                        status: |err|::CODEC_OK,
+                        value: ScalarTypeWire {
+                            tag: SCALAR_INTEGER,
+                            sub_tag: kind.value,
+                            width_bits: width.value,
+                            contract_id: 0
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine encode_scalar_type_wire(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
@@ -100,21 +135,20 @@ public machine encode_scalar_type_wire(
     match scalar.tag {
         1u8 -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
         2u8 -> {
-            match scalar.sub_tag >= 1u8 && scalar.sub_tag <= 5u8 {
-                false -> |err|::CODEC_ERR_INVALID_TAG,
-                true -> {
-                    let s1: u8 = |w|::write_u8(writer, buf, SCALAR_INTEGER);
-                    match s1 != |err|::CODEC_OK {
-                        true -> s1,
-                        _ -> {
-                            let s2: u8 = |w|::write_u8(writer, buf, scalar.sub_tag);
-                            match s2 != |err|::CODEC_OK {
-                                true -> s2,
-                                _ ->
-                                    match scalar.sub_tag == 1u8 || scalar.sub_tag == 2u8 {
-                                        true -> |w|::write_u16(writer, buf, scalar.width_bits),
-                                        _ -> |err|::CODEC_OK
-                                    }
+            let kind: u8 = scalar.sub_tag;
+            transition {
+                kind < 1 || kind > 5 -> |err|::CODEC_ERR_INVALID_TAG,
+                kind <= 3 && !|it|::valid_closed_width(kind == 3, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                kind > 3 && scalar.width_bits != 0 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                _ -> {
+                    let tag_status: u8 = |w|::write_u8(writer, buf, SCALAR_INTEGER);
+                    match tag_status != |err|::CODEC_OK {
+                        true -> tag_status,
+                        false -> {
+                            let status: u8 = |w|::write_u8(writer, buf, kind);
+                            match status == |err|::CODEC_OK && kind <= 3 {
+                                true -> |w|::write_u16(writer, buf, scalar.width_bits),
+                                false -> status
                             }
                         }
                     }
@@ -164,45 +198,7 @@ public machine decode_scalar_type_wire(
                             contract_id: 0u64
                         }
                     },
-                2u8 -> {
-                    let rsub: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-                    match rsub.status != |err|::CODEC_OK {
-                        true -> ReadScalarTypeResult { status: rsub.status, value: zero },
-                        _ ->
-                            match rsub.value >= 1u8 && rsub.value <= 5u8 {
-                                false -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
-                                true ->
-                                    match rsub.value == 1u8 || rsub.value == 2u8 {
-                                        true -> {
-                                            let rw: |w|::ReadU16Result = |w|::read_u16(reader, bytes);
-                                            match rw.status != |err|::CODEC_OK {
-                                                true -> ReadScalarTypeResult { status: rw.status, value: zero },
-                                                _ ->
-                                                    ReadScalarTypeResult {
-                                                        status: |err|::CODEC_OK,
-                                                        value: ScalarTypeWire {
-                                                            tag: SCALAR_INTEGER,
-                                                            sub_tag: rsub.value,
-                                                            width_bits: rw.value,
-                                                            contract_id: 0u64
-                                                        }
-                                                    }
-                                            }
-                                        },
-                                        _ ->
-                                            ReadScalarTypeResult {
-                                                status: |err|::CODEC_OK,
-                                                value: ScalarTypeWire {
-                                                    tag: SCALAR_INTEGER,
-                                                    sub_tag: rsub.value,
-                                                    width_bits: 0u16,
-                                                    contract_id: 0u64
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-                },
+                2u8 -> decode_integer_type_wire(reader, bytes),
                 3u8 -> {
                     let rfmt: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
                     match rfmt.status != |err|::CODEC_OK {

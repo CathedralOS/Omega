@@ -71,7 +71,7 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
     let usize_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
         sign: |it|::INT_SIGN_UNSIGNED,
         width_kind: |it|::INT_WIDTH_ADDRESS,
-        bits: 0u16
+        bits: 64u16
     };
     let unb_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
         sign: |it|::INT_SIGN_SIGNED,
@@ -81,7 +81,7 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
     let bad_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
         sign: |it|::INT_SIGN_UNSIGNED,
         width_kind: |it|::INT_WIDTH_FIXED,
-        bits: 24u16
+        bits: 4097u16
     };
 
     // Positive: record fixed, address, duplicate idempotent, unbounded ignored on record.
@@ -120,8 +120,45 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
     let r_usize: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, usize_t);
     let r_i128: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, i128_t);
     assert_ok(r_i32.status == |err|::CODEC_OK && r_i32.closed.bits == 32u16 && r_i32.closed.sign == |it|::INT_SIGN_SIGNED);
-    assert_ok(r_usize.status == |err|::CODEC_OK && r_usize.closed.is_address);
+    assert_ok(r_usize.status == |err|::CODEC_OK && r_usize.closed.is_address && r_usize.closed.bits == 64);
     assert_ok(r_i128.status == |err|::CODEC_OK && r_i128.closed.bits == 128u16 && r_i128.closed.sign == |it|::INT_SIGN_SIGNED);
+}
+
+public machine test_closed_widths_and_address_identity(
+    bufs: @mutable IntCrashTestBufs
+)
+    satisfies IntCrashTests::run
+    crashes? Trap
+{
+    bufs.ints_a = |it|::encoded_integer_types_new();
+    let fixed: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_UNSIGNED,
+        width_kind: |it|::INT_WIDTH_FIXED,
+        bits: 24
+    };
+    let address: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_UNSIGNED,
+        width_kind: |it|::INT_WIDTH_ADDRESS,
+        bits: 24
+    };
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, fixed) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, address) == |err|::CODEC_OK);
+    let a: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, address);
+    let f: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, fixed);
+    assert_ok(a.status == |err|::CODEC_OK && a.closed.is_address && a.closed.bits == 24);
+    assert_ok(f.status == |err|::CODEC_OK && !f.closed.is_address && f.closed.bits == 24);
+
+    mutable bad: |it|::IntegerTypeSpec = address;
+    bad.bits = 0;
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    bad.bits = 129;
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    bad.bits = 64;
+    bad.sign = |it|::INT_SIGN_SIGNED;
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    bad.width_kind = |it|::INT_WIDTH_UNBOUNDED;
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(bufs.ints_a.len == 2);
 }
 
 public machine test_crash_routes_canonical_and_wire_roundtrip(

@@ -59,39 +59,37 @@ machine int_key_pack(
     (((spec.sign as u32) <<% 24u32) | ((spec.width_kind as u32) <<% 16u32)) | (spec.bits as u32)
 }
 
+// Match IntegerType::new and IntegerType::address in semantic-records.
+// Width is a semantic bit count, independent of native register sizes.
+public machine valid_closed_width(
+    address: bool,
+    bits: u16
+) -> bool
+    reaches none
+{
+    match address {
+        true -> bits >= 1 && bits <= 128,
+        false -> bits >= 1 && bits <= 4096
+    }
+}
+
 machine int_close(
     spec: IntegerTypeSpec
 ) -> IntegerLookupResult
     reaches none
 {
-    transition spec.width_kind == INT_WIDTH_UNBOUNDED {
-        true ->
-            IntegerLookupResult {
-                status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-                closed: ClosedIntegerSpec { sign: spec.sign, bits: 0u16, is_address: false }
-            },
-        _ -> {
-            transition spec.width_kind == INT_WIDTH_ADDRESS {
-                true -> IntegerLookupResult {
-                        status: |err|::CODEC_OK,
-                        closed: ClosedIntegerSpec { sign: spec.sign, bits: 0u16, is_address: true }
-                    },
-                _ -> {
-                    transition spec.bits == 8u16 || spec.bits == 16u16 || spec.bits == 32u16 || spec.bits == 64u16 || spec.bits == 128u16 {
-                        true ->
-                            IntegerLookupResult {
-                                status: |err|::CODEC_OK,
-                                closed: ClosedIntegerSpec { sign: spec.sign, bits: spec.bits, is_address: false }
-                            },
-                        _ ->
-                            IntegerLookupResult {
-                                status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-                                closed: ClosedIntegerSpec { sign: spec.sign, bits: spec.bits, is_address: false }
-                            }
-                    }
-                }
-            }
-        }
+    let address: bool = spec.width_kind == INT_WIDTH_ADDRESS;
+    let valid_kind: bool = match address {
+        true -> spec.sign == INT_SIGN_UNSIGNED,
+        false -> spec.width_kind == INT_WIDTH_FIXED && (spec.sign == INT_SIGN_UNSIGNED || spec.sign == INT_SIGN_SIGNED)
+    };
+    let status: u8 = match valid_kind && valid_closed_width(address, spec.bits) {
+        true -> |err|::CODEC_OK,
+        false -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE
+    };
+    IntegerLookupResult {
+        status: status,
+        closed: ClosedIntegerSpec { sign: spec.sign, bits: spec.bits, is_address: address }
     }
 }
 
@@ -182,7 +180,11 @@ public machine encoded_integer_types_record(
     reaches none
 {
     transition integer.width_kind == INT_WIDTH_UNBOUNDED {
-        true -> |err|::CODEC_OK,
+        true ->
+            match integer.bits == 0 && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED) {
+                true -> |err|::CODEC_OK,
+                false -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE
+            },
         _ -> {
             let entry_count: u64 = tbl.len;
             transition entry_count <= INT_MAX_TYPES {
