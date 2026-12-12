@@ -25,6 +25,9 @@ public const POOL_CAP: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
 // Streaming retains the established 224 KiB batch and retry limits.
 public const STREAM_WIN_CAP: u64 = 229376;
 const PRELUDE_IMAGE_CAP: u64 = POOL_CAP + 1024;
+// Streaming reuses the direct buffer. Its prefix owns one file's import
+// names until all batches for that file have finished.
+public const STREAM_BASE: u64 = META_CAP + DIRECT_SOURCE_CAP - STREAM_WIN_CAP;
 public const STREAM_READ_CHUNK: u64 = 65536;
 public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
 public const MAX_PKG_ROOTS: u64 = 32;
@@ -82,21 +85,17 @@ public machine metadata_limit(
     }
 }
 
-public data SavedImport [copy] {
-    start: u64;
-    end: u64;
-}
-
 public data ProjectPool {
     // Partitioned project arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
-    //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
+    // Direct mode uses the remainder for contiguous source. Streaming divides it into
+    // [META_CAP .. STREAM_BASE) for names and [STREAM_BASE .. STREAM_BASE + STREAM_WIN_CAP) for source.
     buf: [u8; POOL_CAP];
     meta_len: u64;
     retained_constant_bytes: u64; // Array constant spans grow down from META_CAP.
-    // These import spans live in the metadata area until the current file finishes.
-    saved_imports: [SavedImport; 512];
+    saved_imports: [|index_core|::ImportBinding; 512];
     saved_import_count: u64;
+    import_end: u64; // Next byte in [META_CAP, STREAM_BASE).
     build_chain_hashes: [u64; 128];
     build_chain_count: u64;
     len: u64;
@@ -245,7 +244,7 @@ public machine project_pool_init(
 {
     pool.meta_len = 0;
     pool.retained_constant_bytes = 0;
-    pool.saved_import_count = 0;
+    reset_file_imports(pool);
     pool.build_chain_count = 0;
     pool.len = META_CAP;
     pool.total_source_bytes = 0;
@@ -345,52 +344,42 @@ public machine mark_bundled_index(
     };
 }
 
+public machine reset_file_imports(
+    pool: @mutable ProjectPool
+) {
+    pool.saved_import_count = 0;
+    pool.import_end = META_CAP;
+}
+
 public machine begin_file_batch(
     pool: @ProjectPool,
     pkg: u16,
     path: u64,
     path_len: u64,
     win_len: u64,
-    ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> u64
     requires win_len <= STREAM_WIN_CAP
     terminates?
 {
-    let src: @[u8] = @pool.buf[0..META_CAP + win_len];
-    let fid: u64 = |index|::begin_stream_file_batch(src, pkg, 0, path, path_len, META_CAP, win_len, prog);
-    transition fid > 0 && replay(pool, src, ts, prog, 0) {
+    let src: @[u8] = @pool.buf[0..STREAM_BASE + win_len];
+    let fid: u64 = |index|::begin_stream_file_batch(src, pkg, 0, path, path_len, STREAM_BASE, win_len, prog);
+    transition fid > 0 && restore_imports(pool, src, prog, 0) {
         true -> fid,
         _ -> 0
     }
-    machine replay(
+    machine restore_imports(
         pool: @ProjectPool,
         src: @[u8],
-        ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        i: u64
+        slot: u64
     ) -> bool
-        terminates?
+        requires slot <= |arena|::MAX_IMPORTS
+        terminates by |arena|::MAX_IMPORTS - slot
     {
         transition {
-            i >= pool.saved_import_count -> true,
-            i < |arena|::MAX_IMPORTS -> one(pool, src, ts, prog, i),
-            _ -> false
-        }
-    }
-    machine one(
-        pool: @ProjectPool,
-        src: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        requires i < |arena|::MAX_IMPORTS
-        terminates?
-    {
-        let imp: SavedImport = pool.saved_imports[i];
-        transition imp.start < imp.end && imp.end <= src.length && |index|::scan_stream_item(src, imp.start, imp.end, ts, prog) {
-            true -> replay(pool, src, ts, prog, i + 1),
+            slot >= pool.saved_import_count -> true,
+            slot < |arena|::MAX_IMPORTS && |index_core|::install_import(src, pool.saved_imports[slot], prog) -> restore_imports(pool, src, prog, slot + 1),
             _ -> false
         }
     }
