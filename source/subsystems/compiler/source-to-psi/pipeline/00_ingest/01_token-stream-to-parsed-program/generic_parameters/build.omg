@@ -1,0 +1,8 @@
+use generic_parameters_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_generic_parameters" };
+    _ = builder.tests.group::<|test|::Stage01GenericParametersTests::run>();
+}

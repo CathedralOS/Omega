@@ -56,6 +56,9 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
     mut input: Input<'tokens, 'source>,
     syntax: GenericParameterSyntax,
 ) -> ParseResult<'tokens, 'source, ParsedGenericParameters> {
+    if !input.at_punctuation(PunctuationKind::Less) {
+        return Ok((ParsedGenericParameters::default(), input));
+    }
     let allow_inferred_machine_parameters = !matches!(
         syntax,
         GenericParameterSyntax::TypeAndConst | GenericParameterSyntax::MathematicalDefinition
@@ -69,9 +72,6 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             | GenericParameterSyntax::MathematicalDefinition
             | GenericParameterSyntax::DataDeclaration
     );
-    if !input.at_punctuation(PunctuationKind::Less) {
-        return Ok((ParsedGenericParameters::default(), input));
-    }
 
     input = input.take_punctuation(PunctuationKind::Less, "<")?;
     let mut type_parameters = arena::HandleSpan::empty();
@@ -204,64 +204,62 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             return Err(input.error_here(format!("duplicate generic parameter `{name_spelling}`")));
         }
 
-        if matches!(kind, TypeParameterKind::Type) && input.at_contextual("satisfies") {
-            let satisfies_span = input.current_source_span();
-            let rest = input.take_contextual("satisfies")?;
-            let rendered_trait = parse_conformance_trait_application(syntax_trees, rest)
-                .ok()
-                .map(|((trait_name, _, _), _)| trait_name.as_str(syntax_trees).to_owned())
-                .unwrap_or_else(|| "Trait<...>".to_owned());
-            let rendered_name = name.as_str(syntax_trees);
-            return Err(crate::errors::parse_error::ParseError::with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                format!(
-                    "`<{rendered_name} satisfies {rendered_trait}>` was removed; write `const {rendered_name}: {rendered_trait}` instead"
-                ),
-                satisfies_span,
-            ));
-        }
-        if matches!(kind, TypeParameterKind::Type)
-            && input.at_punctuation(PunctuationKind::Colon)
-            && input
-                .take_punctuation(PunctuationKind::Colon, ":")
-                .and_then(|rest| rest.take_identifier().map(|(_, rest)| rest))
-                .is_ok_and(|rest| rest.at_contextual("satisfies"))
-        {
-            return Err(input.error_here(format!(
-                "a conformance has no data subject; write the evidence binder as `const {}: Trait<Data>`",
-                name.as_str(syntax_trees)
-            )));
-        }
-
-        // A trait's relation family `R: C -> C -> |proof|::Type` is the binder a
-        // `R(left, right)` application in its requirements names; its arrow
-        // domains are the family's parameters.
-        if matches!(kind, TypeParameterKind::Type)
-            && allow_proposition_parameters
-            && input.at_punctuation(PunctuationKind::Colon)
-        {
-            let rest = input.take_punctuation(PunctuationKind::Colon, ":")?;
-            let (family, rest) =
-                crate::declarations::mathematical_bindings::parse_mathematical_type(
-                    syntax_trees,
-                    rest,
-                )?;
-            let contract = relation_family_signature(syntax_trees, &name, family)
-                .map_err(|message| rest.error_here(message))?;
-            kind = TypeParameterKind::Proposition {
-                contract: Some(contract),
-            };
-            input = rest;
-        }
-
-        if matches!(kind, TypeParameterKind::Type)
-            && allow_value_parameters
-            && input.at_punctuation(PunctuationKind::Colon)
-        {
-            let rest = input.take_punctuation(PunctuationKind::Colon, ":")?;
-            let (type_reference, rest) = parse_type_reference_handle(syntax_trees, rest)?;
-            kind = TypeParameterKind::Value { type_reference };
-            input = rest;
+        if matches!(kind, TypeParameterKind::Type) {
+            if input.at_contextual("satisfies") {
+                let satisfies_span = input.current_source_span();
+                let rest = input.take_contextual("satisfies")?;
+                let rendered_trait = parse_conformance_trait_application(syntax_trees, rest)
+                    .ok()
+                    .map(|((trait_name, _, _), _)| trait_name.as_str(syntax_trees).to_owned())
+                    .unwrap_or_else(|| "Trait<...>".to_owned());
+                let rendered_name = name.as_str(syntax_trees);
+                return Err(crate::errors::parse_error::ParseError::with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    format!(
+                        "`<{rendered_name} satisfies {rendered_trait}>` was removed; write `const {rendered_name}: {rendered_trait}` instead"
+                    ),
+                    satisfies_span,
+                ));
+            }
+            if input.at_punctuation(PunctuationKind::Colon) {
+                let after_colon = input.take_punctuation(PunctuationKind::Colon, ":")?;
+                if after_colon.at_identifier_then_contextual("satisfies") {
+                    return Err(input.error_here(format!(
+                        "a conformance has no data subject; write the evidence binder as `const {}: Trait<Data>`",
+                        name.as_str(syntax_trees)
+                    )));
+                }
+                // A trait's relation family `R: C -> C -> |proof|::Type` is the binder a
+                // `R(left, right)` application in its requirements names; its arrow
+                // domains are the family's parameters.
+                if allow_proposition_parameters {
+                    let (family, rest) =
+                        crate::declarations::mathematical_bindings::parse_mathematical_type(
+                            syntax_trees,
+                            after_colon,
+                        )?;
+                    let contract = relation_family_signature(syntax_trees, &name, family)
+                        .map_err(|message| rest.error_here(message))?;
+                    kind = TypeParameterKind::Proposition {
+                        contract: Some(contract),
+                    };
+                    input = rest;
+                } else if allow_value_parameters {
+                    let (type_reference, rest) =
+                        parse_type_reference_handle(syntax_trees, after_colon)?;
+                    kind = TypeParameterKind::Value { type_reference };
+                    input = rest;
+                } else {
+                    let parameter = name.as_str(syntax_trees);
+                    let bound = after_colon
+                        .take_identifier()
+                        .map(|(bound, _)| bound.as_str(syntax_trees).to_owned())
+                        .unwrap_or_else(|_| "copy".to_owned());
+                    return Err(input.error_here(format!(
+                        "type parameter `{parameter}` takes property bounds in brackets after its name: write `{parameter} [{bound}]`, not `{parameter}: {bound}`"
+                    )));
+                }
+            }
         }
 
         if matches!(kind, TypeParameterKind::Value { .. }) && input.at_contextual("satisfies") {
@@ -276,36 +274,24 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             ));
         }
 
-        if matches!(kind, TypeParameterKind::Type) && input.at_punctuation(PunctuationKind::Colon) {
-            let after_colon = input.take_punctuation(PunctuationKind::Colon, ":")?;
-            let parameter = name.as_str(syntax_trees);
-            let bound = after_colon
-                .take_identifier()
-                .map(|(bound, _)| bound.as_str(syntax_trees).to_owned())
-                .unwrap_or_else(|_| "copy".to_owned());
-            return Err(input.error_here(format!(
-                "type parameter `{parameter}` takes property bounds in brackets after its name: write `{parameter} [{bound}]`, not `{parameter}: {bound}`"
-            )));
-        }
-
-        if matches!(kind, TypeParameterKind::Machine { .. })
-            && input.at_punctuation(PunctuationKind::LeftBracket)
-        {
-            return Err(input.error_here(
-                "a static callable parameter takes its contract as its type, not property brackets",
-            ));
-        }
-        if matches!(kind, TypeParameterKind::Proposition { .. })
-            && input.at_punctuation(PunctuationKind::LeftBracket)
-        {
-            return Err(input.error_here(
-                "a relation family takes its signature as its mathematical type, not property brackets",
-            ));
-        }
         let bounds = if input.at_punctuation(PunctuationKind::LeftBracket) {
-            let (bounds, next) = parse_property_brackets(input)?;
-            input = next;
-            bounds
+            match kind {
+                TypeParameterKind::Machine { .. } => {
+                    return Err(input.error_here(
+                        "a static callable parameter takes its contract as its type, not property brackets",
+                    ));
+                }
+                TypeParameterKind::Proposition { .. } => {
+                    return Err(input.error_here(
+                        "a relation family takes its signature as its mathematical type, not property brackets",
+                    ));
+                }
+                _ => {
+                    let (bounds, next) = parse_property_brackets(input)?;
+                    input = next;
+                    bounds
+                }
+            }
         } else {
             DataProperties::default()
         };
@@ -348,7 +334,6 @@ fn relation_family_signature(
                 domain,
                 codomain,
             } => {
-                let binder = binder.clone();
                 let domain_handle = *domain;
                 let codomain = *codomain;
                 let MathematicalTypeNode::Ordinary(domain) =
@@ -360,7 +345,7 @@ fn relation_family_signature(
                         name.as_str(syntax_trees),
                     ));
                 };
-                domains.push((binder, *domain));
+                domains.push((binder.clone(), *domain));
                 at = codomain;
             }
             MathematicalTypeNode::Ordinary(result) => break *result,
