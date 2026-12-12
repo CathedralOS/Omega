@@ -338,12 +338,8 @@ fn finish(
                 .implicit_unit_clobbers
                 .extend(&view.units);
         }
-        encoded
-            .footprint
-            .encoded
-            .implicit_unit_clobbers
-            .sort_unstable();
-        encoded.footprint.encoded.implicit_unit_clobbers.dedup();
+        let clobbers = &mut encoded.footprint.encoded.implicit_unit_clobbers;
+        *clobbers = register_model::sorted_units(std::mem::take(clobbers));
     }
     Ok(encoded)
 }
