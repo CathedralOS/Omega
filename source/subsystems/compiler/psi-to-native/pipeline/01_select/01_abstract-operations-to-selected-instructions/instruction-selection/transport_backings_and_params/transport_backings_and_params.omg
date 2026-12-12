@@ -325,26 +325,31 @@ machine propagate_required_loop(
     pending: @mutable [u64],
     pending_len: u64,
     required: RequiredValueSet,
-    fuel: u64
+    rem_unvisited: u64
 ) -> RequiredValueSet
-    requires edge_len <= edges.length && pending_len <= pending.length
-    terminates by fuel
+    requires edge_len <= edges.length && pending_len <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 256u64
+    terminates by 1048577u64 * rem_unvisited + pending_len
 {
-    match pending_len == 0u64 || fuel == 0u64 {
+    match pending_len == 0u64 {
         true -> required,
         false -> {
             let top_idx: u64 = pending_len - 1u64;
             let val: u64 = pending[top_idx];
-            match required_set_contains(required, val) {
-                true -> propagate_required_loop(edges, edge_len, pending, top_idx, required, fuel - 1u64),
-                false -> {
-                    let next_req: RequiredValueSet = required_set_insert(required, val);
-                    let next_len: u64 = enqueue_matching_edges_loop(edges, edge_len, 0u64, val, pending, top_idx);
-                    match next_len <= pending.length {
-                        true -> propagate_required_loop(edges, edge_len, pending, next_len, next_req, fuel - 1u64),
-                        false -> next_req
+            match val >= 256u64 || required_set_contains(required, val) {
+                true -> propagate_required_loop(edges, edge_len, pending, top_idx, required, rem_unvisited),
+                false ->
+                    match rem_unvisited == 0u64 {
+                        true -> required,
+                        false -> {
+                            let next_req: RequiredValueSet = required_set_insert(required, val);
+                            let next_len: u64 = enqueue_matching_edges_loop(edges, edge_len, 0u64, val, pending, top_idx);
+                            let next_rem: u64 = rem_unvisited - 1u64;
+                            match next_len <= pending.length && 1048577u64 * next_rem + next_len < 1048577u64 * rem_unvisited + pending_len {
+                                true -> propagate_required_loop(edges, edge_len, pending, next_len, next_req, next_rem),
+                                false -> next_req
+                            }
+                        }
                     }
-                }
             }
         }
     }
@@ -357,18 +362,23 @@ public machine compute_required_values(
     pending_buf: @mutable [u64],
     edge_buf: @mutable [ValueDepEdge]
 ) -> RequiredValueSet {
-    let p0: u64 = seed_pinned_loop(pinned, 0u64, pending_buf, 0u64);
-    match p0 <= pending_buf.length {
-        false -> required_set_empty(),
-        true -> {
-            let counts: CollectCounts = collect_inst_deps_loop(insts, 0u64, pending_buf, p0, edge_buf, 0u64);
-            match counts.pending_len <= pending_buf.length && counts.edge_len <= edge_buf.length {
+    match pending_buf.length > 1048576u64 {
+        true -> required_set_empty(),
+        false -> {
+            let p0: u64 = seed_pinned_loop(pinned, 0u64, pending_buf, 0u64);
+            match p0 <= pending_buf.length {
                 false -> required_set_empty(),
                 true -> {
-                    let e_total: u64 = collect_edge_bindings_loop(bindings, 0u64, edge_buf, counts.edge_len);
-                    match e_total <= edge_buf.length {
+                    let counts: CollectCounts = collect_inst_deps_loop(insts, 0u64, pending_buf, p0, edge_buf, 0u64);
+                    match counts.pending_len <= pending_buf.length && counts.edge_len <= edge_buf.length {
                         false -> required_set_empty(),
-                        true -> propagate_required_loop(edge_buf, e_total, pending_buf, counts.pending_len, required_set_empty(), 256u64)
+                        true -> {
+                            let e_total: u64 = collect_edge_bindings_loop(bindings, 0u64, edge_buf, counts.edge_len);
+                            match e_total <= edge_buf.length {
+                                false -> required_set_empty(),
+                                true -> propagate_required_loop(edge_buf, e_total, pending_buf, counts.pending_len, required_set_empty(), 256u64)
+                            }
+                        }
                     }
                 }
             }
@@ -914,11 +924,10 @@ machine explore_coords_loop(
     coords: @mutable [BackingCoord],
     coord_len: u64,
     rev_edges: @mutable [ReverseDepEdge],
-    edge_len: u64,
-    fuel: u64
+    edge_len: u64
 ) -> ExpandState
-    requires coord_len <= coords.length && edge_len <= rev_edges.length
-    terminates by fuel
+    requires cursor <= coords.length && coord_len <= coords.length && edge_len <= rev_edges.length
+    terminates by coords.length - cursor
 {
     match cursor >= coord_len {
         true -> ExpandState {
@@ -927,46 +936,41 @@ machine explore_coords_loop(
                 coord_len: coord_len,
                 edge_len: edge_len
             },
-        false ->
-            match fuel == 0u64 {
-                true -> fail_expand(coord_len, edge_len),
-                false -> {
-                    let cur: BackingCoord = coords[cursor];
-                    let st: ExpandState = expand_origins_loop(
+        false -> {
+            let cur: BackingCoord = coords[cursor];
+            let st: ExpandState = expand_origins_loop(
+                origins,
+                0u64,
+                calls,
+                entry_fn,
+                unresolved_callable_ingress,
+                expected_width,
+                cursor,
+                cur.fn_id,
+                cur.slot_id,
+                coords,
+                coord_len,
+                rev_edges,
+                edge_len,
+                false
+            );
+            match st.ok && st.coord_len <= coords.length && st.edge_len <= rev_edges.length {
+                false -> fail_expand(coord_len, edge_len),
+                true ->
+                    explore_coords_loop(
                         origins,
-                        0u64,
                         calls,
                         entry_fn,
                         unresolved_callable_ingress,
                         expected_width,
-                        cursor,
-                        cur.fn_id,
-                        cur.slot_id,
+                        cursor + 1u64,
                         coords,
-                        coord_len,
+                        st.coord_len,
                         rev_edges,
-                        edge_len,
-                        false
-                    );
-                    match st.ok && st.coord_len <= coords.length && st.edge_len <= rev_edges.length {
-                        false -> fail_expand(coord_len, edge_len),
-                        true ->
-                            explore_coords_loop(
-                                origins,
-                                calls,
-                                entry_fn,
-                                unresolved_callable_ingress,
-                                expected_width,
-                                cursor + 1u64,
-                                coords,
-                                st.coord_len,
-                                rev_edges,
-                                st.edge_len,
-                                fuel - 1u64
-                            )
-                    }
-                }
+                        st.edge_len
+                    )
             }
+        }
     }
 }
 
@@ -1008,6 +1012,7 @@ machine propagate_reverse_edges_for_node(
     work_len: u64
 ) -> u64
     requires edge_len <= rev_edges.length && idx <= edge_len && work_len <= worklist.length
+    ensures result >= work_len && result <= worklist.length
     terminates by edge_len - idx
 {
     match idx >= edge_len {
@@ -1042,20 +1047,28 @@ machine propagate_grounded_worklist(
     grounded: @mutable [bool],
     worklist: @mutable [u64],
     work_len: u64,
-    fuel: u64
+    rem_ungrounded: u64
 )
-    requires edge_len <= rev_edges.length && work_len <= worklist.length
-    terminates by fuel
+    requires edge_len <= rev_edges.length && work_len <= worklist.length && worklist.length <= 1048576u64 && rem_ungrounded <= 1048576u64
+    terminates by 2u64 * rem_ungrounded + work_len
 {
-    match work_len == 0u64 || fuel == 0u64 {
+    match work_len == 0u64 {
         true -> {
         },
         false -> {
             let top: u64 = work_len - 1u64;
             let dep_node: u64 = worklist[top];
             let next_len: u64 = propagate_reverse_edges_for_node(rev_edges, edge_len, 0u64, dep_node, grounded, worklist, top);
-            match next_len <= worklist.length {
-                true -> propagate_grounded_worklist(rev_edges, edge_len, grounded, worklist, next_len, fuel - 1u64),
+            let pushed: u64 = next_len - top;
+            match pushed <= rem_ungrounded {
+                true -> {
+                    let next_rem: u64 = rem_ungrounded - pushed;
+                    match 2u64 * next_rem + next_len < 2u64 * rem_ungrounded + work_len {
+                        true -> propagate_grounded_worklist(rev_edges, edge_len, grounded, worklist, next_len, next_rem),
+                        false -> {
+                        }
+                    }
+                },
                 false -> {
                 }
             }
@@ -1095,7 +1108,7 @@ public machine matches_foreign_scalar_backing(
     worklist: @mutable [u64]
 ) -> bool {
     let coords_cap: u64 = coords.length;
-    match coords_cap == 0u64 || grounded.length < coords_cap || worklist.length < coords_cap {
+    match coords_cap == 0u64 || grounded.length < coords_cap || worklist.length < coords_cap || grounded.length > 1048576u64 || worklist.length > 1048576u64 {
         true -> false,
         false -> {
             coords[0u64] = BackingCoord {
@@ -1116,8 +1129,7 @@ public machine matches_foreign_scalar_backing(
                 coords,
                 1u64,
                 rev_edges,
-                0u64,
-                coords_cap
+                0u64
             );
             match st.ok && st.coord_len <= coords.length && st.coord_len <= grounded.length && st.edge_len <= rev_edges.length {
                 false -> false,
@@ -1126,7 +1138,8 @@ public machine matches_foreign_scalar_backing(
                     match work_len <= worklist.length {
                         false -> false,
                         true -> {
-                            propagate_grounded_worklist(rev_edges, st.edge_len, grounded, worklist, work_len, st.coord_len);
+                            let grounded_cap: u64 = grounded.length;
+                            propagate_grounded_worklist(rev_edges, st.edge_len, grounded, worklist, work_len, grounded_cap);
                             all_grounded_loop(grounded, st.coord_len, 0u64)
                         }
                     }

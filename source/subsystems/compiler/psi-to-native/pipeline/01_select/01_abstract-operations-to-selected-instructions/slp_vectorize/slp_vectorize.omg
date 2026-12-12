@@ -278,7 +278,7 @@ machine check_lanes(
         _ -> {
             let row: Store = stores[lane];
             let displacement: u32 = (lane as u32) * first.width;
-            let binary: bool = binary_root(nodes, row.root, 9u64);
+            let binary: bool = binary_root(nodes, row.root, 0u64);
             let same: bool = matches_lane(nodes, first.root, row.root, displacement);
             transition !row.effects_preserved || !row.memory_contract || !row.stable_base || row.base != first.base || row.place != first.place
                     || row.origin != first.origin || row.width != first.width || (row.offset as u64) != (first.offset as u64) + (displacement as u64)
@@ -299,16 +299,16 @@ machine check_lanes(
 machine binary_root(
     nodes: @[TreeNode],
     id: u64,
-    fuel: u64
+    depth: u64
 ) -> bool
-    terminates by fuel
+    terminates by id
 {
-    transition fuel == 0u64 || id >= nodes.length {
+    transition depth >= 9u64 || id >= nodes.length {
         true -> false,
         _ -> {
             let node: TreeNode = nodes[id];
             transition {
-                node.op == FLOAT_BITS_BRIDGE && node.left < id -> binary_root(nodes, node.left, fuel - 1u64),
+                node.op == FLOAT_BITS_BRIDGE && node.left < id -> binary_root(nodes, node.left, depth + 1u64),
                 _ -> (node.op >= ADD && node.op <= FLOAT_MUL)
             }
         }

@@ -151,21 +151,22 @@ machine dominates_walk_loop(
     entry: u64,
     ancestor: u64,
     node: u64,
-    fuel: u64
+    depth: u64
 ) -> bool
     requires entry < idom.length
     requires node < idom.length
-    terminates by fuel
+    requires depth <= idom.length
+    terminates by idom.length - depth
 {
     match node == ancestor {
         true -> true,
         false ->
-            match node == entry || fuel == 0u64 {
+            match node == entry || depth == idom.length {
                 true -> false,
                 false -> {
                     let parent: u64 = idom[node];
                     match parent < idom.length {
-                        true -> dominates_walk_loop(idom, entry, ancestor, parent, fuel - 1u64),
+                        true -> dominates_walk_loop(idom, entry, ancestor, parent, depth + 1u64),
                         false -> false
                     }
                 }
@@ -182,7 +183,7 @@ public machine dominates_in_tree(
     requires entry < idom.length
     requires node < idom.length
 {
-    dominates_walk_loop(idom, entry, ancestor, node, idom.length)
+    dominates_walk_loop(idom, entry, ancestor, node, 0u64)
 }
 
 machine chk_intersect_loop(
@@ -190,28 +191,54 @@ machine chk_intersect_loop(
     rpo_num: @[u64],
     a: u64,
     b: u64,
-    fuel: u64
+    rpo_a: u64,
+    rpo_b: u64,
+    rpo_sum: u64
 ) -> u64
     requires idom.length == rpo_num.length
     requires a < idom.length
     requires b < idom.length
-    terminates by fuel
+    terminates by rpo_sum
 {
-    match a == b || fuel == 0u64 {
+    match a == b {
         true -> a,
         false ->
-            match rpo_num[a] > rpo_num[b] {
+            match rpo_a > rpo_b {
                 true -> {
                     let next_a: u64 = idom[a];
                     match next_a < idom.length {
-                        true -> chk_intersect_loop(idom, rpo_num, next_a, b, fuel - 1u64),
+                        true -> {
+                            let next_rpo_a: u64 = rpo_num[next_a];
+                            match next_rpo_a < rpo_a {
+                                true -> {
+                                    let delta: u64 = rpo_a - next_rpo_a;
+                                    match delta <= rpo_sum {
+                                        true -> chk_intersect_loop(idom, rpo_num, next_a, b, next_rpo_a, rpo_b, rpo_sum - delta),
+                                        false -> a
+                                    }
+                                },
+                                false -> a
+                            }
+                        },
                         false -> a
                     }
                 },
                 false -> {
                     let next_b: u64 = idom[b];
                     match next_b < idom.length {
-                        true -> chk_intersect_loop(idom, rpo_num, a, next_b, fuel - 1u64),
+                        true -> {
+                            let next_rpo_b: u64 = rpo_num[next_b];
+                            match next_rpo_b < rpo_b {
+                                true -> {
+                                    let delta: u64 = rpo_b - next_rpo_b;
+                                    match delta <= rpo_sum {
+                                        true -> chk_intersect_loop(idom, rpo_num, a, next_b, rpo_a, next_rpo_b, rpo_sum - delta),
+                                        false -> b
+                                    }
+                                },
+                                false -> b
+                            }
+                        },
                         false -> b
                     }
                 }
@@ -230,5 +257,10 @@ public machine chk_intersect(
     requires b < idom.length
     requires idom.length <= 1048576u64
 {
-    chk_intersect_loop(idom, rpo_num, a, b, idom.length * 2u64)
+    let rpo_a: u64 = rpo_num[a];
+    let rpo_b: u64 = rpo_num[b];
+    match rpo_a <= 9223372036854775807u64 && rpo_b <= 9223372036854775807u64 {
+        true -> chk_intersect_loop(idom, rpo_num, a, b, rpo_a, rpo_b, rpo_a + rpo_b),
+        false -> a
+    }
 }
