@@ -1,0 +1,313 @@
+// Project writes only for closed call graphs forwarding a single, whole
+// mutable record. All edges map its byte offsets identically. The union of
+// direct writes reachable from the root is therefore its least fixed point,
+// including any cycle. Never publish a partial traversal.
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+
+public data WriteClosure {
+    declarations: [u16; 32];
+    count: u64;
+    bytes: u64;
+    preserved: u64;
+    record: u16;
+}
+
+machine add_callee(
+    graph: @mutable WriteClosure,
+    declaration: u64,
+    index: u64
+) -> bool
+    requires index <= 32
+    terminates by 32 - index
+{
+    transition {
+        index >= 32 || declaration == 0 || declaration >= |ptab|::MAX_DECLS -> false,
+        index == graph.count -> {
+            graph.declarations[index] = declaration as u16;
+            graph.count = index + 1;
+            true
+        },
+        graph.declarations[index] as u64 == declaration -> true,
+        _ -> add_callee(graph, declaration, index + 1)
+    }
+}
+
+machine direct_record(
+    body: @|psi|::TerminalMachine,
+    value: u64
+) -> u64 {
+    let definition: u64 = match value > 0 && value < |psi|::MAX_VALS {
+        true -> body.vals[value].def_inst,
+        _ -> 0
+    };
+    transition definition > 0 && definition <= body.inst_count && definition < |psi|::MAX_INSTS {
+        true -> {
+            let source: |psi|::Inst = body.insts[definition];
+            let place: u64 = source.arg0;
+            transition source.op == |psi|::OP_REBORROW && source.arg1 == |psi|::FIELD_WHOLE && source.type_id == |psi|::TY_BORROW_MUT && place > 0
+                    && place <= body.place_count && place < |psi|::MAX_PLACES && body.places[place].kind == |psi|::PLACE_PARAM && body.places[place].type_id == |psi|::TY_BORROW_MUT
+                    && !body.borrowed_array_params[place] && |psi|::is_data_type(body.places[place].elem_type) {
+                true -> place,
+                _ -> |psi|::MAX_PLACES
+            }
+        },
+        _ -> |psi|::MAX_PLACES
+    }
+}
+
+// Zero denotes all scalar arguments. MAX_PLACES denotes an opaque edge.
+machine record_argument(
+    body: @|psi|::TerminalMachine,
+    call: |psi|::Inst,
+    position: u64,
+    found: u64
+) -> u64
+    requires position <= 64
+    terminates by 64 - position
+{
+    transition {
+        position == call.imm -> found,
+        position < 64 && call.arg1 < |psi|::MAX_CALL_ARGS && call.arg1 + position < |psi|::MAX_CALL_ARGS -> {
+            let value: u64 = body.call_args[call.arg1 + position];
+            transition value > 0 && value < |psi|::MAX_VALS {
+                true -> {
+                    let carrier: u16 = body.vals[value].type_id;
+                    transition {
+                        |psi|::int_bit_width(carrier) != 0 -> record_argument(body, call, position + 1, found),
+                        carrier == |psi|::TY_BORROW_MUT && found == 0 -> record_argument(body, call, position + 1, direct_record(body, value)),
+                        _ -> |psi|::MAX_PLACES
+                    }
+                },
+                _ -> |psi|::MAX_PLACES
+            }
+        },
+        _ -> |psi|::MAX_PLACES
+    }
+}
+
+public machine record_for_call(
+    body: @|psi|::TerminalMachine,
+    call: |psi|::Inst
+) -> u64 {
+    transition call.op == |psi|::OP_CALL && (call.type_id == |psi|::TY_UNIT || |psi|::int_bit_width(call.type_id) != 0) {
+        true -> record_argument(body, call, 0, 0),
+        _ -> |psi|::MAX_PLACES
+    }
+}
+
+public machine eligible(
+    program: @|pops|::ProgramArena,
+    declaration: u64
+) -> bool {
+    declaration > 0 && declaration < |ptab|::MAX_DECLS && program.decls[declaration].kind == |ptab|::DECL_MACHINE && program.decls[declaration].body_len != 0
+        && program.decls[declaration].gparam_count == 0 && program.decls[declaration].mono_id == 0 && program.effects.decl_reaches[declaration] == 0
+        && program.effects.decl_invokes[declaration] == 0
+}
+
+machine record_parameter(
+    body: @|psi|::TerminalMachine,
+    record: u16,
+    place: u64,
+    found: u64
+) -> u64
+    requires place <= |psi|::MAX_PLACES
+    terminates by |psi|::MAX_PLACES - place
+{
+    transition {
+        place > body.place_count -> found,
+        place >= |psi|::MAX_PLACES -> 0,
+        body.places[place].kind != |psi|::PLACE_PARAM || |psi|::int_bit_width(body.places[place].type_id) != 0 ->
+            record_parameter(body, record, place + 1, found),
+        found == 0 && body.places[place].type_id == |psi|::TY_BORROW_MUT && body.places[place].elem_type == record && !body.borrowed_array_params[place] ->
+            record_parameter(body, record, place + 1, place),
+        _ -> 0
+    }
+}
+
+// Cover every possible element of a projected indexed write. An unknown
+// width, whole-object store, or extent beyond the mask remains opaque.
+machine byte_mask(
+    start: u64,
+    length: u64
+) -> u64 {
+    transition length > 0 && length <= 64 && start < 64 && start + length <= 64 {
+        true -> {
+            let through: u64 = ~0u64 >>(64 - (start + length));
+            let before: u64 = match start > 0 {
+                true -> ~0u64 >>(64 - start),
+                _ -> 0
+            };
+            through & ~before
+        },
+        _ -> 0
+    }
+}
+
+// Slots and byte offsets are both fixed here, before the checker sees the
+// call. Each member of a flat record occupies exactly one checker slot.
+// Nested records, overlapping layout policies and collapsed slots never
+// acquire a projected frame. Arrays have one slot for all elements, so
+// only scalar siblings can be preserved.
+public machine projectable(
+    program: @|pops|::ProgramArena,
+    record: u16,
+    fields: u64
+) -> bool {
+    let declaration: u64 = |psi|::data_decl_id(record);
+    declaration > 0 && declaration < |ptab|::MAX_DECLS && fields > 0 && fields <= 16 && program.decls[declaration].kind == |ptab|::DECL_DATA && (program.decls[declaration].flags & |ptab|::FLAG_IS_SUM) == 0
+        && program.decls[declaration].member_count == fields && program.decls[declaration].byte_size > 0 && program.decls[declaration].byte_size <= 64
+}
+
+public machine preserved_scalars(
+    program: @|pops|::ProgramArena,
+    graph: @WriteClosure
+) -> u16 {
+    let declaration: u64 = |psi|::data_decl_id(graph.record);
+    transition declaration > 0 && declaration < |ptab|::MAX_DECLS {
+        true -> {
+            let record: |ptab|::Decl = program.decls[declaration];
+            let mask: u64 = fields(program, record.first_member, record.member_count, graph.bytes, 0, 0, 0);
+            ((mask & graph.preserved) & 65535) as u16
+        },
+        _ -> 0
+    }
+    machine fields(
+        program: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        writes: u64,
+        index: u64,
+        covered: u64,
+        retained: u64
+    ) -> u64
+        requires index <= 16
+        terminates by 16 - index
+    {
+        transition {
+            index == count && (writes & ~covered) == 0 -> retained,
+            index < count && index < 16 && first < |ptab|::MAX_MEMBERS && first + index < |ptab|::MAX_MEMBERS -> {
+                let member: |ptab|::Member = program.members[first + index];
+                let carrier: u64 = member.type_id as u64;
+                transition member.kind == |ptab|::MEMBER_FIELD && carrier > 0 && carrier <= program.type_count && carrier < |ptab|::MAX_TYPES {
+                    true -> {
+                        let layout: |ptab|::TypeEntry = program.types[carrier];
+                        let bytes: u64 = byte_mask(member.byte_offset, layout.byte_size);
+                        let scalar: bool = layout.kind == |ptab|::TYK_PRIM;
+                        let intact: u64 = match scalar && (writes & bytes) == 0 {
+                            true -> 1u64 << index,
+                            _ -> 0
+                        };
+                        transition (scalar || layout.kind == |ptab|::TYK_ARRAY) && bytes != 0 && (covered & bytes) == 0 {
+                            true -> fields(program, first, count, writes, index + 1, covered | bytes, retained | intact),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+machine write_bytes(
+    instruction: |psi|::Inst
+) -> u64 {
+    let width: u64 = |psi|::scalar_byte_size(instruction.type_id);
+    let stride: u64 = (instruction.imm >> 24) & 65535;
+    let length: u64 = instruction.imm >> 40;
+    transition {
+        |psi|::int_bit_width(instruction.type_id) == 0 || width == 0 || width > 8 || |psi|::int_bit_width(instruction.type_id) > width * 8 -> 0,
+        instruction.op == |psi|::OP_DEREF_FIELD_WRITE -> byte_mask(instruction.imm, width),
+        instruction.op == |psi|::OP_INDEX_WRITE && length > 0 && length <= 64 && stride >= width && stride <= 64 ->
+            byte_mask(instruction.imm & 16777215, length * stride),
+        _ -> 0
+    }
+}
+
+machine include_call(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    graph: @mutable WriteClosure,
+    owner: u64,
+    call: |psi|::Inst
+) -> bool {
+    let callee: u64 = call.arg0;
+    transition callee > 0 && callee < |ptab|::MAX_DECLS && eligible(program, callee) && program.decls[callee].param_count == call.imm {
+        true -> {
+            let forwarded: u64 = record_for_call(body, call);
+            transition {
+                forwarded == 0 -> true,
+                forwarded != owner -> false,
+                program.write_frames.projected_record[callee] == graph.record -> {
+                    graph.preserved = graph.preserved & (program.write_frames.preserved_scalars[callee] as u64);
+                    true
+                },
+                program.write_frames.projected_record[callee] == 0 -> add_callee(graph, callee, 0),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine collect(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    graph: @mutable WriteClosure
+) -> bool
+    terminates?
+{
+    let owner: u64 = record_parameter(body, graph.record, 1, 0);
+    body.ok && owner > 0 && visit(program, body, graph, owner, 1)
+    machine visit(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        graph: @mutable WriteClosure,
+        owner: u64,
+        index: u64
+    ) -> bool
+        requires index <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - index
+    {
+        transition {
+            index > body.inst_count -> true,
+            index < |psi|::MAX_INSTS -> {
+                let instruction: |psi|::Inst = body.insts[index];
+                let known: bool = classify(program, body, graph, owner, index, instruction);
+                transition known {
+                    true -> visit(program, body, graph, owner, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine classify(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    graph: @mutable WriteClosure,
+    owner: u64,
+    index: u64,
+    instruction: |psi|::Inst
+) -> bool
+    requires index < |psi|::MAX_INSTS
+{
+    transition {
+        instruction.op == |psi|::OP_CALL -> include_call(program, body, graph, owner, instruction),
+        instruction.op == |psi|::OP_INDEX_WRITE || instruction.op == |psi|::OP_DEREF_FIELD_WRITE -> {
+            let bytes: u64 = write_bytes(instruction);
+            graph.bytes = graph.bytes | bytes;
+            instruction.dst == owner && bytes != 0
+        },
+        instruction.op == |psi|::OP_STORE ->
+            (instruction.dst > 0 && instruction.dst <= body.place_count && instruction.dst < |psi|::MAX_PLACES && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL),
+        instruction.op == |psi|::OP_NOP || instruction.op == |psi|::OP_BRANCH || instruction.op == |psi|::OP_JUMP || instruction.op == |psi|::OP_RETURN || instruction.op == |psi|::OP_SELECT || instruction.op == |psi|::OP_RANK_CAPTURE || instruction.op == |psi|::OP_RANK_CHECK || instruction.op == |psi|::OP_EMBED || instruction.op == |psi|::OP_MATH_BINOP ->
+            true,
+        _ -> |psi|::observed_place_unchanged(body, index, index + 1)
+    }
+}

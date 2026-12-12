@@ -15,6 +15,7 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as inter
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as ownership;
 use {compiler_foundation}/check_state.omg as cst;
 use case_copies_test.omg as case_copies;
+use driver/driver.omg as drv;
 
 machine lower_plain(
     src: @[u8],
@@ -4728,6 +4729,79 @@ machine check_arrays_and_borrows(
     terminates?
 {
     require_true(test_check_arrays_and_borrows(ts, prog, mono, ir, cs));
+}
+
+machine check_record_caller(
+    source: @[u8],
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    mutable providers: |ptab|::ProviderTable;
+    |mono|::reset_mono(mono);
+    |index|::scan_file(source, tokens, program) && |drv|::lower_with_return_origins(source, program, mono, @providers, 2, tokens, ir, state) && |chk|::check_machine(
+        program,
+        ir,
+        state
+    )
+}
+
+machine check_projected_record_calls(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let disjoint: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { grid.cells[0] = 1; }";
+    require_true(check_record_caller(disjoint, tokens, program, mono, ir, state) && state.ok);
+
+    let indexed: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { grid.cells[count % 12] = 1; }";
+    require_true(check_record_caller(indexed, tokens, program, mono, ir, state) && state.ok);
+
+    let returning: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32, v:u32) requires y <= grid.max_y requires v <=255 { let next:u32 = change(grid, v); test(grid,y,next); } machine change(grid:@mutable Grid, v:u32)->u32 requires v <=255 ensures result <=255 { grid.cells[0] = 1; v } machine test(grid:@mutable Grid,y:u32,v:u32) requires y <= grid.max_y {}";
+    require_true(check_record_caller(returning, tokens, program, mono, ir, state) && state.ok);
+
+    let empty: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? {  }";
+    require_true(check_record_caller(empty, tokens, program, mono, ir, state) && state.ok);
+
+    let recursive: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { transition count > 0 { true -> step(grid,count - 1), _ -> finish() } } machine finish() {} machine step(grid:@mutable Grid, count:u32) terminates? { grid.cells[0] = 1; transition { _ -> change(grid,count) } }";
+    require_true(check_record_caller(recursive, tokens, program, mono, ir, state) && state.ok);
+}
+
+machine check_projected_record_refusals(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let overlap: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { grid.max_y = 0; }";
+    require_true(!check_record_caller(overlap, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+
+    let indexed_overlap: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { grid.cells[count % 12] = 1; grid.max_y = 0; }";
+    require_true(!check_record_caller(indexed_overlap, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+
+    let returning_overlap: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32, v:u32) requires y <= grid.max_y requires v <=255 { let next:u32 = change(grid, v); test(grid,y,next); } machine change(grid:@mutable Grid, v:u32)->u32 requires v <=255 ensures result <=255 { grid.max_y = 0; v } machine test(grid:@mutable Grid,y:u32,v:u32) requires y <= grid.max_y {}";
+    require_true(!check_record_caller(returning_overlap, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+
+    let recursive_overlap: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { transition count > 0 { true -> step(grid,count - 1), _ -> finish() } } machine finish() {} machine step(grid:@mutable Grid, count:u32) terminates? { grid.max_y = 0; transition { _ -> change(grid,count) } }";
+    require_true(!check_record_caller(recursive_overlap, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+
+    let opaque: @[u8] = "data Grid requires 0 <= max_y, max_y <= 2 { cells:[u8;12]; max_y:u32; } machine row(grid:@mutable Grid, y:u32) requires y <= grid.max_y terminates? { change(grid, y); test(grid,y); } machine test(grid:@mutable Grid, y:u32) requires y <= grid.max_y {} machine change(grid:@mutable Grid, count:u32) terminates? { mutate(@mutable grid.max_y); } machine mutate(slot:@mutable u32) { $slot = 0; }";
+    require_true(!check_record_caller(opaque, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
 machine check_embedded_cast_identity(
