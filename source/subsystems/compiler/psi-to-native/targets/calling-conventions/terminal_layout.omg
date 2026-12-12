@@ -921,22 +921,23 @@ public machine empty_primitive_array(
     decls: @[StructuralDecl],
     start_idx: u64
 ) -> bool {
-    walk(decls, start_idx, false, decls.length)
+    walk(decls, start_idx, false, 0u64)
 
     machine walk(
         ds: @[StructuralDecl],
         cur: u64,
         empty: bool,
-        fuel: u64
+        visited_count: u64
     ) -> bool
-        terminates by fuel
+        requires visited_count <= ds.length
+        terminates by ds.length - visited_count
     {
-        transition fuel > 0u64 && cur < ds.length {
+        transition visited_count < ds.length && cur < ds.length {
             true -> {
                 let d: StructuralDecl = ds[cur];
                 transition {
                     d.shape_kind == SHAPE_FIXED_ARRAY && d.array_extent_kind == EXTENT_LITERAL ->
-                        walk(ds, d.referent_idx, empty || d.array_len == 0u64, fuel - 1u64),
+                        walk(ds, d.referent_idx, empty || d.array_len == 0u64, visited_count + 1u64),
                     d.shape_kind == SHAPE_PRIMITIVE_SCALAR -> {
                         empty && scalar_storage_codec_ok(d.scalar)
                     },
@@ -2051,7 +2052,7 @@ public machine scalar_array_storage(
 ) -> ScalarArrayStorage
     requires decls.length <= resolved.length
 {
-    walk(decls, resolved, root, root, true, 1u64, false, decls.length)
+    walk(decls, resolved, root, root, true, 1u64, false, 0u64)
 
     machine invalid(
     ) -> ScalarArrayStorage {
@@ -2074,12 +2075,12 @@ public machine scalar_array_storage(
         count_ok: bool,
         count: u64,
         empty: bool,
-        fuel: u64
+        depth: u64
     ) -> ScalarArrayStorage
-        requires ds.length <= res.length
-        terminates by fuel
+        requires ds.length <= res.length && depth <= ds.length
+        terminates by ds.length - depth
     {
-        transition fuel > 0u64 && cur < ds.length && root_idx < ds.length {
+        transition depth < ds.length && cur < ds.length && root_idx < ds.length {
             true -> {
                 let d: StructuralDecl = ds[cur];
                 transition {
@@ -2091,7 +2092,7 @@ public machine scalar_array_storage(
                             true -> prod.value as u64,
                             _ -> 0u64
                         };
-                        walk(ds, res, root_idx, d.referent_idx, next_ok, next_count, next_empty, fuel - 1u64)
+                        walk(ds, res, root_idx, d.referent_idx, next_ok, next_count, next_empty, depth + 1u64)
                     },
                     d.shape_kind == SHAPE_PRIMITIVE_SCALAR && cur != root_idx && d.scalar.closed -> {
                         let leaf_r: ShapeResult = res[cur];
