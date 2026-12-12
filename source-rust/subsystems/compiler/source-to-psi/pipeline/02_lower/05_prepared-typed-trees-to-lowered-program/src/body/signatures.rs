@@ -373,12 +373,18 @@ impl Signature {
     }
 
     pub(crate) fn source_parameter_position(&self, runtime: usize) -> Option<usize> {
-        if self.erased.is_empty() {
-            return (runtime < self.parameters.len()).then_some(runtime);
+        if runtime >= self.parameters.len() - self.erased.len() {
+            return None;
         }
-        (0..self.parameters.len())
-            .filter(|position| !self.is_erased(*position))
-            .nth(runtime)
+        // Each erased slot at or before the candidate shifts it one place.
+        let mut source = runtime;
+        for &position in &self.erased {
+            if position > source {
+                break;
+            }
+            source += 1;
+        }
+        Some(source)
     }
 
     /// Returns borrow metadata if the formal at `position` is passed by reference.
@@ -409,24 +415,73 @@ impl Signature {
         if !matches!(self.result, Some(ValueType::Record(..))) {
             return None;
         }
-        let inputs = (0..self.parameters.len())
-            .filter(|position| self.is_place(*position))
-            .count();
+        let inputs = formal_descriptors(
+            parameters_with_erasure(&self.parameters, &self.erased),
+            &self.borrowed,
+        )
+        .filter(|formal| {
+            formal_is_place(
+                formal.value_type,
+                formal.borrowed_width.is_some(),
+                formal.erased,
+            )
+        })
+        .count();
         PlaceId::new(u64::try_from(inputs).ok()?.checked_add(1)?)
     }
 
     /// Returns each formal's value ID (`None` for places). See `formal_values`.
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
         formal_reference_values(
-            self.parameters
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(position, ty)| (ty, self.is_erased(position))),
+            parameters_with_erasure(&self.parameters, &self.erased),
             &self.borrowed,
             self.result,
         )
     }
+}
+
+// Both metadata slices are ordered by source position. Walk each alongside
+// the parameters rather than searching it again for every formal.
+fn parameters_with_erasure(
+    parameters: &[ValueType],
+    erased: &[usize],
+) -> impl Iterator<Item = (ValueType, bool)> + Clone {
+    let mut erased = erased.iter().copied().peekable();
+    parameters
+        .iter()
+        .copied()
+        .enumerate()
+        .map(move |(position, value_type)| {
+            let is_erased = erased.next_if_eq(&position).is_some();
+            (value_type, is_erased)
+        })
+}
+
+#[derive(Clone, Copy)]
+struct FormalDescriptor {
+    value_type: ValueType,
+    erased: bool,
+    // A borrow with no proof fields still occupies a checker position.
+    borrowed_width: Option<usize>,
+}
+
+fn formal_descriptors(
+    parameters: impl Iterator<Item = (ValueType, bool)> + Clone,
+    borrowed: &[Borrowed],
+) -> impl Iterator<Item = FormalDescriptor> + Clone {
+    let mut references = borrowed.iter().peekable();
+    parameters
+        .enumerate()
+        .map(move |(position, (value_type, erased))| {
+            let borrowed_width = references
+                .next_if(|reference| reference.position == position)
+                .map(|reference| reference.proof_fields.len());
+            FormalDescriptor {
+                value_type,
+                erased,
+                borrowed_width,
+            }
+        })
 }
 
 /// A shared erased reference denotes proof scalars instead of a place.
@@ -442,21 +497,13 @@ pub(crate) fn formal_positions(
     erased: &[usize],
     borrowed: &[Borrowed],
 ) -> impl Iterator<Item = std::ops::Range<usize>> {
-    let mut references = borrowed.iter().peekable();
     let mut next = 0;
-    parameters.iter().enumerate().map(move |(position, ty)| {
-        let width = references
-            .next_if(|reference| reference.position == position)
-            .map_or_else(
-                || {
-                    usize::from(
-                        !matches!(ty, ValueType::Record(..))
-                            || erased.is_empty()
-                            || erased.binary_search(&position).is_err(),
-                    )
-                },
-                |reference| reference.proof_fields.len().max(1),
-            );
+    formal_descriptors(parameters_with_erasure(parameters, erased), borrowed).map(move |formal| {
+        let width = match formal.borrowed_width {
+            Some(observations) => observations.max(1),
+            None if formal.erased && matches!(formal.value_type, ValueType::Record(..)) => 0,
+            None => 1,
+        };
         let first = next;
         next += width;
         first..next
@@ -469,19 +516,11 @@ pub(crate) fn formal_reference_values(
     result: Option<ValueType>,
 ) -> Vec<Option<ValueId>> {
     terminal_check_tables::contracts::formal_value_columns(
-        parameters.enumerate().map(|(position, (ty, erased))| {
-            let reference = if borrowed.is_empty() {
-                None
-            } else {
-                borrowed
-                    .binary_search_by_key(&position, |formal| formal.position)
-                    .ok()
-                    .map(|index| &borrowed[index])
-            };
+        formal_descriptors(parameters, borrowed).map(|formal| {
             terminal_check_tables::contracts::FormalScalars::new(
-                ty.declared().is_some(),
-                erased,
-                reference.map(|formal| formal.proof_fields.len()),
+                formal.value_type.declared().is_some(),
+                formal.erased,
+                formal.borrowed_width,
             )
         }),
         result.and_then(ValueType::declared).is_some(),
@@ -597,6 +636,64 @@ impl Signature {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_positions_skip_leading_consecutive_and_trailing_erased_formals() {
+        let mut signature = Signature::unread();
+        signature.parameters = vec![ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 6];
+        signature.erased = vec![0, 2, 3, 5];
+        for (runtime, source) in [1, 4].into_iter().enumerate() {
+            assert_eq!(signature.source_parameter_position(runtime), Some(source));
+            assert_eq!(signature.runtime_parameter_position(source), Some(runtime));
+        }
+        assert_eq!(signature.source_parameter_position(2), None);
+        assert_eq!(signature.source_parameter_position(usize::MAX), None);
+        assert_eq!(signature.runtime_parameter_position(3), None);
+        assert_eq!(signature.runtime_parameter_position(6), None);
+    }
+
+    #[test]
+    fn formal_positions_and_values_keep_separate_proof_and_runtime_ranges() {
+        use semantic_vocabulary::{ScalarType, StructuralTypeId};
+        let scalar = ValueType::plain(ScalarType::Boolean);
+        let record = ValueType::record(StructuralTypeId::new(1).unwrap());
+        let reference = |position, width| Borrowed {
+            position,
+            proof_fields: vec![(None, ScalarType::Boolean); width],
+            access: language_core::ReferenceAccess::Shared,
+            referent: BorrowedReferent::Value,
+            regions: Regions::NONE,
+            home: None,
+        };
+        let mut signature = Signature::unread();
+        signature.parameters = vec![record, scalar, record, scalar, record, scalar];
+        signature.erased = vec![0, 2, 3, 4];
+        signature.borrowed = vec![reference(0, 65537), reference(2, 2), reference(5, 0)];
+        signature.result = Some(scalar);
+        let positions = formal_positions(
+            &signature.parameters,
+            &signature.erased,
+            &signature.borrowed,
+        );
+        assert!(positions.eq([
+            0..65537,
+            65537..65538,
+            65538..65540,
+            65540..65541,
+            65541..65541,
+            65541..65542
+        ]));
+        assert_eq!(
+            signature.formal_values(),
+            [3, 1, 65540, 65542, 0, 0].map(ValueId::new)
+        );
+        signature.result = Some(record);
+        assert_eq!(signature.structural_result_place(), PlaceId::new(2));
+        assert_eq!(
+            signature.formal_values(),
+            [2, 1, 65539, 65541, 0, 0].map(ValueId::new)
+        );
+    }
 
     #[test]
     fn callers_and_published_routes_apply_the_same_binder_relaxation() {
