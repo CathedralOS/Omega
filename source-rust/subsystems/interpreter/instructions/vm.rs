@@ -109,6 +109,14 @@ pub(crate) enum CompiledOp {
         args: Box<[usize]>,
         dst: Option<(usize, ValueId)>,
     },
+    /// Direct unit call to a machine taking only unrestricted borrowed
+    /// structural parameters (empty path, no qualifications) and dense scalar
+    /// parameters.
+    FastBorrowedUnitCall {
+        callee_idx: usize,
+        scalar_args: Box<[usize]>,
+        structural_args: Box<[(PlaceId, StructuralTypeId)]>,
+    },
     /// Direct read of a single non-atomic scalar field of a record place.
     FastRecordFieldRead {
         dst: usize,
@@ -125,19 +133,170 @@ pub(crate) enum CompiledOp {
         value_slot: usize,
         scalar_type: ScalarType,
     },
+    /// Direct read of a runtime-indexed element of a fixed-size primitive
+    /// scalar array field on a record place.
+    FastRecordFixedArrayRead {
+        dst: usize,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        field_identity: terminal_psi::TerminalIdentityIndex,
+        index_slot: usize,
+        array_len: u64,
+        scalar_type: ScalarType,
+    },
+    /// Pre-validated write of a runtime-indexed element of a fixed-size
+    /// primitive scalar array field on a mutable/owned record parameter.
+    FastRecordFixedArrayStore {
+        destination: PlaceId,
+        expected_type: StructuralTypeId,
+        field_identity: terminal_psi::TerminalIdentityIndex,
+        index_slot: usize,
+        value_slot: usize,
+        array_len: u64,
+        scalar_type: ScalarType,
+    },
     /// Fallback to the general operation dispatcher.
     Generic,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FastFieldTable {
+    version: u64,
+    opaque_identity: u64,
+    valid: bool,
+    fields: Vec<Option<TerminalScalarValue>>,
+}
+
+impl FastFieldTable {
+    const MAX_FIELD_INDEX: usize = 512;
+
+    #[inline]
+    fn get(
+        &self,
+        version: u64,
+        opaque_identity: u64,
+        field: StructuralFieldId,
+    ) -> Option<&TerminalScalarValue> {
+        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
+            return None;
+        }
+        let index = usize::try_from(field.get()).ok()?;
+        self.fields.get(index).and_then(Option::as_ref)
+    }
+
+    #[inline]
+    fn set(
+        &mut self,
+        version: u64,
+        opaque_identity: u64,
+        field: StructuralFieldId,
+        value: TerminalScalarValue,
+    ) {
+        let Ok(index) = usize::try_from(field.get()) else {
+            return;
+        };
+        if index >= Self::MAX_FIELD_INDEX {
+            return;
+        }
+        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
+            self.fields.clear();
+            self.version = version;
+            self.opaque_identity = opaque_identity;
+            self.valid = true;
+        }
+        if self.fields.len() <= index {
+            self.fields.resize(index + 1, None);
+        }
+        self.fields[index] = Some(value);
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FastArrayTable {
+    version: u64,
+    opaque_identity: u64,
+    valid: bool,
+    arrays: Vec<(
+        terminal_psi::TerminalIdentityIndex,
+        Vec<Option<TerminalScalarValue>>,
+    )>,
+}
+
+impl FastArrayTable {
+    const MAX_ARRAY_LEN: usize = 2048;
+    const MAX_TRACKED_ARRAYS: usize = 64;
+
+    #[inline]
+    fn get(
+        &self,
+        version: u64,
+        opaque_identity: u64,
+        field_identity: terminal_psi::TerminalIdentityIndex,
+        element_index: usize,
+    ) -> Option<&TerminalScalarValue> {
+        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
+            return None;
+        }
+        for (identity, elements) in &self.arrays {
+            if *identity == field_identity {
+                return elements.get(element_index).and_then(Option::as_ref);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn set(
+        &mut self,
+        version: u64,
+        opaque_identity: u64,
+        field_identity: terminal_psi::TerminalIdentityIndex,
+        element_index: usize,
+        array_len: usize,
+        value: TerminalScalarValue,
+    ) {
+        if array_len > Self::MAX_ARRAY_LEN || element_index >= array_len {
+            return;
+        }
+        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
+            for (_, elements) in &mut self.arrays {
+                elements.clear();
+            }
+            self.arrays.clear();
+            self.version = version;
+            self.opaque_identity = opaque_identity;
+            self.valid = true;
+        }
+        for (identity, elements) in &mut self.arrays {
+            if *identity == field_identity {
+                if elements.len() <= element_index {
+                    elements.resize(array_len, None);
+                }
+                elements[element_index] = Some(value);
+                return;
+            }
+        }
+        if self.arrays.len() < Self::MAX_TRACKED_ARRAYS {
+            let mut elements = vec![None; array_len];
+            elements[element_index] = Some(value);
+            self.arrays.push((field_identity, elements));
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct FastEdge {
     pub(crate) edge: EdgeId,
     pub(crate) target_id: BlockId,
+    pub(crate) target_block_idx: usize,
     pub(crate) arg_slots: Box<[usize]>,
     pub(crate) param_slots: Box<[(usize, ScalarType)]>,
-    /// Borrowed structural block parameters that rebind directly to the exact
-    /// same `PlaceId` (`place <- place`, empty path, no qualifications).
-    pub(crate) self_rebind_places: Box<[(PlaceId, StructuralTypeId)]>,
+    /// Borrowed structural block parameters that rebind directly from a live
+    /// borrowed structural place (`(arg_place, param_place, expected_type)`).
+    pub(crate) rebind_places: Box<[(PlaceId, PlaceId, StructuralTypeId)]>,
+    /// Sorted non-local borrowed structural block parameters from non-dominating
+    /// blocks to remove from `structural_values` when entering `target_id`.
+    pub(crate) retire_places: Box<[PlaceId]>,
 }
 
 #[derive(Debug)]
@@ -150,8 +309,11 @@ pub(crate) enum CompiledTerminator {
     },
     FastReturnScalar {
         value_slot: usize,
+        has_structural_locals: bool,
     },
-    FastReturnUnit,
+    FastReturnUnit {
+        has_structural_locals: bool,
+    },
     Generic,
 }
 
@@ -167,6 +329,7 @@ pub(crate) struct CompiledMachine {
     pub(crate) entry_block_id: BlockId,
     pub(crate) blocks: Vec<CompiledBlock>,
     pub(crate) scalar_params: Box<[(usize, ScalarType)]>,
+    pub(crate) structural_params: Box<[(PlaceId, StructuralTypeId)]>,
 }
 
 impl CompiledMachine {
@@ -194,6 +357,8 @@ pub(crate) struct CompiledProgram {
     overflow_machine_map: Vec<(MachineId, usize)>,
     /// Precomputed pure-scalar eligibility for each machine in `module.machines` order.
     pure_scalar_flags: Vec<bool>,
+    /// Precomputed borrowed-structural unit-call eligibility for each machine.
+    borrowed_unit_callable_flags: Vec<bool>,
 }
 
 impl CompiledProgram {
@@ -240,6 +405,38 @@ impl CompiledProgram {
             })
             .collect();
 
+        let types = program.structural_types();
+        let borrowed_unit_callable_flags: Vec<bool> = module
+            .machines
+            .iter()
+            .map(|machine| {
+                !machine.structural_parameters.is_empty()
+                    && machine.entry_claims.is_empty()
+                    && machine.content_entry_claims.is_empty()
+                    && machine.block_entry_claims.is_empty()
+                    && matches!(machine.result, TerminalMachineResult::Unit)
+                    && machine
+                        .parameters
+                        .iter()
+                        .all(|param| ScalarSlots::dense_index(param.id).is_some())
+                    && machine.structural_parameters.iter().all(|param| {
+                        matches!(
+                            param.access,
+                            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                        ) && param.multiplicity == StructuralMultiplicity::Unrestricted
+                            && param.qualifications.is_empty()
+                            && param.projected_qualifications.is_empty()
+                            && types.get(&param.structural_type).is_some_and(|decl| {
+                                !matches!(
+                                    decl.shape,
+                                    StructuralTypeShape::ByteSequence(_)
+                                        | StructuralTypeShape::ElementView { .. }
+                                )
+                            })
+                    })
+            })
+            .collect();
+
         let machines = (0..module.machines.len())
             .map(|_| std::sync::OnceLock::new())
             .collect();
@@ -249,6 +446,7 @@ impl CompiledProgram {
             dense_machine_map,
             overflow_machine_map,
             pure_scalar_flags,
+            borrowed_unit_callable_flags,
         }
     }
 
@@ -276,6 +474,9 @@ impl CompiledProgram {
                 matches!(
                     &op.kind,
                     OperationKind::StructuralScalarFieldStore { path, .. } if path.is_empty()
+                ) || matches!(
+                    &op.kind,
+                    OperationKind::PrimitiveScalarRead { path, .. } if path.len() == 2
                 )
             })
         });
@@ -286,6 +487,14 @@ impl CompiledProgram {
         };
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
+        let has_structural_locals = machine.structural_places.iter().any(|place| {
+            !matches!(
+                place.kind,
+                semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
+                    | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+            )
+        });
+
         // Precompute per-block metadata once so the dominance check avoids
         // rescanning operations for every block pair and skips dominator
         // construction entirely when no block carries structural state.
@@ -293,48 +502,80 @@ impl CompiledProgram {
             Vec::with_capacity(machine.blocks.len());
         let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
         let mut block_has_structural_ops = Vec::with_capacity(machine.blocks.len());
+        let mut block_pure_borrowed = Vec::with_capacity(machine.blocks.len());
         let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
-        let mut all_have_structural_ops = true;
         for (block_idx, block) in machine.blocks.iter().enumerate() {
-            let mut sp = Vec::with_capacity(block.parameters.len());
+            let mut scalar_params = Vec::with_capacity(block.parameters.len());
             let mut all_dense = true;
-            for p in &block.parameters {
-                if let Some(slot) = ScalarSlots::dense_index(p.id) {
-                    sp.push((slot, p.scalar_type));
+            for param in &block.parameters {
+                if let Some(slot) = ScalarSlots::dense_index(param.id) {
+                    scalar_params.push((slot, param.scalar_type));
                 } else {
                     all_dense = false;
                 }
             }
-            block_scalar_params.push(sp.into_boxed_slice());
+            block_scalar_params.push(scalar_params.into_boxed_slice());
             block_scalar_params_dense.push(all_dense);
             let has_structural_ops = block
                 .operations
                 .iter()
                 .any(|op| op.result.structural().is_some());
+            let pure_borrowed = !has_structural_ops
+                && block.structural_parameters.iter().all(|param| {
+                    matches!(
+                        param.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    ) && param.multiplicity == StructuralMultiplicity::Unrestricted
+                        && param.qualifications.is_empty()
+                        && param.projected_qualifications.is_empty()
+                        && types.get(&param.structural_type).is_some_and(|decl| {
+                            !matches!(
+                                decl.shape,
+                                StructuralTypeShape::ByteSequence(_)
+                                    | StructuralTypeShape::ElementView { .. }
+                            )
+                        })
+                });
             if has_structural_ops || !block.structural_parameters.is_empty() {
                 structural_blocks.push((block_idx, block.id));
             }
-            if !has_structural_ops {
-                all_have_structural_ops = false;
-            }
             block_has_structural_ops.push(has_structural_ops);
+            block_pure_borrowed.push(pure_borrowed);
         }
 
-        let block_retires_structural = if structural_blocks.is_empty() || all_have_structural_ops {
-            block_has_structural_ops
+        let block_retire_borrowed: Vec<Option<Box<[PlaceId]>>> = if structural_blocks.is_empty() {
+            (0..machine.blocks.len())
+                .map(|_| Some(Box::from([])))
+                .collect()
         } else {
             let dominators = terminal_semantics::control_graph::dominators(machine);
-            let mut retires_vec = block_has_structural_ops;
-            for (block_idx, block) in machine.blocks.iter().enumerate() {
-                if !retires_vec[block_idx]
-                    && structural_blocks.iter().any(|&(other_idx, other_id)| {
-                        other_idx != block_idx && !dominators.dominates(other_id, block.id)
-                    })
-                {
-                    retires_vec[block_idx] = true;
-                }
-            }
-            retires_vec
+            machine
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(block_idx, block)| {
+                    if block_has_structural_ops[block_idx] {
+                        return None;
+                    }
+                    let mut retire = Vec::new();
+                    for &(other_idx, other_id) in &structural_blocks {
+                        if other_idx != block_idx && !dominators.dominates(other_id, block.id) {
+                            if !block_pure_borrowed[other_idx] {
+                                return None;
+                            }
+                            retire.extend(
+                                machine.blocks[other_idx]
+                                    .structural_parameters
+                                    .iter()
+                                    .map(|param| param.place),
+                            );
+                        }
+                    }
+                    retire.sort_unstable();
+                    retire.dedup();
+                    Some(retire.into_boxed_slice())
+                })
+                .collect()
         };
 
         let find_block_idx = |id: BlockId| -> Option<usize> {
@@ -354,10 +595,12 @@ impl CompiledProgram {
                     compile_op(
                         op,
                         machine,
+                        program,
                         module,
                         &types,
                         package_sites,
                         &self.pure_scalar_flags,
+                        &self.borrowed_unit_callable_flags,
                         &lookup_machine,
                     )
                 })
@@ -370,7 +613,8 @@ impl CompiledProgram {
                 &find_block_idx,
                 &block_scalar_params,
                 &block_scalar_params_dense,
-                &block_retires_structural,
+                &block_retire_borrowed,
+                has_structural_locals,
             );
 
             compiled_blocks.push(CompiledBlock { ops, terminator });
@@ -379,7 +623,13 @@ impl CompiledProgram {
         let scalar_params = machine
             .parameters
             .iter()
-            .filter_map(|p| Some((ScalarSlots::dense_index(p.id)?, p.scalar_type)))
+            .filter_map(|param| Some((ScalarSlots::dense_index(param.id)?, param.scalar_type)))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let structural_params = machine
+            .structural_parameters
+            .iter()
+            .map(|param| (param.place, param.structural_type))
             .collect::<Vec<_>>()
             .into_boxed_slice();
 
@@ -388,6 +638,7 @@ impl CompiledProgram {
             entry_block_id: machine.entry,
             blocks: compiled_blocks,
             scalar_params,
+            structural_params,
         }
     }
 
@@ -406,9 +657,11 @@ impl CompiledProgram {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_op(
     operation: &Operation,
     machine: &terminal_psi::TerminalMachine,
+    program: &AdmittedTerminalProgram<'_>,
     module: &terminal_psi::TerminalModule,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
@@ -416,6 +669,7 @@ fn compile_op(
     >,
     package_sites: Option<&terminal_semantics::packages::CheckedPackageSites>,
     pure_scalar_flags: &[bool],
+    borrowed_unit_callable_flags: &[bool],
     lookup_machine: &impl Fn(MachineId) -> Option<usize>,
 ) -> CompiledOp {
     let dense = ScalarSlots::dense_index;
@@ -752,6 +1006,54 @@ fn compile_op(
                 };
             }
         }
+        OperationKind::CallUnit {
+            callee,
+            arguments,
+            structural_arguments,
+            claim_transfers,
+            crash_continuations,
+            ..
+        } => {
+            if claim_transfers.is_empty()
+                && crash_continuations.is_empty()
+                && matches!(operation.result, terminal_psi::OperationResult::Unit)
+                && !machine
+                    .loan_completions
+                    .iter()
+                    .any(|completion| completion.operation == operation.id)
+                && let Some(callee_idx) = lookup_machine(*callee)
+                && borrowed_unit_callable_flags[callee_idx]
+            {
+                let callee_machine = &module.machines[callee_idx];
+                if arguments.len() == callee_machine.parameters.len()
+                    && structural_arguments.len() == callee_machine.structural_parameters.len()
+                    && let Some(scalar_args) = arguments
+                        .iter()
+                        .map(|arg| dense(*arg))
+                        .collect::<Option<Vec<_>>>()
+                {
+                    let mut structural_args = Vec::with_capacity(structural_arguments.len());
+                    let mut all_valid = true;
+                    for (arg, param) in structural_arguments
+                        .iter()
+                        .zip(&callee_machine.structural_parameters)
+                    {
+                        if !arg.path.is_empty() || arg.access != param.access {
+                            all_valid = false;
+                            break;
+                        }
+                        structural_args.push((arg.place, param.structural_type));
+                    }
+                    if all_valid {
+                        return CompiledOp::FastBorrowedUnitCall {
+                            callee_idx,
+                            scalar_args: scalar_args.into_boxed_slice(),
+                            structural_args: structural_args.into_boxed_slice(),
+                        };
+                    }
+                }
+            }
+        }
         OperationKind::PrimitiveScalarRead { source, path } => {
             if let [StructuralPathSegment::Field(field_identity)] = path.as_slice()
                 && let Some(res) = operation.result.scalar()
@@ -776,6 +1078,98 @@ fn compile_op(
                     expected_type,
                     field: field_decl.id,
                     scalar_type: res.scalar_type,
+                };
+            }
+            if let [
+                StructuralPathSegment::Field(field_identity),
+                StructuralPathSegment::RuntimeIndex { index, .. },
+            ] = path.as_slice()
+                && let Some(res) = operation.result.scalar()
+                && !matches!(res.scalar_type, ScalarType::Callable(_))
+                && let Some(dst) = dense(res.id)
+                && let Some(index_slot) = dense(*index)
+                && package_sites
+                    .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
+                && let Some(expected_type) = machine.structural_place_type(*source)
+                && let Some(decl) = types.get(&expected_type)
+                && let StructuralTypeShape::Record { fields, .. } = &decl.shape
+                && let Some(field_decl) = fields.iter().find(|f| f.identity == *field_identity)
+                && let terminal_psi::StructuralFieldType::Structural(array_type) =
+                    field_decl.field_type
+                && let Some(array_decl) = types.get(&array_type)
+                && let StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(array_len),
+                } = &array_decl.shape
+                && let Some(element_decl) = types.get(element)
+                && let StructuralTypeShape::PrimitiveScalar(element_scalar) = element_decl.shape
+                && element_scalar == res.scalar_type
+            {
+                return CompiledOp::FastRecordFixedArrayRead {
+                    dst,
+                    source: *source,
+                    expected_type,
+                    field_identity: *field_identity,
+                    index_slot,
+                    array_len: *array_len,
+                    scalar_type: res.scalar_type,
+                };
+            }
+        }
+        OperationKind::WriteOnlyPrimitiveStore {
+            destination,
+            path,
+            value,
+            ..
+        } => {
+            if let [
+                StructuralPathSegment::Field(field_identity),
+                StructuralPathSegment::RuntimeIndex { index, .. },
+            ] = path.as_slice()
+                && matches!(operation.result, terminal_psi::OperationResult::Unit)
+                && let Some(value_slot) = dense(*value)
+                && let Some(index_slot) = dense(*index)
+                && let Some(param) = machine.structural_parameter(*destination)
+                && matches!(
+                    param.access,
+                    StructuralAccess::Owned
+                        | StructuralAccess::MutableBorrow
+                        | StructuralAccess::WriteOnlyBorrow
+                )
+                && param.qualifications.is_empty()
+                && param.projected_qualifications.is_empty()
+                && machine.content_entry_claims.is_empty()
+                && let Some(decl) = types.get(&param.structural_type)
+                && let StructuralTypeShape::Record { fields, .. } = &decl.shape
+                && let Some(field_decl) = fields.iter().find(|f| f.identity == *field_identity)
+                && let terminal_psi::StructuralFieldType::Structural(array_type) =
+                    field_decl.field_type
+                && let Some(array_decl) = types.get(&array_type)
+                && let StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(array_len),
+                } = &array_decl.shape
+                && *array_len > 0
+                && let Some(element_decl) = types.get(element)
+                && let StructuralTypeShape::PrimitiveScalar(element_scalar) = element_decl.shape
+                && !matches!(element_scalar, ScalarType::Callable(_))
+                && let probe_path = [
+                    StructuralPathSegment::Field(*field_identity),
+                    StructuralPathSegment::FixedIndex(0),
+                ]
+                && let Ok(plan) =
+                    program.primitive_store_plan(machine.id, operation, *destination, &probe_path)
+                && !plan.validates_utf8
+                && plan.restriction.is_none()
+            {
+                return CompiledOp::FastRecordFixedArrayStore {
+                    destination: *destination,
+                    expected_type: param.structural_type,
+                    field_identity: *field_identity,
+                    index_slot,
+                    value_slot,
+                    array_len: *array_len,
+                    scalar_type: element_scalar,
                 };
             }
         }
@@ -868,6 +1262,7 @@ fn compile_int_binop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_fast_edge(
     edge: EdgeId,
     target: BlockId,
@@ -882,13 +1277,14 @@ fn compile_fast_edge(
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
     block_scalar_params: &[Box<[(usize, ScalarType)]>],
     block_scalar_params_dense: &[bool],
-    block_retires_structural: &[bool],
+    block_retire_borrowed: &[Option<Box<[PlaceId]>>],
 ) -> Option<FastEdge> {
     if !cleanup_actions.is_empty() || !machine.block_entry_claims.is_empty() {
         return None;
     }
     let target_block = find_block_idx(target)?;
-    if block_retires_structural[target_block] || !block_scalar_params_dense[target_block] {
+    let retire_places = block_retire_borrowed[target_block].as_ref()?;
+    if !block_scalar_params_dense[target_block] {
         return None;
     }
     let target_decl = &machine.blocks[target_block];
@@ -899,18 +1295,17 @@ fn compile_fast_edge(
     }
     let arg_slots = arguments
         .iter()
-        .map(|a| ScalarSlots::dense_index(*a))
+        .map(|arg| ScalarSlots::dense_index(*arg))
         .collect::<Option<Vec<_>>>()?;
 
-    let mut self_rebind_places = Vec::with_capacity(structural_arguments.len());
+    let mut rebind_places = Vec::with_capacity(structural_arguments.len());
     for (arg, param) in structural_arguments
         .iter()
         .zip(&target_decl.structural_parameters)
     {
-        // Only allow self-rebinding an unchanged borrowed structural parameter
-        // (`place <- place`, empty path, no qualifications/view descriptors).
-        if arg.place != param.place
-            || !arg.path.is_empty()
+        // Allow rebinding any unrestricted borrowed structural parameter with
+        // an empty path and no qualifications/view descriptors.
+        if !arg.path.is_empty()
             || arg.access != param.access
             || !matches!(
                 param.access,
@@ -929,18 +1324,21 @@ fn compile_fast_edge(
         ) {
             return None;
         }
-        self_rebind_places.push((param.place, param.structural_type));
+        rebind_places.push((arg.place, param.place, param.structural_type));
     }
 
     Some(FastEdge {
         edge,
         target_id: target,
+        target_block_idx: target_block,
         arg_slots: arg_slots.into_boxed_slice(),
         param_slots: block_scalar_params[target_block].clone(),
-        self_rebind_places: self_rebind_places.into_boxed_slice(),
+        rebind_places: rebind_places.into_boxed_slice(),
+        retire_places: retire_places.clone(),
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,
@@ -951,7 +1349,8 @@ fn compile_terminator(
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
     block_scalar_params: &[Box<[(usize, ScalarType)]>],
     block_scalar_params_dense: &[bool],
-    block_retires_structural: &[bool],
+    block_retire_borrowed: &[Option<Box<[PlaceId]>>],
+    has_structural_locals: bool,
 ) -> CompiledTerminator {
     match terminator {
         Terminator::Jump {
@@ -973,7 +1372,7 @@ fn compile_terminator(
                 find_block_idx,
                 block_scalar_params,
                 block_scalar_params_dense,
-                block_retires_structural,
+                block_retire_borrowed,
             ) {
                 return CompiledTerminator::FastJump(fast);
             }
@@ -984,7 +1383,7 @@ fn compile_terminator(
             when_false,
         } => {
             if let Some(cond_slot) = ScalarSlots::dense_index(*condition)
-                && let Some(t) = compile_fast_edge(
+                && let Some(true_edge) = compile_fast_edge(
                     when_true.edge,
                     when_true.target,
                     &when_true.arguments,
@@ -995,9 +1394,9 @@ fn compile_terminator(
                     find_block_idx,
                     block_scalar_params,
                     block_scalar_params_dense,
-                    block_retires_structural,
+                    block_retire_borrowed,
                 )
-                && let Some(f) = compile_fast_edge(
+                && let Some(false_edge) = compile_fast_edge(
                     when_false.edge,
                     when_false.target,
                     &when_false.arguments,
@@ -1008,13 +1407,13 @@ fn compile_terminator(
                     find_block_idx,
                     block_scalar_params,
                     block_scalar_params_dense,
-                    block_retires_structural,
+                    block_retire_borrowed,
                 )
             {
                 return CompiledTerminator::FastConditional {
                     cond_slot,
-                    when_true: t,
-                    when_false: f,
+                    when_true: true_edge,
+                    when_false: false_edge,
                 };
             }
         }
@@ -1026,13 +1425,18 @@ fn compile_terminator(
             if cleanup_actions.is_empty()
                 && let Some(value_slot) = ScalarSlots::dense_index(*value)
             {
-                return CompiledTerminator::FastReturnScalar { value_slot };
+                return CompiledTerminator::FastReturnScalar {
+                    value_slot,
+                    has_structural_locals,
+                };
             }
         }
         Terminator::ReturnUnit {
             cleanup_actions, ..
         } if cleanup_actions.is_empty() => {
-            return CompiledTerminator::FastReturnUnit;
+            return CompiledTerminator::FastReturnUnit {
+                has_structural_locals,
+            };
         }
         _ => {}
     }
@@ -1351,6 +1755,95 @@ impl TerminalExecution<'_> {
                 self.next_operation = 0;
                 Ok(Some(OperationFlow::Redispatch))
             }
+            CompiledOp::FastBorrowedUnitCall {
+                callee_idx,
+                scalar_args,
+                structural_args,
+            } => {
+                if self.account.is_some()
+                    || self.call_observations.is_some()
+                    || self.entry_results.is_some()
+                    || self.scalar_entry_checks.is_some()
+                    || !self.aggregate_argument_backings.is_empty()
+                    || !self.opened_call_references.is_empty()
+                {
+                    return Ok(None);
+                }
+                let callee = compiled_program.machine(&self.program, *callee_idx);
+                if scalar_args.len() != callee.scalar_params.len()
+                    || structural_args.len() != callee.structural_params.len()
+                {
+                    return Ok(None);
+                }
+                let mut staged_structural = Vec::with_capacity(structural_args.len());
+                for &(arg_place, expected_ty) in structural_args.iter() {
+                    let Some(value) = self.structural_values.get(&arg_place) else {
+                        return Ok(None);
+                    };
+                    if value.structural_type != expected_ty
+                        || !value.qualifications.is_empty()
+                        || !value.projected_qualifications.is_empty()
+                        || self.scalar_array_values.retains_retired(&arg_place)
+                    {
+                        return Ok(None);
+                    }
+                    staged_structural.push(value.clone());
+                }
+                let mut staged_scalars: [Option<TerminalScalarValue>; 8] = Default::default();
+                let mut overflow_scalars = Vec::new();
+                if scalar_args.len() <= 8 {
+                    for (slot_out, (&arg_slot, &(_, expected_ty))) in staged_scalars
+                        .iter_mut()
+                        .zip(scalar_args.iter().zip(callee.scalar_params.iter()))
+                    {
+                        let Some(val) = self.values.get_dense(arg_slot) else {
+                            return Ok(None);
+                        };
+                        if val.scalar_type() != expected_ty {
+                            return Ok(None);
+                        }
+                        *slot_out = Some(val.clone());
+                    }
+                } else {
+                    overflow_scalars.reserve(scalar_args.len());
+                    for (&arg_slot, &(_, expected_ty)) in
+                        scalar_args.iter().zip(callee.scalar_params.iter())
+                    {
+                        let Some(val) = self.values.get_dense(arg_slot) else {
+                            return Ok(None);
+                        };
+                        if val.scalar_type() != expected_ty {
+                            return Ok(None);
+                        }
+                        overflow_scalars.push(val.clone());
+                    }
+                }
+                let caller = self.suspend_with(SuspendedCallResult::Unit, Vec::new())?;
+                caller.next_operation += 1;
+                for (&(param_place, _), value) in
+                    callee.structural_params.iter().zip(staged_structural)
+                {
+                    self.structural_values.insert(param_place, value)?;
+                }
+                if scalar_args.len() <= 8 {
+                    for ((param_slot, _), val) in callee
+                        .scalar_params
+                        .iter()
+                        .zip(staged_scalars.into_iter().flatten())
+                    {
+                        self.values.set_dense(*param_slot, val)?;
+                    }
+                } else {
+                    for ((param_slot, _), val) in callee.scalar_params.iter().zip(overflow_scalars)
+                    {
+                        self.values.set_dense(*param_slot, val)?;
+                    }
+                }
+                self.current_machine = callee.id;
+                self.current = callee.entry_block_id;
+                self.next_operation = 0;
+                Ok(Some(OperationFlow::Redispatch))
+            }
             CompiledOp::FastRecordFieldRead {
                 dst,
                 source,
@@ -1369,6 +1862,36 @@ impl TerminalExecution<'_> {
                 };
                 if sv.structural_type != *expected_type {
                     return Ok(None);
+                }
+                if sv.path.is_empty() {
+                    let version = self.structural_scalar_fields.version();
+                    let identity = sv.opaque_identity;
+                    if let Some(cached) = self.fast_field_table.get(version, identity, *field) {
+                        if cached.scalar_type() != *scalar_type {
+                            return Err(malformed());
+                        }
+                        self.values.set_dense(*dst, cached.clone())?;
+                        return Ok(Some(OperationFlow::Advance));
+                    }
+                    let key = StructuralScalarRuntimeField::member(
+                        StructuralRuntimePlace::from(sv),
+                        *field,
+                    );
+                    let Some(cell) = self.structural_scalar_fields.get(&key) else {
+                        return Ok(None);
+                    };
+                    let is_local =
+                        matches!(cell, crate::storage::scalar_storage::ScalarCell::Local(_));
+                    let value = cell.read()?;
+                    if value.scalar_type() != *scalar_type {
+                        return Err(malformed());
+                    }
+                    if is_local {
+                        self.fast_field_table
+                            .set(version, identity, *field, value.clone());
+                    }
+                    self.values.set_dense(*dst, value)?;
+                    return Ok(Some(OperationFlow::Advance));
                 }
                 let key =
                     StructuralScalarRuntimeField::member(StructuralRuntimePlace::from(sv), *field);
@@ -1395,7 +1918,7 @@ impl TerminalExecution<'_> {
                     || !self.component_lent_host_atoms.is_empty()
                     || !self.structural_host_atoms.is_empty()
                     || !self.provider_storage.completed_profiles.is_empty()
-                    || !self.array_initialization.rows.is_empty()
+                    || !self.original_storage_roots.is_empty()
                 {
                     return Ok(None);
                 }
@@ -1411,21 +1934,229 @@ impl TerminalExecution<'_> {
                 if val.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(val) {
                     return Err(malformed());
                 }
+                let identity = parent.opaque_identity;
+                let empty_path = parent.path.is_empty();
                 let key = StructuralScalarRuntimeField::member(
                     StructuralRuntimePlace::from(parent),
                     *field,
                 );
                 let val = val.clone();
-                self.structural_scalar_fields.insert(key, val)?;
+                if self
+                    .structural_scalar_fields
+                    .write_local_in_place(&key, val.clone())
+                {
+                    if empty_path {
+                        let version = self.structural_scalar_fields.version();
+                        self.fast_field_table.set(version, identity, *field, val);
+                    }
+                } else if let Some(cell) = self.structural_scalar_fields.get_mut(&key) {
+                    cell.write(val)?;
+                } else if self.array_initialization.rows.is_empty() {
+                    self.structural_scalar_fields.insert(key, val)?;
+                } else {
+                    return Ok(None);
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastRecordFixedArrayRead {
+                dst,
+                source,
+                expected_type,
+                field_identity,
+                index_slot,
+                array_len,
+                scalar_type,
+            } => {
+                if !self.aggregate_argument_backings.is_empty()
+                    || !self.reference_referents.is_empty()
+                    || !self.package_owner_storage.is_empty()
+                    || !self.structural_byte_storage.is_empty()
+                    || !self.element_view_values.is_empty()
+                    || !self.original_storage_roots.is_empty()
+                {
+                    return Ok(None);
+                }
+                let Some(parent) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if parent.structural_type != *expected_type || !parent.path.is_empty() {
+                    return Ok(None);
+                }
+                let Some(TerminalScalarValue::Integer { value: raw_idx, .. }) =
+                    self.values.get_dense(*index_slot)
+                else {
+                    return Ok(None);
+                };
+                let element_index = match *raw_idx {
+                    IntegerValue::Unsigned(unsigned_index) => {
+                        let Ok(index) = u64::try_from(unsigned_index) else {
+                            return Ok(None);
+                        };
+                        index
+                    }
+                    IntegerValue::Signed(signed_index) if signed_index >= 0 => {
+                        let Ok(index) = u64::try_from(signed_index) else {
+                            return Ok(None);
+                        };
+                        index
+                    }
+                    _ => return Ok(None),
+                };
+                if element_index >= *array_len {
+                    return Ok(None);
+                }
+                let identity = parent.opaque_identity;
+                let version = self.structural_primitive_storage.version();
+                if let Ok(index_usize) = usize::try_from(element_index)
+                    && let Some(cached) =
+                        self.fast_array_table
+                            .get(version, identity, *field_identity, index_usize)
+                {
+                    if cached.scalar_type() != *scalar_type {
+                        return Err(malformed());
+                    }
+                    self.values.set_dense(*dst, cached.clone())?;
+                    return Ok(Some(OperationFlow::Advance));
+                }
+                self.scratch_array_place.opaque_identity = identity;
+                self.scratch_array_place.path.clear();
+                self.scratch_array_place
+                    .path
+                    .push(StructuralPathSegment::Field(*field_identity));
+                self.scratch_array_place
+                    .path
+                    .push(StructuralPathSegment::FixedIndex(element_index));
+                let Some(cell) = self
+                    .structural_primitive_storage
+                    .get(&self.scratch_array_place)
+                else {
+                    return Ok(None);
+                };
+                let is_local = matches!(cell, crate::storage::scalar_storage::ScalarCell::Local(_));
+                let value = cell.read()?;
+                if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
+                    return Err(malformed());
+                }
+                if is_local
+                    && let (Ok(index_usize), Ok(len_usize)) =
+                        (usize::try_from(element_index), usize::try_from(*array_len))
+                {
+                    self.fast_array_table.set(
+                        version,
+                        identity,
+                        *field_identity,
+                        index_usize,
+                        len_usize,
+                        value.clone(),
+                    );
+                }
+                self.values.set_dense(*dst, value)?;
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastRecordFixedArrayStore {
+                destination,
+                expected_type,
+                field_identity,
+                index_slot,
+                value_slot,
+                array_len,
+                scalar_type,
+            } => {
+                if !self.aggregate_argument_backings.is_empty()
+                    || !self.reference_referents.is_empty()
+                    || !self.package_owner_storage.is_empty()
+                    || !self.structural_byte_storage.is_empty()
+                    || !self.element_view_values.is_empty()
+                    || !self.original_storage_roots.is_empty()
+                    || !self.component_lent_host_atoms.is_empty()
+                    || !self.structural_host_atoms.is_empty()
+                    || !self.provider_storage.completed_profiles.is_empty()
+                {
+                    return Ok(None);
+                }
+                let Some(parent) = self.structural_values.get(destination) else {
+                    return Ok(None);
+                };
+                if parent.structural_type != *expected_type || !parent.path.is_empty() {
+                    return Ok(None);
+                }
+                let Some(TerminalScalarValue::Integer { value: raw_idx, .. }) =
+                    self.values.get_dense(*index_slot)
+                else {
+                    return Ok(None);
+                };
+                let element_index = match *raw_idx {
+                    IntegerValue::Unsigned(unsigned_index) => {
+                        let Ok(index) = u64::try_from(unsigned_index) else {
+                            return Ok(None);
+                        };
+                        index
+                    }
+                    IntegerValue::Signed(signed_index) if signed_index >= 0 => {
+                        let Ok(index) = u64::try_from(signed_index) else {
+                            return Ok(None);
+                        };
+                        index
+                    }
+                    _ => return Ok(None),
+                };
+                if element_index >= *array_len {
+                    return Ok(None);
+                }
+                let Some(val) = self.values.get_dense(*value_slot) else {
+                    return Ok(None);
+                };
+                if val.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(val) {
+                    return Err(malformed());
+                }
+                let identity = parent.opaque_identity;
+                self.scratch_array_place.opaque_identity = identity;
+                self.scratch_array_place.path.clear();
+                self.scratch_array_place
+                    .path
+                    .push(StructuralPathSegment::Field(*field_identity));
+                self.scratch_array_place
+                    .path
+                    .push(StructuralPathSegment::FixedIndex(element_index));
+                let val = val.clone();
+                if self
+                    .structural_primitive_storage
+                    .write_local_in_place(&self.scratch_array_place, val.clone())
+                {
+                    if let (Ok(index_usize), Ok(len_usize)) =
+                        (usize::try_from(element_index), usize::try_from(*array_len))
+                    {
+                        let version = self.structural_primitive_storage.version();
+                        self.fast_array_table.set(
+                            version,
+                            identity,
+                            *field_identity,
+                            index_usize,
+                            len_usize,
+                            val,
+                        );
+                    }
+                } else if let Some(cell) = self
+                    .structural_primitive_storage
+                    .get_mut(&self.scratch_array_place)
+                {
+                    cell.write(val)?;
+                } else if self.array_initialization.rows.is_empty() {
+                    self.structural_primitive_storage
+                        .insert(self.scratch_array_place.clone(), val)?;
+                } else {
+                    return Ok(None);
+                }
                 Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::Generic => Ok(None),
         }
     }
 
-    /// Execute a fast-path successor edge (no structural transfers, cleanups,
-    /// or re-entered structural retirements; allows unchanged self-rebinding
-    /// borrowed structural parameters).
+    /// Execute a fast-path successor edge (no structural transfers or cleanups;
+    /// supports rebinding unrestricted borrowed structural parameters and
+    /// retiring non-local borrowed structural parameters from non-dominating
+    /// blocks).
     #[inline]
     pub(crate) fn try_execute_fast_edge(
         &mut self,
@@ -1439,19 +2170,56 @@ impl TerminalExecution<'_> {
         {
             return Ok(None);
         }
-        // Verify any self-rebinding borrowed structural parameters are live
-        // with matching type and no extra qualifications.
-        for &(place, expected_ty) in edge.self_rebind_places.iter() {
-            let Some(sv) = self.structural_values.get(&place) else {
+        if !edge.retire_places.is_empty()
+            && (!self.linear_homes.is_empty()
+                || !self.access_view_occurrences.is_empty()
+                || !self.aggregate_argument_backings.is_empty()
+                || !self.scalar_array_values.is_empty()
+                || !self.byte_sequence_values.is_empty()
+                || !self.primitive_loan_values.is_empty()
+                || !self.element_view_values.is_empty()
+                || !self.reference_referents.is_empty()
+                || !self.structural_byte_descriptors.is_empty()
+                || !self.structural_element_view_fields.is_empty())
+        {
+            return Ok(None);
+        }
+        // Validate and stage any borrowed structural rebindings before retiring
+        // non-dominating block parameters (an argument place may itself be in
+        // `edge.retire_places`).
+        let mut single_rebind = None;
+        let mut multi_rebind = Vec::new();
+        if edge.rebind_places.len() == 1 {
+            let (arg_place, param_place, expected_ty) = edge.rebind_places[0];
+            let Some(value) = self.structural_values.get(&arg_place) else {
                 return Ok(None);
             };
-            if sv.structural_type != expected_ty
-                || !sv.qualifications.is_empty()
-                || !sv.projected_qualifications.is_empty()
-                || self.aggregate_argument_backings.contains_key(&place)
-                || self.scalar_array_values.retains_retired(&place)
+            if value.structural_type != expected_ty
+                || !value.qualifications.is_empty()
+                || !value.projected_qualifications.is_empty()
+                || self.aggregate_argument_backings.contains_key(&arg_place)
+                || self.scalar_array_values.retains_retired(&arg_place)
             {
                 return Ok(None);
+            }
+            if arg_place != param_place || !edge.retire_places.is_empty() {
+                single_rebind = Some((param_place, value.clone()));
+            }
+        } else if !edge.rebind_places.is_empty() {
+            multi_rebind.reserve(edge.rebind_places.len());
+            for &(arg_place, param_place, expected_ty) in edge.rebind_places.iter() {
+                let Some(value) = self.structural_values.get(&arg_place) else {
+                    return Ok(None);
+                };
+                if value.structural_type != expected_ty
+                    || !value.qualifications.is_empty()
+                    || !value.projected_qualifications.is_empty()
+                    || self.aggregate_argument_backings.contains_key(&arg_place)
+                    || self.scalar_array_values.retains_retired(&arg_place)
+                {
+                    return Ok(None);
+                }
+                multi_rebind.push((param_place, value.clone()));
             }
         }
         // Read outgoing scalar arguments before overwriting parameters
@@ -1506,6 +2274,23 @@ impl TerminalExecution<'_> {
                 self.values.set_dense(*param_slot, val)?;
             }
         }
+        if !edge.retire_places.is_empty() {
+            if self.structural_values.len() < edge.retire_places.len() {
+                self.structural_values
+                    .retain(|place, _| edge.retire_places.binary_search(place).is_err());
+            } else {
+                for &place in edge.retire_places.iter() {
+                    self.structural_values.remove(&place);
+                }
+            }
+        }
+        if let Some((param_place, value)) = single_rebind {
+            self.structural_values.insert(param_place, value)?;
+        } else {
+            for (param_place, value) in multi_rebind {
+                self.structural_values.insert(param_place, value)?;
+            }
+        }
         self.current = edge.target_id;
         self.next_operation = 0;
         Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
@@ -1516,6 +2301,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn try_execute_fast_return(
         &mut self,
         value_slot: Option<usize>,
+        has_structural_locals: bool,
         terminator: &Terminator,
         meter: &mut dyn terminal_work::ExecutionMeter,
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
@@ -1524,11 +2310,21 @@ impl TerminalExecution<'_> {
             || self.scalar_entry_checks.is_some()
             || !self.live_affine_frontier.is_empty()
             || !self.live_claims.is_empty()
-            || !self.structural_values.is_empty()
             || !self.linear_homes.is_empty()
             || self.call_stack.is_empty()
             || self.returning_owned_activation()
             || self.activation_storage.has_ledgers()
+        {
+            return Ok(None);
+        }
+        if !self.structural_values.is_empty()
+            && (has_structural_locals
+                || !self.byte_sequence_values.is_empty()
+                || !self.element_view_values.is_empty()
+                || !self.scalar_array_values.is_empty()
+                || !self.primitive_loan_values.is_empty()
+                || !self.aggregate_argument_backings.is_empty()
+                || !self.access_view_occurrences.is_empty())
         {
             return Ok(None);
         }

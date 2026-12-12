@@ -455,6 +455,7 @@ pub(super) fn compare(
                         "unprovided"
                     })
                     .arg(fixture.allows_memset.to_string())
+                    .arg(fixture.retained_native_image.to_string())
                     .arg(
                         project
                             .psi_work_budget

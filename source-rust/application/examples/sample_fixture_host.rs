@@ -38,6 +38,11 @@ fn run() -> Result<bool, String> {
         Some("false") => false,
         _ => return Err("invalid memset fixture grant".into()),
     };
+    let retained_native_image = match argument("retained native image grant")?.to_str() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => return Err("invalid retained native image grant".into()),
+    };
     let budget = argument("Psi work budget")?
         .to_str()
         .and_then(|arg| arg.parse::<std::num::NonZeroU64>().ok())
@@ -75,17 +80,34 @@ fn run() -> Result<bool, String> {
             .map_err(diagnostics)?;
     let stage = planned.product_stage(&[profile]).map_err(diagnostics)?;
     let program = stage.program(profile, Vec::new()).map_err(diagnostics)?;
-    let compiler::Artifact::Runtime(product) = compiler::compile(
-        compiler::CompileRequest::Runtime {
-            program,
-            entry_memory: &[],
-        },
-        Default::default(),
-    )
-    .map_err(|e| diagnostics(e.into_diagnostics()))?
-    .artifact
-    else {
-        return Err("missing runtime product".into());
+    let product = if retained_native_image {
+        let compiler::Artifact::Native(product) = compiler::compile(
+            compiler::CompileRequest::Native {
+                program,
+                entry_memory: &[],
+            },
+            Default::default(),
+        )
+        .map_err(|e| diagnostics(e.into_diagnostics()))?
+        .artifact
+        else {
+            return Err("missing native product".into());
+        };
+        product
+    } else {
+        let compiler::Artifact::Runtime(product) = compiler::compile(
+            compiler::CompileRequest::Runtime {
+                program,
+                entry_memory: &[],
+            },
+            Default::default(),
+        )
+        .map_err(|e| diagnostics(e.into_diagnostics()))?
+        .artifact
+        else {
+            return Err("missing runtime product".into());
+        };
+        product
     };
     let native = product.retained_native_program();
     let artifact = native
@@ -96,29 +118,37 @@ fn run() -> Result<bool, String> {
     let runtime = product
         .runtime_provisions()
         .ok_or("missing runtime provisions")?;
-    let adapters = runtime.published_native_adapters().filter(|adapter| {
-        let name = match adapter.locator().locator() {
-            ForeignLocatorCandidate::ElfVersioned { object, .. } => object,
-            ForeignLocatorCandidate::MachODylibSymbol { install_name, .. } => install_name,
-            ForeignLocatorCandidate::PeByName { library, .. }
-            | ForeignLocatorCandidate::PeByOrdinal { library, .. } => library,
-            ForeignLocatorCandidate::WasmImport { module, .. } => module,
-        };
-        libraries
-            .iter()
-            .any(|library| name == library.as_os_str().as_encoded_bytes())
-            || (allows_memset
-                && is_system_memset(profile.target_name(), adapter.locator().locator()))
-    });
-    let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    worker.stdin(Stdio::null());
+    let (native_services, native_provider) = if libraries.is_empty() && !allows_memset {
+        (TerminalNativeServiceDelegation::Unprovided, None)
+    } else {
+        let adapters = runtime.published_native_adapters().filter(|adapter| {
+            let name = match adapter.locator().locator() {
+                ForeignLocatorCandidate::ElfVersioned { object, .. } => object,
+                ForeignLocatorCandidate::MachODylibSymbol { install_name, .. } => install_name,
+                ForeignLocatorCandidate::PeByName { library, .. }
+                | ForeignLocatorCandidate::PeByOrdinal { library, .. } => library,
+                ForeignLocatorCandidate::WasmImport { module, .. } => module,
+            };
+            libraries
+                .iter()
+                .any(|library| name == library.as_os_str().as_encoded_bytes())
+                || (allows_memset
+                    && is_system_memset(profile.target_name(), adapter.locator().locator()))
+        });
+        let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        worker.stdin(Stdio::null());
+        (
+            TerminalNativeServiceDelegation::MatchingHost,
+            Some(native_provider_sponsor::for_adapters(worker, adapters)),
+        )
+    };
     let target = profile.target_name();
     let result = terminal_runtime::retained_image::execute(
         TerminalRuntimeRequest {
             entry: None,
             filesystem,
-            native_services: TerminalNativeServiceDelegation::MatchingHost,
-            native_provider: Some(native_provider_sponsor::for_adapters(worker, adapters)),
+            native_services,
+            native_provider,
             artifact,
             target: Some(target),
             provisions: Some(runtime.execution()),

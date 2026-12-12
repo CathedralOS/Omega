@@ -55,7 +55,7 @@ pub(super) fn derive(
         .text_bytes()
         .get(opcode..end)
         .ok_or("D29 fragment call is outside object text")?;
-    validate_destination(target.architecture, opcode, bytes, callee.text_offset)?;
+    validate_object_destination(target.architecture, opcode, bytes, callee, object)?;
     let mut attribution = object.semantic_code_attribution().iter().filter(|row| {
         row.machine == function.machine
             && row.attribution.site
@@ -99,18 +99,115 @@ pub(super) fn derive(
     .map(Some)
 }
 
-pub(crate) fn validate_destination(
+pub(crate) fn validate_object_destination(
     architecture: Architecture,
     opcode: usize,
     bytes: &[u8],
-    callee: usize,
+    callee: &image_emission::ObjectFunction,
+    object: &image_emission::ObjectArtifact,
 ) -> Result<(), &'static str> {
-    let destination = match architecture {
+    let destination = decode_destination(architecture, opcode, bytes)?;
+    if destination == callee.text_offset as i128 {
+        return Ok(());
+    }
+    let text = object.text_bytes();
+    let functions = object.functions();
+    let mut current = callee;
+    for _ in 0..functions.len() {
+        let Some(next_offset) = pure_tail_jump_destination(architecture, text, current) else {
+            break;
+        };
+        let Some(next) = functions
+            .iter()
+            .find(|candidate| candidate.text_offset as i128 == next_offset)
+        else {
+            break;
+        };
+        if next.machine == current.machine {
+            break;
+        }
+        if destination == next.text_offset as i128 {
+            return Ok(());
+        }
+        current = next;
+    }
+    Err("resolved internal call displacement names a different callee")
+}
+
+fn is_x86_nop_padding(mut padding: &[u8]) -> bool {
+    while !padding.is_empty() {
+        if let Some(rest) = padding
+            .strip_prefix(&[0x90])
+            .or_else(|| padding.strip_prefix(&[0x66, 0x90]))
+            .or_else(|| padding.strip_prefix(&[0x0f, 0x1f, 0x00]))
+            .or_else(|| padding.strip_prefix(&[0x0f, 0x1f, 0x40, 0x00]))
+            .or_else(|| padding.strip_prefix(&[0x0f, 0x1f, 0x44, 0x00, 0x00]))
+            .or_else(|| padding.strip_prefix(&[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00]))
+            .or_else(|| padding.strip_prefix(&[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00]))
+            .or_else(|| padding.strip_prefix(&[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00]))
+            .or_else(|| {
+                padding.strip_prefix(&[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00])
+            })
+            .or_else(|| padding.strip_prefix(&[0xcc]))
+        {
+            padding = rest;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn pure_tail_jump_destination(
+    architecture: Architecture,
+    text: &[u8],
+    function: &image_emission::ObjectFunction,
+) -> Option<i128> {
+    let start = function.text_offset;
+    let end = start.checked_add(function.byte_count)?;
+    let bytes = text.get(start..end)?;
+    match architecture {
+        Architecture::X86_64 => {
+            if bytes.len() < 5 || bytes[0] != 0xe9 || !is_x86_nop_padding(&bytes[5..]) {
+                return None;
+            }
+            let disp = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+            Some(start as i128 + 5 + i128::from(disp))
+        }
+        Architecture::Aarch64 => {
+            if !start.is_multiple_of(4) || bytes.len() < 4 || !bytes.len().is_multiple_of(4) {
+                return None;
+            }
+            let word = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+            if word & 0xfc00_0000 != 0x1400_0000 {
+                return None;
+            }
+            if !bytes[4..].as_chunks::<4>().0.iter().all(|chunk| {
+                let padding = u32::from_le_bytes(*chunk);
+                padding == 0xd503_201f || padding == 0xd420_0000
+            }) {
+                return None;
+            }
+            let displacement = ((word << 6) as i32 >> 6) as i64 * 4;
+            Some(start as i128 + i128::from(displacement))
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
+    }
+}
+
+fn decode_destination(
+    architecture: Architecture,
+    opcode: usize,
+    bytes: &[u8],
+) -> Result<i128, &'static str> {
+    match architecture {
         Architecture::X86_64 => {
             let [0xe8, first, second, third, fourth] = bytes else {
                 return Err("resolved internal call is not an x86 relative call");
             };
-            opcode as i128 + 5 + i128::from(i32::from_le_bytes([*first, *second, *third, *fourth]))
+            Ok(opcode as i128
+                + 5
+                + i128::from(i32::from_le_bytes([*first, *second, *third, *fourth])))
         }
         Architecture::Aarch64 => {
             let word = u32::from_le_bytes(
@@ -122,12 +219,22 @@ pub(crate) fn validate_destination(
                 return Err("resolved internal call is not an aligned Arm64 BL");
             }
             let displacement = ((word << 6) as i32 >> 6) as i64 * 4;
-            opcode as i128 + i128::from(displacement)
+            Ok(opcode as i128 + i128::from(displacement))
         }
         Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err("WebAssembly does not support native relative call destinations");
+            Err("WebAssembly does not support native relative call destinations")
         }
-    };
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn validate_destination(
+    architecture: Architecture,
+    opcode: usize,
+    bytes: &[u8],
+    callee: usize,
+) -> Result<(), &'static str> {
+    let destination = decode_destination(architecture, opcode, bytes)?;
     if destination != callee as i128 {
         return Err("resolved internal call displacement names a different callee");
     }

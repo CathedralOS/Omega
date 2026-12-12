@@ -899,6 +899,87 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
 }
 
 #[test]
+fn code_layout_target_body_agrees_native_and_retained_psi() {
+    let positive = fixture("samples/spec/layouts/selected_native_code_layout/target_body");
+    let profile = target::TargetProfile::from_omega_target_name(None).unwrap();
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "code-layout-target-body-psi",
+        false,
+    )
+    .unwrap();
+    let planned = package_manager::project::open_product(
+        &positive.join("build.omg"),
+        profile,
+        false,
+        scratch.path(),
+        None,
+    )
+    .expect("open selected_native_code_layout/target_body product");
+    let stage = planned.product_stage(&[profile]).unwrap();
+    let program = stage.program(profile, Vec::new()).unwrap();
+    let compiler::Artifact::Native(report) = compiler::compile(
+        compiler::CompileRequest::Native {
+            program,
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .expect("native compilation of target_body")
+    .artifact
+    else {
+        panic!("expected native artifact");
+    };
+    let native = report
+        .retained_native_artifact()
+        .expect("retained native artifact");
+    let layouts = native
+        .inspect_root_code_layouts()
+        .expect("validated target_body root code layouts");
+    assert!(
+        !layouts.is_empty(),
+        "target_body must retain attributed native regions"
+    );
+    let psi = terminal_runtime::retained_image::execute(
+        terminal_runtime::TerminalRuntimeRequest {
+            entry: None,
+            filesystem: Default::default(),
+            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
+            native_provider: None,
+            artifact: native.psi_artifact(),
+            target: Some(profile.target_name()),
+            provisions: report
+                .runtime_provisions()
+                .map(|runtime| runtime.execution()),
+            provider_proposal: None,
+            x86_flags: terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
+            cpu_features: None,
+            memory_ordering:
+                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
+                    profile.target_name(),
+                ),
+            work_budget: 100_000,
+            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: None,
+            standard_input: None,
+            clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
+            containment: None,
+        },
+        Some(native),
+    )
+    .expect("retained-image Psi execution of target_body");
+    assert!(
+        matches!(
+            psi.status,
+            terminal_runtime::TerminalExecutionStatus::Complete(_)
+        ),
+        "retained-image Psi execution must return normally: {:?}",
+        psi.status
+    );
+}
+
+#[test]
 fn address_of_selected_machine_agrees_in_native_and_psi_and_refuses_invalid_uses() {
     let source = r#"machine selected<T, const Salt: u64>(value: T) -> T { value }
 machine main() crashes? Trap {
