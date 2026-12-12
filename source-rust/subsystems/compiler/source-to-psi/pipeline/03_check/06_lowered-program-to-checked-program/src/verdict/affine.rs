@@ -165,8 +165,14 @@ pub(super) fn check_affine(
     // The established ownership frontier belongs to this elaboration.
     // Replay adds logical call requirements and guarantees without changing
     // the structural operations, selected edges, or their cleanup schedules.
-    verified_borrow_ends.sort_unstable_by_key(|(machine, _)| *machine);
-    claims.sort_unstable_by_key(|(machine, _)| *machine);
+    if verified_borrow_ends.len() > 1
+        && !verified_borrow_ends.is_sorted_by_key(|(machine, _)| *machine)
+    {
+        verified_borrow_ends.sort_unstable_by_key(|(machine, _)| *machine);
+    }
+    if claims.len() > 1 && !claims.is_sorted_by_key(|(machine, _)| *machine) {
+        claims.sort_unstable_by_key(|(machine, _)| *machine);
+    }
     Ok((
         affine_unestablished,
         crate::VerifiedAffine {

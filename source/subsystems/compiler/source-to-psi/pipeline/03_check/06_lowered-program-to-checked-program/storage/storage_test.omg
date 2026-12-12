@@ -7,8 +7,7 @@ public data Trap {}
 
 public trait Stage06StorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine fail_if(

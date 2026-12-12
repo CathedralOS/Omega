@@ -8,8 +8,7 @@ public data Trap {}
 
 public trait Stage06EffectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine fail_if(

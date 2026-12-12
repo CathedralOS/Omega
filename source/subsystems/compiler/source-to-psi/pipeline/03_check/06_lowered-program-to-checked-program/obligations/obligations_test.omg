@@ -7,8 +7,7 @@ public data Trap {}
 
 public trait Stage06ObligationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect_true(
