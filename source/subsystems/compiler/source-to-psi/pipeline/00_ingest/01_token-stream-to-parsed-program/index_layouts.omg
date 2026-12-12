@@ -609,7 +609,7 @@ public machine resolve_indexed_field(
 ) -> u16 {
     st.depth = 0;
     st.fixed_layout = true;
-    peel(src, prog, start, len, max_did, st, 9)
+    peel(src, prog, start, len, max_did, st, 0)
 
     machine peel(
         src: @[u8],
@@ -618,11 +618,12 @@ public machine resolve_indexed_field(
         len: u64,
         max_did: u64,
         st: @mutable |icor|::FieldWrapStack,
-        fuel: u64
+        depth: u64
     ) -> u16
-        terminates by fuel
+        requires depth <= 9
+        terminates by 9 - depth
     {
-        transition fuel > 0 && len > 0 && start <= 1000000000 && len <= 1000000000 && start < src.length && len <= src.length - start {
+        transition depth < 9 && len > 0 && start <= 1000000000 && len <= 1000000000 && start < src.length && len <= src.length - start {
             true -> {
                 let eff: u64 = match len < 6 {
                     true -> len,
@@ -631,7 +632,7 @@ public machine resolve_indexed_field(
                 let step: FieldPeelStepRes = check_eff(src, prog, start, len, eff, max_did, st);
                 transition step.done {
                     true -> step.ty,
-                    _ -> peel(src, prog, step.next_s, step.next_l, max_did, st, fuel - 1)
+                    _ -> peel(src, prog, step.next_s, step.next_l, max_did, st, depth + 1)
                 }
             },
             _ -> 0
@@ -1812,21 +1813,22 @@ public machine check_op_conformance_chain(
                     i_base: u64,
                     ri0: u64,
                     ii0: u64,
-                    fuel: u64,
+                    rem_toks: u64,
                     req_did: u64,
                     impl_did: u64,
                     trait_did: u64,
                     t_args_s: u64,
                     t_args_l: u64
                 ) -> bool
-                    requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS
-                    terminates by fuel
+                    requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS, ri0 <= 129, ii0 <= 129
+                    terminates by rem_toks
                 {
                     let ri: u64 = skip_qual_idx(r_ts, ri0);
                     let ii: u64 = skip_qual_idx(i_ts, ii0);
+                    let cur_sum: u64 = ri0 + ii0;
                     transition {
                         ri > r_ts.count && ii > i_ts.count -> true,
-                        fuel > 0 && ri <= r_ts.count && ii <= i_ts.count && ri < 128 && ii < 128 -> {
+                        ri <= r_ts.count && ii <= i_ts.count && ri < 128 && ii < 128 -> {
                             let rt: |lex|::Token = r_ts.tokens[ri];
                             let it: |lex|::Token = i_ts.tokens[ii];
                             let r_c2: bool = rt.kind == |lex|::TOK_IDENT && ri < 126 && ri + 2 <= r_ts.count && r_ts.tokens[ri + 1].kind == |lex|::TOK_COLON2
@@ -1840,29 +1842,103 @@ public machine check_op_conformance_chain(
                                 _ -> 0
                             };
                             transition {
-                                exact ->
-                                    walk_tok(src, prog, r_ts, r_base, i_ts, i_base, ri + 1, ii + 1, fuel - 1, req_did, impl_did, trait_did, t_args_s, t_args_l),
-                                r_c2 && !i_c2 ->
-                                    walk_tok(src, prog, r_ts, r_base, i_ts, i_base, ri + 2, ii, fuel - 1, req_did, impl_did, trait_did, t_args_s, t_args_l),
-                                i_c2 && !r_c2 ->
-                                    walk_tok(src, prog, r_ts, r_base, i_ts, i_base, ri, ii + 2, fuel - 1, req_did, impl_did, trait_did, t_args_s, t_args_l),
-                                subst_next > ii ->
-                                    walk_tok(
-                                        src,
-                                        prog,
-                                        r_ts,
-                                        r_base,
-                                        i_ts,
-                                        i_base,
-                                        ri + 1,
-                                        subst_next,
-                                        fuel - 1,
-                                        req_did,
-                                        impl_did,
-                                        trait_did,
-                                        t_args_s,
-                                        t_args_l
-                                    ),
+                                exact -> {
+                                    let next_ri: u64 = ri + 1;
+                                    let next_ii: u64 = ii + 1;
+                                    let next_sum: u64 = next_ri + next_ii;
+                                    transition next_sum > cur_sum && next_sum - cur_sum <= rem_toks {
+                                        true ->
+                                            walk_tok(
+                                                src,
+                                                prog,
+                                                r_ts,
+                                                r_base,
+                                                i_ts,
+                                                i_base,
+                                                next_ri,
+                                                next_ii,
+                                                rem_toks - (next_sum - cur_sum),
+                                                req_did,
+                                                impl_did,
+                                                trait_did,
+                                                t_args_s,
+                                                t_args_l
+                                            ),
+                                        _ -> false
+                                    }
+                                },
+                                r_c2 && !i_c2 -> {
+                                    let next_ri: u64 = ri + 2;
+                                    let next_sum: u64 = next_ri + ii;
+                                    transition next_sum > cur_sum && next_sum - cur_sum <= rem_toks {
+                                        true ->
+                                            walk_tok(
+                                                src,
+                                                prog,
+                                                r_ts,
+                                                r_base,
+                                                i_ts,
+                                                i_base,
+                                                next_ri,
+                                                ii,
+                                                rem_toks - (next_sum - cur_sum),
+                                                req_did,
+                                                impl_did,
+                                                trait_did,
+                                                t_args_s,
+                                                t_args_l
+                                            ),
+                                        _ -> false
+                                    }
+                                },
+                                i_c2 && !r_c2 -> {
+                                    let next_ii: u64 = ii + 2;
+                                    let next_sum: u64 = ri + next_ii;
+                                    transition next_sum > cur_sum && next_sum - cur_sum <= rem_toks {
+                                        true ->
+                                            walk_tok(
+                                                src,
+                                                prog,
+                                                r_ts,
+                                                r_base,
+                                                i_ts,
+                                                i_base,
+                                                ri,
+                                                next_ii,
+                                                rem_toks - (next_sum - cur_sum),
+                                                req_did,
+                                                impl_did,
+                                                trait_did,
+                                                t_args_s,
+                                                t_args_l
+                                            ),
+                                        _ -> false
+                                    }
+                                },
+                                subst_next > ii && subst_next <= 129 -> {
+                                    let next_ri: u64 = ri + 1;
+                                    let next_sum: u64 = next_ri + subst_next;
+                                    transition next_sum > cur_sum && next_sum - cur_sum <= rem_toks {
+                                        true ->
+                                            walk_tok(
+                                                src,
+                                                prog,
+                                                r_ts,
+                                                r_base,
+                                                i_ts,
+                                                i_base,
+                                                next_ri,
+                                                subst_next,
+                                                rem_toks - (next_sum - cur_sum),
+                                                req_did,
+                                                impl_did,
+                                                trait_did,
+                                                t_args_s,
+                                                t_args_l
+                                            ),
+                                        _ -> false
+                                    }
+                                },
                                 _ -> false
                             }
                         },
