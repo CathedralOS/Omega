@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -116,4 +115,41 @@ public machine test_coalescing_stolen_view_tiebreak()
         @assigned_views[..]
     );
     require_ok(picked.found && picked.view == 1u16 && picked.guaranteed == 0u64 && picked.stolen == 0u64);
+}
+
+public machine test_sorted_view_counts_and_partner_outlooks()
+    satisfies SegmentPlacementTests::run
+    crashes? Trap
+{
+    mutable view_counts: [|sp|::ViewCountEntry; 4] = [
+        |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
+        |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
+        |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
+        |sp|::ViewCountEntry { view: 0u16, count: 0u64 }
+    ];
+    let c1: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], 0u64, 7u16);
+    let c2: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c1, 2u16);
+    let c3: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c2, 7u16);
+    let c4: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c3, 5u16);
+    let c5: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c4, 5u16);
+    require_ok(c5 == 3u64);
+    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 2u16) == 1u64);
+    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 5u16) == 2u64);
+    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 7u16) == 2u64);
+    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 9u16) == 0u64);
+
+    mutable outlooks: [|sp|::PartnerOutlookEntry; 4] = [
+        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
+        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
+        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
+        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 }
+    ];
+    let p1: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], 0u64, 9u32);
+    let p2: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p1, 3u32);
+    let p3: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p2, 9u32);
+    let p4: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p3, 6u32);
+    require_ok(p4 == 3u64);
+    require_ok(outlooks[0u64].partner == 3u32 && outlooks[0u64].pending == 1u64);
+    require_ok(outlooks[1u64].partner == 6u32 && outlooks[1u64].pending == 1u64);
+    require_ok(outlooks[2u64].partner == 9u32 && outlooks[2u64].pending == 2u64);
 }
