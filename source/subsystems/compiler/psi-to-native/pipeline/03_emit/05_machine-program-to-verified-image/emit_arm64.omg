@@ -2237,7 +2237,13 @@ machine emit_a64_inst(
         0 -> true, // OP_NOP (psi_opt eliminated)
         1 -> emit_const(plan, pc, inst, out), // OP_CONST_INT
         2 -> emit_read(ir, plan, pc, inst, out), // OP_READ
-        3 -> emit_store(ir, plan, pc, inst, out), // OP_STORE
+        3 ->
+            // Array values hold an address. The scalar zero initializer
+            // has no source address and follows the existing store path.
+            match inst.type_id == |psi|::TY_ARRAY && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_VALS && ir.vals[inst.arg0].type_id == |psi|::TY_ARRAY {
+                true -> |a64o|::emit_array_write(prog, ir, plan, pc, inst, out),
+                _ -> emit_store(ir, plan, pc, inst, out)
+            }, // OP_STORE
         4 ->
             match inst.imm == 0 {
                 true -> emit_bin(ir, plan, pc, inst, 1, out),
@@ -2310,7 +2316,7 @@ machine emit_a64_inst(
         57 -> emit_word(out, enc_brk(1)), // OP_CRASH
         18 -> emit_borrow_address(ir, plan, pc, inst, out),
         31 -> emit_deref_field_read_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out), // OP_DEREF_FIELD_READ
-        32 -> emit_deref_field_write_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out), // OP_DEREF_FIELD_WRITE
+        32 -> emit_field_write_a64(prog, ir, plan, pc, inst, out), // OP_DEREF_FIELD_WRITE
         35 -> emit_slice_len_a64(ir, plan, pc, inst, out), // OP_SLICE_LEN
         36 -> emit_slice_read_a64(prog, ir, plan, pc, inst, out), // OP_SLICE_READ
         37 -> |a64o|::emit_make_slice_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_SLICE
@@ -2548,9 +2554,11 @@ machine emit_a64_inst(
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition inst.dst > 0 && inst.dst <= ir.place_count && inst.dst < 128 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024
-                && inst.imm <= 33554432 {
-            true -> do_fw(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out),
+        transition {
+            |psi|::strip_domains(prog, inst.type_id) == |psi|::TY_ARRAY -> |a64o|::emit_array_write(prog, ir, plan, pc, inst, out),
+            inst.op == |psi|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out),
+            inst.dst > 0 && inst.dst <= ir.place_count && inst.dst < 128 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024 && inst.imm <= 33554432 ->
+                do_fw(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out),
             _ -> false
         }
         machine do_fw(
@@ -3173,6 +3181,8 @@ machine emit_a64_inst(
             _ -> |psi|::TY_U64
         };
         transition {
+            inst.type_id == |psi|::TY_ARRAY ->
+                (pr == |ra|::REG_NONE && |enc|::a64_add_reg_off(REG_X16, REG_SP, poff as u64, out) && |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out)),
             is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> |enc|::a64_mov_v16b(dr as u32, pr as u32, out),
             is_vec && dr != |ra|::REG_NONE -> |enc|::a64_ldr_q_sp(dr as u32, poff, out),
             is_vec && pr != |ra|::REG_NONE -> |enc|::a64_str_q_sp(pr as u32, |enc|::val_off(plan, pc, inst.dst), out),
