@@ -1,0 +1,484 @@
+// Parity and behavioral tests for `stage07_provider_supply`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/tests.rs`
+// plus `choose_supply`, `explicit_build_requirements`, `unplanned_boundary`, and
+// sorted O(log N) native/judged resolution tests.
+
+use validation.omg as val;
+use supply_resolution.omg as res;
+
+public data Trap {}
+
+public trait Stage07ProviderSupplyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |val|::SymbolKey {
+    |val|::SymbolKey { arena_index: arena_index, generation: generation }
+}
+
+public machine test_applied_receiver_does_not_supply_other()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap
+{
+    let slot: |val|::SymbolKey = make_symbol(1u32, 1u32);
+    let template: |val|::SymbolKey = make_symbol(2u32, 1u32);
+    let recv_17_hash: u64 = 17001u64;
+    let call_17_hash: u64 = 17002u64;
+    let recv_29_hash: u64 = 29001u64;
+    let call_29_hash: u64 = 29002u64;
+
+    let first: |val|::ReachedBoundaryRequirement = |val|::ReachedBoundaryRequirement {
+        boundary_id: 1u64,
+        requirement_symbol: make_symbol(3u32, 1u32),
+        slot_symbol: slot,
+        has_application: true,
+        template_symbol: template,
+        receiving_trait_hash: recv_17_hash,
+        callable_hash: call_17_hash
+    };
+    let second: |val|::ReachedBoundaryRequirement = |val|::ReachedBoundaryRequirement {
+        boundary_id: 1u64,
+        requirement_symbol: make_symbol(4u32, 1u32),
+        slot_symbol: slot,
+        has_application: true,
+        template_symbol: template,
+        receiving_trait_hash: recv_29_hash,
+        callable_hash: call_29_hash
+    };
+    let open_req: |val|::ReachedBoundaryRequirement = |val|::ReachedBoundaryRequirement {
+        boundary_id: 1u64,
+        requirement_symbol: template,
+        slot_symbol: slot,
+        has_application: false,
+        template_symbol: make_symbol(0u32, 0u32),
+        receiving_trait_hash: 0u64,
+        callable_hash: 0u64
+    };
+
+    let empty_family: [|val|::SymbolKey; 1] = [make_symbol(0u32, 0u32)];
+
+    let applied_trait: |val|::ProviderSelectionRow = |val|::ProviderSelectionRow {
+        has_target: false,
+        target_hash: 0u64,
+        subject_kind: |val|::SUBJECT_BOUNDARY_TRAIT,
+        subject_symbol: slot,
+        has_application: true,
+        application_hash: recv_17_hash,
+        family_member_start: 0u64,
+        family_member_count: 0u64,
+        provider_symbol: make_symbol(10u32, 1u32),
+        has_provider_application: false,
+        provider_application_hash: 0u64
+    };
+    require_true(|val|::names_requirement(applied_trait, @empty_family[..], first));
+    require_true(!|val|::names_requirement(applied_trait, @empty_family[..], second));
+    require_true(!|val|::names_requirement(applied_trait, @empty_family[..], open_req));
+
+    let applied_req: |val|::ProviderSelectionRow = |val|::ProviderSelectionRow {
+        has_target: false,
+        target_hash: 0u64,
+        subject_kind: |val|::SUBJECT_BOUNDARY_REQUIREMENT,
+        subject_symbol: template,
+        has_application: true,
+        application_hash: call_17_hash,
+        family_member_start: 0u64,
+        family_member_count: 0u64,
+        provider_symbol: make_symbol(10u32, 1u32),
+        has_provider_application: false,
+        provider_application_hash: 0u64
+    };
+    require_true(|val|::names_requirement(applied_req, @empty_family[..], first));
+    require_true(!|val|::names_requirement(applied_req, @empty_family[..], second));
+    require_true(!|val|::names_requirement(applied_req, @empty_family[..], open_req));
+}
+
+public machine test_only_scheduled_activations_need_runtime_provider()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap
+{
+    let caller_only: |val|::ModuleDemandCounts = |val|::ModuleDemandCounts {
+        provider_instance_count: 0u64,
+        applied_candidate_count: 0u64,
+        applied_demand_count: 0u64,
+        unadmitted_callback_count: 0u64,
+        installed_interrupt_count: 0u64,
+        task_runtime_activation_count: 0u64,
+        caller_activation_count: 3u64
+    };
+    require_true(|val|::unplanned_demands_mask(caller_only) == 0u64);
+
+    let with_runtime: |val|::ModuleDemandCounts = |val|::ModuleDemandCounts {
+        provider_instance_count: 0u64,
+        applied_candidate_count: 0u64,
+        applied_demand_count: 0u64,
+        unadmitted_callback_count: 0u64,
+        installed_interrupt_count: 0u64,
+        task_runtime_activation_count: 1u64,
+        caller_activation_count: 3u64
+    };
+    require_true(|val|::unplanned_demands_mask(with_runtime) == |val|::UNPLANNED_TASK_ACTIVATION);
+}
+
+public machine test_choose_supply_precedence_and_ties()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap
+{
+    let empty_supplies: [|res|::ProviderSupplyEntry; 1] = [|res|::ProviderSupplyEntry { authority: 0u64, is_native: false, provider_symbol: make_symbol(0u32, 0u32), has_provider_application: false, provider_application_hash: 0u64, source_index: 0u64 }];
+    let none_outcome: |res|::SupplyChoiceOutcome = |res|::choose_supply(@empty_supplies[..], 0u64);
+    require_true(none_outcome.kind == |res|::CHOICE_UNSUPPLIED);
+
+    let build_wins: [|res|::ProviderSupplyEntry; 3] = [
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_TARGET_DEFAULT,
+            is_native: false,
+            provider_symbol: make_symbol(1u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 0u64
+        },
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_TARGET_DEFAULT,
+            is_native: false,
+            provider_symbol: make_symbol(2u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 1u64
+        },
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_BUILD,
+            is_native: false,
+            provider_symbol: make_symbol(3u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 2u64
+        }
+    ];
+    let win_outcome: |res|::SupplyChoiceOutcome = |res|::choose_supply(@build_wins[..], 3u64);
+    require_true(win_outcome.kind == |res|::CHOICE_UNIQUE);
+    require_true(win_outcome.chosen_index == 2u64);
+    require_true(win_outcome.winning_authority == |val|::AUTHORITY_BUILD);
+
+    let competing_build: [|res|::ProviderSupplyEntry; 4] = [
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_TARGET_DEFAULT,
+            is_native: false,
+            provider_symbol: make_symbol(1u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 0u64
+        },
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_BUILD,
+            is_native: false,
+            provider_symbol: make_symbol(2u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 1u64
+        },
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_NATIVE_BINDING,
+            is_native: true,
+            provider_symbol: make_symbol(0u32, 0u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 2u64
+        },
+        |res|::ProviderSupplyEntry {
+            authority: |val|::AUTHORITY_BUILD,
+            is_native: false,
+            provider_symbol: make_symbol(4u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64,
+            source_index: 3u64
+        }
+    ];
+    let tie_outcome: |res|::SupplyChoiceOutcome = |res|::choose_supply(@competing_build[..], 4u64);
+    require_true(tie_outcome.kind == |res|::CHOICE_COMPETING);
+    require_true(tie_outcome.winning_authority == |val|::AUTHORITY_BUILD);
+    require_true(tie_outcome.competing_count == 2u64);
+
+    mutable competing_indices: [u64; 4];
+    let written: u64 = |res|::collect_competing_supplies(@competing_build[..], 4u64, tie_outcome.winning_authority, @mutable competing_indices[..]);
+    require_true(written == 2u64);
+    require_true(competing_indices[0u64] == 1u64);
+    require_true(competing_indices[1u64] == 3u64);
+}
+
+public machine test_explicit_build_requirements_and_target_filtering()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap
+{
+    let linux_hash: u64 = 101u64;
+    let macos_hash: u64 = 202u64;
+    let declared: [|val|::ReachedBoundaryRequirement; 3] = [
+        |val|::ReachedBoundaryRequirement {
+            boundary_id: 9u64,
+            requirement_symbol: make_symbol(12u32, 1u32),
+            slot_symbol: make_symbol(10u32, 1u32),
+            has_application: false,
+            template_symbol: make_symbol(0u32, 0u32),
+            receiving_trait_hash: 0u64,
+            callable_hash: 0u64
+        },
+        |val|::ReachedBoundaryRequirement {
+            boundary_id: 3u64,
+            requirement_symbol: make_symbol(22u32, 1u32),
+            slot_symbol: make_symbol(20u32, 1u32),
+            has_application: false,
+            template_symbol: make_symbol(0u32, 0u32),
+            receiving_trait_hash: 0u64,
+            callable_hash: 0u64
+        },
+        |val|::ReachedBoundaryRequirement {
+            boundary_id: 5u64,
+            requirement_symbol: make_symbol(32u32, 1u32),
+            slot_symbol: make_symbol(30u32, 1u32),
+            has_application: false,
+            template_symbol: make_symbol(0u32, 0u32),
+            receiving_trait_hash: 0u64,
+            callable_hash: 0u64
+        }
+    ];
+    let family_members: [|val|::SymbolKey; 2] = [make_symbol(22u32, 1u32), make_symbol(99u32, 1u32)];
+    let build_selections: [|val|::ProviderSelectionRow; 3] = [
+        |val|::ProviderSelectionRow {
+            has_target: true,
+            target_hash: linux_hash,
+            subject_kind: |val|::SUBJECT_BOUNDARY_TRAIT,
+            subject_symbol: make_symbol(10u32, 1u32),
+            has_application: false,
+            application_hash: 0u64,
+            family_member_start: 0u64,
+            family_member_count: 0u64,
+            provider_symbol: make_symbol(50u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64
+        },
+        |val|::ProviderSelectionRow {
+            has_target: false,
+            target_hash: 0u64,
+            subject_kind: |val|::SUBJECT_OPERATOR_FAMILY,
+            subject_symbol: make_symbol(0u32, 0u32),
+            has_application: false,
+            application_hash: 0u64,
+            family_member_start: 0u64,
+            family_member_count: 2u64,
+            provider_symbol: make_symbol(51u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64
+        },
+        |val|::ProviderSelectionRow {
+            has_target: true,
+            target_hash: macos_hash,
+            subject_kind: |val|::SUBJECT_BOUNDARY_TRAIT,
+            subject_symbol: make_symbol(30u32, 1u32),
+            has_application: false,
+            application_hash: 0u64,
+            family_member_start: 0u64,
+            family_member_count: 0u64,
+            provider_symbol: make_symbol(52u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64
+        }
+    ];
+    mutable key_scratch: [|val|::SelectionDeclarationKey; 8];
+    mutable out_boundaries: [u64; 8];
+    let count: u64 = |val|::explicit_build_requirements(
+        @declared[..],
+        3u64,
+        @build_selections[..],
+        3u64,
+        @family_members[..],
+        true,
+        linux_hash,
+        @mutable key_scratch[..],
+        @mutable out_boundaries[..]
+    );
+    require_true(count == 2u64);
+    require_true(out_boundaries[0u64] == 3u64);
+    require_true(out_boundaries[1u64] == 9u64);
+}
+
+public machine test_indexed_supply_resolution_and_ordering()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap
+{
+    let linux_hash: u64 = 101u64;
+    let declarations: [|val|::BoundaryDeclarationRow; 3] = [
+        |val|::BoundaryDeclarationRow {
+            boundary_id: 7u64,
+            has_numeric_intrinsic: false,
+            role: |val|::ROLE_CALLABLE,
+            execution_kind: |val|::EXECUTION_PROVIDER
+        },
+        |val|::BoundaryDeclarationRow {
+            boundary_id: 2u64,
+            has_numeric_intrinsic: false,
+            role: |val|::ROLE_CALLABLE,
+            execution_kind: |val|::EXECUTION_PROVIDER
+        },
+        |val|::BoundaryDeclarationRow {
+            boundary_id: 11u64,
+            has_numeric_intrinsic: true,
+            role: |val|::ROLE_CALLABLE,
+            execution_kind: |val|::EXECUTION_DIRECT_PRIMITIVE
+        }
+    ];
+    require_true(|val|::is_direct_compiler_primitive(declarations[2u64]));
+    require_true(!|val|::is_direct_compiler_primitive(declarations[0u64]));
+    require_true(|val|::unplanned_boundary(@declarations[..], 3u64, 11u64) == |val|::BOUNDARY_ERR_NUMERIC_INTRINSIC);
+    require_true(|val|::unplanned_boundary(@declarations[..], 3u64, 99u64) == |val|::BOUNDARY_ERR_UNDECLARED);
+
+    let req_checked: |val|::ReachedBoundaryRequirement = |val|::ReachedBoundaryRequirement {
+        boundary_id: 7u64,
+        requirement_symbol: make_symbol(15u32, 1u32),
+        slot_symbol: make_symbol(10u32, 1u32),
+        has_application: false,
+        template_symbol: make_symbol(0u32, 0u32),
+        receiving_trait_hash: 0u64,
+        callable_hash: 0u64
+    };
+    let req_native: |val|::ReachedBoundaryRequirement = |val|::ReachedBoundaryRequirement {
+        boundary_id: 2u64,
+        requirement_symbol: make_symbol(25u32, 1u32),
+        slot_symbol: make_symbol(20u32, 1u32),
+        has_application: false,
+        template_symbol: make_symbol(0u32, 0u32),
+        receiving_trait_hash: 0u64,
+        callable_hash: 0u64
+    };
+    let checked_selections: [|val|::ProviderSelectionRow; 2] = [
+        |val|::ProviderSelectionRow {
+            has_target: true,
+            target_hash: linux_hash,
+            subject_kind: |val|::SUBJECT_BOUNDARY_TRAIT,
+            subject_symbol: make_symbol(10u32, 1u32),
+            has_application: false,
+            application_hash: 0u64,
+            family_member_start: 0u64,
+            family_member_count: 0u64,
+            provider_symbol: make_symbol(80u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64
+        },
+        |val|::ProviderSelectionRow {
+            has_target: false,
+            target_hash: 0u64,
+            subject_kind: |val|::SUBJECT_BOUNDARY_TRAIT,
+            subject_symbol: make_symbol(20u32, 1u32),
+            has_application: false,
+            application_hash: 0u64,
+            family_member_start: 0u64,
+            family_member_count: 0u64,
+            provider_symbol: make_symbol(81u32, 1u32),
+            has_provider_application: false,
+            provider_application_hash: 0u64
+        }
+    ];
+    let checked_authorities: [u64; 2] = [|val|::AUTHORITY_BUILD, |val|::AUTHORITY_TARGET_DEFAULT];
+    let sorted_natives: [|res|::NativeBindingRow; 2] = [
+        |res|::NativeBindingRow {
+            target_hash: linux_hash,
+            slot_symbol: make_symbol(10u32, 1u32),
+            requirement_symbol: make_symbol(15u32, 1u32),
+            source_index: 0u64
+        },
+        |res|::NativeBindingRow {
+            target_hash: linux_hash,
+            slot_symbol: make_symbol(20u32, 1u32),
+            requirement_symbol: make_symbol(25u32, 1u32),
+            source_index: 1u64
+        }
+    ];
+    let sorted_judged: [|res|::JudgedProviderRow; 2] = [
+        |res|::JudgedProviderRow {
+            provider_symbol: make_symbol(80u32, 1u32),
+            requirement_symbol: make_symbol(15u32, 1u32),
+            has_application: false,
+            application_hash: 0u64,
+            machine_id: 404u64
+        },
+        |res|::JudgedProviderRow {
+            provider_symbol: make_symbol(81u32, 1u32),
+            requirement_symbol: make_symbol(25u32, 1u32),
+            has_application: false,
+            application_hash: 0u64,
+            machine_id: 505u64
+        }
+    ];
+    let empty_family: [|val|::SymbolKey; 1] = [make_symbol(0u32, 0u32)];
+    mutable supply_scratch: [|res|::ProviderSupplyEntry; 8];
+    mutable rows: [|res|::DemandedRequirementRow; 2];
+
+    // Boundary 7: Build beats NativeBinding and resolves to judged machine 404.
+    let status_checked: u64 = |res|::resolve_requirement_supplies(
+        req_checked,
+        @declarations[..],
+        3u64,
+        @checked_selections[..],
+        @checked_authorities[..],
+        2u64,
+        @empty_family[..],
+        @sorted_natives[..],
+        2u64,
+        @sorted_judged[..],
+        2u64,
+        true,
+        linux_hash,
+        @mutable supply_scratch[..],
+        @mutable rows[0u64]
+    );
+    require_true(status_checked == |res|::RESOLVE_OK);
+    require_true(rows[0u64].supply_count == 2u64);
+    require_true(rows[0u64].choice_kind == |res|::CHOICE_UNIQUE);
+    require_true(rows[0u64].winning_authority == |val|::AUTHORITY_BUILD);
+    require_true(rows[0u64].has_realization);
+    require_true(rows[0u64].realization_machine_id == 404u64);
+
+    // Boundary 2: NativeBinding beats TargetDefault and stops walk (no machine realization).
+    let status_native: u64 = |res|::resolve_requirement_supplies(
+        req_native,
+        @declarations[..],
+        3u64,
+        @checked_selections[..],
+        @checked_authorities[..],
+        2u64,
+        @empty_family[..],
+        @sorted_natives[..],
+        2u64,
+        @sorted_judged[..],
+        2u64,
+        true,
+        linux_hash,
+        @mutable supply_scratch[..],
+        @mutable rows[1u64]
+    );
+    require_true(status_native == |res|::RESOLVE_OK);
+    require_true(rows[1u64].supply_count == 2u64);
+    require_true(rows[1u64].choice_kind == |res|::CHOICE_UNIQUE);
+    require_true(rows[1u64].winning_authority == |val|::AUTHORITY_NATIVE_BINDING);
+    require_true(!rows[1u64].has_realization);
+
+    // Sorting into declaration order puts boundary 2 before boundary 7.
+    |res|::sort_demanded_requirements(@mutable rows[..], 2u64);
+    require_true(rows[0u64].boundary_id == 2u64);
+    require_true(rows[1u64].boundary_id == 7u64);
+}

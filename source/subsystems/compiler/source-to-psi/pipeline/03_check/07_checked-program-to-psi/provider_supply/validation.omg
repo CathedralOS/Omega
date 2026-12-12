@@ -1,0 +1,867 @@
+// Stage 07 (`07_checked-program-to-psi`) provider-supply validation rules.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/validation.rs`.
+//
+// Explicit Build requirement root computation uses guarded insertion sorting,
+// in-place deduplication, and proved O(log N) binary search over typed
+// `(slot/requirement, arena_index, generation, application_hash)` keys.
+
+public const AUTHORITY_TARGET_DEFAULT: u64 = 0u64;
+public const AUTHORITY_NATIVE_BINDING: u64 = 1u64;
+public const AUTHORITY_BUILD: u64 = 2u64;
+
+public const SUBJECT_BOUNDARY_TRAIT: u64 = 0u64;
+public const SUBJECT_BOUNDARY_REQUIREMENT: u64 = 1u64;
+public const SUBJECT_OPERATOR_FAMILY: u64 = 2u64;
+
+public const ROLE_CALLABLE: u64 = 0u64;
+public const ROLE_CONTRACT_EVIDENCE: u64 = 1u64;
+
+public const EXECUTION_PROVIDER: u64 = 0u64;
+public const EXECUTION_DIRECT_PRIMITIVE: u64 = 1u64;
+public const EXECUTION_OTHER_COMPILER: u64 = 2u64;
+
+public const BOUNDARY_OK: u64 = 0u64;
+public const BOUNDARY_ERR_UNDECLARED: u64 = 1u64;
+public const BOUNDARY_ERR_NUMERIC_INTRINSIC: u64 = 2u64;
+public const BOUNDARY_ERR_CONTRACT_EVIDENCE: u64 = 3u64;
+public const BOUNDARY_ERR_COMPILER_EXECUTED: u64 = 4u64;
+
+public const UNPLANNED_PROVIDER_INSTANCE: u64 = 1u64;
+public const UNPLANNED_APPLIED_BOUNDARY: u64 = 2u64;
+public const UNPLANNED_CALLBACK: u64 = 4u64;
+public const UNPLANNED_TASK_ACTIVATION: u64 = 8u64;
+
+public const ORDER_LESS: u64 = 0u64;
+public const ORDER_EQUAL: u64 = 1u64;
+public const ORDER_GREATER: u64 = 2u64;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SelectionDeclarationKey [copy] {
+    is_requirement: bool;
+    arena_index: u32;
+    generation: u32;
+    has_application: bool;
+    application_hash: u64;
+}
+
+public data ReachedBoundaryRequirement [copy] {
+    boundary_id: u64;
+    requirement_symbol: SymbolKey;
+    slot_symbol: SymbolKey;
+    has_application: bool;
+    template_symbol: SymbolKey;
+    receiving_trait_hash: u64;
+    callable_hash: u64;
+}
+
+public data ProviderSelectionRow [copy] {
+    has_target: bool;
+    target_hash: u64;
+    subject_kind: u64;
+    subject_symbol: SymbolKey;
+    has_application: bool;
+    application_hash: u64;
+    family_member_start: u64;
+    family_member_count: u64;
+    provider_symbol: SymbolKey;
+    has_provider_application: bool;
+    provider_application_hash: u64;
+}
+
+public data BoundaryDeclarationRow [copy] {
+    boundary_id: u64;
+    has_numeric_intrinsic: bool;
+    role: u64;
+    execution_kind: u64;
+}
+
+public data ModuleDemandCounts [copy] {
+    provider_instance_count: u64;
+    applied_candidate_count: u64;
+    applied_demand_count: u64;
+    unadmitted_callback_count: u64;
+    installed_interrupt_count: u64;
+    task_runtime_activation_count: u64;
+    caller_activation_count: u64;
+}
+
+public machine symbol_key_equals(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine compare_symbol_key(
+    left: SymbolKey,
+    right: SymbolKey
+) -> u64 {
+    match left.arena_index < right.arena_index {
+        true -> ORDER_LESS,
+        false ->
+            match left.arena_index > right.arena_index {
+                true -> ORDER_GREATER,
+                false ->
+                    match left.generation < right.generation {
+                        true -> ORDER_LESS,
+                        false ->
+                            match left.generation > right.generation {
+                                true -> ORDER_GREATER,
+                                false -> ORDER_EQUAL
+                            }
+                    }
+            }
+    }
+}
+
+public machine compare_selection_key(
+    left: SelectionDeclarationKey,
+    right: SelectionDeclarationKey
+) -> u64 {
+    match left.is_requirement != right.is_requirement {
+        true ->
+            match left.is_requirement {
+                false -> ORDER_LESS,
+                true -> ORDER_GREATER
+            },
+        false ->
+            match left.arena_index < right.arena_index {
+                true -> ORDER_LESS,
+                false ->
+                    match left.arena_index > right.arena_index {
+                        true -> ORDER_GREATER,
+                        false ->
+                            match left.generation < right.generation {
+                                true -> ORDER_LESS,
+                                false ->
+                                    match left.generation > right.generation {
+                                        true -> ORDER_GREATER,
+                                        false ->
+                                            match left.has_application != right.has_application {
+                                                true ->
+                                                    match left.has_application {
+                                                        false -> ORDER_LESS,
+                                                        true -> ORDER_GREATER
+                                                    },
+                                                false ->
+                                                    match left.has_application {
+                                                        false -> ORDER_EQUAL,
+                                                        true ->
+                                                            match left.application_hash < right.application_hash {
+                                                                true -> ORDER_LESS,
+                                                                false ->
+                                                                    match left.application_hash > right.application_hash {
+                                                                        true -> ORDER_GREATER,
+                                                                        false -> ORDER_EQUAL
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine selection_key_equals(
+    left: SelectionDeclarationKey,
+    right: SelectionDeclarationKey
+) -> bool {
+    compare_selection_key(left, right) == ORDER_EQUAL
+}
+
+public machine make_slot_key(
+    symbol: SymbolKey,
+    has_application: bool,
+    application_hash: u64
+) -> SelectionDeclarationKey {
+    SelectionDeclarationKey {
+        is_requirement: false,
+        arena_index: symbol.arena_index,
+        generation: symbol.generation,
+        has_application: has_application,
+        application_hash: application_hash
+    }
+}
+
+public machine make_requirement_key(
+    symbol: SymbolKey,
+    has_application: bool,
+    application_hash: u64
+) -> SelectionDeclarationKey {
+    SelectionDeclarationKey {
+        is_requirement: true,
+        arena_index: symbol.arena_index,
+        generation: symbol.generation,
+        has_application: has_application,
+        application_hash: application_hash
+    }
+}
+
+public machine requirement_matches_key(
+    requirement: ReachedBoundaryRequirement,
+    candidate_key: SelectionDeclarationKey
+) -> bool {
+    let slot_open: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, false, 0u64);
+    let req_open: SelectionDeclarationKey = make_requirement_key(requirement.requirement_symbol, false, 0u64);
+    match selection_key_equals(slot_open, candidate_key) || selection_key_equals(req_open, candidate_key) {
+        true -> true,
+        false ->
+            match requirement.has_application {
+                false -> false,
+                true -> {
+                    let slot_applied: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, true, requirement.receiving_trait_hash);
+                    let req_applied: SelectionDeclarationKey = make_requirement_key(requirement.template_symbol, true, requirement.callable_hash);
+                    selection_key_equals(slot_applied, candidate_key) || selection_key_equals(req_applied, candidate_key)
+                }
+            }
+    }
+}
+
+machine family_names_requirement_loop(
+    family_members: @[SymbolKey],
+    member_end: u64,
+    member_index: u64,
+    requirement: ReachedBoundaryRequirement
+) -> bool
+    requires member_index <= member_end
+    requires member_end <= family_members.length
+    terminates by member_end - member_index
+{
+    match member_index < member_end {
+        false -> false,
+        true -> {
+            let member_key: SelectionDeclarationKey = make_requirement_key(family_members[member_index], false, 0u64);
+            match requirement_matches_key(requirement, member_key) {
+                true -> true,
+                false -> family_names_requirement_loop(family_members, member_end, member_index + 1u64, requirement)
+            }
+        }
+    }
+}
+
+public machine names_requirement(
+    selection: ProviderSelectionRow,
+    family_members: @[SymbolKey],
+    requirement: ReachedBoundaryRequirement
+) -> bool {
+    match selection.subject_kind == SUBJECT_BOUNDARY_TRAIT {
+        true -> {
+            let slot_key: SelectionDeclarationKey = make_slot_key(selection.subject_symbol, selection.has_application, selection.application_hash);
+            requirement_matches_key(requirement, slot_key)
+        },
+        false ->
+            match selection.subject_kind == SUBJECT_BOUNDARY_REQUIREMENT {
+                true -> {
+                    let req_key: SelectionDeclarationKey = make_requirement_key(selection.subject_symbol, selection.has_application, selection.application_hash);
+                    requirement_matches_key(requirement, req_key)
+                },
+                false ->
+                    match selection.family_member_start <= family_members.length && selection.family_member_count <= family_members.length - selection.family_member_start {
+                        false -> false,
+                        true ->
+                            family_names_requirement_loop(
+                                family_members,
+                                selection.family_member_start + selection.family_member_count,
+                                selection.family_member_start,
+                                requirement
+                            )
+                    }
+            }
+    }
+}
+
+machine shift_selection_key_right(
+    keys: @mutable [SelectionDeclarationKey],
+    insert_position: u64,
+    key_value: SelectionDeclarationKey
+)
+    requires insert_position < keys.length
+    terminates by insert_position
+{
+    match insert_position == 0u64 {
+        true -> {
+            keys[0u64] = key_value;
+        },
+        false -> {
+            let previous_index: u64 = insert_position - 1u64;
+            let previous_key: SelectionDeclarationKey = keys[previous_index];
+            match compare_selection_key(previous_key, key_value) == ORDER_GREATER {
+                true -> {
+                    keys[insert_position] = previous_key;
+                    shift_selection_key_right(keys, previous_index, key_value)
+                },
+                false -> {
+                    keys[insert_position] = key_value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_selection_keys_loop(
+    keys: @mutable [SelectionDeclarationKey],
+    key_count: u64,
+    current_index: u64
+)
+    requires key_count <= keys.length
+    requires current_index <= key_count
+    terminates by key_count - current_index
+{
+    match current_index < key_count {
+        false -> {
+        },
+        true -> {
+            let current_key: SelectionDeclarationKey = keys[current_index];
+            shift_selection_key_right(keys, current_index, current_key);
+            sort_selection_keys_loop(keys, key_count, current_index + 1u64)
+        }
+    }
+}
+
+machine is_sorted_selection_keys_loop(
+    keys: @[SelectionDeclarationKey],
+    key_count: u64,
+    current_index: u64
+) -> bool
+    requires key_count <= keys.length
+    requires current_index > 0u64
+    requires current_index <= key_count
+    terminates by key_count - current_index
+{
+    match current_index < key_count {
+        false -> true,
+        true ->
+            match compare_selection_key(keys[current_index - 1u64], keys[current_index]) == ORDER_GREATER {
+                true -> false,
+                false -> is_sorted_selection_keys_loop(keys, key_count, current_index + 1u64)
+            }
+    }
+}
+
+machine dedup_selection_keys_loop(
+    keys: @mutable [SelectionDeclarationKey],
+    key_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires key_count <= keys.length
+    requires read_index <= key_count
+    requires write_count > 0u64
+    requires write_count <= read_index
+    ensures result <= key_count
+    terminates by key_count - read_index
+{
+    match read_index < key_count {
+        false -> write_count,
+        true -> {
+            let candidate_key: SelectionDeclarationKey = keys[read_index];
+            let last_kept: SelectionDeclarationKey = keys[write_count - 1u64];
+            match selection_key_equals(last_kept, candidate_key) {
+                true -> dedup_selection_keys_loop(keys, key_count, read_index + 1u64, write_count),
+                false -> {
+                    keys[write_count] = candidate_key;
+                    dedup_selection_keys_loop(keys, key_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_selection_keys(
+    keys: @mutable [SelectionDeclarationKey],
+    key_count: u64
+) -> u64
+    requires key_count <= keys.length
+    ensures result <= key_count
+{
+    match key_count <= 1u64 {
+        true -> key_count,
+        false -> {
+            match is_sorted_selection_keys_loop(keys, key_count, 1u64) {
+                true -> {
+                },
+                false -> sort_selection_keys_loop(keys, key_count, 1u64)
+            };
+            dedup_selection_keys_loop(keys, key_count, 1u64, 1u64)
+        }
+    }
+}
+
+machine binary_search_selection_key_loop(
+    sorted_keys: @[SelectionDeclarationKey],
+    low_index: u64,
+    remaining_span: u64,
+    target_key: SelectionDeclarationKey
+) -> bool
+    requires low_index <= sorted_keys.length
+    requires remaining_span <= sorted_keys.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sorted_keys.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let cmp: u64 = compare_selection_key(sorted_keys[mid_index], target_key);
+                    match cmp == ORDER_EQUAL {
+                        true -> true,
+                        false ->
+                            match cmp == ORDER_LESS {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= sorted_keys.length && right_span <= sorted_keys.length - next_low {
+                                        true -> binary_search_selection_key_loop(sorted_keys, next_low, right_span, target_key),
+                                        false -> false
+                                    }
+                                },
+                                false -> binary_search_selection_key_loop(sorted_keys, low_index, half_span, target_key)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine selection_matches_target(
+    selection: ProviderSelectionRow,
+    has_target: bool,
+    target_hash: u64
+) -> bool {
+    match selection.has_target {
+        false -> true,
+        true -> has_target && selection.target_hash == target_hash
+    }
+}
+
+machine append_family_keys_loop(
+    family_members: @[SymbolKey],
+    member_end: u64,
+    member_index: u64,
+    key_scratch: @mutable [SelectionDeclarationKey],
+    written_count: u64
+) -> u64
+    requires member_index <= member_end
+    requires member_end <= family_members.length
+    requires written_count <= key_scratch.length
+    ensures result <= key_scratch.length
+    terminates by member_end - member_index
+{
+    match member_index < member_end {
+        false -> written_count,
+        true ->
+            match written_count < key_scratch.length {
+                false -> written_count,
+                true -> {
+                    key_scratch[written_count] = make_requirement_key(family_members[member_index], false, 0u64);
+                    append_family_keys_loop(family_members, member_end, member_index + 1u64, key_scratch, written_count + 1u64)
+                }
+            }
+    }
+}
+
+machine collect_build_selection_keys_loop(
+    build_selections: @[ProviderSelectionRow],
+    selection_count: u64,
+    selection_index: u64,
+    family_members: @[SymbolKey],
+    has_target: bool,
+    target_hash: u64,
+    key_scratch: @mutable [SelectionDeclarationKey],
+    written_count: u64
+) -> u64
+    requires selection_count <= build_selections.length
+    requires selection_index <= selection_count
+    requires written_count <= key_scratch.length
+    ensures result <= key_scratch.length
+    terminates by selection_count - selection_index
+{
+    match selection_index < selection_count {
+        false -> written_count,
+        true -> {
+            let selection: ProviderSelectionRow = build_selections[selection_index];
+            match selection_matches_target(selection, has_target, target_hash) {
+                false ->
+                    collect_build_selection_keys_loop(
+                        build_selections,
+                        selection_count,
+                        selection_index + 1u64,
+                        family_members,
+                        has_target,
+                        target_hash,
+                        key_scratch,
+                        written_count
+                    ),
+                true -> {
+                    let next_written: u64 = match selection.subject_kind == SUBJECT_BOUNDARY_TRAIT {
+                        true ->
+                            match written_count < key_scratch.length {
+                                false -> written_count,
+                                true -> {
+                                    key_scratch[written_count] = make_slot_key(selection.subject_symbol, selection.has_application, selection.application_hash);
+                                    written_count + 1u64
+                                }
+                            },
+                        false ->
+                            match selection.subject_kind == SUBJECT_BOUNDARY_REQUIREMENT {
+                                true ->
+                                    match written_count < key_scratch.length {
+                                        false -> written_count,
+                                        true -> {
+                                            key_scratch[written_count] = make_requirement_key(
+                                                selection.subject_symbol,
+                                                selection.has_application,
+                                                selection.application_hash
+                                            );
+                                            written_count + 1u64
+                                        }
+                                    },
+                                false ->
+                                    match selection.family_member_start <= family_members.length && selection.family_member_count <= family_members.length - selection.family_member_start {
+                                        false -> written_count,
+                                        true ->
+                                            append_family_keys_loop(
+                                                family_members,
+                                                selection.family_member_start + selection.family_member_count,
+                                                selection.family_member_start,
+                                                key_scratch,
+                                                written_count
+                                            )
+                                    }
+                            }
+                    };
+                    collect_build_selection_keys_loop(
+                        build_selections,
+                        selection_count,
+                        selection_index + 1u64,
+                        family_members,
+                        has_target,
+                        target_hash,
+                        key_scratch,
+                        next_written
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine requirement_selected_in_keys(
+    requirement: ReachedBoundaryRequirement,
+    sorted_keys: @[SelectionDeclarationKey],
+    key_count: u64
+) -> bool
+    requires key_count <= sorted_keys.length
+{
+    let slot_open: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, false, 0u64);
+    match binary_search_selection_key_loop(sorted_keys, 0u64, key_count, slot_open) {
+        true -> true,
+        false -> {
+            let req_open: SelectionDeclarationKey = make_requirement_key(requirement.requirement_symbol, false, 0u64);
+            match binary_search_selection_key_loop(sorted_keys, 0u64, key_count, req_open) {
+                true -> true,
+                false ->
+                    match requirement.has_application {
+                        false -> false,
+                        true -> {
+                            let slot_applied: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, true, requirement.receiving_trait_hash);
+                            match binary_search_selection_key_loop(sorted_keys, 0u64, key_count, slot_applied) {
+                                true -> true,
+                                false -> {
+                                    let req_applied: SelectionDeclarationKey = make_requirement_key(
+                                        requirement.template_symbol,
+                                        true,
+                                        requirement.callable_hash
+                                    );
+                                    binary_search_selection_key_loop(sorted_keys, 0u64, key_count, req_applied)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    values: @mutable [u64],
+    insert_position: u64,
+    value: u64
+)
+    requires insert_position < values.length
+    terminates by insert_position
+{
+    match insert_position == 0u64 {
+        true -> {
+            values[0u64] = value;
+        },
+        false -> {
+            let previous_index: u64 = insert_position - 1u64;
+            let previous_value: u64 = values[previous_index];
+            match previous_value > value {
+                true -> {
+                    values[insert_position] = previous_value;
+                    shift_u64_right(values, previous_index, value)
+                },
+                false -> {
+                    values[insert_position] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    current_index: u64
+)
+    requires value_count <= values.length
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> {
+        },
+        true -> {
+            let current_value: u64 = values[current_index];
+            shift_u64_right(values, current_index, current_value);
+            sort_u64_loop(values, value_count, current_index + 1u64)
+        }
+    }
+}
+
+machine is_sorted_u64_loop(
+    values: @[u64],
+    value_count: u64,
+    current_index: u64
+) -> bool
+    requires value_count <= values.length
+    requires current_index > 0u64
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> true,
+        true ->
+            match values[current_index - 1u64] > values[current_index] {
+                true -> false,
+                false -> is_sorted_u64_loop(values, value_count, current_index + 1u64)
+            }
+    }
+}
+
+machine dedup_u64_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires value_count <= values.length
+    requires read_index <= value_count
+    requires write_count > 0u64
+    requires write_count <= read_index
+    ensures result <= value_count
+    terminates by value_count - read_index
+{
+    match read_index < value_count {
+        false -> write_count,
+        true -> {
+            let candidate_value: u64 = values[read_index];
+            let last_kept: u64 = values[write_count - 1u64];
+            match last_kept == candidate_value {
+                true -> dedup_u64_loop(values, value_count, read_index + 1u64, write_count),
+                false -> {
+                    values[write_count] = candidate_value;
+                    dedup_u64_loop(values, value_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_explicit_boundaries_loop(
+    declared: @[ReachedBoundaryRequirement],
+    declared_count: u64,
+    declared_index: u64,
+    sorted_keys: @[SelectionDeclarationKey],
+    key_count: u64,
+    out_boundaries: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires declared_count <= declared.length
+    requires declared_index <= declared_count
+    requires key_count <= sorted_keys.length
+    requires written_count <= out_boundaries.length
+    ensures result <= out_boundaries.length
+    terminates by declared_count - declared_index
+{
+    match declared_index < declared_count {
+        false -> written_count,
+        true -> {
+            let requirement: ReachedBoundaryRequirement = declared[declared_index];
+            match requirement_selected_in_keys(requirement, sorted_keys, key_count) && written_count < out_boundaries.length {
+                true -> {
+                    out_boundaries[written_count] = requirement.boundary_id;
+                    collect_explicit_boundaries_loop(
+                        declared,
+                        declared_count,
+                        declared_index + 1u64,
+                        sorted_keys,
+                        key_count,
+                        out_boundaries,
+                        written_count + 1u64
+                    )
+                },
+                false ->
+                    collect_explicit_boundaries_loop(declared, declared_count, declared_index + 1u64, sorted_keys, key_count, out_boundaries, written_count)
+            }
+        }
+    }
+}
+
+public machine explicit_build_requirements(
+    declared: @[ReachedBoundaryRequirement],
+    declared_count: u64,
+    build_selections: @[ProviderSelectionRow],
+    selection_count: u64,
+    family_members: @[SymbolKey],
+    has_target: bool,
+    target_hash: u64,
+    key_scratch: @mutable [SelectionDeclarationKey],
+    out_boundaries: @mutable [u64]
+) -> u64
+    requires declared_count <= declared.length
+    requires selection_count <= build_selections.length
+    ensures result <= out_boundaries.length
+{
+    match declared_count == 0u64 || selection_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let raw_key_count: u64 = collect_build_selection_keys_loop(
+                build_selections,
+                selection_count,
+                0u64,
+                family_members,
+                has_target,
+                target_hash,
+                key_scratch,
+                0u64
+            );
+            match raw_key_count == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let unique_key_count: u64 = sort_and_dedup_selection_keys(key_scratch, raw_key_count);
+                    let raw_boundary_count: u64 = collect_explicit_boundaries_loop(
+                        declared,
+                        declared_count,
+                        0u64,
+                        key_scratch,
+                        unique_key_count,
+                        out_boundaries,
+                        0u64
+                    );
+                    match raw_boundary_count <= 1u64 {
+                        true -> raw_boundary_count,
+                        false -> {
+                            match is_sorted_u64_loop(out_boundaries, raw_boundary_count, 1u64) {
+                                true -> {
+                                },
+                                false -> sort_u64_loop(out_boundaries, raw_boundary_count, 1u64)
+                            };
+                            dedup_u64_loop(out_boundaries, raw_boundary_count, 1u64, 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unplanned_demands_mask(
+    counts: ModuleDemandCounts
+) -> u64 {
+    let provider_bit: u64 = match counts.provider_instance_count > 0u64 {
+        true -> UNPLANNED_PROVIDER_INSTANCE,
+        false -> 0u64
+    };
+    let applied_bit: u64 = match counts.applied_candidate_count > 0u64 || counts.applied_demand_count > 0u64 {
+        true -> UNPLANNED_APPLIED_BOUNDARY,
+        false -> 0u64
+    };
+    let callback_bit: u64 = match counts.unadmitted_callback_count > 0u64 || counts.installed_interrupt_count > 0u64 {
+        true -> UNPLANNED_CALLBACK,
+        false -> 0u64
+    };
+    let task_bit: u64 = match counts.task_runtime_activation_count > 0u64 {
+        true -> UNPLANNED_TASK_ACTIVATION,
+        false -> 0u64
+    };
+    provider_bit | applied_bit | callback_bit | task_bit
+}
+
+public machine is_direct_compiler_primitive(
+    declaration: BoundaryDeclarationRow
+) -> bool {
+    declaration.execution_kind == EXECUTION_DIRECT_PRIMITIVE
+}
+
+machine find_boundary_declaration_loop(
+    declarations: @[BoundaryDeclarationRow],
+    declaration_count: u64,
+    declaration_index: u64,
+    boundary_id: u64
+) -> u64
+    requires declaration_count <= declarations.length
+    requires declaration_index <= declaration_count
+    ensures result <= declaration_count
+    terminates by declaration_count - declaration_index
+{
+    match declaration_index < declaration_count {
+        false -> declaration_count,
+        true ->
+            match declarations[declaration_index].boundary_id == boundary_id {
+                true -> declaration_index,
+                false -> find_boundary_declaration_loop(declarations, declaration_count, declaration_index + 1u64, boundary_id)
+            }
+    }
+}
+
+public machine unplanned_boundary(
+    declarations: @[BoundaryDeclarationRow],
+    declaration_count: u64,
+    boundary_id: u64
+) -> u64
+    requires declaration_count <= declarations.length
+{
+    let found_index: u64 = find_boundary_declaration_loop(declarations, declaration_count, 0u64, boundary_id);
+    match found_index < declaration_count {
+        false -> BOUNDARY_ERR_UNDECLARED,
+        true -> {
+            let declaration: BoundaryDeclarationRow = declarations[found_index];
+            match declaration.has_numeric_intrinsic {
+                true -> BOUNDARY_ERR_NUMERIC_INTRINSIC,
+                false ->
+                    match declaration.role != ROLE_CALLABLE {
+                        true -> BOUNDARY_ERR_CONTRACT_EVIDENCE,
+                        false ->
+                            match declaration.execution_kind != EXECUTION_PROVIDER {
+                                true -> BOUNDARY_ERR_COMPILER_EXECUTED,
+                                false -> BOUNDARY_OK
+                            }
+                    }
+            }
+        }
+    }
+}

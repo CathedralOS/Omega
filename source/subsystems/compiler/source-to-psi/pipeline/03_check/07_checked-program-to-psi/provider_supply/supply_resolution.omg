@@ -1,0 +1,641 @@
+// Stage 07 (`07_checked-program-to-psi`) target provider supply selection and resolution.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/provider_supply.rs`.
+//
+// Adopts the same zero-alloc highest-authority unique winner selection in
+// `choose_supply`, sorted O(log N) partition-point lookup for native bindings
+// and judged provider realizations, and declaration-order output sorting.
+
+use validation.omg as val;
+
+public const CHOICE_UNSUPPLIED: u64 = 0u64;
+public const CHOICE_UNIQUE: u64 = 1u64;
+public const CHOICE_COMPETING: u64 = 2u64;
+
+public const RESOLVE_OK: u64 = 0u64;
+public const RESOLVE_ERR_MISSING_DECLARATION: u64 = 1u64;
+public const RESOLVE_ERR_MISSING_TARGET: u64 = 2u64;
+public const RESOLVE_ERR_UNPLANNED_BOUNDARY: u64 = 3u64;
+
+public data ProviderSupplyEntry [copy] {
+    authority: u64;
+    is_native: bool;
+    provider_symbol: |val|::SymbolKey;
+    has_provider_application: bool;
+    provider_application_hash: u64;
+    source_index: u64;
+}
+
+public data SupplyChoiceOutcome [copy] {
+    kind: u64;
+    chosen_index: u64;
+    winning_authority: u64;
+    competing_count: u64;
+}
+
+public data NativeBindingRow [copy] {
+    target_hash: u64;
+    slot_symbol: |val|::SymbolKey;
+    requirement_symbol: |val|::SymbolKey;
+    source_index: u64;
+}
+
+public data JudgedProviderRow [copy] {
+    provider_symbol: |val|::SymbolKey;
+    requirement_symbol: |val|::SymbolKey;
+    has_application: bool;
+    application_hash: u64;
+    machine_id: u64;
+}
+
+public data DemandedRequirementRow [copy] {
+    boundary_id: u64;
+    supply_count: u64;
+    choice_kind: u64;
+    winning_authority: u64;
+    has_realization: bool;
+    realization_machine_id: u64;
+}
+
+machine choose_supply_scan_loop(
+    supplies: @[ProviderSupplyEntry],
+    supply_count: u64,
+    supply_index: u64,
+    best_index: u64,
+    best_authority: u64,
+    best_count: u64
+) -> SupplyChoiceOutcome
+    requires supply_count <= supplies.length
+    requires supply_index <= supply_count
+    requires best_index < supply_count
+    requires best_count <= supply_index
+    terminates by supply_count - supply_index
+{
+    match supply_index < supply_count {
+        false ->
+            match best_count == 1u64 {
+                true -> SupplyChoiceOutcome {
+                        kind: CHOICE_UNIQUE,
+                        chosen_index: best_index,
+                        winning_authority: best_authority,
+                        competing_count: 1u64
+                    },
+                false ->
+                    SupplyChoiceOutcome {
+                        kind: CHOICE_COMPETING,
+                        chosen_index: best_index,
+                        winning_authority: best_authority,
+                        competing_count: best_count
+                    }
+            },
+        true -> {
+            let candidate_authority: u64 = supplies[supply_index].authority;
+            match candidate_authority > best_authority {
+                true -> choose_supply_scan_loop(supplies, supply_count, supply_index + 1u64, supply_index, candidate_authority, 1u64),
+                false ->
+                    match candidate_authority == best_authority {
+                        true -> choose_supply_scan_loop(supplies, supply_count, supply_index + 1u64, best_index, best_authority, best_count + 1u64),
+                        false -> choose_supply_scan_loop(supplies, supply_count, supply_index + 1u64, best_index, best_authority, best_count)
+                    }
+            }
+        }
+    }
+}
+
+public machine choose_supply(
+    supplies: @[ProviderSupplyEntry],
+    supply_count: u64
+) -> SupplyChoiceOutcome
+    requires supply_count <= supplies.length
+{
+    match supply_count == 0u64 {
+        true -> SupplyChoiceOutcome {
+                kind: CHOICE_UNSUPPLIED,
+                chosen_index: 0u64,
+                winning_authority: 0u64,
+                competing_count: 0u64
+            },
+        false ->
+            match supply_count == 1u64 {
+                true -> SupplyChoiceOutcome {
+                        kind: CHOICE_UNIQUE,
+                        chosen_index: 0u64,
+                        winning_authority: supplies[0u64].authority,
+                        competing_count: 1u64
+                    },
+                false -> choose_supply_scan_loop(supplies, supply_count, 1u64, 0u64, supplies[0u64].authority, 1u64)
+            }
+    }
+}
+
+machine collect_competing_loop(
+    supplies: @[ProviderSupplyEntry],
+    supply_count: u64,
+    supply_index: u64,
+    winning_authority: u64,
+    out_indices: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires supply_count <= supplies.length
+    requires supply_index <= supply_count
+    requires written_count <= out_indices.length
+    ensures result <= out_indices.length
+    terminates by supply_count - supply_index
+{
+    match supply_index < supply_count {
+        false -> written_count,
+        true ->
+            match supplies[supply_index].authority == winning_authority && written_count < out_indices.length {
+                true -> {
+                    out_indices[written_count] = supply_index;
+                    collect_competing_loop(supplies, supply_count, supply_index + 1u64, winning_authority, out_indices, written_count + 1u64)
+                },
+                false -> collect_competing_loop(supplies, supply_count, supply_index + 1u64, winning_authority, out_indices, written_count)
+            }
+    }
+}
+
+public machine collect_competing_supplies(
+    supplies: @[ProviderSupplyEntry],
+    supply_count: u64,
+    winning_authority: u64,
+    out_indices: @mutable [u64]
+) -> u64
+    requires supply_count <= supplies.length
+    ensures result <= out_indices.length
+{
+    collect_competing_loop(supplies, supply_count, 0u64, winning_authority, out_indices, 0u64)
+}
+
+machine compare_judged_pair(
+    left_provider: |val|::SymbolKey,
+    left_requirement: |val|::SymbolKey,
+    right_provider: |val|::SymbolKey,
+    right_requirement: |val|::SymbolKey
+) -> u64 {
+    let provider_cmp: u64 = |val|::compare_symbol_key(left_provider, right_provider);
+    match provider_cmp == |val|::ORDER_EQUAL {
+        true -> |val|::compare_symbol_key(left_requirement, right_requirement),
+        false -> provider_cmp
+    }
+}
+
+machine native_binding_partition_point_loop(
+    sorted_natives: @[NativeBindingRow],
+    low_index: u64,
+    remaining_span: u64,
+    slot_symbol: |val|::SymbolKey
+) -> u64
+    requires low_index <= sorted_natives.length
+    requires remaining_span <= sorted_natives.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sorted_natives.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match |val|::compare_symbol_key(sorted_natives[mid_index].slot_symbol, slot_symbol) == |val|::ORDER_LESS {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= sorted_natives.length && right_span <= sorted_natives.length - next_low {
+                                true -> native_binding_partition_point_loop(sorted_natives, next_low, right_span, slot_symbol),
+                                false -> low_index
+                            }
+                        },
+                        false -> native_binding_partition_point_loop(sorted_natives, low_index, half_span, slot_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine judged_partition_point_loop(
+    sorted_judged: @[JudgedProviderRow],
+    low_index: u64,
+    remaining_span: u64,
+    provider_symbol: |val|::SymbolKey,
+    requirement_symbol: |val|::SymbolKey
+) -> u64
+    requires low_index <= sorted_judged.length
+    requires remaining_span <= sorted_judged.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sorted_judged.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: JudgedProviderRow = sorted_judged[mid_index];
+                    match compare_judged_pair(row.provider_symbol, row.requirement_symbol, provider_symbol, requirement_symbol) == |val|::ORDER_LESS {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= sorted_judged.length && right_span <= sorted_judged.length - next_low {
+                                true -> judged_partition_point_loop(sorted_judged, next_low, right_span, provider_symbol, requirement_symbol),
+                                false -> low_index
+                            }
+                        },
+                        false -> judged_partition_point_loop(sorted_judged, low_index, half_span, provider_symbol, requirement_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_judged_bucket_loop(
+    sorted_judged: @[JudgedProviderRow],
+    judged_count: u64,
+    judged_index: u64,
+    provider_symbol: |val|::SymbolKey,
+    requirement_symbol: |val|::SymbolKey,
+    has_provider_application: bool,
+    provider_application_hash: u64
+) -> u64
+    requires judged_count <= sorted_judged.length
+    requires judged_index <= judged_count
+    ensures result <= judged_count
+    terminates by judged_count - judged_index
+{
+    match judged_index < judged_count {
+        false -> judged_count,
+        true -> {
+            let row: JudgedProviderRow = sorted_judged[judged_index];
+            match compare_judged_pair(row.provider_symbol, row.requirement_symbol, provider_symbol, requirement_symbol) == |val|::ORDER_EQUAL {
+                false -> judged_count,
+                true -> {
+                    let app_matches: bool = match has_provider_application {
+                        false -> true,
+                        true -> row.has_application && row.application_hash == provider_application_hash
+                    };
+                    match app_matches {
+                        true -> judged_index,
+                        false ->
+                            scan_judged_bucket_loop(
+                                sorted_judged,
+                                judged_count,
+                                judged_index + 1u64,
+                                provider_symbol,
+                                requirement_symbol,
+                                has_provider_application,
+                                provider_application_hash
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_judged_realization(
+    sorted_judged: @[JudgedProviderRow],
+    judged_count: u64,
+    provider_symbol: |val|::SymbolKey,
+    requirement_symbol: |val|::SymbolKey,
+    has_provider_application: bool,
+    provider_application_hash: u64
+) -> u64
+    requires judged_count <= sorted_judged.length
+    ensures result <= judged_count
+{
+    let start_index: u64 = judged_partition_point_loop(sorted_judged, 0u64, judged_count, provider_symbol, requirement_symbol);
+    match start_index <= judged_count {
+        false -> judged_count,
+        true ->
+            scan_judged_bucket_loop(
+                sorted_judged,
+                judged_count,
+                start_index,
+                provider_symbol,
+                requirement_symbol,
+                has_provider_application,
+                provider_application_hash
+            )
+    }
+}
+
+machine collect_checked_supplies_loop(
+    checked_selections: @[|val|::ProviderSelectionRow],
+    checked_authorities: @[u64],
+    selection_count: u64,
+    selection_index: u64,
+    family_members: @[|val|::SymbolKey],
+    requirement: |val|::ReachedBoundaryRequirement,
+    target_hash: u64,
+    supply_scratch: @mutable [ProviderSupplyEntry],
+    written_count: u64
+) -> u64
+    requires selection_count <= checked_selections.length
+    requires selection_count <= checked_authorities.length
+    requires selection_index <= selection_count
+    requires written_count <= supply_scratch.length
+    ensures result <= supply_scratch.length
+    terminates by selection_count - selection_index
+{
+    match selection_index < selection_count {
+        false -> written_count,
+        true -> {
+            let selection: |val|::ProviderSelectionRow = checked_selections[selection_index];
+            let target_ok: bool = match selection.has_target {
+                false -> true,
+                true -> selection.target_hash == target_hash
+            };
+            match target_ok && |val|::names_requirement(selection, family_members, requirement) && written_count < supply_scratch.length {
+                true -> {
+                    supply_scratch[written_count] = ProviderSupplyEntry {
+                        authority: checked_authorities[selection_index],
+                        is_native: false,
+                        provider_symbol: selection.provider_symbol,
+                        has_provider_application: selection.has_provider_application,
+                        provider_application_hash: selection.provider_application_hash,
+                        source_index: selection_index
+                    };
+                    collect_checked_supplies_loop(
+                        checked_selections,
+                        checked_authorities,
+                        selection_count,
+                        selection_index + 1u64,
+                        family_members,
+                        requirement,
+                        target_hash,
+                        supply_scratch,
+                        written_count + 1u64
+                    )
+                },
+                false ->
+                    collect_checked_supplies_loop(
+                        checked_selections,
+                        checked_authorities,
+                        selection_count,
+                        selection_index + 1u64,
+                        family_members,
+                        requirement,
+                        target_hash,
+                        supply_scratch,
+                        written_count
+                    )
+            }
+        }
+    }
+}
+
+machine collect_native_supplies_loop(
+    sorted_natives: @[NativeBindingRow],
+    native_count: u64,
+    native_index: u64,
+    requirement: |val|::ReachedBoundaryRequirement,
+    target_hash: u64,
+    supply_scratch: @mutable [ProviderSupplyEntry],
+    written_count: u64
+) -> u64
+    requires native_count <= sorted_natives.length
+    requires native_index <= native_count
+    requires written_count <= supply_scratch.length
+    ensures result <= supply_scratch.length
+    terminates by native_count - native_index
+{
+    match native_index < native_count {
+        false -> written_count,
+        true -> {
+            let native_row: NativeBindingRow = sorted_natives[native_index];
+            match |val|::symbol_key_equals(native_row.slot_symbol, requirement.slot_symbol) {
+                false -> written_count,
+                true -> {
+                    let matches_row: bool = native_row.target_hash == target_hash && |val|::symbol_key_equals(
+                        native_row.requirement_symbol,
+                        requirement.requirement_symbol
+                    );
+                    match matches_row && written_count < supply_scratch.length {
+                        true -> {
+                            supply_scratch[written_count] = ProviderSupplyEntry {
+                                authority: |val|::AUTHORITY_NATIVE_BINDING,
+                                is_native: true,
+                                provider_symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+                                has_provider_application: false,
+                                provider_application_hash: 0u64,
+                                source_index: native_row.source_index
+                            };
+                            collect_native_supplies_loop(
+                                sorted_natives,
+                                native_count,
+                                native_index + 1u64,
+                                requirement,
+                                target_hash,
+                                supply_scratch,
+                                written_count + 1u64
+                            )
+                        },
+                        false ->
+                            collect_native_supplies_loop(
+                                sorted_natives,
+                                native_count,
+                                native_index + 1u64,
+                                requirement,
+                                target_hash,
+                                supply_scratch,
+                                written_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_requirement_supplies(
+    requirement: |val|::ReachedBoundaryRequirement,
+    declarations: @[|val|::BoundaryDeclarationRow],
+    declaration_count: u64,
+    checked_selections: @[|val|::ProviderSelectionRow],
+    checked_authorities: @[u64],
+    selection_count: u64,
+    family_members: @[|val|::SymbolKey],
+    sorted_natives: @[NativeBindingRow],
+    native_count: u64,
+    sorted_judged: @[JudgedProviderRow],
+    judged_count: u64,
+    has_target: bool,
+    target_hash: u64,
+    supply_scratch: @mutable [ProviderSupplyEntry],
+    out_row: @mutable DemandedRequirementRow
+) -> u64
+    requires declaration_count <= declarations.length
+    requires selection_count <= checked_selections.length
+    requires selection_count <= checked_authorities.length
+    requires native_count <= sorted_natives.length
+    requires judged_count <= sorted_judged.length
+{
+    match has_target {
+        false -> RESOLVE_ERR_MISSING_TARGET,
+        true ->
+            match |val|::unplanned_boundary(declarations, declaration_count, requirement.boundary_id) != |val|::BOUNDARY_OK {
+                true -> RESOLVE_ERR_UNPLANNED_BOUNDARY,
+                false -> {
+                    let after_checked: u64 = collect_checked_supplies_loop(
+                        checked_selections,
+                        checked_authorities,
+                        selection_count,
+                        0u64,
+                        family_members,
+                        requirement,
+                        target_hash,
+                        supply_scratch,
+                        0u64
+                    );
+                    let native_start: u64 = native_binding_partition_point_loop(sorted_natives, 0u64, native_count, requirement.slot_symbol);
+                    let total_supplies: u64 = match native_start <= native_count {
+                        false -> after_checked,
+                        true ->
+                            collect_native_supplies_loop(sorted_natives, native_count, native_start, requirement, target_hash, supply_scratch, after_checked)
+                    };
+                    let choice: SupplyChoiceOutcome = choose_supply(supply_scratch, total_supplies);
+                    let has_realization: bool = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
+                        false -> false,
+                        true -> {
+                            let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
+                            match winner.is_native {
+                                true -> false,
+                                false -> {
+                                    let judged_index: u64 = find_judged_realization(
+                                        sorted_judged,
+                                        judged_count,
+                                        winner.provider_symbol,
+                                        requirement.requirement_symbol,
+                                        winner.has_provider_application,
+                                        winner.provider_application_hash
+                                    );
+                                    judged_index < judged_count
+                                }
+                            }
+                        }
+                    };
+                    let realization_machine_id: u64 = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
+                        false -> 0u64,
+                        true -> {
+                            let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
+                            match winner.is_native {
+                                true -> 0u64,
+                                false -> {
+                                    let judged_index: u64 = find_judged_realization(
+                                        sorted_judged,
+                                        judged_count,
+                                        winner.provider_symbol,
+                                        requirement.requirement_symbol,
+                                        winner.has_provider_application,
+                                        winner.provider_application_hash
+                                    );
+                                    match judged_index < judged_count {
+                                        true -> sorted_judged[judged_index].machine_id,
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    out_row.boundary_id = requirement.boundary_id;
+                    out_row.supply_count = total_supplies;
+                    out_row.choice_kind = choice.kind;
+                    out_row.winning_authority = choice.winning_authority;
+                    out_row.has_realization = has_realization;
+                    out_row.realization_machine_id = realization_machine_id;
+                    RESOLVE_OK
+                }
+            }
+    }
+}
+
+machine shift_demanded_right(
+    rows: @mutable [DemandedRequirementRow],
+    insert_position: u64,
+    row_value: DemandedRequirementRow
+)
+    requires insert_position < rows.length
+    terminates by insert_position
+{
+    match insert_position == 0u64 {
+        true -> {
+            rows[0u64] = row_value;
+        },
+        false -> {
+            let previous_index: u64 = insert_position - 1u64;
+            let previous_row: DemandedRequirementRow = rows[previous_index];
+            match previous_row.boundary_id > row_value.boundary_id {
+                true -> {
+                    rows[insert_position] = previous_row;
+                    shift_demanded_right(rows, previous_index, row_value)
+                },
+                false -> {
+                    rows[insert_position] = row_value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_demanded_loop(
+    rows: @mutable [DemandedRequirementRow],
+    row_count: u64,
+    current_index: u64
+)
+    requires row_count <= rows.length
+    requires current_index <= row_count
+    terminates by row_count - current_index
+{
+    match current_index < row_count {
+        false -> {
+        },
+        true -> {
+            let current_row: DemandedRequirementRow = rows[current_index];
+            shift_demanded_right(rows, current_index, current_row);
+            sort_demanded_loop(rows, row_count, current_index + 1u64)
+        }
+    }
+}
+
+machine is_sorted_demanded_loop(
+    rows: @[DemandedRequirementRow],
+    row_count: u64,
+    current_index: u64
+) -> bool
+    requires row_count <= rows.length
+    requires current_index > 0u64
+    requires current_index <= row_count
+    terminates by row_count - current_index
+{
+    match current_index < row_count {
+        false -> true,
+        true ->
+            match rows[current_index - 1u64].boundary_id > rows[current_index].boundary_id {
+                true -> false,
+                false -> is_sorted_demanded_loop(rows, row_count, current_index + 1u64)
+            }
+    }
+}
+
+public machine sort_demanded_requirements(
+    rows: @mutable [DemandedRequirementRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {
+        },
+        false ->
+            match is_sorted_demanded_loop(rows, row_count, 1u64) {
+                true -> {
+                },
+                false -> sort_demanded_loop(rows, row_count, 1u64)
+            }
+    }
+}
