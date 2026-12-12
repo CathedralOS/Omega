@@ -298,6 +298,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         VirtualRegisterId,
         (VirtualRegisterId, VirtualRegisterId, u8),
     > = SortedFlatMap::new();
+    // Hoisted per-block implicit register-unit liveness buffers (reused across
+    // blocks and passes to avoid per-instruction `Vec` cloning).
+    let mut live_implicit_after_bits: Vec<u128> = Vec::new();
+    let mut live_implicit_overflow: Vec<(usize, register_model::RegisterUnitId)> = Vec::new();
+    let mut live_overflow_scratch: Vec<register_model::RegisterUnitId> = Vec::new();
 
     for _pass in 0..3 {
         let mut pass_changed = false;
@@ -652,25 +657,54 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
 
         for block in &mut function.blocks {
             // Track implicit register units (e.g. x86-64 `condition_flags`) live after
-            // each instruction so rewriting into a frame form that clobbers flags never
-            // interferes with a compare-to-branch window.
-            let mut live_implicit_after: Vec<Vec<register_model::RegisterUnitId>> =
-                vec![Vec::new(); block.instructions.len()];
+            // each instruction using a flat `u128` bitmask (with an overflow list only
+            // for unit IDs >= 128) so rewriting into a frame form that clobbers flags
+            // never interferes with a compare-to-branch window.
+            let inst_count = block.instructions.len();
+            live_implicit_after_bits.clear();
+            live_implicit_after_bits.resize(inst_count, 0u128);
+            live_implicit_overflow.clear();
             {
-                let mut live: Vec<register_model::RegisterUnitId> =
-                    selected_instructions::terminator_instruction(&block.terminator)
-                        .implicit_uses
-                        .clone();
+                let mut live_bits = 0u128;
+                live_overflow_scratch.clear();
+                for &unit in
+                    &selected_instructions::terminator_instruction(&block.terminator).implicit_uses
+                {
+                    let unit_index = unit.0 as usize;
+                    if unit_index < 128 {
+                        live_bits |= 1u128 << unit_index;
+                    } else if !live_overflow_scratch.contains(&unit) {
+                        live_overflow_scratch.push(unit);
+                    }
+                }
                 for (i, inst) in block.instructions.iter().enumerate().rev() {
-                    live_implicit_after[i] = live.clone();
-                    live.retain(|u| !inst.implicit_defs.contains(u) && !inst.clobbers.contains(u));
-                    for &u in &inst.implicit_uses {
-                        if !live.contains(&u) {
-                            live.push(u);
+                    live_implicit_after_bits[i] = live_bits;
+                    if !live_overflow_scratch.is_empty() {
+                        for &unit in &live_overflow_scratch {
+                            live_implicit_overflow.push((i, unit));
+                        }
+                    }
+                    if live_bits != 0 || !live_overflow_scratch.is_empty() {
+                        for &unit in inst.implicit_defs.iter().chain(&inst.clobbers) {
+                            let unit_index = unit.0 as usize;
+                            if unit_index < 128 {
+                                live_bits &= !(1u128 << unit_index);
+                            } else if !live_overflow_scratch.is_empty() {
+                                live_overflow_scratch.retain(|&candidate| candidate != unit);
+                            }
+                        }
+                    }
+                    for &unit in &inst.implicit_uses {
+                        let unit_index = unit.0 as usize;
+                        if unit_index < 128 {
+                            live_bits |= 1u128 << unit_index;
+                        } else if !live_overflow_scratch.contains(&unit) {
+                            live_overflow_scratch.push(unit);
                         }
                     }
                 }
             }
+            let has_implicit_overflow = !live_implicit_overflow.is_empty();
 
             // Local per-block maps also cover multi-def vregs safely within one block.
             local_frame_addr.clear();
@@ -682,13 +716,26 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             local_shifted_add.clear();
 
             for (inst_idx, inst) in block.instructions.iter_mut().enumerate() {
-                let live_after = &live_implicit_after[inst_idx];
+                let live_after_bits = live_implicit_after_bits[inst_idx];
                 let clobbers_live_unit =
                     |row: &register_model::RegisterInstructionConstraint,
                      existing: &[register_model::RegisterUnitId]| {
-                        row.clobbers
-                            .iter()
-                            .any(|u| !existing.contains(u) && live_after.contains(u))
+                        if live_after_bits == 0 && !has_implicit_overflow {
+                            return false;
+                        }
+                        row.clobbers.iter().any(|unit| {
+                            if existing.contains(unit) {
+                                return false;
+                            }
+                            let unit_index = unit.0 as usize;
+                            if unit_index < 128 {
+                                (live_after_bits & (1u128 << unit_index)) != 0
+                            } else {
+                                live_implicit_overflow
+                                    .iter()
+                                    .any(|&(idx, candidate)| idx == inst_idx && candidate == *unit)
+                            }
+                        })
                     };
                 if can_fold(inst) {
                     // 1. FrameAddress(Local/Outgoing(slot), off1) + AddressOffset(off2)
@@ -1948,7 +1995,39 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     // `LoadIndexed { byte_size: 1|2|4, signed: false }` whose EVERY use is a matching
     // `SignExtendI{8,16,32}`) into MOVSX/MOVSXD or LDRSB/LDRSH/LDRSW
     // and rewrite the sign-extension users to `CopyI64` for subsequent DCE/copy-prop.
-    if (is_x86_64 || is_aarch64)
+    let mut has_unsigned_indexed_load = false;
+    let mut has_sign_extend_consumer = false;
+    if is_x86_64 || is_aarch64 {
+        'sext_precheck: for block in &function.blocks {
+            for inst in &block.instructions {
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load8Indexed
+                        | SelectedInstructionKind::Load16Indexed
+                        | SelectedInstructionKind::Load32Indexed
+                        | SelectedInstructionKind::LoadIndexed {
+                            byte_size: 1 | 2 | 4,
+                            signed: false,
+                            ..
+                        }
+                ) {
+                    has_unsigned_indexed_load = true;
+                } else if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::SignExtendI8
+                        | SelectedInstructionKind::SignExtendI16
+                        | SelectedInstructionKind::SignExtendI32
+                ) {
+                    has_sign_extend_consumer = true;
+                }
+                if has_unsigned_indexed_load && has_sign_extend_consumer {
+                    break 'sext_precheck;
+                }
+            }
+        }
+    }
+    if has_unsigned_indexed_load
+        && has_sign_extend_consumer
         && let Some(copy_row) = environment.constraint(keys.copy_i64)
         && copy_row.operands.len() == 2
         && copy_row
@@ -2218,6 +2297,34 @@ fn fold_aarch64_common_base(
         || !add_row.implicit_defs.is_empty()
         || !add_row.clobbers.is_empty()
     {
+        return false;
+    }
+
+    let has_any_indexed_pair_candidate = function.blocks.iter().any(|block| {
+        let mut count = 0usize;
+        for inst in &block.instructions {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::Load8Indexed
+                    | SelectedInstructionKind::Load16Indexed
+                    | SelectedInstructionKind::Load32Indexed
+                    | SelectedInstructionKind::Load64Indexed
+                    | SelectedInstructionKind::LoadIndexed {
+                        byte_offset: 0,
+                        signed: false,
+                        ..
+                    }
+                    | SelectedInstructionKind::StoreIndexed { byte_offset: 0, .. }
+            ) {
+                count += 1;
+                if count >= 2 {
+                    return true;
+                }
+            }
+        }
+        false
+    });
+    if !has_any_indexed_pair_candidate {
         return false;
     }
 
