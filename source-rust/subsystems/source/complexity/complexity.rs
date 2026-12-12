@@ -16,6 +16,7 @@ use work::{Bound, Paths};
 const SCHEDULE: WorkSchedule = WorkSchedule::CURRENT;
 const DEFAULT_LIMIT: u64 = 250_000;
 const MAX_DEPTH: usize = 80;
+const NOTE_LIMIT: usize = 8192;
 
 #[derive(Debug)]
 enum Failure {
@@ -70,9 +71,9 @@ impl Analysis<'_> {
     }
 
     fn note(&mut self, message: &str) {
-        if self.notes.len() < 8192 {
+        if self.notes.len() < NOTE_LIMIT {
             let _ = writeln!(self.notes, "  {message}");
-            if self.notes.len() >= 8192 {
+            if self.notes.len() >= NOTE_LIMIT {
                 self.notes.push_str("  further attribution omitted\n");
             }
         }
@@ -98,11 +99,17 @@ impl Analysis<'_> {
             depth,
             enclosing: self.loops.last().map(|(serial, _)| *serial),
         };
-        if let Some(paths) = self.summaries.get(context, arguments, lengths) {
+        if let Some((paths, traversed)) = self.summaries.get(context, arguments, lengths) {
             self.fuel.pay(1)?;
+            // A path through a traversal still depends on the incoming facts.
+            // Keep it out of the context-free block suffix cache.
+            if traversed {
+                self.serial += 1;
+            }
             return Ok(paths);
         }
-        let initial = (self.serial, self.notes.len());
+        let initial_serial = self.serial;
+        let initial_notes = self.notes.len();
         let machine = self
             .module
             .machine(id)
@@ -161,11 +168,16 @@ impl Analysis<'_> {
         };
         let result = self.walk(&mut frame, machine.entry, facts, depth + 1, false)?;
         self.stack.pop();
-        // Loop counts and cleanup notes belong to a specific call site.
-        // Revisit those bodies, even if the cost alone could be shared.
-        if depth != 0 && initial == (self.serial, self.notes.len()) {
-            self.summaries
-                .remember(context, arguments, lengths, &result);
+        // Revisit attributed bodies until the report has no space for
+        // further sites. Once truncated, a report stays truncated.
+        if depth != 0 && initial_notes == self.notes.len() {
+            self.summaries.remember(
+                context,
+                arguments,
+                lengths,
+                &result,
+                initial_serial != self.serial,
+            );
         }
         Ok(result)
     }
@@ -239,8 +251,8 @@ impl Report {
         use Conclusion::*;
         match (baseline.conclusion, self.conclusion) {
             (Incomplete, _) | (_, Incomplete) => Some("incomplete analysis"),
-            (Numeric(a), Numeric(b)) if b > a => Some("work ceiling increased"),
-            (Numeric(a), Numeric(b)) if b < a => Some("work ceiling decreased"),
+            (Numeric(before), Numeric(after)) if after > before => Some("work ceiling increased"),
+            (Numeric(before), Numeric(after)) if after < before => Some("work ceiling decreased"),
             (Symbolic, Numeric(_)) | (Numeric(_), Symbolic) => Some("numeric coverage changed"),
             _ if baseline.text[..baseline.evidence_end] != self.text[..self.evidence_end] => {
                 Some("entry, attribution or expression changed")
@@ -284,7 +296,7 @@ pub fn analyze(
     let _ = writeln!(output, "Entry {}", analysis.chain);
     let result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
     let conclusion = match &result {
-        Ok(bound) if analysis.notes.len() < 8192 => bound
+        Ok(bound) if analysis.notes.len() < NOTE_LIMIT => bound
             .maximum
             .map_or(Conclusion::Symbolic, Conclusion::Numeric),
         _ => Conclusion::Incomplete,

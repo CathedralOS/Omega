@@ -209,6 +209,22 @@ machine mixed_copies(count: u64)
     }
 }
 
+machine alternate(count: u64, first: @[u8])
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes(first);
+            alternate(count - 1, "wide")
+        }
+    }
+}
+
+machine changing_copy() {
+    alternate(4, "a");
+}
+
 machine main() {
     repeated(4, 8);
     pairs(16);

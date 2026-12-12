@@ -15,6 +15,7 @@ struct Summary {
     arguments: Vec<Option<Number>>,
     lengths: Vec<Option<u64>>,
     paths: Paths,
+    traversed: bool,
 }
 
 #[derive(Default)]
@@ -32,10 +33,10 @@ impl Summaries {
         context: Context,
         arguments: &[Option<Number>],
         lengths: &[Option<u64>],
-    ) -> Option<Paths> {
+    ) -> Option<(Paths, bool)> {
         let hit = self.0.get(context.slot())?.as_ref()?;
         (hit.context == context && hit.arguments == arguments && hit.lengths == lengths)
-            .then(|| hit.paths.clone())
+            .then(|| (hit.paths.clone(), hit.traversed))
     }
 
     pub fn remember(
@@ -44,6 +45,7 @@ impl Summaries {
         arguments: &[Option<Number>],
         lengths: &[Option<u64>],
         paths: &Paths,
+        traversed: bool,
     ) {
         // Bound retained keys and comparison cost independently of input size.
         // Skip wide signatures or long symbolic inputs without losing a result.
@@ -52,7 +54,7 @@ impl Summaries {
             || arguments
                 .iter()
                 .flatten()
-                .any(|n| !matches!(n.bound.storage_steps(), Ok(0..=8)))
+                .any(|number| !matches!(number.bound.storage_steps(), Ok(0..=8)))
         {
             return;
         }
@@ -65,6 +67,7 @@ impl Summaries {
             arguments: arguments.to_vec(),
             lengths: lengths.to_vec(),
             paths: paths.clone(),
+            traversed,
         }));
     }
 }

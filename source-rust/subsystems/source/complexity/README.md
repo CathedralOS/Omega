@@ -53,7 +53,8 @@ A report can reuse a completed call with matching argument facts, byte
 lengths, analysis depth and enclosing traversal. Its checked contract and
 work schedule are fixed by the published module. Each caller still pays
 the callee's scheduled work. The bounded table retains no failures, and
-a caller that needs traversal or cleanup attribution visits the body again.
+a caller that needs traversal or cleanup attribution visits the body again
+until the report has explicitly truncated its list of sites.
 Repetition of a successful call can therefore cost fewer analysis steps
 without changing the number of operations it represents.
 

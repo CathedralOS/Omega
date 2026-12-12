@@ -241,6 +241,26 @@ fn mutually_exclusive_calls_share_analysis_but_pay_for_execution() {
     // alternative sites must be explored, but only one runs on any path.
     assert_eq!(ceiling(&shallow), 33);
     assert_eq!(ceiling(&deep), 65);
+
+    // The shared leaf can itself contain a loop. Keep distinct attribution
+    // until the display limit, then reuse only the context-matched cost.
+    let scratch = TemporaryDirectory::create("shared-loop", false).unwrap();
+    let root = scratch.path();
+    fs::copy(shared.join("build.omg"), root.join("build.omg")).unwrap();
+    let source = fs::read_to_string(shared.join("main.omg")).unwrap();
+    let source = source.replace("{ flag }", "{ tick(3); flag }");
+    fs::write(
+        root.join("main.omg"),
+        format!(
+            "{source}\nmachine tick(count: u64) terminates by count {{
+            transition count == 0 {{ true -> {{}}, false -> tick(count - 1) }}
+        }}\n"
+        ),
+    )
+    .unwrap();
+    let traced = omega(root, &["source", "complexity", "--machine", "layer_16"]);
+    assert!(traced.contains("further attribution omitted"), "{traced}");
+    assert_eq!(ceiling(&traced), 99);
 }
 
 #[test]
@@ -262,6 +282,12 @@ fn escape_literals_have_a_fixed_inner_count_while_borrowed_lengths_vary() {
     assert!(
         mixed.contains("inner visit bound 1") && mixed.contains("inner visit bound 4"),
         "{mixed}"
+    );
+    let changing = inspect("changing_copy");
+    assert!(
+        changing.contains("Unknown: changing byte length on loop backedge")
+            && !changing.contains("Work ceiling"),
+        "{changing}"
     );
     compare("mixed_copies(3);", false);
     let small = compare("escape_lines(4);", false);

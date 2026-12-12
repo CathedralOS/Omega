@@ -41,13 +41,13 @@ impl Lengths {
         Ok(())
     }
 
-    pub fn observe(&mut self, op: &Operation, fuel: &mut Fuel) -> Result<(), Failure> {
-        match &op.kind {
+    pub fn observe(&mut self, operation: &Operation, fuel: &mut Fuel) -> Result<(), Failure> {
+        match &operation.kind {
             OperationKind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
             } => self.set(*destination, Some(bytes.len() as u64), fuel),
             OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
-                if let Some(result) = op.result.as_structural() {
+                if let Some(result) = operation.result.as_structural() {
                     self.set(result.place, self.get(*source), fuel)?;
                 }
                 Ok(())
@@ -77,12 +77,15 @@ impl Lengths {
     pub fn header(&self, parameters: &[StructuralParameterDeclaration]) -> Vec<(PlaceId, u64)> {
         parameters
             .iter()
-            .filter_map(|p| Some((p.place, self.get(p.place)?)))
+            .filter_map(|parameter| Some((parameter.place, self.get(parameter.place)?)))
             .collect()
     }
 
     pub fn check(&self, header: &[(PlaceId, u64)]) -> Result<(), Failure> {
-        if header.iter().any(|&(id, n)| self.get(id) != Some(n)) {
+        if header
+            .iter()
+            .any(|&(id, length)| self.get(id) != Some(length))
+        {
             return Err(Failure::Unsupported(
                 "changing byte length on loop backedge",
             ));
