@@ -490,21 +490,35 @@ public machine test_flow_ranks_beyond_sixteen_rows()
     }
 }
 
+public machine test_repeated_destination_writes_with_parameter_zero()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|rd|::Destination; 2];
+    let single: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
+    let shared: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
+    mutable count: u64 = record_write(@mutable rows[..], 0u64, single, false, 0u64);
+    count = record_write(@mutable rows[..], count, single, false, 0u64);
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], single, true, 0u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], single, true, 1u64));
+    count = record_write(@mutable rows[..], count, single, true, 0u64);
+    count = record_write(@mutable rows[..], count, single, false, 0u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], single, false, 1u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], single, true, 0u64));
+
+    count = record_write(@mutable rows[..], count, shared, false, 0u64);
+    count = record_write(@mutable rows[..], count, shared, false, 1u64);
+    count = record_write(@mutable rows[..], count, shared, false, 0u64);
+    assert_true(count == 2u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], shared, true, 0u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], shared, true, 1u64));
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], shared, false, 2u64));
+}
+
 public machine test_root_destinations()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap
 {
-    mutable weak: |rd|::WeakParams;
-    assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
-    weak = |rd|::weak_params_insert(weak, 2u64);
-    assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
-    assert_true(|rd|::weak_params_has_other_than(weak, 3u64));
-    weak = |rd|::weak_params_insert(weak, 2u64);
-    assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
-    weak = |rd|::weak_params_insert(weak, 5u64);
-    assert_true(|rd|::weak_params_has_other_than(weak, 2u64));
-    assert_true(|rd|::weak_params_has_other_than(weak, 5u64));
-
     mutable rows: [|rd|::Destination; 4];
     let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 10u64, 0u64, 0u64, 0u64);
     let first: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 1u64, 0u64, 0u64);

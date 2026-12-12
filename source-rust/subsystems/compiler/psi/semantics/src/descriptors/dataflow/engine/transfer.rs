@@ -1890,41 +1890,28 @@ fn substitute_origin<'a>(
     dataflow.substitute_with_depth(machine, before, call, origin, reads)
 }
 
-#[derive(Clone, Copy, Default)]
-enum WeakParams {
-    #[default]
-    None,
-    One(usize),
-    Multiple,
+// A strong write can share its exact path only with weak alternatives
+// of the same parameter. It therefore subsumes those alternatives.
+#[derive(Clone, Copy)]
+enum DestinationWrites {
+    Weak(usize),
+    MultipleWeak,
+    Strong(usize),
 }
 
-impl WeakParams {
-    fn insert(&mut self, param: usize) {
-        *self = match *self {
-            Self::None => Self::One(param),
-            Self::One(existing) if existing == param => Self::One(existing),
-            Self::One(_) | Self::Multiple => Self::Multiple,
-        };
-    }
-
-    fn has_other_than(self, param: usize) -> bool {
+impl DestinationWrites {
+    fn accepts_exact(self, strong: bool, parameter: usize) -> bool {
         match self {
-            Self::None => false,
-            Self::One(existing) => existing != param,
-            Self::Multiple => true,
+            Self::Weak(existing) => !strong || existing == parameter,
+            Self::MultipleWeak => !strong,
+            Self::Strong(existing) => !strong && existing == parameter,
         }
     }
 }
 
 #[derive(Default)]
-struct DestinationEntry {
-    strong: Option<usize>,
-    weak: WeakParams,
-}
-
-#[derive(Default)]
 struct RootDestinations {
-    rows: Vec<(Vec<DescriptorPathSegment>, DestinationEntry)>,
+    rows: Vec<(Vec<DescriptorPathSegment>, DestinationWrites)>,
     /// Sorted positions in `rows`. A strong path is stored only once.
     strong_rows: Vec<usize>,
 }
@@ -1943,31 +1930,40 @@ impl RootDestinations {
         parameter: usize,
     ) {
         let index = match position {
-            Ok(index) => index,
+            Ok(index) => {
+                let writes = &mut self.rows[index].1;
+                debug_assert!(writes.accepts_exact(strong, parameter));
+                if !strong {
+                    if matches!(*writes, DestinationWrites::Weak(existing) if existing != parameter)
+                    {
+                        *writes = DestinationWrites::MultipleWeak;
+                    }
+                    return;
+                }
+                *writes = DestinationWrites::Strong(parameter);
+                index
+            }
             Err(index) => {
-                self.rows
-                    .insert(index, (path.into_owned(), DestinationEntry::default()));
+                let writes = if strong {
+                    DestinationWrites::Strong(parameter)
+                } else {
+                    DestinationWrites::Weak(parameter)
+                };
+                self.rows.insert(index, (path.into_owned(), writes));
                 index
             }
         };
         let shifted = position.is_err() && index + 1 < self.rows.len();
-        let entry = &mut self.rows[index].1;
         if strong || shifted {
             let start = self.strong_rows.partition_point(|&row| row < index);
-            if position.is_err() {
-                // A new row moved every later destination one slot to the right.
+            if shifted {
                 for row in &mut self.strong_rows[start..] {
                     *row += 1;
                 }
             }
-            if strong && entry.strong.is_none() {
+            if strong {
                 self.strong_rows.insert(start, index);
             }
-        }
-        if strong {
-            entry.strong = Some(parameter);
-        } else {
-            entry.weak.insert(parameter);
         }
     }
 
@@ -1983,12 +1979,7 @@ impl RootDestinations {
         }
         let next = match position {
             Ok(index) => {
-                let entry = &self.rows[index].1;
-                if strong {
-                    if entry.strong.is_some() || entry.weak.has_other_than(parameter) {
-                        return false;
-                    }
-                } else if entry.strong.is_some_and(|previous| previous != parameter) {
+                if !self.rows[index].1.accepts_exact(strong, parameter) {
                     return false;
                 }
                 index + 1
@@ -1997,7 +1988,7 @@ impl RootDestinations {
         };
         for length in 0..path.len() {
             if let Ok(index) = self.position(&path[..length])
-                && (strong || self.rows[index].1.strong.is_some())
+                && (strong || matches!(self.rows[index].1, DestinationWrites::Strong(_)))
             {
                 return false;
             }
@@ -2305,6 +2296,31 @@ mod transfer_tests {
         }
         tracker.check_and_insert(&ninth, false, 0).unwrap();
         assert!(tracker.check_and_insert(&ninth, false, 1).is_err());
+    }
+
+    #[test]
+    fn repeated_weak_writes_keep_parameter_zero_distinct_across_promotion() {
+        let target = loc(1, &[1]);
+        for other_parameter in [0, 1] {
+            let mut tracker = DestinationOverlapTracker::new();
+            for _ in 0..OVERLAP_INDEX_THRESHOLD {
+                tracker.check_and_insert(&target, false, 0).unwrap();
+            }
+            tracker
+                .check_and_insert(&target, false, other_parameter)
+                .unwrap();
+            assert!(matches!(tracker, DestinationOverlapTracker::Indexed(_)));
+            assert!(tracker.check_and_insert(&target, true, 1).is_err());
+            assert_eq!(
+                tracker.check_and_insert(&target, true, 0).is_ok(),
+                other_parameter == 0
+            );
+            tracker.check_and_insert(&target, false, 0).unwrap();
+            assert_eq!(
+                tracker.check_and_insert(&target, false, 1).is_ok(),
+                other_parameter != 0
+            );
+        }
     }
 
     #[test]

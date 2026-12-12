@@ -1,39 +1,7 @@
-// 1:1 Omega port of `WeakParams`, `DestinationOverlapTracker`, and pairwise
-// write-conflict rules from `descriptors/dataflow/engine/transfer.rs`.
+// Pairwise destination overlap checks mirror DestinationOverlapTracker
+// in descriptors/dataflow/engine/transfer.rs.
 
 public const OVERLAP_INDEX_THRESHOLD: u64 = 8u64;
-
-public data WeakParams [copy] {
-    case None;
-    case One(parameter: u64);
-    case Multiple;
-}
-
-public machine weak_params_insert(
-    previous: WeakParams,
-    parameter: u64
-) -> WeakParams {
-    match previous {
-        WeakParams::None -> WeakParams::One { parameter: parameter },
-        WeakParams::One { parameter as existing } ->
-            match existing == parameter {
-                true -> previous,
-                false -> WeakParams::Multiple
-            },
-        WeakParams::Multiple -> previous
-    }
-}
-
-public machine weak_params_has_other_than(
-    previous: WeakParams,
-    parameter: u64
-) -> bool {
-    match previous {
-        WeakParams::None -> false,
-        WeakParams::One { parameter as existing } -> existing != parameter,
-        WeakParams::Multiple -> true
-    }
-}
 
 public data Location4 [copy] {
     root: u64;
