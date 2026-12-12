@@ -250,7 +250,6 @@ public machine ledger_source_coordinate_occurrence(
     kind: u8
 ) -> OccurrenceResult
     requires len <= rows.length
-    terminates?
 {
     scan(rows, len, source_span, exposure, kind, 0u64, false, 0u64, false, false)
 
@@ -267,7 +266,7 @@ public machine ledger_source_coordinate_occurrence(
         partitioned: bool
     ) -> OccurrenceResult
         requires idx <= len && len <= rows.length
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true -> {
@@ -311,7 +310,6 @@ public machine ledger_resolved_occurrence(
     selected_symbol: |sym|::SymbolHandle
 ) -> OptionalOccurrence
     requires len <= rows.length
-    terminates?
 {
     scan(rows, len, source_span, exposure, kind, selected_symbol, 0u64)
 
@@ -325,7 +323,7 @@ public machine ledger_resolved_occurrence(
         idx: u64
     ) -> OptionalOccurrence
         requires idx <= len && len <= rows.length
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true -> {
@@ -442,7 +440,6 @@ public machine ledger_replace_prefix_and_rebase_suffix(
 ) -> SuffixRebaseResult
     requires source_len <= source_rows.length
     requires dest_base_len <= dest_base_rows.length
-    terminates?
 {
     let empty_r: SuffixRebase = SuffixRebase {
         source_frontier: 0u64,
@@ -496,7 +493,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
         idx: u64
     ) -> u8
         requires idx <= frontier && frontier <= src.length && frontier <= dst.length
-        terminates?
+        terminates by frontier - idx
     {
         transition idx < frontier {
             true -> {
@@ -528,7 +525,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
         idx: u64
     )
         requires idx <= dst_len && dst_len <= dst.length && dst_len <= out.length
-        terminates?
+        terminates by dst_len - idx
     {
         transition idx < dst_len {
             true -> {
@@ -548,7 +545,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
     )
         requires idx <= ext_src.length && ext_src.length == ext_dst.length
         requires dest_frontier <= 4294967295u64 && ext_src.length <= 4294967295u64
-        terminates?
+        terminates by ext_src.length - idx
     {
         transition idx < ext_src.length {
             true -> {

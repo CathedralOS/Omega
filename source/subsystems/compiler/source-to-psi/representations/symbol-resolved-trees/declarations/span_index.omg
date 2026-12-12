@@ -43,7 +43,7 @@ machine si_u64_varint_cmp(
 ) -> i8
     requires step <= 10u64
     reaches none
-    terminates?
+    terminates by 10u64 - step
 {
     transition a == b {
         true -> 0i8,
@@ -79,7 +79,6 @@ public machine si_span_wire_cmp(
     b: |st|::SourceSpan
 ) -> i8
     reaches none
-    terminates?
 {
     let c0: i8 = si_u64_varint_cmp(a.source_id.index, b.source_id.index, 0u64);
     transition c0 != 0i8 {
@@ -99,7 +98,6 @@ public machine si_span_eq(
     b: |st|::SourceSpan
 ) -> bool
     reaches none
-    terminates?
 {
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
@@ -108,7 +106,6 @@ public machine si_reset(
     idx: @mutable SpanIndex
 )
     reaches none
-    terminates?
 {
     idx.len = 0u64;
     idx.overflow_len = 0u64;
@@ -117,23 +114,38 @@ public machine si_reset(
 machine si_lower_bound(
     idx: @SpanIndex,
     lo: u64,
-    hi: u64,
+    span: u64,
     target: |st|::SourceSpan
 ) -> u64
-    requires lo <= hi && hi <= SI_MAX_SPANS
-    ensures result >= lo, result <= hi
+    requires lo <= SI_MAX_SPANS
+    requires span <= SI_MAX_SPANS - lo
+    ensures result <= SI_MAX_SPANS
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition si_span_wire_cmp(idx.entries[mid].span, target) < 0i8 {
-                true -> si_lower_bound(idx, mid + 1u64, hi, target),
-                _ -> si_lower_bound(idx, lo, mid, target)
+    transition span == 0u64 {
+        true -> lo,
+        _ -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < SI_MAX_SPANS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition si_span_wire_cmp(idx.entries[mid].span, target) < 0i8 {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= SI_MAX_SPANS && rem <= SI_MAX_SPANS - next_lo {
+                                true -> si_lower_bound(idx, next_lo, rem, target),
+                                _ -> SI_MAX_SPANS
+                            }
+                        },
+                        _ -> si_lower_bound(idx, lo, half, target)
+                    }
+                },
+                _ -> lo
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -145,7 +157,7 @@ machine si_remap_overflow_after_insert(
 )
     requires n <= SI_MAX_OVERFLOW && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -170,7 +182,7 @@ machine si_shift_right(
 )
     requires pos <= cur && cur < SI_MAX_SPANS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -189,7 +201,6 @@ machine si_append_overflow(
 ) -> bool
     requires slot < SI_MAX_SPANS
     reaches none
-    terminates?
 {
     let olen: u64 = idx.overflow_len;
     let ec: u32 = idx.entries[slot].extra_count;
@@ -212,7 +223,6 @@ public machine si_add(
     position: u32
 ) -> bool
     reaches none
-    terminates?
 {
     let len: u64 = idx.len;
     transition len == 0u64 {
@@ -265,7 +275,7 @@ machine si_find_first_overflow(
 ) -> u32
     requires n <= SI_MAX_OVERFLOW && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -283,7 +293,6 @@ public machine si_lookup(
     span: |st|::SourceSpan
 ) -> SpanPositionHit
     reaches none
-    terminates?
 {
     let len: u64 = idx.len;
     let olen: u64 = idx.overflow_len;

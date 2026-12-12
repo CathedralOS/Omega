@@ -10,15 +10,13 @@ public trait ModulePathScopeTests {
     machine run(
         workspace: @mutable ModulePathScopeWorkspace
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ModulePathScopeTestFunction = machine(workspace: @mutable ModulePathScopeWorkspace) crashes? Trap terminates?;
+public data ModulePathScopeTestFunction = machine(workspace: @mutable ModulePathScopeWorkspace) crashes? Trap;
 
 public machine with_module_path_scope_workspace<const Test: ModulePathScopeTestFunction>()
     crashes? Trap
-    terminates?
 {
     mutable workspace: ModulePathScopeWorkspace;
     Test(@mutable workspace);
@@ -28,7 +26,6 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    terminates?
 {
     match condition {
         true -> {
@@ -44,7 +41,6 @@ public machine test_module_path_index_insert_overwrite_and_generation_lookup(
 )
     satisfies ModulePathScopeTests::run
     crashes? Trap
-    terminates?
 {
     let empty_count: u64 = |path_scope|::module_path_index_clear(@mutable workspace.buckets[..]);
 
@@ -108,7 +104,6 @@ public machine test_module_scope_ordering_and_qualified_domain_leaf(
 )
     satisfies ModulePathScopeTests::run
     crashes? Trap
-    terminates?
 {
     let root_zero: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
     let root_two: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 2u32, generation: 1u32 };

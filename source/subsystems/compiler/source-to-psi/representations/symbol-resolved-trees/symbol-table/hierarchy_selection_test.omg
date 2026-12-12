@@ -15,15 +15,13 @@ public trait HierarchySelectionTests {
     machine run(
         bufs: @mutable HierarchySelectionBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data HierarchySelectionTestFn = machine(bufs: @mutable HierarchySelectionBufs) crashes? Trap terminates?;
+public data HierarchySelectionTestFn = machine(bufs: @mutable HierarchySelectionBufs) crashes? Trap;
 
 public machine with_hierarchy_selection_bufs<const Test: HierarchySelectionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: HierarchySelectionBufs;
     Test(@mutable bufs);
@@ -51,7 +49,7 @@ machine insert_n_nodes(
     tbl: @mutable |stg|::SymbolRowsTable,
     remaining: u32
 ) -> bool
-    terminates?
+    terminates by remaining
 {
     transition remaining == 0u32 {
         true -> true,
@@ -78,7 +76,6 @@ public machine test_symbol_rows_pages_and_contains_span(
 )
     satisfies HierarchySelectionTests::run
     crashes? Trap
-    terminates?
 {
     |stg|::sym_rows_init(@mutable bufs.rows);
     // Insert 20 nodes -> crosses the 16-row page boundary into page 2 (pending = 4).
@@ -118,7 +115,6 @@ public machine test_source_selection_and_toolchain_identities(
 )
     satisfies HierarchySelectionTests::run
     crashes? Trap
-    terminates?
 {
     |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
     require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_TOOLCHAIN, 101u64, 1001u64, true));

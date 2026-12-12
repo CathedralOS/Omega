@@ -53,44 +53,74 @@ public machine osr_init(
 machine osr_upper_bound(
     tbl: @OwnerSortedRows,
     lo: u64,
-    hi: u64,
+    span: u64,
     key: OwnerKey
 ) -> u64
-    requires lo <= hi && hi <= OSR_MAX_ROWS
+    requires lo <= OSR_MAX_ROWS
+    requires span <= OSR_MAX_ROWS - lo
     ensures result <= OSR_MAX_ROWS
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition owner_key_le(tbl.rows[mid].owner, key) {
-                true -> osr_upper_bound(tbl, mid + 1u64, hi, key),
-                _ -> osr_upper_bound(tbl, lo, mid, key)
+    transition span == 0u64 {
+        true -> lo,
+        _ -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < OSR_MAX_ROWS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition owner_key_le(tbl.rows[mid].owner, key) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= OSR_MAX_ROWS && rem <= OSR_MAX_ROWS - next_lo {
+                                true -> osr_upper_bound(tbl, next_lo, rem, key),
+                                _ -> OSR_MAX_ROWS
+                            }
+                        },
+                        _ -> osr_upper_bound(tbl, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
-        },
-        _ -> lo
+        }
     }
 }
 
 machine osr_lower_bound(
     tbl: @OwnerSortedRows,
     lo: u64,
-    hi: u64,
+    span: u64,
     key: OwnerKey
 ) -> u64
-    requires lo <= hi && hi <= OSR_MAX_ROWS
+    requires lo <= OSR_MAX_ROWS
+    requires span <= OSR_MAX_ROWS - lo
     ensures result <= OSR_MAX_ROWS
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition owner_key_lt(tbl.rows[mid].owner, key) {
-                true -> osr_lower_bound(tbl, mid + 1u64, hi, key),
-                _ -> osr_lower_bound(tbl, lo, mid, key)
+    transition span == 0u64 {
+        true -> lo,
+        _ -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < OSR_MAX_ROWS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition owner_key_lt(tbl.rows[mid].owner, key) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= OSR_MAX_ROWS && rem <= OSR_MAX_ROWS - next_lo {
+                                true -> osr_lower_bound(tbl, next_lo, rem, key),
+                                _ -> OSR_MAX_ROWS
+                            }
+                        },
+                        _ -> osr_lower_bound(tbl, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -100,7 +130,7 @@ machine osr_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < OSR_MAX_ROWS
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -117,9 +147,7 @@ machine osr_shift_right(
 public machine osr_push(
     tbl: @mutable OwnerSortedRows,
     entry: OwnedEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     let len: u64 = tbl.len;
     transition len < OSR_MAX_ROWS {
         false -> false,
@@ -156,9 +184,7 @@ public machine osr_push(
 public machine osr_positions_owned_by(
     tbl: @OwnerSortedRows,
     owner: OwnerKey
-) -> OwnerRange
-    terminates?
-{
+) -> OwnerRange {
     let len: u64 = match tbl.len <= OSR_MAX_ROWS {
         true -> tbl.len,
         _ -> OSR_MAX_ROWS
@@ -177,7 +203,9 @@ public machine osr_positions_owned_by(
                             transition owner_key_eq(tbl.rows[next].owner, owner) {
                                 false -> OwnerRange { start: start, end: next },
                                 true -> {
-                                    let end: u64 = osr_upper_bound(tbl, next + 1u64, len, owner);
+                                    let tail_lo: u64 = next + 1u64;
+                                    let tail_span: u64 = len - tail_lo;
+                                    let end: u64 = osr_upper_bound(tbl, tail_lo, tail_span, owner);
                                     OwnerRange { start: start, end: end }
                                 }
                             }
@@ -192,9 +220,7 @@ public machine osr_positions_owned_by(
 // Verifies that rows are non-decreasing by owner key (matching `Record::read` validation).
 public machine osr_is_sorted_valid(
     tbl: @OwnerSortedRows
-) -> bool
-    terminates?
-{
+) -> bool {
     let len: u64 = match tbl.len <= OSR_MAX_ROWS {
         true -> tbl.len,
         _ -> OSR_MAX_ROWS
@@ -210,7 +236,7 @@ public machine osr_is_sorted_valid(
         lim: u64
     ) -> bool
         requires i >= 1u64 && i <= lim && lim <= OSR_MAX_ROWS
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {

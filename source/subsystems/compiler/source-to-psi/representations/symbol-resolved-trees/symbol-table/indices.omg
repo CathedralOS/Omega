@@ -65,7 +65,7 @@ machine mcr_is_sorted(
     lim: u64
 ) -> bool
     requires i >= 1u64 && i <= lim && lim <= MCR_MAX_CHILDREN
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -84,7 +84,7 @@ machine mcr_insert_sorted_one(
     item: ModuleMemberPair
 )
     requires j < MCR_MAX_CHILDREN
-    terminates?
+    terminates by j
 {
     transition j == 0u64 {
         true -> {
@@ -111,7 +111,7 @@ machine mcr_stable_sort(
     lim: u64
 )
     requires i <= lim && lim <= MCR_MAX_CHILDREN
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -131,7 +131,7 @@ machine mcr_build_runs(
     roster: @mutable ModuleChildRoster
 )
     requires i <= lim && lim <= MCR_MAX_CHILDREN
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -177,9 +177,7 @@ public machine mcr_from_members(
     pairs: @mutable [ModuleMemberPair; 64],
     count: u64,
     roster: @mutable ModuleChildRoster
-)
-    terminates?
-{
+) {
     mcr_init(roster);
     let lim: u64 = match count <= MCR_MAX_CHILDREN {
         true -> count,
@@ -204,36 +202,49 @@ public machine mcr_from_members(
 machine mcr_bsearch_module(
     roster: @ModuleChildRoster,
     lo: u64,
-    hi: u64,
+    span: u64,
     module_key: |osr|::OwnerKey
 ) -> |osr|::OwnerRange
-    requires lo <= hi && hi <= MCR_MAX_MODULES
-    terminates?
+    requires lo <= MCR_MAX_MODULES
+    requires span <= MCR_MAX_MODULES - lo
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let run: ModuleRun = roster.modules[mid];
-            transition |osr|::owner_key_eq(run.module_key, module_key) {
-                true -> |osr|::OwnerRange { start: run.start, end: run.end },
-                _ -> {
-                    transition |osr|::owner_key_lt(run.module_key, module_key) {
-                        true -> mcr_bsearch_module(roster, mid + 1u64, hi, module_key),
-                        _ -> mcr_bsearch_module(roster, lo, mid, module_key)
+    transition span == 0u64 {
+        true -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
+        _ -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < MCR_MAX_MODULES - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let run: ModuleRun = roster.modules[mid];
+                    transition |osr|::owner_key_eq(run.module_key, module_key) {
+                        true -> |osr|::OwnerRange { start: run.start, end: run.end },
+                        _ -> {
+                            transition |osr|::owner_key_lt(run.module_key, module_key) {
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    let rem: u64 = span_m1 - half;
+                                    match next_lo <= MCR_MAX_MODULES && rem <= MCR_MAX_MODULES - next_lo {
+                                        true -> mcr_bsearch_module(roster, next_lo, rem, module_key),
+                                        _ -> |osr|::OwnerRange { start: 0u64, end: 0u64 }
+                                    }
+                                },
+                                _ -> mcr_bsearch_module(roster, lo, half, module_key)
+                            }
+                        }
                     }
-                }
+                },
+                _ -> |osr|::OwnerRange { start: 0u64, end: 0u64 }
             }
-        },
-        _ -> |osr|::OwnerRange { start: 0u64, end: 0u64 }
+        }
     }
 }
 
 public machine mcr_members_range(
     roster: @ModuleChildRoster,
     module_key: |osr|::OwnerKey
-) -> |osr|::OwnerRange
-    terminates?
-{
+) -> |osr|::OwnerRange {
     let lim: u64 = match roster.module_len <= MCR_MAX_MODULES {
         true -> roster.module_len,
         _ -> MCR_MAX_MODULES
@@ -252,9 +263,7 @@ public machine select_file_import_target(
     target_package_id: u64,
     importer_scope: u8,
     relative_name_hash: u64
-) -> ImportSelectResult
-    terminates?
-{
+) -> ImportSelectResult {
     let lim: u64 = match file_len <= IMPORT_MAX_FILES {
         true -> file_len,
         _ -> IMPORT_MAX_FILES
@@ -275,7 +284,7 @@ public machine select_file_import_target(
         same_id: u32
     ) -> ImportSelectResult
         requires i <= n && n <= IMPORT_MAX_FILES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
