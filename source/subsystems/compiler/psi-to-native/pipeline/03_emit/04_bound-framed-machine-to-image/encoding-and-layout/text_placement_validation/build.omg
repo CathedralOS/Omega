@@ -1,0 +1,8 @@
+use text_placement_validation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "text_placement_validation" };
+    _ = builder.tests.group::<|test|::TextPlacementValidationTests::run>();
+}

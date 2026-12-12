@@ -1,0 +1,445 @@
+// Zero-allocation text-placement validation helpers: canonical x86-64 multi-byte
+// NOP padding emission and in-place verification, sorted-fast-path unchanged-byte
+// verification across patch spans, and empty-trampoline fast-path call resolution.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/text_placement/{place.rs,validate.rs}` 1:1.
+
+public const TPV_OK: u8 = 0u8;
+public const TPV_ERR_ARTIFACT_MISMATCH: u8 = 1u8;
+public const TPV_ERR_OVERFLOW: u8 = 2u8;
+public const TPV_ERR_CAPACITY: u8 = 3u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+
+public const X86_64_FUNCTION_ALIGNMENT: u64 = 16u64;
+
+public data PatchSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data TrampolineEdge [copy] {
+    from_machine: u32;
+    to_machine: u32;
+}
+
+public data PaddedCountResult [copy] {
+    status: u8;
+    padded_bytes: u64;
+}
+
+// Mirrors `text_placement::padded_function_byte_count`.
+public machine padded_function_byte_count(
+    arch: u8,
+    byte_count: u64
+) -> PaddedCountResult {
+    match arch == ARCH_X86_64 {
+        true -> {
+            let mask: u64 = X86_64_FUNCTION_ALIGNMENT - 1u64;
+            match byte_count <= 18446744073709551615u64 - mask {
+                false -> PaddedCountResult { status: TPV_ERR_OVERFLOW, padded_bytes: 0u64 },
+                true -> PaddedCountResult { status: TPV_OK, padded_bytes: (byte_count + mask) & (~mask) }
+            }
+        },
+        false ->
+            match arch == ARCH_AARCH64 {
+                true -> PaddedCountResult { status: TPV_OK, padded_bytes: byte_count },
+                false -> PaddedCountResult { status: TPV_ERR_ARTIFACT_MISMATCH, padded_bytes: 0u64 }
+            }
+    }
+}
+
+machine x86_64_nop_byte(
+    step: u64,
+    idx: u64
+) -> u8 {
+    match step {
+        1u64 -> 0x90u8,
+        2u64 ->
+            match idx {
+                0u64 -> 0x66u8,
+                _ -> 0x90u8
+            },
+        3u64 ->
+            match idx {
+                0u64 -> 0x0fu8,
+                1u64 -> 0x1fu8,
+                _ -> 0x00u8
+            },
+        4u64 ->
+            match idx {
+                0u64 -> 0x0fu8,
+                1u64 -> 0x1fu8,
+                2u64 -> 0x40u8,
+                _ -> 0x00u8
+            },
+        5u64 ->
+            match idx {
+                0u64 -> 0x0fu8,
+                1u64 -> 0x1fu8,
+                2u64 -> 0x44u8,
+                _ -> 0x00u8
+            },
+        6u64 ->
+            match idx {
+                0u64 -> 0x66u8,
+                1u64 -> 0x0fu8,
+                2u64 -> 0x1fu8,
+                3u64 -> 0x44u8,
+                _ -> 0x00u8
+            },
+        7u64 ->
+            match idx {
+                0u64 -> 0x0fu8,
+                1u64 -> 0x1fu8,
+                2u64 -> 0x80u8,
+                _ -> 0x00u8
+            },
+        8u64 ->
+            match idx {
+                0u64 -> 0x0fu8,
+                1u64 -> 0x1fu8,
+                2u64 -> 0x84u8,
+                _ -> 0x00u8
+            },
+        _ ->
+            match idx {
+                0u64 -> 0x66u8,
+                1u64 -> 0x0fu8,
+                2u64 -> 0x1fu8,
+                3u64 -> 0x84u8,
+                _ -> 0x00u8
+            }
+    }
+}
+
+machine match_nop_chunk_loop(
+    bytes: @[u8],
+    base: u64,
+    pos: u64,
+    end: u64,
+    step: u64
+) -> bool
+    requires base <= pos && pos <= end && end <= bytes.length
+    terminates by end - pos
+{
+    transition (pos < end) {
+        false -> true,
+        true ->
+            match bytes[pos] == x86_64_nop_byte(step, pos - base) {
+                true -> match_nop_chunk_loop(bytes, base, pos + 1u64, end, step),
+                false -> false
+            }
+    }
+}
+
+machine matches_nop_loop(
+    bytes: @[u8],
+    pos: u64
+) -> bool
+    requires pos <= bytes.length
+    terminates by bytes.length - pos
+{
+    transition (pos < bytes.length) {
+        false -> true,
+        true -> {
+            let rem: u64 = bytes.length - pos;
+            match rem >= 9u64 {
+                true ->
+                    match match_nop_chunk_loop(bytes, pos, pos, pos + 9u64, 9u64) {
+                        true -> matches_nop_loop(bytes, pos + 9u64),
+                        false -> false
+                    },
+                false -> match_nop_chunk_loop(bytes, pos, pos, bytes.length, rem)
+            }
+        }
+    }
+}
+
+// Mirrors `validate.rs::matches_x86_64_nop_padding`: zero-allocation check of
+// canonical 1..=9-byte x86-64 multi-byte NOP padding chunks.
+public machine matches_x86_64_nop_padding(
+    bytes: @[u8]
+) -> bool {
+    matches_nop_loop(bytes, 0u64)
+}
+
+machine write_nop_chunk_loop(
+    out: @mutable [u8],
+    base: u64,
+    pos: u64,
+    end: u64,
+    step: u64
+)
+    requires base <= pos && pos <= end && end <= out.length
+    terminates by end - pos
+{
+    transition (pos < end) {
+        false -> {
+        },
+        true -> {
+            out[pos] = x86_64_nop_byte(step, pos - base);
+            write_nop_chunk_loop(out, base, pos + 1u64, end, step)
+        }
+    }
+}
+
+machine write_nop_loop(
+    out: @mutable [u8],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end <= out.length
+    terminates by end - pos
+{
+    transition (pos < end) {
+        false -> {
+        },
+        true -> {
+            let rem: u64 = end - pos;
+            match rem >= 9u64 {
+                true -> {
+                    write_nop_chunk_loop(out, pos, pos, pos + 9u64, 9u64);
+                    write_nop_loop(out, pos + 9u64, end)
+                },
+                false -> write_nop_chunk_loop(out, pos, pos, end, rem)
+            }
+        }
+    }
+}
+
+// Mirrors `text_placement::append_x86_64_nop_padding` into a caller buffer.
+public machine write_x86_64_nop_padding(
+    out: @mutable [u8],
+    pos: u64,
+    count: u64
+) -> bool {
+    match pos <= out.length && count <= out.length - pos {
+        false -> false,
+        true -> {
+            write_nop_loop(out, pos, pos + count);
+            true
+        }
+    }
+}
+
+machine patch_span_lt(
+    a: PatchSpan,
+    b: PatchSpan
+) -> bool {
+    a.start < b.start || (a.start == b.start && a.end < b.end)
+}
+
+machine patches_is_sorted_loop(
+    patches: @[PatchSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= patches.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> patches_is_sorted_loop(patches, count, 1u64),
+                false ->
+                    match patch_span_lt(patches[idx], patches[idx - 1u64]) {
+                        true -> false,
+                        false -> patches_is_sorted_loop(patches, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+public machine patches_is_sorted(
+    patches: @[PatchSpan],
+    count: u64
+) -> bool
+    requires count <= patches.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> patches_is_sorted_loop(patches, count, 1u64)
+    }
+}
+
+machine sift_insert_patch(
+    patches: @mutable [PatchSpan],
+    j: u64
+)
+    requires j < patches.length
+    terminates by j
+{
+    transition (j > 0u64) {
+        false -> {
+        },
+        true -> {
+            let cur: PatchSpan = patches[j];
+            let prev: PatchSpan = patches[j - 1u64];
+            match patch_span_lt(cur, prev) {
+                false -> {
+                },
+                true -> {
+                    patches[j] = prev;
+                    patches[j - 1u64] = cur;
+                    sift_insert_patch(patches, j - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_patches_loop(
+    patches: @mutable [PatchSpan],
+    count: u64,
+    idx: u64
+)
+    requires count <= patches.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {
+        },
+        true -> {
+            sift_insert_patch(patches, idx);
+            sort_patches_loop(patches, count, idx + 1u64)
+        }
+    }
+}
+
+machine eq_byte_range(
+    a: @[u8],
+    b: @[u8],
+    lo: u64,
+    hi: u64
+) -> bool
+    requires a.length == b.length && lo <= hi && hi <= a.length
+    terminates by hi - lo
+{
+    transition (lo < hi) {
+        false -> true,
+        true ->
+            match a[lo] == b[lo] {
+                true -> eq_byte_range(a, b, lo + 1u64, hi),
+                false -> false
+            }
+    }
+}
+
+machine walk_unchanged_loop(
+    src: @[u8],
+    cand: @[u8],
+    patches: @[PatchSpan],
+    count: u64,
+    idx: u64,
+    cursor: u64
+) -> u8
+    requires src.length == cand.length && count <= patches.length && idx <= count && cursor <= src.length
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false ->
+            match eq_byte_range(src, cand, cursor, src.length) {
+                true -> TPV_OK,
+                false -> TPV_ERR_ARTIFACT_MISMATCH
+            },
+        true -> {
+            let s: u64 = patches[idx].start;
+            let e: u64 = patches[idx].end;
+            match s >= cursor && s <= src.length && e >= s && e <= src.length {
+                false -> TPV_ERR_ARTIFACT_MISMATCH,
+                true ->
+                    match eq_byte_range(src, cand, cursor, s) {
+                        false -> TPV_ERR_ARTIFACT_MISMATCH,
+                        true -> walk_unchanged_loop(src, cand, patches, count, idx + 1u64, e)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `validate.rs::unchanged_bytes`: O(1) empty-patches fast path and
+// O(P) already-sorted check skipping in-place sorting when patches arrive in
+// ascending block/instruction order.
+public machine validate_unchanged_bytes(
+    source: @[u8],
+    candidate: @[u8],
+    patches: @mutable [PatchSpan],
+    patch_count: u64
+) -> u8
+    requires patch_count <= patches.length
+{
+    match source.length != candidate.length {
+        true -> TPV_ERR_ARTIFACT_MISMATCH,
+        false ->
+            match patch_count == 0u64 {
+                true ->
+                    match eq_byte_range(source, candidate, 0u64, source.length) {
+                        true -> TPV_OK,
+                        false -> TPV_ERR_ARTIFACT_MISMATCH
+                    },
+                false -> {
+                    match !patches_is_sorted(@patches[..], patch_count) {
+                        true -> sort_patches_loop(patches, patch_count, 1u64),
+                        false -> {
+                        }
+                    };
+                    walk_unchanged_loop(source, candidate, @patches[..], patch_count, 0u64, 0u64)
+                }
+            }
+    }
+}
+
+machine find_trampoline_edge(
+    trampolines: @[TrampolineEdge],
+    cur: u32,
+    idx: u64
+) -> u64
+    requires idx <= trampolines.length
+    ensures result <= trampolines.length
+    terminates by trampolines.length - idx
+{
+    transition (idx < trampolines.length) {
+        false -> trampolines.length,
+        true ->
+            match trampolines[idx].from_machine == cur {
+                true -> idx,
+                false -> find_trampoline_edge(trampolines, cur, idx + 1u64)
+            }
+    }
+}
+
+machine chase_trampoline_loop(
+    trampolines: @[TrampolineEdge],
+    start: u32,
+    cur: u32,
+    hops: u64
+) -> u32
+    requires hops <= trampolines.length
+    terminates by trampolines.length - hops
+{
+    let found: u64 = find_trampoline_edge(trampolines, cur, 0u64);
+    transition (found < trampolines.length && hops < trampolines.length) {
+        false -> cur,
+        true -> {
+            let nxt: u32 = trampolines[found].to_machine;
+            match nxt == start {
+                true -> start,
+                false -> chase_trampoline_loop(trampolines, start, nxt, hops + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `place.rs` & `validate.rs` empty-trampoline fast path before chasing
+// direct tail-call trampoline chains.
+public machine resolve_internal_call_target(
+    trampolines: @[TrampolineEdge],
+    callee: u32
+) -> u32 {
+    match trampolines.length == 0u64 {
+        true -> callee,
+        false -> chase_trampoline_loop(trampolines, callee, callee, 0u64)
+    }
+}

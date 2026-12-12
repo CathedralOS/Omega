@@ -124,6 +124,7 @@ fn check_placed_functions(
     let mut foreign = section.unresolved_normalized_foreign_calls.iter();
     let mut addresses = section.unresolved_image_addresses.iter();
     let trampolines = direct_tail_call_trampolines(fragments);
+    let mut patches = Vec::new();
     for (index, (source, placed)) in fragments
         .functions
         .iter()
@@ -140,7 +141,7 @@ fn check_placed_functions(
             return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
         }
         let candidate_bytes = slice_bytes(&section.bytes, offset, source.byte_count)?;
-        let mut patches = Vec::new();
+        patches.clear();
         for (source_block, placed_block) in source.blocks.iter().zip(&placed.blocks) {
             check_block_span(
                 placed_block,
@@ -349,15 +350,13 @@ fn check_placed_functions(
                 }
             }
         }
-        unchanged_bytes(&source.bytes, candidate_bytes, patches)?;
+        unchanged_bytes(&source.bytes, candidate_bytes, &mut patches)?;
         if padded_byte_count > source.byte_count {
             let pad_len = usize::try_from(padded_byte_count - source.byte_count)
                 .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
             let pad_offset = checked_add(offset, source.byte_count)?;
             let actual_pad = slice_bytes(&section.bytes, pad_offset, pad_len as u64)?;
-            let mut expected_pad = Vec::with_capacity(pad_len);
-            append_x86_64_nop_padding(&mut expected_pad, pad_len);
-            if actual_pad != expected_pad.as_slice() {
+            if !matches_x86_64_nop_padding(actual_pad) {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
         }
@@ -390,15 +389,21 @@ fn check_internal_call(
     row: &PlacedInternalMachineCallResolution,
 ) -> Result<(u64, u64), RelocationFreeTextSectionPlacementError> {
     let fixup = call.fixup;
-    if !offsets.contains(call.callee) {
-        return Err(
+    let callee_offset = if trampolines.is_empty() {
+        offsets.get(call.callee).ok_or(
             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee),
-        );
-    }
-    let effective_callee = resolve_trampoline_target(trampolines, call.callee);
-    let callee_offset = offsets.get(effective_callee).ok_or(
-        RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(effective_callee),
-    )?;
+        )?
+    } else {
+        if !offsets.contains(call.callee) {
+            return Err(
+                RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee),
+            );
+        }
+        let effective_callee = resolve_trampoline_target(trampolines, call.callee);
+        offsets.get(effective_callee).ok_or(
+            RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(effective_callee),
+        )?
+    };
     if fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
         || fixup.addend != 0
         || fixup.callee != call.callee
@@ -666,17 +671,49 @@ pub(super) fn check_foreign_call(
     Ok(())
 }
 
+fn matches_x86_64_nop_padding(mut bytes: &[u8]) -> bool {
+    const NOPS: [&[u8]; 9] = [
+        &[0x90],
+        &[0x66, 0x90],
+        &[0x0f, 0x1f, 0x00],
+        &[0x0f, 0x1f, 0x40, 0x00],
+        &[0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ];
+    while !bytes.is_empty() {
+        let step = bytes.len().min(NOPS.len());
+        let (chunk, rest) = bytes.split_at(step);
+        if chunk != NOPS[step - 1] {
+            return false;
+        }
+        bytes = rest;
+    }
+    true
+}
+
 fn unchanged_bytes(
     source: &[u8],
     candidate: &[u8],
-    mut patches: Vec<(u64, u64)>,
+    patches: &mut [(u64, u64)],
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     if source.len() != candidate.len() {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
-    patches.sort_unstable();
+    if patches.is_empty() {
+        return if source == candidate {
+            Ok(())
+        } else {
+            Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
+        };
+    }
+    if patches.len() > 1 && !patches.is_sorted() {
+        patches.sort_unstable();
+    }
     let mut cursor = 0;
-    for (start, end) in patches {
+    for &(start, end) in patches.iter() {
         if start < cursor || end < start || end > source.len() as u64 {
             return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
         }

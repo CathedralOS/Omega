@@ -155,19 +155,27 @@ pub(crate) fn place_fixed_frame(
                             );
                         }
                     }
-                    if !offsets.contains(callee) {
-                        return Err(
+                    let callee_section_offset = if trampolines.is_empty() {
+                        offsets.get(callee).ok_or(
                             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
                                 callee,
                             ),
-                        );
-                    }
-                    let effective_callee = resolve_trampoline_target(&trampolines, callee);
-                    let callee_section_offset = offsets.get(effective_callee).ok_or(
-                        RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
-                            effective_callee,
-                        ),
-                    )?;
+                        )?
+                    } else {
+                        if !offsets.contains(callee) {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
+                                    callee,
+                                ),
+                            );
+                        }
+                        let effective_callee = resolve_trampoline_target(&trampolines, callee);
+                        offsets.get(effective_callee).ok_or(
+                            RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
+                                effective_callee,
+                            ),
+                        )?
+                    };
                     resolved.push(resolve(
                         fragments.target.architecture,
                         function.machine,
@@ -182,7 +190,7 @@ pub(crate) fn place_fixed_frame(
                         function_bytes,
                     )?);
                 }
-                if let Some(fixup) = instruction.normalized_foreign_call_fixup().cloned() {
+                if let Some(fixup) = instruction.normalized_foreign_call_fixup() {
                     let FunctionFragmentControlProvenance::NormalizedForeignCall {
                         invocation_site,
                         boundary,
@@ -487,7 +495,7 @@ pub(super) fn resolve_foreign(
     instruction_offset: u64,
     instruction_bytes: &[u8],
     function_section_offset: u64,
-    fixup: FunctionFragmentNormalizedForeignCallFixup,
+    fixup: &FunctionFragmentNormalizedForeignCallFixup,
     function_bytes: &[u8],
 ) -> Result<PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacementError> {
     if (invocation_site.operation().is_none() && !fixup.callbacks.is_empty())

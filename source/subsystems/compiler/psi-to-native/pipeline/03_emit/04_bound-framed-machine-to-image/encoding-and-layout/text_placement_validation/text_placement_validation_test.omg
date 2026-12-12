@@ -1,0 +1,109 @@
+// Unit tests for `text_placement_validation.omg` (Psi interpreter & native).
+
+use text_placement_validation.omg as tpv;
+
+public trait TextPlacementValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_nop_lengths_loop(
+    len: u64
+)
+    requires len <= 21u64
+    crashes? Trap
+    terminates by 21u64 - len
+{
+    transition (len < 21u64) {
+        false -> {
+        },
+        true -> {
+            mutable buf: [u8; 24];
+            let wrote: bool = |tpv|::write_x86_64_nop_padding(@mutable buf[..], 0u64, len);
+            require_ok(wrote);
+            require_ok(|tpv|::matches_x86_64_nop_padding(@buf[..len]));
+            match len > 0u64 {
+                true -> {
+                    // Corrupt the last byte and confirm rejection.
+                    buf[len - 1u64] = buf[len - 1u64] ^ 0xffu8;
+                    require_ok(!|tpv|::matches_x86_64_nop_padding(@buf[..len]));
+                },
+                false -> {
+                }
+            };
+            verify_nop_lengths_loop(len + 1u64)
+        }
+    }
+}
+
+public machine test_x86_64_nop_padding_and_alignment()
+    satisfies TextPlacementValidationTests::run
+    crashes? Trap
+{
+    verify_nop_lengths_loop(0u64);
+
+    // Alignment rounding on x86-64 (16-byte) vs AArch64 (unpadded).
+    let r0: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 0u64);
+    let r1: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 1u64);
+    let r16: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 16u64);
+    let r17: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 17u64);
+    let ra: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_AARCH64, 12u64);
+    require_ok(r0.status == |tpv|::TPV_OK && r0.padded_bytes == 0u64);
+    require_ok(r1.status == |tpv|::TPV_OK && r1.padded_bytes == 16u64);
+    require_ok(r16.status == |tpv|::TPV_OK && r16.padded_bytes == 16u64);
+    require_ok(r17.status == |tpv|::TPV_OK && r17.padded_bytes == 32u64);
+    require_ok(ra.status == |tpv|::TPV_OK && ra.padded_bytes == 12u64);
+}
+
+public machine test_unchanged_bytes_and_trampoline_fast_paths()
+    satisfies TextPlacementValidationTests::run
+    crashes? Trap
+{
+    let src: [u8; 10] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    mutable cand: [u8; 10] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    mutable patches: [|tpv|::PatchSpan; 4];
+
+    // Empty patches fast path: identical passes, single diff fails.
+    require_ok(|tpv|::validate_unchanged_bytes(@src[..], @cand[..], @mutable patches[..], 0u64) == |tpv|::TPV_OK);
+    cand[4u64] = 99u8;
+    require_ok(|tpv|::validate_unchanged_bytes(@src[..], @cand[..], @mutable patches[..], 0u64) == |tpv|::TPV_ERR_ARTIFACT_MISMATCH);
+
+    // Unsorted patches covering both modified spans get sorted and accepted.
+    cand[1u64] = 88u8;
+    patches[0u64] = |tpv|::PatchSpan { start: 4u64, end: 5u64 };
+    patches[1u64] = |tpv|::PatchSpan { start: 1u64, end: 2u64 };
+    require_ok(!|tpv|::patches_is_sorted(@patches[..], 2u64));
+    require_ok(|tpv|::validate_unchanged_bytes(@src[..], @cand[..], @mutable patches[..], 2u64) == |tpv|::TPV_OK);
+    require_ok(|tpv|::patches_is_sorted(@patches[..], 2u64));
+
+    // Overlapping patches are rejected.
+    patches[0u64] = |tpv|::PatchSpan { start: 1u64, end: 5u64 };
+    patches[1u64] = |tpv|::PatchSpan { start: 4u64, end: 6u64 };
+    require_ok(|tpv|::validate_unchanged_bytes(@src[..], @cand[..], @mutable patches[..], 2u64) == |tpv|::TPV_ERR_ARTIFACT_MISMATCH);
+
+    // Empty trampoline fast path, multi-hop chain, and cycle handling.
+    let no_tramps: [|tpv|::TrampolineEdge; 0] = [];
+    require_ok(|tpv|::resolve_internal_call_target(@no_tramps[..], 42u32) == 42u32);
+    let tramps: [|tpv|::TrampolineEdge; 3] = [
+        |tpv|::TrampolineEdge { from_machine: 1u32, to_machine: 2u32 },
+        |tpv|::TrampolineEdge { from_machine: 2u32, to_machine: 3u32 },
+        |tpv|::TrampolineEdge { from_machine: 10u32, to_machine: 10u32 }
+    ];
+    require_ok(|tpv|::resolve_internal_call_target(@tramps[..], 1u32) == 3u32);
+    require_ok(|tpv|::resolve_internal_call_target(@tramps[..], 10u32) == 10u32);
+    require_ok(|tpv|::resolve_internal_call_target(@tramps[..], 7u32) == 7u32);
+}
