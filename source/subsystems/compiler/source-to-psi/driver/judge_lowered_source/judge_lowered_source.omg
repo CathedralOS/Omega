@@ -1,0 +1,148 @@
+/*
+source-to-psi/driver/judge_lowered_source/judge_lowered_source.omg:
+1:1 Omega port of Stage 04-06 lowered source judgment control policies from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/judge_lowered_source.rs`
+
+Covers specialized demand gating in `SettledSource::freeze_for`, invocation
+provider attachment in `FrozenSource::judge_with_timings`, conservative
+mutable-stub witness retry policy in `SourcePublication::judge_lowered_with_policy`,
+and closure completion instruction delta accounting.
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const WITNESS_ACTION_ACCEPT: u8 = 0u8;
+public const WITNESS_ACTION_RETRY_CONCRETE: u8 = 1u8;
+public const WITNESS_ACTION_PROPAGATE_REJECTION: u8 = 2u8;
+
+public const MAX_WITNESS_INDICES: u64 = 16u64;
+
+public data SpecializedDemandGate [copy] {
+    has_demand: bool;
+    original_machine_count: u64;
+    current_machine_count: u64;
+    original_type_count: u64;
+    current_type_count: u64;
+}
+
+public data FrozenJudgmentPlan [copy] {
+    prepare_provider_choices: bool;
+    use_provider_declaration_roots: bool;
+    attach_calling_selections: bool;
+    attach_provider_selections: bool;
+}
+
+public data WitnessRetryDecision [copy] {
+    action: u8;
+    retry_witness_count: u64;
+    retry_witness_indices: [u64; 16];
+}
+
+// Mirrors `SettledSource::freeze_for` `DemandCompletion` check:
+// only evaluate specialized const arguments or layouts when demand is present
+// AND specialization added at least one new machine or type reference.
+public machine should_evaluate_specialized_demand(
+    gate: SpecializedDemandGate
+) -> bool
+    reaches none
+{
+    match !gate.has_demand {
+        true -> false,
+        false -> gate.original_machine_count != gate.current_machine_count || gate.original_type_count != gate.current_type_count
+    }
+}
+
+// Mirrors `FrozenSource::judge_with_timings` provider-selection wiring.
+public machine plan_frozen_judgment_providers(
+    override_count: u64,
+    default_count: u64
+) -> FrozenJudgmentPlan
+    reaches none
+{
+    match override_count == 0u64 && default_count == 0u64 {
+        true ->
+            FrozenJudgmentPlan {
+                prepare_provider_choices: false,
+                use_provider_declaration_roots: false,
+                attach_calling_selections: false,
+                attach_provider_selections: false
+            },
+        false ->
+            FrozenJudgmentPlan {
+                prepare_provider_choices: true,
+                use_provider_declaration_roots: true,
+                attach_calling_selections: true,
+                attach_provider_selections: true
+            }
+    }
+}
+
+// Mirrors `SourcePublication::judge_lowered_with_policy` witness-retry rule:
+// conservative mutable stubs affect only conformance witnesses; retry concrete
+// witness lowering ONLY when initial judgment failed solely in witnesses AND
+// mutable stubs + roster were present.
+public machine decide_witness_retry_action(
+    initial_accepted: bool,
+    used_mutable_stubs: bool,
+    has_roster: bool,
+    has_failing_witnesses: bool,
+    failing_witnesses: @[u64],
+    output: @mutable WitnessRetryDecision
+) -> u8
+    reaches none
+{
+    output.retry_witness_count = 0u64;
+    let action: u8 = match initial_accepted {
+        true -> WITNESS_ACTION_ACCEPT,
+        false ->
+            match used_mutable_stubs && has_roster && has_failing_witnesses {
+                false -> WITNESS_ACTION_PROPAGATE_REJECTION,
+                true -> {
+                    copy_witnesses(failing_witnesses, 0u64, output);
+                    WITNESS_ACTION_RETRY_CONCRETE
+                }
+            }
+    };
+    output.action = action;
+    action
+
+    machine copy_witnesses(
+        failing_witnesses: @[u64],
+        witness_index: u64,
+        output: @mutable WitnessRetryDecision
+    )
+        reaches none
+        requires witness_index <= failing_witnesses.length
+        terminates by failing_witnesses.length - witness_index
+    {
+        match witness_index == failing_witnesses.length {
+            true -> {
+            },
+            false -> {
+                match output.retry_witness_count < MAX_WITNESS_INDICES {
+                    true -> {
+                        let write_index: u64 = output.retry_witness_count;
+                        output.retry_witness_indices[write_index] = failing_witnesses[witness_index];
+                        output.retry_witness_count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                copy_witnesses(failing_witnesses, witness_index + 1u64, output)
+            }
+        }
+    }
+}
+
+// Mirrors `SourcePublication::complete_lowering` saturating instruction delta.
+public machine compute_closure_completion_delta(
+    prior_instructions: u64,
+    total_instructions: u64
+) -> u64
+    reaches none
+{
+    match total_instructions >= prior_instructions {
+        true -> total_instructions - prior_instructions,
+        false -> 0u64
+    }
+}
