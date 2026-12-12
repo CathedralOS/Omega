@@ -75,6 +75,8 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) has_select_transform: bool,
     /// Whether `WrappingAddI64Immediate { offset: i32 }` is available (x86-64).
     pub(crate) has_add_imm: bool,
+    /// The target has a two-operand product row whose clobbers are safe here.
+    pub(crate) has_mul_imm: bool,
     /// Whether `WrappingSubtractI64Immediate { immediate: u12 }` is available (both ISAs).
     pub(crate) has_sub_imm_u12: bool,
     /// Whether `Shift*I64Immediate` / `BitwiseAndI64Mask` are safe to introduce
@@ -477,6 +479,13 @@ fn collect_node_rewrites(
                 let Some(c) = c_opt else {
                     continue;
                 };
+                // IMUL sign-extends both immediate widths. Test the entire
+                // 64-bit bit pattern before admitting this alternative.
+                if caps.has_mul_imm
+                    && let Ok(factor) = i32::try_from(c as i64)
+                {
+                    equivs.push((class, ENode::MulImm(var, factor)));
+                }
                 if c == 0 {
                     equivs.push((class, ENode::Const(0)));
                 } else if c == 1 {
@@ -519,6 +528,9 @@ fn collect_node_rewrites(
             }
         }
 
+        // The general multiply is already in the class. It owns folding,
+        // constant decomposition and facts shared by both encodings.
+        ENode::MulImm(..) => {}
         ENode::AddImm(a, off) => {
             if off == 0 {
                 unions.push((class, a));

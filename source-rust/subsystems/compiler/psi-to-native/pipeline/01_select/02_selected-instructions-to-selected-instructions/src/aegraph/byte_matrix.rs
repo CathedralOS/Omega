@@ -156,6 +156,10 @@ fn execute(region: &[SelectedInstruction], inputs: [u64; INPUTS]) -> [u64; REGIS
             WrappingAddI64 => read(0).wrapping_add(read(1)),
             WrappingSubtractI64 => read(0).wrapping_sub(read(1)),
             WrappingMultiplyI64 => read(0).wrapping_mul(read(1)),
+            WrappingMultiplyI64Immediate { immediate }
+            | ExactMultiplyI64Immediate { immediate, .. } => {
+                read(0).wrapping_mul(i64::from(immediate) as u64)
+            }
             BitwiseAndI64 => read(0) & read(1),
             BitwiseOrI64 => read(0) | read(1),
             BitwiseXorI64 => read(0) ^ read(1),

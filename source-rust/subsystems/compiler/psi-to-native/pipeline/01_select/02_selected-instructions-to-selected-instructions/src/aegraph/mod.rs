@@ -1391,6 +1391,7 @@ fn optimize_pure_region(
     // Baseline cost of the unoptimized region (sum of latencies of instructions
     // currently in the region).
     let mut baseline_cycles: u32 = 0;
+    let mut checked_products = Vec::new();
 
     for inst in region {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
@@ -1429,7 +1430,15 @@ fn optimize_pure_region(
                 let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Mul(a, b);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
+                let product = eg.add(n);
+                if let SelectedInstructionKind::ExactMultiplyI64 {
+                    obligation,
+                    accepted_fact,
+                } = inst.kind
+                {
+                    checked_products.push((product, a, b, obligation, accepted_fact));
+                }
+                product
             }
             SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
                 let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
@@ -2170,9 +2179,28 @@ fn optimize_pure_region(
             attached_merged_prov = true;
         }
 
-        let inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
+        let mut inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
             class_vreg[eg.find_const(child).0 as usize]
         })?;
+        // Carry the proof only for the same checked multiplication. An
+        // equivalent result alone does not identify the original operands.
+        if let ENode::MulImm(source, immediate) = node {
+            let matches = |input, factor| {
+                eg.find_const(input) == eg.find_const(source)
+                    && eg.const_val(factor) == Some(i64::from(immediate) as u64)
+            };
+            for &(product, left, right, obligation, accepted_fact) in &checked_products {
+                if eg.find_const(product) == root && (matches(left, right) || matches(right, left))
+                {
+                    inst.kind = SelectedInstructionKind::ExactMultiplyI64Immediate {
+                        immediate,
+                        obligation,
+                        accepted_fact,
+                    };
+                    break;
+                }
+            }
+        }
         class_vreg[root.0 as usize] = Some(dst_vreg);
         emitted.push(inst);
     }
@@ -2478,6 +2506,7 @@ struct EmitRows<'env> {
     mul_row: &'env RegisterInstructionConstraint,
     ext_key: RegisterConstraintKey,
     ext_row: &'env RegisterInstructionConstraint,
+    mul_imm_key: Option<KeyRow<'env>>,
     add_imm_key: Option<KeyRow<'env>>,
     sub_imm_key: Option<KeyRow<'env>>,
     madd_key: Option<KeyRow<'env>>,
@@ -2514,6 +2543,11 @@ impl<'env> EmitRows<'env> {
         {
             return None;
         }
+        let mul_imm_key = keys.multiply_i64_immediate.and_then(|key| {
+            env.constraint(key)
+                .filter(|row| is_untied(row, 2))
+                .map(|row| (key, row))
+        });
         let add_imm_key = (arch == Architecture::X86_64)
             .then(|| {
                 env.constraint(keys.add_i64_immediate)
@@ -2584,6 +2618,7 @@ impl<'env> EmitRows<'env> {
             mul_row,
             ext_key: keys.extend_integer_word,
             ext_row,
+            mul_imm_key,
             add_imm_key,
             sub_imm_key,
             madd_key,
@@ -2615,6 +2650,9 @@ impl<'env> EmitRows<'env> {
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             has_select_transform: self.arch == Architecture::Aarch64 && self.select_key.is_some(),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
+            has_mul_imm: self
+                .mul_imm_key
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_add_imm: self
                 .add_imm_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
@@ -2674,6 +2712,10 @@ impl<'env> EmitRows<'env> {
                 self.sub_row
             }
             ENode::Mul(_, _) => self.mul_row,
+            ENode::MulImm(..) => match self.mul_imm_key {
+                Some((_, row)) => row,
+                None => return false,
+            },
             ENode::AddImm(_, _) => match self.add_imm_key {
                 Some((_, r)) => r,
                 None => return false,
@@ -2970,6 +3012,15 @@ impl<'env> EmitRows<'env> {
                 self.mul_row,
                 &[resolve(a)?, resolve(b)?, dst],
             ),
+            ENode::MulImm(source, immediate) => {
+                let (key, row) = self.mul_imm_key?;
+                make(
+                    SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate },
+                    key,
+                    row,
+                    &[resolve(source)?, dst],
+                )
+            }
             ENode::AddImm(a, offset) => {
                 let (key, row) = self.add_imm_key?;
                 make(
@@ -3643,6 +3694,90 @@ mod tests {
             contracts: Arc::new(contracts),
         };
         (func, env, keys, gpr64_class)
+    }
+
+    #[test]
+    fn immediate_products_preserve_the_original_checked_operands() {
+        use SelectedInstructionKind as Kind;
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]);
+        for factor in [
+            i64::from(i32::MIN) - 1,
+            i64::from(i32::MIN),
+            -129,
+            -128,
+            17,
+            48,
+            127,
+            129,
+            i64::from(i32::MAX),
+            i64::from(i32::MAX) + 2,
+            i64::from(u32::MAX),
+        ] {
+            for (left, right) in [(0, 1), (1, 0)] {
+                for checked in [false, true] {
+                    let build = |node, destination| {
+                        rows.build_instruction(
+                            node,
+                            VirtualRegisterId(destination),
+                            SelectedInstructionId(destination - 1),
+                            SelectedInstructionProvenance::default(),
+                            |child| Some(VirtualRegisterId(child.0)),
+                        )
+                        .unwrap()
+                    };
+                    let literal = build(ENode::Const(factor as u64), 1);
+                    let mut product = build(ENode::Mul(EClassId(left), EClassId(right)), 2);
+                    if checked {
+                        product.kind = Kind::ExactMultiplyI64 {
+                            obligation,
+                            accepted_fact,
+                        };
+                    }
+                    let (mut function, env, keys, class) = build_single_block_fn(
+                        target,
+                        1,
+                        2,
+                        vec![literal, product],
+                        VirtualRegisterId(2),
+                    );
+                    optimize_function_aegraph(&mut function, &env, &keys, class, None);
+                    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+                    let selected = &function.blocks[0].instructions;
+                    let Ok(immediate) = i32::try_from(factor) else {
+                        assert!(!selected.iter().any(|row| matches!(
+                            row.kind,
+                            Kind::ExactMultiplyI64Immediate { .. }
+                                | Kind::WrappingMultiplyI64Immediate { .. }
+                        )));
+                        continue;
+                    };
+                    let expected = if checked {
+                        Kind::ExactMultiplyI64Immediate {
+                            immediate,
+                            obligation,
+                            accepted_fact,
+                        }
+                    } else {
+                        Kind::WrappingMultiplyI64Immediate { immediate }
+                    };
+                    assert_eq!(selected.len(), 1, "factor {factor} {selected:?}");
+                    assert_eq!(selected[0].kind, expected, "factor {factor}");
+                    assert_eq!(
+                        selected[0].operands[0].virtual_register,
+                        VirtualRegisterId(0)
+                    );
+                    assert_eq!(
+                        selected[0].operands[1].virtual_register,
+                        VirtualRegisterId(2)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

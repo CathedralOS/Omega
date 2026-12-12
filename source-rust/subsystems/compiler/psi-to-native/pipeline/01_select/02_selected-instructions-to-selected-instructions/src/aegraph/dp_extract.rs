@@ -244,7 +244,7 @@ impl TargetCostModel {
             | ENode::ShrUImm(_, _)
             | ENode::ShrSImm(_, _)
             | ENode::AndMask(_, _) => t.shift_bitwise,
-            ENode::Mul(_, _) => t.mul,
+            ENode::Mul(_, _) | ENode::MulImm(_, _) => t.mul,
             ENode::Madd { .. } => t.madd,
             ENode::Select { .. } => t.select,
             ENode::VecZero => t.vec_zero,
@@ -761,7 +761,8 @@ const fn node_tie_rank(node: ENode) -> u8 {
         | ENode::VecFmaF32x4 { .. }
         | ENode::VecFmaF64x2 { .. }
         | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => 2,
-        ENode::AddImm(_, _)
+        ENode::MulImm(_, _)
+        | ENode::AddImm(_, _)
         | ENode::SubImm(_, _)
         | ENode::ShlImm(_, _)
         | ENode::ShrUImm(_, _)

@@ -52,6 +52,8 @@ pub(crate) enum ENode {
     Sub(EClassId, EClassId),
     /// 64-bit wrapping/exact multiplication (commutative).
     Mul(EClassId, EClassId),
+    /// A product with the sign-extended factor carried by x86-64 IMUL.
+    MulImm(EClassId, i32),
     /// x86-64 `WrappingAddI64Immediate { offset }` (`lea dst, [src + offset]`).
     AddImm(EClassId, i32),
     /// `WrappingSubtractI64Immediate { immediate }` (`sub dst, src, #imm`, `0..=4095`).
@@ -205,6 +207,7 @@ impl ENode {
             | Self::Add(..)
             | Self::Sub(..)
             | Self::Mul(..)
+            | Self::MulImm(..)
             | Self::AddImm(..)
             | Self::SubImm(..)
             | Self::AddShiftedLeft { .. }
@@ -266,7 +269,8 @@ impl ENode {
             Self::External(_) | Self::Const(_) | Self::ExternalVec(_) | Self::VecZero => {
                 ([z, z, z], 0)
             }
-            Self::AddImm(a, _)
+            Self::MulImm(a, _)
+            | Self::AddImm(a, _)
             | Self::SubImm(a, _)
             | Self::ShlImm(a, _)
             | Self::ShrUImm(a, _)
@@ -345,6 +349,7 @@ impl ENode {
                 let (x, y) = ord_pair(a, b);
                 Self::Mul(x, y)
             }
+            Self::MulImm(source, factor) => Self::MulImm(find(source), factor),
             Self::AddImm(a, off) => Self::AddImm(find(a), off),
             Self::SubImm(a, imm) => Self::SubImm(find(a), imm),
             Self::AddShiftedLeft { base, index, shift } => Self::AddShiftedLeft {
@@ -550,6 +555,11 @@ impl ENode {
                 mix(5);
                 mix(u64::from(a.0));
                 mix(u64::from(b.0));
+            }
+            Self::MulImm(source, factor) => {
+                mix(56);
+                mix(u64::from(source.0));
+                mix(factor as u32 as u64);
             }
             Self::AddImm(a, off) => {
                 mix(6);
@@ -1652,6 +1662,7 @@ impl AeGraph {
                 ValueRange::new(i128::from(i16::MIN), i128::from(i16::MAX))
             }
             ENode::External(_)
+            | ENode::MulImm(..)
             | ENode::AddImm(..)
             | ENode::SubImm(..)
             | ENode::AddShiftedLeft { .. }
