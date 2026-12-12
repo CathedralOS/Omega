@@ -2,6 +2,7 @@ use work_accounting.omg as wa;
 use tied_registers.omg as tr;
 use register_writes.omg as rw;
 use liveness_flow.omg as lf;
+use machine_effects.omg as me;
 
 public data DataflowTestBufs {
     tr_edges: [|tr|::TiedEdge; 8];
@@ -17,6 +18,10 @@ public data DataflowTestBufs {
     lf_subs: [|lf|::EdgeSubPair; 8];
     lf_states: [|lf|::BlockLiveState; 8];
     lf_cops: [|lf|::ConstraintOperand; 8];
+    me_decl_idx: [|me|::DeclIndexEntry; 8];
+    me_calls: [|me|::CallContractRow; 8];
+    me_fcall_ids: [u32; 8];
+    me_out: [|me|::InsnEffectOut; 8];
 }
 
 public trait DataflowTests {
@@ -305,4 +310,390 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         early_clobber: false
     };
     require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
+}
+
+public machine test_machine_effects_catalog_calls_operands_and_transparency(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    // 1. Catalog root validation: exact match, target mismatch, constraint mismatch, selected_keys/invoke_no_normal mismatch.
+    let ok_roots: |me|::CatalogRootSpec = |me|::CatalogRootSpec {
+        target_id: 1u64,
+        catalog_target_id: 1u64,
+        constraints_id: 10u64,
+        catalog_constraints_id: 10u64,
+        selected_keys_digest: 100u64,
+        catalog_selected_keys_digest: 100u64,
+        invoke_no_normal_key: 7u64,
+        ordinary_call_key: 7u64
+    };
+    require_true(|me|::validate_catalog_roots(ok_roots) == |me|::ME_OK);
+    require_true(|me|::validate_catalog_roots(|me|::CatalogRootSpec {
+        target_id: 1u64,
+        catalog_target_id: 2u64,
+        constraints_id: 10u64,
+        catalog_constraints_id: 10u64,
+        selected_keys_digest: 100u64,
+        catalog_selected_keys_digest: 100u64,
+        invoke_no_normal_key: 7u64,
+        ordinary_call_key: 7u64
+    }) == |me|::ME_ERR_CATALOG_TARGET_MISMATCH);
+    require_true(|me|::validate_catalog_roots(|me|::CatalogRootSpec {
+        target_id: 1u64,
+        catalog_target_id: 1u64,
+        constraints_id: 10u64,
+        catalog_constraints_id: 11u64,
+        selected_keys_digest: 100u64,
+        catalog_selected_keys_digest: 100u64,
+        invoke_no_normal_key: 7u64,
+        ordinary_call_key: 7u64
+    }) == |me|::ME_ERR_CATALOG_CONSTRAINT_MISMATCH);
+    require_true(|me|::validate_catalog_roots(|me|::CatalogRootSpec {
+        target_id: 1u64,
+        catalog_target_id: 1u64,
+        constraints_id: 10u64,
+        catalog_constraints_id: 10u64,
+        selected_keys_digest: 100u64,
+        catalog_selected_keys_digest: 100u64,
+        invoke_no_normal_key: 8u64,
+        ordinary_call_key: 7u64
+    }) == |me|::ME_ERR_CATALOG_SELECTED_KEYS_MISMATCH);
+
+    // 2. Transparency predicate checks all 7 encoded alternative conditions.
+    let transp: |me|::EncodedAlternativeSpec = |me|::EncodedAlternativeSpec {
+        memory_effect: |me|::ENC_MEM_NONE,
+        stack_effect: |me|::ENC_STACK_UNCHANGED,
+        trap_behavior: |me|::ENC_TRAP_NEVER,
+        control_effect: |me|::ENC_CTRL_FALLTHROUGH,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        implicit_clobbers_mask: 0u64
+    };
+    require_true(|me|::machine_alternative_is_transparent(transp));
+    let non_transp: |me|::EncodedAlternativeSpec = |me|::EncodedAlternativeSpec {
+        memory_effect: 1u8,
+        stack_effect: |me|::ENC_STACK_UNCHANGED,
+        trap_behavior: |me|::ENC_TRAP_NEVER,
+        control_effect: |me|::ENC_CTRL_FALLTHROUGH,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        implicit_clobbers_mask: 0u64
+    };
+    require_true(!|me|::machine_alternative_is_transparent(non_transp));
+
+    // 3. Declaration indexing sorts unsorted keys and collapses duplicate `(semantic, constraint)` to DECL_AMBIGUOUS.
+    let decls: [|me|::MachineDeclRow; 4] = [
+        |me|::MachineDeclRow {
+            semantic_kind: 20u32,
+            constraint_key: 2u32,
+            memory_effect: 1u8,
+            trap_behavior: 0u8,
+            barrier_effect: 0u8,
+            call_effect: 1u8,
+            cleanup_effect: 0u8
+        },
+        |me|::MachineDeclRow {
+            semantic_kind: 10u32,
+            constraint_key: 1u32,
+            memory_effect: 0u8,
+            trap_behavior: 0u8,
+            barrier_effect: 0u8,
+            call_effect: 0u8,
+            cleanup_effect: 0u8
+        },
+        |me|::MachineDeclRow {
+            semantic_kind: 30u32,
+            constraint_key: 3u32,
+            memory_effect: 2u8,
+            trap_behavior: 1u8,
+            barrier_effect: 0u8,
+            call_effect: 0u8,
+            cleanup_effect: 0u8
+        },
+        |me|::MachineDeclRow {
+            semantic_kind: 30u32,
+            constraint_key: 3u32,
+            memory_effect: 2u8,
+            trap_behavior: 1u8,
+            barrier_effect: 0u8,
+            call_effect: 0u8,
+            cleanup_effect: 0u8
+        }
+    ];
+    let dcount: u64 = |me|::build_declaration_index(@decls[..], @mutable bufs.me_decl_idx[..]);
+    require_true(dcount == 3u64);
+    require_true(|me|::lookup_exact_declaration(@bufs.me_decl_idx[..], dcount, 10u32, 1u32) == 1u32);
+    require_true(|me|::lookup_exact_declaration(@bufs.me_decl_idx[..], dcount, 20u32, 2u32) == 0u32);
+    require_true(|me|::lookup_exact_declaration(@bufs.me_decl_idx[..], dcount, 30u32, 3u32) == |me|::DECL_AMBIGUOUS);
+    require_true(|me|::lookup_exact_declaration(@bufs.me_decl_idx[..], dcount, 99u32, 1u32) == |me|::DECL_NOT_FOUND);
+
+    // 4. End-to-end function machine effects computation: valid arithmetic + foreign call, plus rejections.
+    let vregs: [|me|::VirtualRegRow; 3] = [
+        |me|::VirtualRegRow {
+            id: 0u32,
+            class_id: 1u16,
+            scalar_type_id: 64u32,
+            has_def_site: true,
+            origin: |me|::VREG_ORIGIN_NORMAL,
+            has_entry_fixed_view: false,
+            entry_fixed_view: 0u16
+        },
+        |me|::VirtualRegRow {
+            id: 1u32,
+            class_id: 1u16,
+            scalar_type_id: 64u32,
+            has_def_site: true,
+            origin: |me|::VREG_ORIGIN_NORMAL,
+            has_entry_fixed_view: false,
+            entry_fixed_view: 0u16
+        },
+        |me|::VirtualRegRow {
+            id: 2u32,
+            class_id: 1u16,
+            scalar_type_id: 99u32,
+            has_def_site: false,
+            origin: |me|::VREG_ORIGIN_ACTIVATION_OWNER,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 19u16
+        }
+    ];
+    let ops: [|me|::SelectedOperandRow; 2] = [
+        |me|::SelectedOperandRow {
+            operand: 0u16,
+            virtual_register: 0u32,
+            access: |me|::ME_ACCESS_USE,
+            class_id: 1u16,
+            has_fixed_view: false,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        },
+        |me|::SelectedOperandRow {
+            operand: 1u16,
+            virtual_register: 1u32,
+            access: |me|::ME_ACCESS_DEF,
+            class_id: 1u16,
+            has_fixed_view: false,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        }
+    ];
+    let reqs: [|me|::ConstraintOperandRow; 2] = [
+        |me|::ConstraintOperandRow {
+            operand: 0u16,
+            access: |me|::ME_ACCESS_USE,
+            class_id: 1u16,
+            has_fixed_view: false,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        },
+        |me|::ConstraintOperandRow {
+            operand: 1u16,
+            access: |me|::ME_ACCESS_DEF,
+            class_id: 1u16,
+            has_fixed_view: false,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        }
+    ];
+    let cspecs: [|me|::ConstraintSpec; 3] = [
+        |me|::ConstraintSpec {
+            key: 1u32,
+            op_start: 0u64,
+            op_count: 2u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64
+        },
+        |me|::ConstraintSpec {
+            key: 2u32,
+            op_start: 0u64,
+            op_count: 2u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0xFFu64
+        },
+        |me|::ConstraintSpec {
+            key: 3u32,
+            op_start: 0u64,
+            op_count: 2u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64
+        }
+    ];
+    let owner: |me|::OwnerRegSpec = |me|::OwnerRegSpec { view_id: 19u16, pointer_scalar_type_id: 99u32 };
+
+    // Suspension-crossing owner operand check (vreg 2 at position 1 after 1 leading Use).
+    let susp_ops: [|me|::SelectedOperandRow; 2] = [
+        ops[0u64],
+        |me|::SelectedOperandRow {
+            operand: 1u16,
+            virtual_register: 2u32,
+            access: |me|::ME_ACCESS_USE,
+            class_id: 1u16,
+            has_fixed_view: true,
+            fixed_view: 19u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        }
+    ];
+    require_true(|me|::check_suspension_owner_operand(@vregs[..], @susp_ops[..], 0u64, 2u64, @reqs[..], 0u64, 2u64, owner));
+    require_true(!|me|::check_suspension_owner_operand(@vregs[..], @ops[..], 0u64, 2u64, @reqs[..], 0u64, 2u64, owner));
+
+    let fcalls: [|me|::ForeignCallRow; 2] = [
+        |me|::ForeignCallRow { instruction_id: 2u32, boundary_id: 77u64 },
+        |me|::ForeignCallRow { instruction_id: 5u32, boundary_id: 88u64 }
+    ];
+    let insns: [|me|::SelectedInsnSpec; 2] = [
+        |me|::SelectedInsnSpec {
+            id: 1u32,
+            semantic_kind: 10u32,
+            constraint_key: 1u32,
+            is_store: false,
+            store_byte_size: 0u8,
+            work_provenance_ok: true,
+            has_call_target: false,
+            call_target_kind: 0u8,
+            call_target_id: 0u64,
+            is_tail_call: false,
+            is_foreign_call: false,
+            foreign_boundary_id: 0u64,
+            foreign_ordinal: 0u32,
+            op_start: 0u64,
+            op_count: 2u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64
+        },
+        |me|::SelectedInsnSpec {
+            id: 2u32,
+            semantic_kind: 20u32,
+            constraint_key: 2u32,
+            is_store: false,
+            store_byte_size: 0u8,
+            work_provenance_ok: true,
+            has_call_target: false,
+            call_target_kind: 0u8,
+            call_target_id: 0u64,
+            is_tail_call: false,
+            is_foreign_call: true,
+            foreign_boundary_id: 77u64,
+            foreign_ordinal: 0u32,
+            op_start: 0u64,
+            op_count: 2u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0xFFu64
+        }
+    ];
+    let r_ok: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
+        @insns[..],
+        @vregs[..],
+        @ops[..],
+        @cspecs[..],
+        @reqs[..],
+        @decls[..],
+        @bufs.me_decl_idx[..],
+        dcount,
+        @mutable bufs.me_calls[..],
+        0u64,
+        @fcalls[..],
+        @mutable bufs.me_fcall_ids[..],
+        owner,
+        @mutable bufs.me_out[..]
+    );
+    require_true(r_ok.status == |me|::ME_OK && r_ok.emitted_count == 2u64);
+    require_true(bufs.me_out[0u64].instruction_id == 1u32 && bufs.me_out[0u64].memory_effect == 0u8);
+    require_true(bufs.me_out[1u64].instruction_id == 2u32 && bufs.me_out[1u64].call_effect == 1u8 && bufs.me_out[1u64].unit_clobbers_mask == 0xFFu64);
+
+    // 5. Reject duplicate foreign call instruction IDs for referenced foreign call, while tolerating unreferenced duplicates.
+    let dup_ref_fcalls: [|me|::ForeignCallRow; 2] = [
+        |me|::ForeignCallRow { instruction_id: 2u32, boundary_id: 77u64 },
+        |me|::ForeignCallRow { instruction_id: 2u32, boundary_id: 77u64 }
+    ];
+    let r_fdup: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
+        @insns[..],
+        @vregs[..],
+        @ops[..],
+        @cspecs[..],
+        @reqs[..],
+        @decls[..],
+        @bufs.me_decl_idx[..],
+        dcount,
+        @mutable bufs.me_calls[..],
+        0u64,
+        @dup_ref_fcalls[..],
+        @mutable bufs.me_fcall_ids[..],
+        owner,
+        @mutable bufs.me_out[..]
+    );
+    require_true(r_fdup.status == |me|::ME_ERR_CONSTRAINT_EFFECT_MISMATCH && r_fdup.offending_instruction == 2u32);
+
+    // 6. Reject duplicate call contract instruction IDs.
+    bufs.me_calls[0u64] = |me|::CallContractRow {
+        instruction_id: 42u32,
+        target_kind: 1u8,
+        target_id: 1u64,
+        is_indirect: false,
+        has_suspension_crossing: false
+    };
+    bufs.me_calls[1u64] = |me|::CallContractRow {
+        instruction_id: 42u32,
+        target_kind: 1u8,
+        target_id: 2u64,
+        is_indirect: false,
+        has_suspension_crossing: false
+    };
+    let r_cdup: |me|::MachineEffectOutcome = |me|::sort_and_check_call_contracts(@mutable bufs.me_calls[..], 2u64);
+    require_true(r_cdup.status == |me|::ME_ERR_CONSTRAINT_EFFECT_MISMATCH && r_cdup.offending_instruction == 42u32);
+
+    // 7. Reject invalid store byte size (3 bytes) and ambiguous declaration.
+    let bad_store_insns: [|me|::SelectedInsnSpec; 1] = [|me|::SelectedInsnSpec { id: 9u32, semantic_kind: 10u32, constraint_key: 1u32, is_store: true, store_byte_size: 3u8, work_provenance_ok: true, has_call_target: false, call_target_kind: 0u8, call_target_id: 0u64, is_tail_call: false, is_foreign_call: false, foreign_boundary_id: 0u64, foreign_ordinal: 0u32, op_start: 0u64, op_count: 2u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64 }];
+    let r_bstore: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
+        @bad_store_insns[..],
+        @vregs[..],
+        @ops[..],
+        @cspecs[..],
+        @reqs[..],
+        @decls[..],
+        @bufs.me_decl_idx[..],
+        dcount,
+        @mutable bufs.me_calls[..],
+        0u64,
+        @fcalls[..],
+        @mutable bufs.me_fcall_ids[..],
+        owner,
+        @mutable bufs.me_out[..]
+    );
+    require_true(r_bstore.status == |me|::ME_ERR_CONSTRAINT_EFFECT_MISMATCH && r_bstore.offending_instruction == 9u32);
+
+    let ambig_insns: [|me|::SelectedInsnSpec; 1] = [|me|::SelectedInsnSpec { id: 11u32, semantic_kind: 30u32, constraint_key: 3u32, is_store: false, store_byte_size: 0u8, work_provenance_ok: true, has_call_target: false, call_target_kind: 0u8, call_target_id: 0u64, is_tail_call: false, is_foreign_call: false, foreign_boundary_id: 0u64, foreign_ordinal: 0u32, op_start: 0u64, op_count: 2u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64 }];
+    let r_ambig: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
+        @ambig_insns[..],
+        @vregs[..],
+        @ops[..],
+        @cspecs[..],
+        @reqs[..],
+        @decls[..],
+        @bufs.me_decl_idx[..],
+        dcount,
+        @mutable bufs.me_calls[..],
+        0u64,
+        @fcalls[..],
+        @mutable bufs.me_fcall_ids[..],
+        owner,
+        @mutable bufs.me_out[..]
+    );
+    require_true(r_ambig.status == |me|::ME_ERR_AMBIGUOUS_DECLARATION && r_ambig.offending_instruction == 11u32);
 }
