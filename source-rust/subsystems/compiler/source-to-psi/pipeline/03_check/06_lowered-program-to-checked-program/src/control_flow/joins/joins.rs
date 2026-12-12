@@ -192,7 +192,7 @@ impl JoinPlan {
         // Only actual demanded snapshots participate. Group them once by the
         // owning block, using the already validated dense block roster rather
         // than scanning all values again for each join or allocating by raw IDs.
-        let mut snapshots = vec![Vec::new(); lowered.blocks.len()];
+        let mut snapshots: Vec<Vec<(ValueId, ScalarType)>> = Vec::new();
         for (value, row) in tables.values.iter() {
             let ValueOrigin::StorageContent { place, after: None } = row.origin else {
                 continue;
@@ -241,6 +241,9 @@ impl JoinPlan {
                 ));
             }
             if !matches!(row.scalar_type, ScalarType::Callable(_)) {
+                if snapshots.is_empty() {
+                    snapshots.resize_with(lowered.blocks.len(), Vec::new);
+                }
                 snapshots[position].push((value, row.scalar_type));
             }
         }
@@ -268,11 +271,14 @@ impl JoinPlan {
             let mut backedge = false;
             let mut all_bind_parameters = true;
             let mut has_incoming = false;
-            for &edge in graph.incoming_edges(block)? {
+            for (&edge, &source_block) in graph
+                .incoming_edges(block)?
+                .iter()
+                .zip(graph.predecessors(block)?)
+            {
                 has_incoming = true;
                 let point = ProgramPoint::Edge(edge);
-                let (source, _) = graph.locate(point)?;
-                let source = usize::try_from(source.get() - 1).expect("dense block");
+                let source = usize::try_from(source_block.get() - 1).expect("dense block");
                 let arguments = arrival(&lowered.blocks[source].terminator, edge);
                 // Dispatch payloads use their own evidence. A recurrence predicate
                 // needs ordinary argument bindings on every edge, including backedges.
@@ -286,9 +292,14 @@ impl JoinPlan {
                     }
                 }
             }
+            let block_snapshots = if snapshots.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut snapshots[position])
+            };
             candidates.push(Candidate {
                 position,
-                snapshots: std::mem::take(&mut snapshots[position]),
+                snapshots: block_snapshots,
                 edges: start..incoming.len(),
                 cyclic: graph.in_cycle(block)?,
                 recurrence: backedge && all_bind_parameters,

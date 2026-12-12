@@ -70,7 +70,10 @@ pub(crate) fn admit(
     }
     let mut scoped = true;
     invariant.predicate.visit_value_ids(|value| {
-        scoped &= match tables.values.get(value).map(|row| row.origin) {
+        if !scoped {
+            return;
+        }
+        scoped = match tables.values.get(value).map(|row| row.origin) {
             Some(ValueOrigin::MachineParameter { .. }) => true,
             Some(ValueOrigin::BlockParameter { block, .. }) => block == header,
             _ => false,
@@ -82,6 +85,11 @@ pub(crate) fn admit(
     // Lowering issues arrivals in edge order. Accept any ordering that names
     // every actual incoming edge exactly once, including independently formed rows.
     let incoming = graph.incoming_edges(header)?;
+    if invariant.arrivals.len() < incoming.len() {
+        return Err(refuse(
+            "an edge into a block owes its invariant not exactly once",
+        ));
+    }
     if !invariant
         .arrivals
         .iter()

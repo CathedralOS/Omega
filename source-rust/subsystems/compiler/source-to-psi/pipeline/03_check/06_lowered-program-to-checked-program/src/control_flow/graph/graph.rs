@@ -54,15 +54,20 @@ impl Graph {
             obligation: None,
         };
         let count = lowered.blocks.len();
+        let mut block_ends = Vec::with_capacity(count);
+        let mut total_operations = 0usize;
         for (position, block) in lowered.blocks.iter().enumerate() {
             if index(block.id.get()) != position {
                 return Err(refuse("blocks are not dense in identity order"));
             }
+            let op_len = block.operations.len();
+            block_ends.push(op_len);
+            total_operations += op_len;
         }
         if index(lowered.entry.get()) >= count {
             return Err(refuse("entry block is past the end"));
         }
-        let mut operations: Vec<Option<(BlockId, usize)>> = Vec::new();
+        let mut operations: Vec<Option<(BlockId, usize)>> = vec![None; total_operations];
         for block in &lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
                 let slot = index(operation.id.get());
@@ -99,22 +104,27 @@ impl Graph {
             succ_offsets[slot + 1] += succ_offsets[slot];
         }
         let total_block_edges = incoming_offsets[count];
-        let mut pred_cursor = incoming_offsets[..count].to_vec();
-        let mut succ_cursor = succ_offsets[..count].to_vec();
-        let mut predecessor_blocks = vec![lowered.entry; total_block_edges];
-        let mut incoming_edges = vec![EdgeId::new(1).unwrap(); total_block_edges];
-        let mut succ_targets = vec![lowered.entry; total_block_edges];
-        for (id, edge) in tables.edges.iter() {
-            if let Destination::Block(target) = edge.destination {
-                let p_slot = &mut pred_cursor[index(target.get())];
-                predecessor_blocks[*p_slot] = edge.source;
-                incoming_edges[*p_slot] = id;
-                *p_slot += 1;
-                let s_slot = &mut succ_cursor[index(edge.source.get())];
-                succ_targets[*s_slot] = target;
-                *s_slot += 1;
+        let (predecessor_blocks, incoming_edges, succ_targets) = if total_block_edges == 0 {
+            (Vec::new(), Vec::new(), Vec::new())
+        } else {
+            let mut pred_cursor = incoming_offsets[..count].to_vec();
+            let mut succ_cursor = succ_offsets[..count].to_vec();
+            let mut predecessor_blocks = vec![lowered.entry; total_block_edges];
+            let mut incoming_edges = vec![EdgeId::new(1).unwrap(); total_block_edges];
+            let mut succ_targets = vec![lowered.entry; total_block_edges];
+            for (id, edge) in tables.edges.iter() {
+                if let Destination::Block(target) = edge.destination {
+                    let p_slot = &mut pred_cursor[index(target.get())];
+                    predecessor_blocks[*p_slot] = edge.source;
+                    incoming_edges[*p_slot] = id;
+                    *p_slot += 1;
+                    let s_slot = &mut succ_cursor[index(edge.source.get())];
+                    succ_targets[*s_slot] = target;
+                    *s_slot += 1;
+                }
             }
-        }
+            (predecessor_blocks, incoming_edges, succ_targets)
+        };
         let mut cleanup_counts = vec![0; tables_edges.len()];
         for block in &lowered.blocks {
             for (edge, actions) in block.terminator.cleanup_rosters() {
@@ -130,11 +140,6 @@ impl Graph {
                 *count = actions.len();
             }
         }
-        let block_ends = lowered
-            .blocks
-            .iter()
-            .map(|block| block.operations.len())
-            .collect();
         let ordered = ordered_blocks(
             std::iter::once(lowered.entry).chain(
                 (1..=count).map(|raw| BlockId::new(raw as u64).expect("dense block identity")),
@@ -142,7 +147,7 @@ impl Graph {
             &succ_offsets,
             &succ_targets,
         );
-        let roots = roots::virtual_entries(
+        let (roots, has_disconnected_roots) = roots::virtual_entries(
             lowered.entry,
             &incoming_offsets,
             &predecessor_blocks,
@@ -153,7 +158,7 @@ impl Graph {
         // The legacy traversal may start inside a disconnected downstream
         // component before visiting its source. Keep that consumer order, but
         // dominance needs the actual reverse postorder of the virtual entries.
-        let disconnected_order = (roots.iter().filter(|&&root| root).count() > 1).then(|| {
+        let disconnected_order = has_disconnected_roots.then(|| {
             ordered_blocks(
                 roots
                     .iter()
@@ -317,10 +322,10 @@ impl Graph {
     /// Whether every path to `used` passes `available` first.
     pub(crate) fn dominates(&self, available: ProgramPoint, used: ProgramPoint) -> Checked<bool> {
         let (used_block, used_position, used_dominance) = self.locate_with_dominance(used)?;
-        let (block, position, dominance) = self.locate_with_dominance(available)?;
         if available == used {
             return Ok(true);
         }
+        let (block, position, dominance) = self.locate_with_dominance(available)?;
         let cleanup = |point| match point {
             ProgramPoint::BeforeCleanup {
                 edge,
@@ -462,8 +467,26 @@ fn cyclic_blocks(
     reverse_postorder: &[BlockId],
 ) -> Vec<bool> {
     let count = succ_offsets.len().saturating_sub(1);
-    let mut assigned = vec![false; count];
     let mut cyclic = vec![false; count];
+    if count == 0 || succ_targets.is_empty() {
+        return cyclic;
+    }
+    // A DFS forest reverse postorder is a strict topological order iff no edge
+    // points to an equal-or-earlier RPO rank; acyclic machines skip Kosaraju.
+    let mut rpo_rank = vec![0usize; count];
+    for (rank, &block) in reverse_postorder.iter().enumerate() {
+        rpo_rank[index(block.get())] = rank;
+    }
+    let has_backedge = (0..count).any(|source_slot| {
+        let source_rank = rpo_rank[source_slot];
+        succ_targets[succ_offsets[source_slot]..succ_offsets[source_slot + 1]]
+            .iter()
+            .any(|target| rpo_rank[index(target.get())] <= source_rank)
+    });
+    if !has_backedge {
+        return cyclic;
+    }
+    let mut assigned = vec![false; count];
     let mut component = Vec::new();
     let mut pending = Vec::new();
     for &root in reverse_postorder {
