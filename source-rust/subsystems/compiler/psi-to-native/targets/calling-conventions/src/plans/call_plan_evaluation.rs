@@ -27,6 +27,20 @@ pub fn evaluate_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
+    evaluate_signature(policy, signature, LargeArguments::Inline)
+}
+
+#[derive(Clone, Copy)]
+enum LargeArguments {
+    Inline,
+    IndirectCopy,
+}
+
+fn evaluate_signature(
+    policy: CallingPolicy,
+    signature: &CallSignature,
+    system_v_arguments: LargeArguments,
+) -> Result<CallPlan, PlanDiagnostic> {
     validate_signature_shapes(policy, signature)?;
     let has_zst_param = signature
         .parameters
@@ -34,7 +48,7 @@ pub fn evaluate_call_plan(
         .any(|shape| shape.byte_size == 0 && !borrowed_class(shape.class));
     let has_zst_result = signature.result.is_some_and(|shape| shape.byte_size == 0);
     let mut plan = if !has_zst_param && !has_zst_result {
-        evaluate_policy_call_plan(policy, signature)?
+        evaluate_policy_call_plan(policy, signature, system_v_arguments)?
     } else {
         let runtime_signature = CallSignature {
             parameters: signature
@@ -45,7 +59,7 @@ pub fn evaluate_call_plan(
                 .collect(),
             result: signature.result.filter(|shape| shape.byte_size != 0),
         };
-        let mut plan = evaluate_policy_call_plan(policy, &runtime_signature)?;
+        let mut plan = evaluate_policy_call_plan(policy, &runtime_signature, system_v_arguments)?;
         if has_zst_param {
             let mut runtime_parameters = plan.parameters.into_iter();
             plan.parameters = signature
@@ -83,10 +97,11 @@ pub fn evaluate_call_plan(
 fn evaluate_policy_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
+    system_v_arguments: LargeArguments,
 ) -> Result<CallPlan, PlanDiagnostic> {
     match policy {
         CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(signature),
-        CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(signature),
+        CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(signature, system_v_arguments),
         CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => {
             evaluate_aapcs64(policy, signature, &AARCH64_INTEGER_INPUTS[..8])
         }
@@ -623,7 +638,10 @@ fn evaluate_microsoft_x64(signature: &CallSignature) -> Result<CallPlan, PlanDia
     })
 }
 
-fn evaluate_system_v_amd64(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
+fn evaluate_system_v_amd64(
+    signature: &CallSignature,
+    large_arguments: LargeArguments,
+) -> Result<CallPlan, PlanDiagnostic> {
     let integer = [
         MachineRegister::X86Rdi,
         MachineRegister::X86Rsi,
@@ -640,7 +658,7 @@ fn evaluate_system_v_amd64(signature: &CallSignature) -> Result<CallPlan, PlanDi
         MachineRegister::X86Xmm,
         NativeCallingConvention::SystemVAMD64.integer_result_registers(),
         16,
-        CallingPolicy::SystemVAMD64.ordinary_clobbers(),
+        large_arguments,
     )?;
     if let Some(result) = plan.result.as_mut()
         && result.shape.class.is_integer()
@@ -688,12 +706,17 @@ const AARCH64_INTEGER_INPUTS: [MachineRegister; 15] = [
     MachineRegister::Aarch64X(15),
 ];
 
-/// Direct calls may use a larger general-purpose bank. Both conventions
-/// assign SIMD arguments independently and use identical result locations.
+/// Both endpoints of a direct-only call are lowered together. System V can
+/// pass a pointer to a private by-value copy for memory-class arguments,
+/// avoiding one placement and virtual register per eightbyte. AAPCS64 can
+/// use a larger general-purpose bank. Neither changes external ABI plans.
 pub fn evaluate_direct_only_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
+    if policy == CallingPolicy::SystemVAMD64 {
+        return evaluate_signature(policy, signature, LargeArguments::IndirectCopy);
+    }
     let mut integer_slots = 0usize;
     if !policy.is_aapcs64()
         || signature.result.is_some_and(|result| {
@@ -734,7 +757,7 @@ fn evaluate_aapcs64(
         MachineRegister::Aarch64V,
         NativeCallingConvention::Aapcs64.integer_result_registers(),
         16,
-        policy.ordinary_clobbers(),
+        LargeArguments::IndirectCopy,
     )?;
     if let Some(result) = plan.result.as_mut()
         && result.shape.class.is_integer()
@@ -763,7 +786,7 @@ fn evaluate_split_bank_call(
     float_register: impl Fn(u8) -> MachineRegister + Copy,
     integer_results: &[MachineRegister],
     stack_alignment: u16,
-    ordinary_clobbers: RegisterSet,
+    large_arguments: LargeArguments,
 ) -> Result<CallPlan, PlanDiagnostic> {
     let mut integer_index = usize::from(
         policy == CallingPolicy::SystemVAMD64
@@ -873,7 +896,7 @@ fn evaluate_split_bank_call(
             }
             float_index += registers_needed;
         } else if float_members.is_none() && shape.byte_size > 16 {
-            if policy.is_aapcs64() {
+            if matches!(large_arguments, LargeArguments::IndirectCopy) {
                 let pointer =
                     indirect_pointer(integer_registers, &mut integer_index, &mut stack_offset)?;
                 locations.push(ValueLocation::indirect(
@@ -950,7 +973,7 @@ fn evaluate_split_bank_call(
         parameters,
         result: result_placement(signature.result, integer_results, float_register)?,
         callback_materializations: Vec::new(),
-        ordinary_clobbers,
+        ordinary_clobbers: policy.ordinary_clobbers(),
         stack_alignment,
         shadow_bytes: 0,
         entry_control: EntryControl::CallReturn,
@@ -1282,6 +1305,79 @@ fn stack_end(offset: u32, byte_size: u32) -> Result<u32, PlanDiagnostic> {
 #[cfg(test)]
 mod stack_placement_tests {
     use super::*;
+
+    #[test]
+    fn private_system_v_calls_copy_large_records_without_fragmenting_them() {
+        let large = ValueShape::integer(1 << 20, 16);
+        let signature = CallSignature {
+            parameters: vec![
+                ValueShape::integer(0, 1),
+                large,
+                ValueShape::borrowed_reference(large.byte_size, large.alignment),
+                ValueShape::integer(16, 8),
+            ],
+            result: Some(large),
+        };
+        let policy = CallingPolicy::SystemVAMD64;
+        let direct = evaluate_direct_only_call_plan(policy, &signature).unwrap();
+        let external = evaluate_call_plan(policy, &signature).unwrap();
+        assert_eq!(direct.result, external.result);
+        assert!(direct.parameters[0].locations.is_empty());
+        // The hidden result occupies RDI. The owned copy and the borrowed
+        // parameter each get their own pointer, and only one reserves space.
+        assert_eq!(
+            direct.parameters[1].locations,
+            [ValueLocation::indirect(
+                IndirectPointerLocation::Register(MachineRegister::X86Rsi),
+                Some(0),
+                large.byte_size,
+                large.alignment,
+            )]
+        );
+        assert_eq!(
+            direct.parameters[2].locations,
+            [ValueLocation::indirect(
+                IndirectPointerLocation::Register(MachineRegister::X86Rdx),
+                None,
+                large.byte_size,
+                large.alignment,
+            )]
+        );
+        assert_eq!(direct.parameters[3].locations.len(), 2);
+        assert_eq!(external.parameters[1].locations.len(), 1 << 17);
+        assert!(
+            external.parameters[1]
+                .locations
+                .iter()
+                .all(|location| matches!(location, ValueLocation::Stack { byte_size: 8, .. }))
+        );
+    }
+
+    #[test]
+    fn private_system_v_stack_pointers_precede_aligned_copies() {
+        let mut parameters = vec![ValueShape::integer(8, 8); 6];
+        parameters.extend([ValueShape::integer(17, 1), ValueShape::integer(32, 16)]);
+        let signature = CallSignature {
+            parameters,
+            result: None,
+        };
+        let plan = evaluate_direct_only_call_plan(CallingPolicy::SystemVAMD64, &signature).unwrap();
+        for (index, pointer_offset, copy_offset) in [(6, 0, 16), (7, 8, 48)] {
+            let placement = &plan.parameters[index];
+            assert_eq!(
+                placement.locations,
+                [ValueLocation::indirect(
+                    IndirectPointerLocation::Stack {
+                        stack_byte_offset: pointer_offset,
+                        alignment: 8,
+                    },
+                    Some(copy_offset),
+                    placement.shape.byte_size,
+                    placement.shape.alignment,
+                )]
+            );
+        }
+    }
 
     #[test]
     fn large_system_v_spill_rejects_a_late_alias_of_the_first_slot() {
