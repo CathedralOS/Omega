@@ -347,3 +347,68 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     );
     assert_eq_u8(bad.status, |fa|::POOL_ERR_BAD_ALIGNMENT);
 }
+
+public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+{
+    // Straight-line function with no conditional branches takes the single-pass fast path.
+    let blocks: [|fa|::BlockRange; 1] = [|fa|::BlockRange { block_id: 7u32, start_row: 0u64, row_count: 2u64 }];
+    let rows: [|fa|::InstructionRow; 2] = [
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 0u64,
+            short_width: 4u64,
+            wide_width: 4u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        },
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_RETURN,
+            source_offset: 4u64,
+            short_width: 1u64,
+            wide_width: 1u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        }
+    ];
+    mutable widths: [u64; 2] = [0u64, 0u64];
+    mutable block_offsets: [|fa|::BlockOffsetEntry; 1] = [|fa|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 }];
+    mutable row_offsets: [u64; 2] = [0u64, 0u64];
+    mutable epilogues: [|fa|::AppliedEpilogue; 1] = [|fa|::AppliedEpilogue { block_id: 0u32, row_index: 0u64, function_offset: 0u64, byte_count: 0u64 }];
+    let summary: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        1u64,
+        @rows[..],
+        2u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    // prologue=4, row0=4..8, epilogue=8..16, return=16..17 -> total 17 bytes.
+    assert_eq_u8(summary.status, |fa|::FRAME_OK);
+    assert_eq_u64(summary.total_bytes, 17u64);
+    assert_eq_u64(summary.epilogue_count, 1u64);
+    assert_eq_u64(summary.widened_count, 0u64);
+
+    // Sorted protocol lookup: unique hits, missing, and duplicate machine rejection.
+    let protocols: [|fa|::MachineProtocolEntry; 4] = [
+        |fa|::MachineProtocolEntry { machine_id: 2u32, protocol_index: 0u32 },
+        |fa|::MachineProtocolEntry { machine_id: 5u32, protocol_index: 1u32 },
+        |fa|::MachineProtocolEntry { machine_id: 5u32, protocol_index: 2u32 },
+        |fa|::MachineProtocolEntry { machine_id: 9u32, protocol_index: 3u32 }
+    ];
+    assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 2u32), 0u64);
+    assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 9u32), 3u64);
+    assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 4u32), |fa|::PROTOCOL_LOOKUP_MISSING);
+    assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 5u32), |fa|::PROTOCOL_LOOKUP_DUPLICATE);
+}
