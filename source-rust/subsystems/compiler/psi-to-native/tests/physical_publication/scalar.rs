@@ -193,6 +193,16 @@ impl Literal {
                 return Err("register effects");
             }
         }
+        let mut expected_reads = result.units.clone();
+        expected_reads.extend_from_slice(&returned.implicit_uses);
+        expected_reads.sort_unstable();
+        expected_reads.dedup();
+        if read.unit_uses != expected_reads
+            || read.unit_defs != returned.implicit_defs
+            || read.unit_clobbers != returned.clobbers
+        {
+            return Err("return effects");
+        }
         if write.alternative.key.family != MachineAlternativeFamily::MaterializeI64
             || write.alternative.encoded != MachineEncodedEffects::fallthrough_v1(vec![], vec![0])
             || read.alternative.key.family != MachineAlternativeFamily::ReturnScalar
@@ -268,6 +278,12 @@ impl Literal {
             Err("physical binding")
         );
         let mut changed = binding.clone();
+        changed[1].unit_uses = changed[1].implicit_unit_uses.clone();
+        assert_eq!(
+            self.verify(program, selected, &changed),
+            Err("return effects")
+        );
+        let mut changed = binding.clone();
         changed[0].operands[0].write_units = wrong.units.clone().into();
         assert_eq!(
             self.verify(program, selected, &changed),
@@ -287,11 +303,19 @@ fn check_all_targets(artifact: &CanonicalTerminalArtifact, literal: &Literal) {
         WindowsArm64,
     ] {
         let (_, _, _, admitted) = admit_fixture(artifact, false, profile);
-        let (body, _) = emit_body_inspecting_physical(
+        // The source fixture stages its bundled functions too. Its x86-64
+        // preservation check takes 12,815 validation steps and iterations.
+        let validation_limit = if artifact.publication_metadata().is_some() {
+            50000
+        } else {
+            10000
+        };
+        let (body, _) = emit_body_with_target(
             admitted,
             profile,
             true,
             &optimization_core::PostTerminalOptimizationSelections::default(),
+            validation_limit,
             |_| {},
             |physical| {
                 let program = &physical.stage.program().frame.instructions;
