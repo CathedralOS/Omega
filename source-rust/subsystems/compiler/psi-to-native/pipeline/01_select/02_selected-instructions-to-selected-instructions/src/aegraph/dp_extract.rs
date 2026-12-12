@@ -448,13 +448,30 @@ impl DpExtraction {
             return Some(tree);
         }
         let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices);
-        if proposal.forest_score(eg, model, roots, &prices)
-            < tree.forest_score(eg, model, roots, &prices)
-        {
-            Some(proposal)
+        let tree_score = tree.forest_score(eg, model, roots, &prices);
+        let proposal_score = proposal.forest_score(eg, model, roots, &prices);
+        let (winner, score) = if proposal_score < tree_score {
+            (proposal, proposal_score)
         } else {
-            Some(tree)
+            (tree, tree_score)
+        };
+
+        // Potential sharing is optimistic. A fused operation can read an
+        // input after an earlier output already consumed it, forcing a save.
+        // Reprice against just the values materialized in the winning DAG.
+        // Substituting an available product for its operands can avoid both
+        // a repeated multiply and the copies protecting those inputs.
+        if !prices.is_empty() {
+            shared.fill(false);
+            for class in winner.schedule_roots(eg, roots) {
+                shared[class.0 as usize] = true;
+            }
+            let reuse = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices);
+            if reuse.forest_score(eg, model, roots, &prices) < score {
+                return Some(reuse);
+            }
         }
+        Some(winner)
     }
 
     // schedule_roots visits each canonical class once, irrespective of how
