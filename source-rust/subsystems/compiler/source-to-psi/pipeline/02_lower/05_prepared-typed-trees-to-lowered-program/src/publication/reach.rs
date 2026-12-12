@@ -155,6 +155,12 @@ impl ServiceMap {
             .ok_or_else(|| identity(context, "service is outside the retained canonical closure"))
     }
     pub(crate) fn identity(&self, service: ServiceId) -> Option<&str> {
+        let probe = (service.get() as usize).saturating_sub(1);
+        if let Some(source) = self.declarations.get(probe)
+            && source.id == service
+        {
+            return Some(source.identity.as_str());
+        }
         self.declarations
             .iter()
             .find(|source| source.id == service)
@@ -172,7 +178,7 @@ impl ServiceMap {
             .iter()
             .map(|source| self.service(context, *source))
             .collect::<Checked<Vec<_>>>()?;
-        if row.len() > 1 {
+        if row.len() > 1 && !row.windows(2).all(|pair| pair[0] < pair[1]) {
             row.sort();
             row.dedup();
         }
@@ -188,7 +194,7 @@ impl ServiceMap {
             .iter()
             .map(|target| target.try_map_service(|id| self.service(context, *id)))
             .collect::<Checked<Vec<_>>>()?;
-        if invocations.len() > 1 {
+        if invocations.len() > 1 && !invocations.windows(2).all(|pair| pair[0] < pair[1]) {
             invocations.sort();
             invocations.dedup();
         }
@@ -295,7 +301,7 @@ pub(crate) fn source_closure(
         pending.push((id, true));
         pending.extend(definition.parents.iter().map(|parent| (*parent, false)));
     }
-    if completed.len() > 1 {
+    if completed.len() > 1 && !completed.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         completed.sort_by_key(|id| id.0);
         completed.dedup();
     }
@@ -318,15 +324,25 @@ pub(crate) fn authored_ceiling_owner(
     symbol: symbols::SymbolHandle,
 ) -> Checked<Option<symbols::SymbolHandle>> {
     let mut current = symbol;
-    let mut visited = Vec::new();
+    let mut inline = [symbols::SymbolHandle::invalid(); 8];
+    let mut inline_len = 0usize;
+    let mut spill: Vec<symbols::SymbolHandle> = Vec::new();
     loop {
-        if !typed.symbols.symbols().nodes().is_valid(current) || visited.contains(&current) {
+        if !typed.symbols.symbols().nodes().is_valid(current)
+            || inline[..inline_len].contains(&current)
+            || spill.contains(&current)
+        {
             return Err(identity(
                 context,
                 "service ceiling has stale or cyclic declaration provenance",
             ));
         }
-        visited.push(current);
+        if inline_len < inline.len() {
+            inline[inline_len] = current;
+            inline_len += 1;
+        } else {
+            spill.push(current);
+        }
         if typed
             .authored_service_reach_rows_for(current)
             .next()
@@ -708,7 +724,7 @@ fn union<T: Ord + Clone>(to: &mut Vec<T>, from: &[T]) {
     }
     if to.is_empty() {
         to.extend_from_slice(from);
-        if to.len() > 1 {
+        if to.len() > 1 && !to.windows(2).all(|pair| pair[0] < pair[1]) {
             to.sort();
             to.dedup();
         }
@@ -735,7 +751,7 @@ pub(crate) fn retain_check_form_envelopes(
     if !elaboration.check_form_envelopes.is_empty() {
         return Err("check-form envelopes were already retained");
     }
-    if elaboration.undeclared.len() > 1 {
+    if elaboration.undeclared.len() > 1 && !elaboration.undeclared.is_sorted_by_key(|(id, _)| *id) {
         elaboration.undeclared.sort_unstable_by_key(|(id, _)| *id);
     }
     for &(id, _) in &elaboration.undeclared {

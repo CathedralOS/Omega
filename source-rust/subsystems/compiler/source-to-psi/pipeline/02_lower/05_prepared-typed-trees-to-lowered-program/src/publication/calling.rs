@@ -124,7 +124,9 @@ pub(crate) fn join_abi_declarations(
         roster: &str,
     ) -> Checked<Vec<&'a CallingAbiDeclaration>> {
         let mut ordered: Vec<_> = rows.iter().collect();
-        ordered.sort_unstable_by_key(|row| row.id);
+        if ordered.len() > 1 && !ordered.is_sorted_by_key(|row| row.id) {
+            ordered.sort_unstable_by_key(|row| row.id);
+        }
         for pair in ordered.windows(2) {
             if pair[0].id == pair[1].id {
                 return Err(identity(
@@ -476,7 +478,9 @@ pub(crate) fn publish(
                 }),
             });
         }
-        declarations.sort_by_key(|row| row.id);
+        if declarations.len() > 1 && !declarations.is_sorted_by_key(|row| row.id) {
+            declarations.sort_by_key(|row| row.id);
+        }
         Ok(declarations)
     })();
     // Restoring this table preserves every unrelated declaration even if a

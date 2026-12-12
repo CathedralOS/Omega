@@ -86,7 +86,9 @@ pub(crate) fn declare(
 ) -> Checked<()> {
     let selection_requests = selection_requests(typed, elaboration, selected_calls)?;
     let mut logical_requirements = elaboration.requirements.clone();
-    logical_requirements.sort_unstable();
+    if logical_requirements.len() > 1 && !logical_requirements.is_sorted() {
+        logical_requirements.sort_unstable();
+    }
     let mut scope = ProofApplicationScope::default();
     let mut declarations = Vec::with_capacity(elaboration.module.machines.len());
     for machine in &elaboration.module.machines {
@@ -134,7 +136,9 @@ pub(crate) fn declare(
             .insert(ProofScopeDeclaration::Callable(declaration));
         declarations.push((machine.id, id));
     }
-    declarations.sort_unstable_by_key(|(machine, _)| *machine);
+    if declarations.len() > 1 && !declarations.is_sorted_by_key(|(machine, _)| *machine) {
+        declarations.sort_unstable_by_key(|(machine, _)| *machine);
+    }
     let context = elaboration
         .module
         .machines
@@ -168,8 +172,10 @@ pub(crate) fn declare(
         .iter()
         .map(|(boundary, _)| *boundary)
         .collect();
-    candidate_boundaries.sort_unstable();
-    candidate_boundaries.dedup();
+    if candidate_boundaries.len() > 1 && !candidate_boundaries.windows(2).all(|w| w[0] < w[1]) {
+        candidate_boundaries.sort_unstable();
+        candidate_boundaries.dedup();
+    }
     let mut boundary_declarations =
         Vec::with_capacity(elaboration.module.interfaces.boundary_machines.len());
     let mut boundary_headers =
@@ -266,19 +272,36 @@ pub(crate) fn declare(
         };
         boundary_declarations.push((boundary.id, (id, executable)));
     }
-    boundary_declarations.sort_unstable_by_key(|(boundary, _)| *boundary);
+    if boundary_declarations.len() > 1
+        && !boundary_declarations.is_sorted_by_key(|(boundary, _)| *boundary)
+    {
+        boundary_declarations.sort_unstable_by_key(|(boundary, _)| *boundary);
+    }
     let declaration_for = |machine: MachineId| -> Result<ProofDeclarationId, String> {
+        let probe = (machine.get() as usize).saturating_sub(1);
+        if let Some(&(candidate, id)) = declarations.get(probe)
+            && candidate == machine
+        {
+            return Ok(id);
+        }
         let position = declarations
             .binary_search_by_key(&machine, |(machine, _)| *machine)
             .map_err(|_| "proof call has no exact emitted declaration")?;
         Ok(declarations[position].1)
     };
-    let boundary_declaration_for = |boundary| -> Result<(ProofDeclarationId, bool), &'static str> {
-        let position = boundary_declarations
-            .binary_search_by_key(&boundary, |(boundary, _)| *boundary)
-            .map_err(|_| "proof call has no exact emitted boundary declaration")?;
-        Ok(boundary_declarations[position].1)
-    };
+    let boundary_declaration_for =
+        |boundary: semantic_vocabulary::BoundaryMachineId| -> Result<(ProofDeclarationId, bool), &'static str> {
+            let probe = (boundary.get() as usize).saturating_sub(1);
+            if let Some(&(candidate, pair)) = boundary_declarations.get(probe)
+                && candidate == boundary
+            {
+                return Ok(pair);
+            }
+            let position = boundary_declarations
+                .binary_search_by_key(&boundary, |(boundary, _)| *boundary)
+                .map_err(|_| "proof call has no exact emitted boundary declaration")?;
+            Ok(boundary_declarations[position].1)
+        };
     for (boundary, candidate) in candidate_associations {
         let requirement = boundary_declaration_for(boundary);
         let realization = declaration_for(candidate);
@@ -792,8 +815,12 @@ fn selection_requests(
                 "proof selection requests lost their emitted caller",
             )
         })?;
-        if let Ok(requests) = result {
-            requests.sort_unstable_by_key(|request| (request.requester, request.owner));
+        if let Ok(requests) = result
+            && requests.len() > 1
+        {
+            if !requests.is_sorted_by_key(|request| (request.requester, request.owner)) {
+                requests.sort_unstable_by_key(|request| (request.requester, request.owner));
+            }
             requests.dedup();
         }
     }
