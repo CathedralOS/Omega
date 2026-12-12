@@ -64,7 +64,17 @@ pub(crate) fn starts_boundary_item(input: Input<'_, '_>) -> bool {
 pub(crate) fn named_implementation_prefix<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> Option<(Identifier, Input<'tokens, 'source>)> {
+    if !input.at_identifier() {
+        return None;
+    }
     let (name, rest) = input.take_identifier().ok()?;
+    named_implementation_prefix_after(name, rest)
+}
+
+fn named_implementation_prefix_after<'tokens, 'source>(
+    name: Identifier,
+    rest: Input<'tokens, 'source>,
+) -> Option<(Identifier, Input<'tokens, 'source>)> {
     if rest.at_contextual("satisfies") {
         return Some((name, rest));
     }
@@ -99,19 +109,12 @@ pub(crate) fn named_implementation_prefix<'tokens, 'source>(
     None
 }
 
-fn has_target_machine_prefix(input: Input<'_, '_>) -> bool {
-    let Ok((_, mut rest)) = input.take_identifier() else {
-        return false;
-    };
+fn has_target_machine_prefix_after(rest: Input<'_, '_>) -> bool {
     match rest.current_word_spelling() {
         Some("machine") => true,
-        Some("boundary") => {
-            let Ok(after) = rest.take_contextual("boundary") else {
-                return false;
-            };
-            rest = after;
-            rest.at_keyword(KeywordKind::Machine)
-        }
+        Some("boundary") => rest
+            .take_contextual("boundary")
+            .is_ok_and(|after| after.at_keyword(KeywordKind::Machine)),
         _ => false,
     }
 }
@@ -172,11 +175,7 @@ pub(crate) fn parse_item<'tokens, 'source>(
         }
         Some("data") => {
             let input = input.take_keyword(KeywordKind::Data, "data")?;
-            let (mut items, rest) = parse_data_family(syntax_trees, input)?;
-            if items.len() == 1 {
-                return Ok((ParsedDeclaration::Item(items.remove(0)), rest));
-            }
-            return Ok((ParsedDeclaration::DataFamily(items), rest));
+            return parse_data_family(syntax_trees, input);
         }
         _ => {}
     }
@@ -350,21 +349,23 @@ fn parse_declared_item<'tokens, 'source>(
         None => {}
     }
 
-    if has_target_machine_prefix(input) {
-        return Err(input.error_here_with_kind(
-            diagnostics::ParseRefusalKind::RetiredSyntax,
-            "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`",
-        ));
-    }
-
-    if let Some((alias, rest)) = named_implementation_prefix(input) {
-        return crate::declarations::conformances::parse_conformance(syntax_trees, alias, rest);
-    }
-    if let Ok((alias, rest)) = input.take_identifier()
-        && (rest.at_punctuation(PunctuationKind::Colon)
-            || rest.at_punctuation(PunctuationKind::Less))
-    {
-        return crate::declarations::conformances::parse_conformance(syntax_trees, alias, rest);
+    if input.at_identifier() {
+        let (alias, rest) = input.take_identifier()?;
+        if has_target_machine_prefix_after(rest) {
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`",
+            ));
+        }
+        if let Some((alias, rest)) = named_implementation_prefix_after(alias.clone(), rest) {
+            return crate::declarations::conformances::parse_conformance(syntax_trees, alias, rest);
+        }
+        if matches!(
+            rest.first_punctuation(),
+            Some(PunctuationKind::Colon | PunctuationKind::Less)
+        ) {
+            return crate::declarations::conformances::parse_conformance(syntax_trees, alias, rest);
+        }
     }
 
     if input.at_contextual("satisfies") {

@@ -180,3 +180,79 @@ public machine count_matching_nested_type_references(
         }
     }
 }
+
+// Data family declaration shapes matching `declarations/data/data.rs::parse_data_family`.
+public const DATA_FAMILY_SINGLE_ITEM: u32 = 0u32;
+public const DATA_FAMILY_MULTIPLE_ITEMS: u32 = 1u32;
+
+// Single-pass data member validation outcomes matching `parse_data_members`.
+public const DATA_MEMBERS_OK_UNNUMBERED: u32 = 0u32;
+public const DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION: u32 = 1u32;
+public const DATA_MEMBERS_ERR_MIXED_FIELDS_AND_CASES: u32 = 2u32;
+
+// Identifier-headed item prefix outcomes matching `declarations/items.rs::parse_declared_item`.
+public const ITEM_PREFIX_NONE: u32 = 0u32;
+public const ITEM_PREFIX_RETIRED_TARGET_MACHINE: u32 = 1u32;
+public const ITEM_PREFIX_CONFORMANCE_SATISFIES: u32 = 2u32;
+public const ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC: u32 = 3u32;
+
+public const ITEM_FOLLOWER_OTHER: u32 = 0u32;
+public const ITEM_FOLLOWER_MACHINE: u32 = 1u32;
+public const ITEM_FOLLOWER_BOUNDARY_MACHINE: u32 = 2u32;
+public const ITEM_FOLLOWER_SATISFIES: u32 = 3u32;
+public const ITEM_FOLLOWER_COLON: u32 = 4u32;
+public const ITEM_FOLLOWER_LESS: u32 = 5u32;
+
+// Mirrors `parse_data_family` avoiding a `Vec<Item>` allocation when no nested
+// data declarations were hoisted.
+public machine classify_data_family_shape(
+    nested_declaration_count: u64
+) -> u32 {
+    match nested_declaration_count == 0u64 {
+        true -> DATA_FAMILY_SINGLE_ITEM,
+        false -> DATA_FAMILY_MULTIPLE_ITEMS
+    }
+}
+
+// Mirrors `parse_data_members` single-pass mixed-kind and identity fast path.
+public machine classify_data_member_summary(
+    field_count: u64,
+    numbered_field_count: u64,
+    case_count: u64,
+    numbered_case_count: u64,
+    retired_count: u64
+) -> u32 {
+    match field_count > 0u64 && case_count > 0u64 {
+        true -> DATA_MEMBERS_ERR_MIXED_FIELDS_AND_CASES,
+        false ->
+            match numbered_field_count > 0u64 || numbered_case_count > 0u64 || retired_count > 0u64 {
+                true -> DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION,
+                false -> DATA_MEMBERS_OK_UNNUMBERED
+            }
+    }
+}
+
+// Mirrors `declarations/items.rs::parse_declared_item` single `at_identifier()`
+// prefix classification after keyword dispatch.
+public machine classify_identifier_item_prefix(
+    starts_with_identifier: bool,
+    follower_kind: u32,
+    generic_followed_by_satisfies: bool
+) -> u32 {
+    match starts_with_identifier {
+        false -> ITEM_PREFIX_NONE,
+        true ->
+            match follower_kind {
+                1u32 -> ITEM_PREFIX_RETIRED_TARGET_MACHINE,
+                2u32 -> ITEM_PREFIX_RETIRED_TARGET_MACHINE,
+                3u32 -> ITEM_PREFIX_CONFORMANCE_SATISFIES,
+                4u32 -> ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC,
+                5u32 ->
+                    match generic_followed_by_satisfies {
+                        true -> ITEM_PREFIX_CONFORMANCE_SATISFIES,
+                        false -> ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC
+                    },
+                _ -> ITEM_PREFIX_NONE
+            }
+    }
+}
