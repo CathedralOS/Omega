@@ -22,6 +22,7 @@ use packed_planar_u8.omg as ppu;
 use packed_avx2_vector256.omg as pa256;
 use packed_register_ops.omg as pro;
 use packed_memory_ops.omg as pmo;
+use memory_validation_and_effects.omg as mve;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -1323,4 +1324,248 @@ machine test_packed_memory_ops(
     assert_true(widen8.ok && widen8.next_len == 16u64);
     let zext: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_LOAD_I16X4_ZEXT, 7u8, 6u8, @mutable bufs.sel_buf[..]);
     assert_true(zext.ok && zext.next_len == 8u64);
+}
+
+machine test_memory_validation_and_effects(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // 1. Return-home & alias-partition validation (`request_validation.rs`).
+    let rax_only: [u8; 1] = [0u8];
+    let rax_rdx: [u8; 2] = [0u8, 2u8];
+    let rax_rcx: [u8; 2] = [0u8, 1u8];
+    assert_true(|mve|::validate_x86_64_return_home(false, 1u8, @rax_only[..]));
+    assert_true(|mve|::validate_x86_64_return_home(true, 2u8, @rax_rdx[..]));
+    assert_true(!|mve|::validate_x86_64_return_home(true, 2u8, @rax_rcx[..]));
+    assert_true(|mve|::expected_alias_partition_variant(1u8, 1u8, 1u8) == 0u8);
+    assert_true(|mve|::expected_alias_partition_variant(1u8, 2u8, 1u8) == 1u8);
+    assert_true(|mve|::expected_alias_partition_variant(1u8, 2u8, 2u8) == 2u8);
+    assert_true(|mve|::expected_alias_partition_variant(1u8, 2u8, 3u8) == 3u8);
+
+    // 2. Frame slot policy & footprint classification (`memory/frame.rs`).
+    let act_ok: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::FrameAddressAccess,
+        |mve|::FrameSlotClass::ActivationBaseSlot,
+        8u8,
+        0u32,
+        0i64,
+        1u16,
+        1u8,
+        0u8,
+        0u8
+    );
+    let act_ok_valid: bool = match act_ok.status {
+        |mve|::MemoryValidationStatus::ValidatedOk -> true,
+        _ -> false
+    };
+    assert_true(act_ok_valid && act_ok.write_operand_mask == 1u8 && !act_ok.writes_rflags && !act_ok.may_trap);
+    let act_bad: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::FrameAddressAccess,
+        |mve|::FrameSlotClass::ActivationBaseSlot,
+        8u8,
+        8u32,
+        0i64,
+        1u16,
+        1u8,
+        0u8,
+        0u8
+    );
+    assert_true(
+        match act_bad.status {
+            |mve|::MemoryValidationStatus::EncodedFormMismatch -> true,
+            _ -> false
+        }
+    );
+    let inc_store: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::ScalarStoreAccess,
+        |mve|::FrameSlotClass::IncomingSlot,
+        8u8,
+        0u32,
+        16i64,
+        1u16,
+        2u8,
+        0u8,
+        1u8
+    );
+    assert_true(
+        match inc_store.status {
+            |mve|::MemoryValidationStatus::EncodedFormMismatch -> true,
+            _ -> false
+        }
+    );
+    let alias_store: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::ScalarStoreAccess,
+        |mve|::FrameSlotClass::LocalSlot,
+        8u8,
+        0u32,
+        16i64,
+        1u16,
+        2u8,
+        3u8,
+        3u8
+    );
+    assert_true(
+        match alias_store.status {
+            |mve|::MemoryValidationStatus::OperandCountMismatch -> true,
+            _ -> false
+        }
+    );
+    let packed_ld: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::PackedLoad128Access,
+        |mve|::FrameSlotClass::LocalSlot,
+        16u8,
+        0u32,
+        32i64,
+        16u16,
+        2u8,
+        0u8,
+        1u8
+    );
+    assert_true(packed_ld.write_operand_mask == 3u8 && packed_ld.writes_rflags && packed_ld.access_bytes == 16u16);
+
+    // 3. Ordinary memory encode + candidate byte verification (`MalformedEncoding` vs `EncodedFormMismatch`).
+    let empty_cand: [u8; 0] = [];
+    let ord_ok: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
+        |mbl|::MEM_LOAD,
+        8u8,
+        7u8,
+        0u8,
+        24i32,
+        24i64,
+        false,
+        @empty_cand[..],
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(ord_ok.encoded_length == 4u64 && ord_ok.read_operand_mask == 1u8 && ord_ok.write_operand_mask == 2u8 && ord_ok.access_bytes == 8u16);
+    mutable cand: [u8; 4] = [
+        bufs.sel_buf[0u64],
+        bufs.sel_buf[1u64],
+        bufs.sel_buf[2u64],
+        bufs.sel_buf[3u64]
+    ];
+    let ord_match: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
+        |mbl|::MEM_LOAD,
+        8u8,
+        7u8,
+        0u8,
+        24i32,
+        24i64,
+        true,
+        @cand[..],
+        @mutable bufs.wl_buf[..]
+    );
+    assert_true(
+        match ord_match.status {
+            |mve|::MemoryValidationStatus::ValidatedOk -> true,
+            _ -> false
+        }
+    );
+    let ord_short: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
+        |mbl|::MEM_LOAD,
+        8u8,
+        7u8,
+        0u8,
+        24i32,
+        24i64,
+        true,
+        @cand[0u64..3u64],
+        @mutable bufs.wl_buf[..]
+    );
+    assert_true(
+        match ord_short.status {
+            |mve|::MemoryValidationStatus::MalformedEncoding -> true,
+            _ -> false
+        }
+    );
+    cand[3u64] = cand[3u64] ^ 1u8;
+    let ord_flip: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
+        |mbl|::MEM_LOAD,
+        8u8,
+        7u8,
+        0u8,
+        24i32,
+        24i64,
+        true,
+        @cand[..],
+        @mutable bufs.wl_buf[..]
+    );
+    assert_true(
+        match ord_flip.status {
+            |mve|::MemoryValidationStatus::EncodedFormMismatch -> true,
+            _ -> false
+        }
+    );
+
+    // 4. Indexed & packed memory validation (empty candidate -> MalformedEncoding; alias/overflow rejected).
+    let idx_ok: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_indexed_memory(
+        false,
+        false,
+        true,
+        8u8,
+        8u8,
+        7u8,
+        6u8,
+        0u8,
+        0i32,
+        0i64,
+        false,
+        @empty_cand[..],
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(idx_ok.encoded_length > 0u64 && idx_ok.read_operand_mask == 3u8 && idx_ok.write_operand_mask == 4u8 && idx_ok.access_bytes == 8u16);
+    let idx_empty: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_indexed_memory(
+        false,
+        false,
+        true,
+        8u8,
+        8u8,
+        7u8,
+        6u8,
+        0u8,
+        0i32,
+        0i64,
+        true,
+        @empty_cand[..],
+        @mutable bufs.wl_buf[..]
+    );
+    assert_true(
+        match idx_empty.status {
+            |mve|::MemoryValidationStatus::MalformedEncoding -> true,
+            _ -> false
+        }
+    );
+
+    let pk_ok: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_packed_memory(
+        true,
+        5u8,
+        7u8,
+        6u8,
+        2u8,
+        16u32,
+        16i64,
+        false,
+        @empty_cand[..],
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(pk_ok.encoded_length > 0u64 && pk_ok.read_operand_mask == 1u8 && pk_ok.write_operand_mask == 6u8 && pk_ok.writes_rflags && pk_ok.access_bytes == 5u16);
+    let pk_ovf: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_packed_memory(
+        true,
+        5u8,
+        7u8,
+        6u8,
+        2u8,
+        2147483645u32,
+        2147483645i64,
+        false,
+        @empty_cand[..],
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(
+        match pk_ovf.status {
+            |mve|::MemoryValidationStatus::EncodedFormMismatch -> true,
+            _ -> false
+        }
+    );
 }
