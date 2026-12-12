@@ -1,0 +1,8 @@
+use installed_interrupt_helpers_test.omg as iihtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_installed_interrupt_helpers" };
+    _ = builder.tests.group::<|iihtest|::InstalledInterruptHelpersTests::run>();
+}

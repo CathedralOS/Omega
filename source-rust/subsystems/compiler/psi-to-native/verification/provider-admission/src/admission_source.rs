@@ -67,8 +67,12 @@ impl<'a> AdmissionSource<'a> {
                 })
             })
             .collect();
-        reached.sort_unstable();
-        reached.dedup();
+        if reached.len() > 1 {
+            if !reached.is_sorted() {
+                reached.sort_unstable();
+            }
+            reached.dedup();
+        }
         reached
     }
 
