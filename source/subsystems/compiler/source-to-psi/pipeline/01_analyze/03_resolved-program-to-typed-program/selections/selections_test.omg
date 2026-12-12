@@ -1,5 +1,6 @@
 use call_results_and_build_selections.omg as crb;
 use casts_and_domain_selections.omg as cds;
+use equality_preparation.omg as eqp;
 
 public trait Stage03SelectionsTests {
     machine run()
@@ -173,4 +174,166 @@ public machine test_qualification_casts_and_domain_selection_finalization()
         |cds|::HolderCarrierRow { has_carrier: false, plain_identity: 0u32 }
     ];
     require_true(|cds|::check_membership_holder_carriers(@holders_missing[..]) == |cds|::CARRIER_CHECK_MISSING);
+}
+
+public machine test_equality_conformance_visibility_and_strategy()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let family: [|eqp|::EqualitySelectionRow; 4] = [
+        // Identity 100: one public imported conformance + one private foreign conformance (ignored).
+        |eqp|::EqualitySelectionRow {
+            type_identity: 100u64,
+            conformance_symbol: 10u32,
+            requirement_symbol: 11u32,
+            is_synthesized: false,
+            is_public: true,
+            same_source_package: false,
+            source_may_select: true
+        },
+        |eqp|::EqualitySelectionRow {
+            type_identity: 100u64,
+            conformance_symbol: 12u32,
+            requirement_symbol: 13u32,
+            is_synthesized: true,
+            is_public: false,
+            same_source_package: false,
+            source_may_select: true
+        },
+        // Identity 200: only an unimported public conformance -> NOT_VISIBLE.
+        |eqp|::EqualitySelectionRow {
+            type_identity: 200u64,
+            conformance_symbol: 20u32,
+            requirement_symbol: 21u32,
+            is_synthesized: false,
+            is_public: true,
+            same_source_package: false,
+            source_may_select: false
+        },
+        // Identity 300: same-package private conformance -> UNIQUE.
+        |eqp|::EqualitySelectionRow {
+            type_identity: 300u64,
+            conformance_symbol: 30u32,
+            requirement_symbol: 31u32,
+            is_synthesized: true,
+            is_public: false,
+            same_source_package: true,
+            source_may_select: true
+        }
+    ];
+
+    let s100: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 100u64);
+    require_true(s100.status == |eqp|::EQ_SELECT_UNIQUE && s100.conformance_symbol == 10u32 && !s100.is_synthesized);
+
+    let s200: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 200u64);
+    require_true(s200.status == |eqp|::EQ_SELECT_NOT_VISIBLE);
+
+    let s300: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 300u64);
+    require_true(s300.status == |eqp|::EQ_SELECT_UNIQUE && s300.conformance_symbol == 30u32 && s300.is_synthesized);
+
+    let s400: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 400u64);
+    require_true(s400.status == |eqp|::EQ_SELECT_NOT_IMPLEMENTED);
+
+    // Strategy classification: quotient refused, all-erased refused, explicit call vs inline structural.
+    let quotient_profile: |eqp|::EqualityOperandProfile = |eqp|::EqualityOperandProfile {
+        is_quotient: true,
+        is_primitive: false,
+        is_text: false,
+        is_implicit_enum: false,
+        own_synthesis_matches: false,
+        selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        selection_is_synthesized: false,
+        field_count: 1u32,
+        non_erased_field_count: 1u32
+    };
+    require_true(|eqp|::classify_equality_operand_strategy(quotient_profile) == |eqp|::EQ_STRATEGY_REFUSE_QUOTIENT);
+
+    let erased_profile: |eqp|::EqualityOperandProfile = |eqp|::EqualityOperandProfile {
+        is_quotient: false,
+        is_primitive: false,
+        is_text: false,
+        is_implicit_enum: false,
+        own_synthesis_matches: false,
+        selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        selection_is_synthesized: true,
+        field_count: 2u32,
+        non_erased_field_count: 0u32
+    };
+    require_true(|eqp|::classify_equality_operand_strategy(erased_profile) == |eqp|::EQ_STRATEGY_REFUSE_ALL_ERASED);
+
+    let call_profile: |eqp|::EqualityOperandProfile = |eqp|::EqualityOperandProfile {
+        is_quotient: false,
+        is_primitive: false,
+        is_text: false,
+        is_implicit_enum: false,
+        own_synthesis_matches: false,
+        selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        selection_is_synthesized: false,
+        field_count: 1u32,
+        non_erased_field_count: 1u32
+    };
+    require_true(|eqp|::classify_equality_operand_strategy(call_profile) == |eqp|::EQ_STRATEGY_CALL_CONFORMANCE);
+}
+
+public machine test_equality_synthesis_validation_and_finalization()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let visiting: [u64; 1] = [500u64];
+    let fields_ok: [|eqp|::SynthesizedFieldRow; 3] = [
+        |eqp|::SynthesizedFieldRow {
+            field_kind: |eqp|::EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT,
+            selection_status: |eqp|::EQ_SELECT_NOT_IMPLEMENTED,
+            selection_is_synthesized: false
+        },
+        |eqp|::SynthesizedFieldRow {
+            field_kind: |eqp|::EQ_FIELD_KIND_OTHER,
+            selection_status: |eqp|::EQ_SELECT_UNIQUE,
+            selection_is_synthesized: true
+        },
+        |eqp|::SynthesizedFieldRow {
+            field_kind: |eqp|::EQ_FIELD_KIND_FLOAT,
+            selection_status: |eqp|::EQ_SELECT_NOT_IMPLEMENTED,
+            selection_is_synthesized: false
+        }
+    ];
+
+    // Recursive cycle detected immediately.
+    let cyc: |eqp|::EqualityValidationOutcome = |eqp|::validate_synthesized_equality_fields(500u64, false, false, @visiting[..], @fields_ok[..]);
+    require_true(cyc.status == |eqp|::EQ_VALIDATE_RECURSIVE_CYCLE);
+
+    // Non-evidence Equatable allows float fields and counts synthesized children.
+    let eq_ok: |eqp|::EqualityValidationOutcome = |eqp|::validate_synthesized_equality_fields(600u64, false, false, @visiting[..], @fields_ok[..]);
+    require_true(eq_ok.status == |eqp|::EQ_VALIDATE_OK && eq_ok.synthesized_child_count == 1u32);
+
+    // Evidence (proof law) rejects float field at index 2.
+    let ev_bad: |eqp|::EqualityValidationOutcome = |eqp|::validate_synthesized_equality_fields(600u64, false, true, @visiting[..], @fields_ok[..]);
+    require_true(ev_bad.status == |eqp|::EQ_VALIDATE_FLOAT_FIELD && ev_bad.failing_field_index == 2u32);
+
+    // Expanded equality finalization counts LateBound CheckedOperator without failing on BuiltinOperator.
+    let sel_rows: [|eqp|::ExpandedSelectionRow; 3] = [
+        |eqp|::ExpandedSelectionRow {
+            present: true,
+            is_operator_kind: false,
+            span_matches: true,
+            target_kind: |eqp|::EQ_SEL_TARGET_OTHER
+        },
+        |eqp|::ExpandedSelectionRow {
+            present: true,
+            is_operator_kind: true,
+            span_matches: true,
+            target_kind: |eqp|::EQ_SEL_TARGET_BUILTIN_OPERATOR
+        },
+        |eqp|::ExpandedSelectionRow {
+            present: true,
+            is_operator_kind: true,
+            span_matches: true,
+            target_kind: |eqp|::EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR
+        }
+    ];
+    let fin: |eqp|::ExpandedFinalizationPlan = |eqp|::plan_expanded_equality_finalization(@sel_rows[..]);
+    require_true(fin.status == |eqp|::EQ_FINALIZE_OK && fin.late_bound_count == 1u32 && fin.first_late_bound_index == 2u32);
+
+    let sel_conflict: [|eqp|::ExpandedSelectionRow; 1] = [|eqp|::ExpandedSelectionRow { present: true, is_operator_kind: true, span_matches: true, target_kind: |eqp|::EQ_SEL_TARGET_OTHER }];
+    require_true(|eqp|::plan_expanded_equality_finalization(@sel_conflict[..]).status == |eqp|::EQ_FINALIZE_ERR_CONFLICT);
 }

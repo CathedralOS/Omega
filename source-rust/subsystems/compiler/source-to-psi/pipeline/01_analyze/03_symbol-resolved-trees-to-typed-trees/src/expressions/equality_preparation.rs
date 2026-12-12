@@ -114,15 +114,20 @@ fn prepare_selections(
             );
         }
 
+        let synthesized = row.source == ConformanceRowSource::Synthesized;
         let selection = Selection {
             conformance: conformance.symbol,
             requirement: row.requirement,
-            synthesized: row.source == ConformanceRowSource::Synthesized,
-            name: conformance.alias.clone().unwrap_or_else(|| {
+            synthesized,
+            name: if let Some(alias) = &conformance.alias {
+                alias.clone()
+            } else if synthesized {
+                crate::source_state::name::Identifier::default()
+            } else {
                 crate::source_state::name::Identifier::generated(
                     program.symbols.display_path(conformance.symbol, "::"),
                 )
-            }),
+            },
         };
         if selection.synthesized {
             realizations.push((row.realization_machine, identity));
@@ -206,9 +211,11 @@ pub(crate) fn prepare_in_cohort(
         family: &family,
     };
     let mut composed_laws = Vec::new();
+    let mut visiting = Vec::new();
     for (application, conformance, evidence) in synthesized {
         let site = preparation.declaration_site(conformance);
-        if let Some(path) = preparation.validate(application, site, evidence, &mut Vec::new())? {
+        visiting.clear();
+        if let Some(path) = preparation.validate(application, site, evidence, &mut visiting)? {
             return Err(Diagnostic::error(format!(
                 "`{}` cannot derive equality for `{}`: field `{path}` is a float; write `equals` and its law manually",
                 preparation.program.symbols.display_path(conformance, "::"),
@@ -231,6 +238,16 @@ pub(crate) fn prepare_in_cohort(
     }
     owners.ensure(preparation.program, cohort);
     let mut identities_by_slot: Vec<Option<NormalizedTypeIdentity>> = Vec::new();
+    let cached_identity = |program: &TypedTrees,
+                           identities_by_slot: &mut Vec<Option<NormalizedTypeIdentity>>,
+                           reference: TypeReferenceHandle| {
+        let slot = reference.arena_index() as usize;
+        if identities_by_slot.len() <= slot {
+            identities_by_slot.resize(slot + 1, None);
+        }
+        *identities_by_slot[slot]
+            .get_or_insert_with(|| program.package_qualified_type_identity(reference))
+    };
     let is_plain_builtin_primitive = |program: &TypedTrees, reference: TypeReferenceHandle| {
         matches!(
             program.type_reference_table.type_reference(reference),
@@ -282,18 +299,14 @@ pub(crate) fn prepare_in_cohort(
                 types.get(preparation.program, owner, binary.left),
                 types.get(preparation.program, owner, binary.right),
             );
-            let mut identity_of = |reference: TypeReferenceHandle| {
-                let slot = reference.arena_index() as usize;
-                if identities_by_slot.len() <= slot {
-                    identities_by_slot.resize(slot + 1, None);
-                }
-                *identities_by_slot[slot].get_or_insert_with(|| {
-                    preparation
-                        .program
-                        .package_qualified_type_identity(reference)
-                })
-            };
-            let identities = (pair.0.map(&mut identity_of), pair.1.map(&mut identity_of));
+            let identities = (
+                pair.0.map(|reference| {
+                    cached_identity(preparation.program, &mut identities_by_slot, reference)
+                }),
+                pair.1.map(|reference| {
+                    cached_identity(preparation.program, &mut identities_by_slot, reference)
+                }),
+            );
             if [identities.0, identities.1]
                 .into_iter()
                 .flatten()
@@ -334,7 +347,7 @@ pub(crate) fn prepare_in_cohort(
             continue;
         };
         let own_synthesis = own_synthesis.flatten();
-        let observed = |reference| {
+        let mut observed = |reference| {
             let Some(expected) = own_synthesis else {
                 // Equality observes the borrowed value, just as its ordinary
                 // shared-operand machine does. Retain the complete referent
@@ -366,17 +379,14 @@ pub(crate) fn prepare_in_cohort(
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             };
-            if preparation
-                .program
-                .package_qualified_type_identity(*referee)
-                != expected
-            {
+            let referee = *referee;
+            if cached_identity(preparation.program, &mut identities_by_slot, referee) != expected {
                 return Err(Diagnostic::error(
                     "synthesized comparison borrowed a different data application",
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             }
-            Ok(*referee)
+            Ok(referee)
         };
         let left_type = observed(left)?;
         let right_type = observed(right)?;
@@ -386,12 +396,8 @@ pub(crate) fn prepare_in_cohort(
         if left_data.is_none() && right_data.is_none() {
             continue;
         }
-        if preparation
-            .program
-            .package_qualified_type_identity(left_type)
-            != preparation
-                .program
-                .package_qualified_type_identity(right_type)
+        if cached_identity(preparation.program, &mut identities_by_slot, left_type)
+            != cached_identity(preparation.program, &mut identities_by_slot, right_type)
         {
             return Err(Diagnostic::error("cannot compare values with `==`/`!=`: the operands are different data types (equality requires both operands to be the same type)")
                 .with_source_span(preparation.program.expression_table.source_span(handle))
@@ -441,11 +447,12 @@ fn complete_expanded_equality(
         AuthoredDeclarationSelectionTarget as Target,
     };
     let span = program.expression_table.source_span(expression);
-    let occurrences = program
+    let mut first_to_finalize = None;
+    let mut extra_to_finalize = Vec::new();
+    for occurrence in program
         .expression_table
         .authored_selection_occurrences(expression)
-        .collect::<Vec<_>>();
-    for occurrence in occurrences {
+    {
         let selection = program
             .authored_declaration_selections()
             .get(occurrence)
@@ -461,19 +468,11 @@ fn complete_expanded_equality(
         match selection.target() {
             Target::Intrinsic(Intrinsic::BuiltinOperator) => {}
             Target::LateBound(Binding::CheckedOperator) => {
-                program
-                    .finalize_authored_intrinsic_selection(
-                        occurrence,
-                        Binding::CheckedOperator,
-                        Intrinsic::BuiltinOperator,
-                    )
-                    .map_err(|error| {
-                        Diagnostic::error(format!(
-                            "internal compiler error: failed to preserve expanded equality resolution: {error:?}"
-                        ))
-                        .with_source_span(span)
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
-                    })?;
+                if first_to_finalize.is_none() {
+                    first_to_finalize = Some(occurrence);
+                } else {
+                    extra_to_finalize.push(occurrence);
+                }
             }
             _ => {
                 return Err(Diagnostic::error(
@@ -483,6 +482,21 @@ fn complete_expanded_equality(
                 .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             }
         }
+    }
+    for occurrence in first_to_finalize.into_iter().chain(extra_to_finalize) {
+        program
+            .finalize_authored_intrinsic_selection(
+                occurrence,
+                Binding::CheckedOperator,
+                Intrinsic::BuiltinOperator,
+            )
+            .map_err(|error| {
+                Diagnostic::error(format!(
+                    "internal compiler error: failed to preserve expanded equality resolution: {error:?}"
+                ))
+                .with_source_span(span)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+            })?;
     }
     Ok(())
 }
@@ -649,7 +663,12 @@ impl Preparation<'_> {
             Diagnostic::error("structural equality needs its complete closed data application")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
         })?;
-        self.require_ordinary_equality(application)?;
+        if data.quotient.is_some() {
+            return Err(Diagnostic::error(
+                "quotient equality requires a lifted operation with an equivalence law, not an `Equatable` binding",
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientEqualityRequiresLiftedLaw));
+        }
         let owner = data.name.as_str();
         visiting.push(identity);
         let fields = self
@@ -665,40 +684,54 @@ impl Preparation<'_> {
                 .program
                 .type_reference_table
                 .unconstrained_type_reference(field.type_reference);
-            if evidence
-                && matches!(
-                    self.program.primitive_type_reference(reference),
-                    Some(symbols::PrimitiveType::F32 | symbols::PrimitiveType::F64)
-                )
-            {
-                return Ok(Some(field.name.to_string()));
+            if let Some(primitive) = self.program.primitive_type_reference(reference) {
+                if evidence
+                    && matches!(
+                        primitive,
+                        symbols::PrimitiveType::F32 | symbols::PrimitiveType::F64
+                    )
+                {
+                    visiting.pop();
+                    return Ok(Some(field.name.to_string()));
+                }
+                if !matches!(
+                    self.program.type_reference_table.type_reference(reference),
+                    TypeReferenceNode::Reference { .. }
+                ) {
+                    continue;
+                }
             }
-            if self.is_primitive(field.type_reference)
-                || self.is_text(field.type_reference)
-                || self.is_implicit(field.type_reference)
-            {
+            if self.is_text(field.type_reference) || self.is_implicit(field.type_reference) {
                 continue;
             }
-            let selected = self
-                .selection(field.type_reference, site)
-                .map_err(|error| {
+            let selected = match self.selection(field.type_reference, site) {
+                Ok(selected) => selected,
+                Err(error) => {
+                    visiting.pop();
                     let kind = error
                         .refusal_kind
                         .unwrap_or(diagnostics::RefusalKind::Typing(
                             diagnostics::TypingRefusalKind::EqualityNotImplemented,
                         ));
-                    Diagnostic::error(format!(
+                    return Err(Diagnostic::error(format!(
                         "field `{}` of `{owner}` is not Equatable: {}",
                         field.name, error.message
                     ))
-                    .with_refusal_kind(kind)
-                })?;
+                    .with_refusal_kind(kind));
+                }
+            };
             if selected.synthesized {
                 let site = self.declaration_site(selected.conformance);
-                if let Some(inner) =
-                    self.validate(field.type_reference, site, evidence, visiting)?
-                {
-                    return Ok(Some(format!("{}.{inner}", field.name)));
+                match self.validate(field.type_reference, site, evidence, visiting) {
+                    Ok(Some(inner)) => {
+                        visiting.pop();
+                        return Ok(Some(format!("{}.{inner}", field.name)));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        visiting.pop();
+                        return Err(error);
+                    }
                 }
             }
         }
@@ -735,21 +768,36 @@ impl Preparation<'_> {
                     && self.program.symbols.sealed_intrinsic(row.declaring_trait)
                         == Some(SealedIntrinsic::EqualityEvidence)
             })
-            .cloned()
+            .map(|row| {
+                (
+                    row.realization_machine,
+                    row.realization_state,
+                    row.requirement,
+                    row.declaring_trait,
+                    row.requirement_name.clone(),
+                )
+            })
             .collect::<Vec<_>>();
-        for law in laws {
+        let mut path_buf = Vec::new();
+        let mut paths = Vec::new();
+        for (
+            realization_machine,
+            realization_state,
+            requirement,
+            declaring_trait,
+            requirement_name,
+        ) in laws
+        {
             let machine = self
                 .program
-                .machine_by_symbol(law.realization_machine)
+                .machine_by_symbol(realization_machine)
                 .ok_or_else(|| {
                     Diagnostic::error("structural equality law lost its realization")
                         .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
                 })?;
             let state = (0..machine.states.count())
                 .map(|position| machine.states.handle_at(position))
-                .find(|state| {
-                    self.program.machine_states.get(*state).symbol == law.realization_state
-                })
+                .find(|state| self.program.machine_states.get(*state).symbol == realization_state)
                 .ok_or_else(|| {
                     Diagnostic::error("structural equality law lost its state")
                         .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
@@ -766,8 +814,16 @@ impl Preparation<'_> {
                         ),
                 );
             };
-            let mut paths = Vec::new();
-            self.collect_field_laws(application, site, &law, &mut Vec::new(), &mut paths)?;
+            path_buf.clear();
+            paths.clear();
+            self.collect_field_laws(
+                application,
+                site,
+                requirement,
+                declaring_trait,
+                &mut path_buf,
+                &mut paths,
+            )?;
             if paths.is_empty() {
                 continue;
             }
@@ -775,15 +831,14 @@ impl Preparation<'_> {
                 .map(|p| (p.symbol, p.name.clone()))
                 .map(|(symbol, name)| self.named_operand(symbol, name));
             let mut statements = Vec::with_capacity(paths.len());
-            for (selected, path) in paths {
+            for (selected, path) in paths.drain(..) {
                 let mut operands = roots;
                 for field in &path {
                     for operand in &mut operands {
                         *operand = self.field(field, None, *operand)?;
                     }
                 }
-                let expression =
-                    self.selected_call(selected, law.requirement_name.clone(), operands);
+                let expression = self.selected_call(selected, requirement_name.clone(), operands);
                 statements.push(StatementNode::Evaluate {
                     expression,
                     discards_result: false,
@@ -791,7 +846,7 @@ impl Preparation<'_> {
             }
             let body = self.program.statement_table.insert_statements(statements);
             self.program.machine_states.get_mut(state).statement_nodes = body;
-            composed.push((law.realization_machine, body));
+            composed.push((realization_machine, body));
         }
         Ok(())
     }
@@ -800,7 +855,8 @@ impl Preparation<'_> {
         &self,
         application: TypeReferenceHandle,
         site: source_text::SourceSpan,
-        law: &crate::source_state::trait_definition::ConformanceRow,
+        requirement: SymbolHandle,
+        declaring_trait: SymbolHandle,
         path: &mut Vec<DataField>,
         citations: &mut Vec<(Selection, Vec<DataField>)>,
     ) -> Result<(), Diagnostic> {
@@ -820,30 +876,34 @@ impl Preparation<'_> {
                 continue;
             }
             let selected = self.selection(field.type_reference, site)?;
-            path.push(field.clone());
             if selected.synthesized {
-                self.collect_field_laws(
+                path.push(field.clone());
+                let result = self.collect_field_laws(
                     field.type_reference,
                     self.declaration_site(selected.conformance),
-                    law,
+                    requirement,
+                    declaring_trait,
                     path,
                     citations,
-                )?;
+                );
+                path.pop();
+                result?;
             } else if let Some(component_law) = self
                 .program
                 .conformance_by_symbol(selected.conformance)
                 .and_then(|implementation| {
                     implementation.rows.iter().find(|row| {
-                        row.requirement == law.requirement
-                            && row.declaring_trait == law.declaring_trait
+                        row.requirement == requirement && row.declaring_trait == declaring_trait
                     })
                 })
             {
                 let mut operation = selected.clone();
                 operation.requirement = component_law.requirement;
-                citations.push((operation, path.clone()));
+                let mut citation_path = Vec::with_capacity(path.len() + 1);
+                citation_path.extend(path.iter().cloned());
+                citation_path.push(field.clone());
+                citations.push((operation, citation_path));
             }
-            path.pop();
         }
         Ok(())
     }
@@ -893,35 +953,40 @@ impl Preparation<'_> {
             // package does, not as this comparison's package would.
             site = self.declaration_site(selected.conformance);
         }
-        let data = self.data(application).ok_or_else(|| {
-            Diagnostic::error("equality lost its closed application")
-                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
-        })?;
-        let name = data.name.clone();
-        let symbol = data.symbol;
-        let members = self.program.data_members(data).to_vec();
-        let fields = members
-            .iter()
-            .filter_map(|member| match member {
-                DataMember::Field(field) => Some(field.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        if !fields.is_empty() && fields.iter().all(|field| field.relevance.is_erased()) {
-            return Err(Diagnostic::error(
-                "structural equality cannot compare a record whose every field is erased",
-            )
-            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
-        }
+        let (symbol, name, fields, variants) = {
+            let data = self.data(application).ok_or_else(|| {
+                Diagnostic::error("equality lost its closed application")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+            })?;
+            let members = self.program.data_members(data);
+            let mut has_fields = false;
+            let mut fields = Vec::new();
+            let mut variants = Vec::new();
+            for member in members {
+                match member {
+                    DataMember::Field(field) => {
+                        has_fields = true;
+                        if !field.relevance.is_erased() {
+                            fields.push(field.clone());
+                        }
+                    }
+                    DataMember::Variant(variant) => {
+                        variants.push(variant.clone());
+                    }
+                }
+            }
+            if has_fields && fields.is_empty() {
+                return Err(Diagnostic::error(
+                    "structural equality cannot compare a record whose every field is erased",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
+            }
+            let name = (!variants.is_empty()).then(|| data.name.clone());
+            (data.symbol, name, fields, variants)
+        };
         let mut comparisons = self.fields(&fields, None, left, right, site)?;
-        let variants = members
-            .iter()
-            .filter_map(|member| match member {
-                DataMember::Variant(variant) => Some(variant.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
         if !variants.is_empty() {
+            let name = name.as_ref().expect("variants present");
             let mut alternatives = Vec::with_capacity(variants.len());
             for variant in variants {
                 if [left, right].into_iter().any(|value| {
@@ -930,12 +995,24 @@ impl Preparation<'_> {
                 }) {
                     continue;
                 }
-                let fields = self.program.data_payload_fields(&variant).to_vec();
-                let left_tag = self.tag(symbol, &name, &variant, left);
-                let right_tag = self.tag(symbol, &name, &variant, right);
-                let mut same = vec![left_tag, right_tag];
-                same.extend(self.fields(&fields, Some(&variant), left, right, site)?);
-                alternatives.push(self.fold(same, BinaryOperator::And, true));
+                let payload_fields: Vec<DataField> = self
+                    .program
+                    .data_payload_fields(&variant)
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased())
+                    .cloned()
+                    .collect();
+                let left_tag = self.tag(symbol, name, &variant, left);
+                let right_tag = self.tag(symbol, name, &variant, right);
+                if payload_fields.is_empty() {
+                    alternatives.push(self.binary(left_tag, BinaryOperator::And, right_tag));
+                } else {
+                    let mut same = Vec::with_capacity(2 + payload_fields.len());
+                    same.push(left_tag);
+                    same.push(right_tag);
+                    same.extend(self.fields(&payload_fields, Some(&variant), left, right, site)?);
+                    alternatives.push(self.fold(same, BinaryOperator::And, true));
+                }
             }
             comparisons.push(self.fold(alternatives, BinaryOperator::Or, false));
         }
