@@ -79,7 +79,7 @@ public machine frame_protocol_codec_for_target(
     architecture: u64,
     object_format: u64
 ) -> u64 {
-    match object_format == OBJ_ELF || object_format == OBJ_MACHO || object_format == OBJ_COFF {
+    match object_format >= OBJ_ELF && object_format <= OBJ_COFF {
         false -> CODEC_NONE,
         true ->
             match architecture == ARCH_X86_64 {
@@ -114,34 +114,19 @@ machine bytes_equal_loop(
     len: u64,
     pos: u64
 ) -> bool
-    requires pos <= len
+    requires arena_start <= arena.length
+        && len <= arena.length - arena_start
+        && exp_start <= expected.length
+        && len <= expected.length - exp_start
+        && pos <= len
     terminates by len - pos
 {
     match pos >= len {
         true -> true,
         false ->
-            match pos <= 0xffffffffffffffffu64 - arena_start {
+            match arena[arena_start + pos] == expected[exp_start + pos] {
                 false -> false,
-                true ->
-                    match pos <= 0xffffffffffffffffu64 - exp_start {
-                        false -> false,
-                        true -> {
-                            let a_idx: u64 = arena_start + pos;
-                            let e_idx: u64 = exp_start + pos;
-                            match a_idx < arena.length {
-                                false -> false,
-                                true ->
-                                    match e_idx < expected.length {
-                                        false -> false,
-                                        true ->
-                                            match arena[a_idx] == expected[e_idx] {
-                                                false -> false,
-                                                true -> bytes_equal_loop(arena, arena_start, expected, exp_start, len, pos + 1u64)
-                                            }
-                                    }
-                            }
-                        }
-                    }
+                true -> bytes_equal_loop(arena, arena_start, expected, exp_start, len, pos + 1u64)
             }
     }
 }
@@ -154,34 +139,19 @@ machine steps_equal_loop(
     len: u64,
     pos: u64
 ) -> bool
-    requires pos <= len
+    requires arena_start <= arena.length
+        && len <= arena.length - arena_start
+        && exp_start <= expected.length
+        && len <= expected.length - exp_start
+        && pos <= len
     terminates by len - pos
 {
     match pos >= len {
         true -> true,
         false ->
-            match pos <= 0xffffffffffffffffu64 - arena_start {
+            match arena[arena_start + pos] == expected[exp_start + pos] {
                 false -> false,
-                true ->
-                    match pos <= 0xffffffffffffffffu64 - exp_start {
-                        false -> false,
-                        true -> {
-                            let a_idx: u64 = arena_start + pos;
-                            let e_idx: u64 = exp_start + pos;
-                            match a_idx < arena.length {
-                                false -> false,
-                                true ->
-                                    match e_idx < expected.length {
-                                        false -> false,
-                                        true ->
-                                            match arena[a_idx] == expected[e_idx] {
-                                                false -> false,
-                                                true -> steps_equal_loop(arena, arena_start, expected, exp_start, len, pos + 1u64)
-                                            }
-                                    }
-                            }
-                        }
-                    }
+                true -> steps_equal_loop(arena, arena_start, expected, exp_start, len, pos + 1u64)
             }
     }
 }
@@ -201,9 +171,17 @@ public machine validate_byte_span(
             match span.offset != cursor || span.length != exp_len || end > arena.length {
                 true -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor },
                 false ->
-                    match bytes_equal_loop(arena, cursor, expected_pool, exp_start, exp_len, 0u64) {
+                    match exp_len == 0u64 {
                         true -> SpanAdvance { status: STATUS_OK, next_cursor: end },
-                        false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor }
+                        false ->
+                            match exp_start <= expected_pool.length && exp_len <= expected_pool.length - exp_start {
+                                false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor },
+                                true ->
+                                    match bytes_equal_loop(arena, cursor, expected_pool, exp_start, exp_len, 0u64) {
+                                        true -> SpanAdvance { status: STATUS_OK, next_cursor: end },
+                                        false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor }
+                                    }
+                            }
                     }
             }
         }
@@ -225,9 +203,17 @@ public machine validate_step_span(
             match span.offset != cursor || span.length != exp_len || end > arena.length {
                 true -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor },
                 false ->
-                    match steps_equal_loop(arena, cursor, expected_pool, exp_start, exp_len, 0u64) {
+                    match exp_len == 0u64 {
                         true -> SpanAdvance { status: STATUS_OK, next_cursor: end },
-                        false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor }
+                        false ->
+                            match exp_start <= expected_pool.length && exp_len <= expected_pool.length - exp_start {
+                                false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor },
+                                true ->
+                                    match steps_equal_loop(arena, cursor, expected_pool, exp_start, exp_len, 0u64) {
+                                        true -> SpanAdvance { status: STATUS_OK, next_cursor: end },
+                                        false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor }
+                                    }
+                            }
                     }
             }
         }
