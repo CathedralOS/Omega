@@ -160,7 +160,9 @@ pub(super) fn retained(
     ) else {
         return false;
     };
-    collector.inputs.sort_unstable();
+    if collector.inputs.len() > 1 {
+        collector.inputs.sort_unstable();
+    }
     let mut stored = collector
         .inputs
         .iter()
@@ -173,17 +175,24 @@ pub(super) fn retained(
             _ => None,
         })
         .collect::<Vec<_>>();
-    stored.sort_unstable_by_key(|(destination, _)| *destination);
+    if stored.len() > 1 {
+        stored.sort_unstable_by_key(|(destination, _)| *destination);
+    }
 
     let mut declared = Vec::with_capacity(outputs.len());
     for (position, path) in outputs {
         let family = declared_storage_path(&path);
         let destination = (position, family.as_ref());
         let first = stored.partition_point(|(key, _)| *key < destination);
-        let last = stored.partition_point(|(key, _)| *key <= destination);
-        let [(_, region)] = &stored[first..last] else {
+        let Some(&(_, region)) = stored.get(first).filter(|(key, _)| *key == destination) else {
             return false;
         };
+        if stored
+            .get(first + 1)
+            .is_some_and(|(key, _)| *key == destination)
+        {
+            return false;
+        }
         let Some(formal) = boundary
             .structural_parameters
             .get(position as usize)
@@ -196,10 +205,8 @@ pub(super) fn retained(
         };
         let start = collector
             .inputs
-            .partition_point(|(other, _)| *other < *region);
-        let end = collector
-            .inputs
-            .partition_point(|(other, _)| *other <= *region);
+            .partition_point(|(other, _)| *other < region);
+        let end = start + collector.inputs[start..].partition_point(|(other, _)| *other == region);
         let Some(dependencies) = boundary_output_dependencies(
             types,
             &boundary.structural_parameters,
@@ -217,7 +224,9 @@ pub(super) fn retained(
             dependencies,
         });
     }
-    declared.sort_unstable();
+    if declared.len() > 1 {
+        declared.sort_unstable();
+    }
     declared == boundary.reference_outputs
 }
 
@@ -258,7 +267,9 @@ pub(super) fn result_lifetimes_retained(
     if collector.results.is_empty() {
         return groups.is_empty();
     }
-    collector.inputs.sort_unstable();
+    if collector.inputs.len() > 1 {
+        collector.inputs.sort_unstable();
+    }
     let declared = group_result_lifetimes(&collector.inputs, collector.results);
     declared == groups
 }
@@ -270,7 +281,9 @@ fn group_result_lifetimes(
     if results.is_empty() {
         return Vec::new();
     }
-    results.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+    if results.len() > 1 {
+        results.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+    }
     let mut by_sources: Vec<(Vec<BoundaryLifetimeDependency>, Vec<StructuralPathSegment>)> =
         Vec::new();
     let mut results_iter = results.into_iter().peekable();
@@ -279,7 +292,8 @@ fn group_result_lifetimes(
         let append_region_sources =
             |region: Region, target: &mut Vec<BoundaryLifetimeDependency>| {
                 let start = sorted_inputs.partition_point(|(known, _)| *known < region);
-                let end = sorted_inputs.partition_point(|(known, _)| *known <= region);
+                let end =
+                    start + sorted_inputs[start..].partition_point(|(known, _)| *known == region);
                 target.extend(
                     sorted_inputs[start..end]
                         .iter()
@@ -291,11 +305,15 @@ fn group_result_lifetimes(
         {
             append_region_sources(next_region, &mut sources);
         }
-        sources.sort_unstable();
-        sources.dedup();
+        if sources.len() > 1 {
+            sources.sort_unstable();
+            sources.dedup();
+        }
         by_sources.push((sources, path));
     }
-    by_sources.sort_unstable();
+    if by_sources.len() > 1 {
+        by_sources.sort_unstable();
+    }
     let mut declared: Vec<DeclaredResultLifetime> = Vec::new();
     for (sources, path) in by_sources {
         if let Some(last_group) = declared.last_mut().filter(|group| group.inputs == sources) {

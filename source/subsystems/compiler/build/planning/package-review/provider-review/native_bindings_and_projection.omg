@@ -445,15 +445,12 @@ machine reach_entry_less_than_key(
     }
 }
 
-machine reach_entry_less_or_equal_key(
+machine reach_entry_matches_key(
     entry: InstallationReachEntry,
     plan_fingerprint: u64,
     requirement_identity: u64
 ) -> bool {
-    match entry.plan_fingerprint < plan_fingerprint {
-        true -> true,
-        false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity <= requirement_identity
-    }
+    entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity == requirement_identity
 }
 
 machine lower_bound_installation_reach_loop(
@@ -490,40 +487,6 @@ machine lower_bound_installation_reach_loop(
     }
 }
 
-machine upper_bound_installation_reach_loop(
-    sorted_entries: @[InstallationReachEntry],
-    low_index: u64,
-    high_index: u64,
-    plan_fingerprint: u64,
-    requirement_identity: u64
-) -> u64
-    requires low_index <= high_index
-    requires high_index <= sorted_entries.length
-    ensures result <= high_index
-    terminates by high_index - low_index
-{
-    match low_index == high_index {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match reach_entry_less_or_equal_key(sorted_entries[middle_index], plan_fingerprint, requirement_identity) {
-                true -> {
-                    let next_low_index: u64 = middle_index + 1u64;
-                    match high_index - next_low_index < high_index - low_index {
-                        true -> upper_bound_installation_reach_loop(sorted_entries, next_low_index, high_index, plan_fingerprint, requirement_identity),
-                        false -> high_index
-                    }
-                },
-                false ->
-                    match middle_index - low_index < high_index - low_index {
-                        true -> upper_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity),
-                        false -> low_index
-                    }
-            }
-        }
-    }
-}
-
 public machine resolve_installation_reach_row(
     installation_bound: bool,
     plan_fingerprint: u64,
@@ -534,27 +497,36 @@ public machine resolve_installation_reach_row(
     requires reach_entry_count <= sorted_reach_entries.length
 {
     let first_match_index: u64 = lower_bound_installation_reach_loop(sorted_reach_entries, 0u64, reach_entry_count, plan_fingerprint, requirement_identity);
-    let last_match_index: u64 = upper_bound_installation_reach_loop(
-        sorted_reach_entries,
-        first_match_index,
-        reach_entry_count,
+    let has_first_match: bool = first_match_index < reach_entry_count && reach_entry_matches_key(
+        sorted_reach_entries[first_match_index],
         plan_fingerprint,
         requirement_identity
     );
-    match installation_bound {
+    match has_first_match {
         false ->
-            match first_match_index == last_match_index {
-                true -> InstallationReachLookupResult { status: REACH_RESOLUTION_NONE, resolution_index: 0u64 },
-                false -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 }
+            match installation_bound {
+                false -> InstallationReachLookupResult { status: REACH_RESOLUTION_NONE, resolution_index: 0u64 },
+                true -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 }
             },
         true ->
-            match last_match_index > first_match_index && last_match_index - first_match_index == 1u64 {
-                true ->
-                    InstallationReachLookupResult {
-                        status: REACH_RESOLUTION_MATCHED,
-                        resolution_index: sorted_reach_entries[first_match_index].resolution_index
-                    },
-                false -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 }
+            match installation_bound {
+                false -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 },
+                true -> {
+                    let next_index: u64 = first_match_index + 1u64;
+                    let has_duplicate: bool = next_index < reach_entry_count && reach_entry_matches_key(
+                        sorted_reach_entries[next_index],
+                        plan_fingerprint,
+                        requirement_identity
+                    );
+                    match has_duplicate {
+                        true -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 },
+                        false ->
+                            InstallationReachLookupResult {
+                                status: REACH_RESOLUTION_MATCHED,
+                                resolution_index: sorted_reach_entries[first_match_index].resolution_index
+                            }
+                    }
+                }
             }
     }
 }
