@@ -101,7 +101,7 @@ machine find_distribution_step(
 ) -> bool
     requires dist_len <= dists.length
     requires pos <= dist_len
-    terminates?
+    terminates by dist_len - pos
 {
     match pos < dist_len {
         false -> false,
@@ -124,7 +124,7 @@ machine find_license_linear_step(
     requires lic_len <= licenses.length
     requires pos <= lic_len
     ensures result == NONE_SLOT || result < lic_len
-    terminates?
+    terminates by lic_len - pos
 {
     match pos < lic_len {
         false -> NONE_SLOT,
@@ -141,7 +141,7 @@ machine clear_slots_step(
     pos: u64
 ) -> u64
     requires pos <= slots.length
-    terminates?
+    terminates by slots.length - pos
 {
     match pos < slots.length {
         false -> pos,
@@ -169,7 +169,7 @@ machine collect_operand_licenses_step(
     requires pos <= grants.length
     requires lic_len <= licenses_out.length
     requires dist_len <= dists_out.length
-    terminates?
+    terminates by grants.length - pos
 {
     match pos < grants.length {
         false -> LicenseCollectionResult { license_count: lic_len, distribution_count: dist_len },
@@ -356,9 +356,7 @@ public machine collect_operand_licenses(
     op_slots: @mutable [u64],
     licenses_out: @mutable [LicenseEntry],
     dists_out: @mutable [DistributionEntry]
-) -> LicenseCollectionResult
-    terminates?
-{
+) -> LicenseCollectionResult {
     let _cleared: u64 = clear_slots_step(op_slots, 0u64);
     collect_operand_licenses_step(decls, grants, law_statement, 0u64, op_slots, licenses_out, 0u64, dists_out, 0u64)
 }
@@ -384,7 +382,7 @@ machine check_citation_premises_step(
     requires start <= end
     requires end <= premises.length
     requires pos >= start && pos <= end
-    terminates?
+    terminates by end - pos
 {
     match pos < end {
         false -> PROVE_OK,
@@ -422,7 +420,7 @@ machine init_citations_step(
     requires pos <= citations.length
     requires evidence_count <= evidence_out.length
     requires waiting_count <= waiting_out.length
-    terminates?
+    terminates by citations.length - pos
 {
     match pos < citations.length {
         false -> InitCitationsState {
@@ -544,7 +542,7 @@ machine run_waiting_round_step(
     requires scan_pos <= waiting_len
     requires write_pos <= scan_pos
     requires evidence_count <= evidence_out.length
-    terminates?
+    terminates by waiting_len - scan_pos
 {
     match scan_pos < waiting_len {
         false ->
@@ -713,7 +711,7 @@ machine schedule_rounds_step(
     requires waiting_len <= waiting.length
     requires evidence_count <= evidence_out.length
     requires rounds <= 64u64
-    terminates?
+    terminates by 64u64 - rounds
 {
     match waiting_len == 0u64 {
         true ->
@@ -830,9 +828,7 @@ public machine schedule_citations(
     has_fuel_hypothesis: bool,
     waiting_scratch: @mutable [u64],
     evidence_out: @mutable [u64]
-) -> CitationScheduleResult
-    terminates?
-{
+) -> CitationScheduleResult {
     let init: InitCitationsState = init_citations_step(citations, 0u64, has_fuel_hypothesis, evidence_out, 0u64, initial_evidence_mask, waiting_scratch, 0u64);
     match init.waiting_count <= waiting_scratch.length && init.evidence_count <= evidence_out.length {
         true -> schedule_rounds_step(citations, premises, waiting_scratch, init.waiting_count, evidence_out, init.evidence_count, init.evidence_mask, 0u64),

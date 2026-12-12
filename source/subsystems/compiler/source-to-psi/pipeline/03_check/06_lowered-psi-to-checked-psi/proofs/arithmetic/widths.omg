@@ -83,7 +83,7 @@ machine is_width_binder_id_step(
     id: u64
 ) -> bool
     requires pos <= binders.length
-    terminates?
+    terminates by binders.length - pos
 {
     match pos < binders.length {
         false -> false,
@@ -137,7 +137,7 @@ machine mentions_parameter_width_step(
 ) -> bool
     requires len <= nodes.length
     requires sp <= stack.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 || fuel == 0u64 {
         true -> false,
@@ -204,7 +204,6 @@ public machine mentions_parameter_width(
     binders: @[u64]
 ) -> bool
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [u64; 64];
     stack[0u64] = root;
@@ -262,7 +261,6 @@ public machine width_goal_covered(
     binders: @[u64]
 ) -> bool
     requires len <= nodes.length
-    terminates?
 {
     let mentions: bool = mentions_parameter_width(nodes, len, left, binders) || mentions_parameter_width(nodes, len, right, binders);
     let left_expr: WidthExprView = classify_width_expr(nodes, len, left);
@@ -521,7 +519,7 @@ machine build_offset_chain_step(
     requires len <= nodes.length
     requires step_count <= steps.length
     requires pos <= step_count
-    terminates?
+    terminates by step_count - pos
 {
     match pos < step_count {
         false -> OffsetIsolationResult {
@@ -627,7 +625,7 @@ machine find_offset_step(
 ) -> OffsetIsolationResult
     requires len <= nodes.length
     requires sp <= stack.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 || fuel == 0u64 {
         true -> OffsetIsolationResult {
@@ -726,7 +724,6 @@ public machine isolate_offset_from(
     subject: u64
 ) -> OffsetIsolationResult
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [FindOffsetFrame; 32];
     mutable steps: [OffsetStep; 32];

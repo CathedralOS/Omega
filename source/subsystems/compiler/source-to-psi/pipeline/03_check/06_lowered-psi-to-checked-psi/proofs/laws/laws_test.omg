@@ -7,8 +7,7 @@ use citations.omg as cit;
 
 public trait LawsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_carrier_prefixes_and_mutual_inductives()
     satisfies LawsTests::run
     crashes? Trap
-    terminates?
 {
     // Signature layout:
     // 0: plain Data (non-inductive -> prefix_end = 1)
@@ -104,7 +102,6 @@ public machine test_carrier_prefixes_and_mutual_inductives()
 public machine test_failure_classification_and_verdict_theorems()
     satisfies LawsTests::run
     crashes? Trap
-    terminates?
 {
     let f_descent_budget: |judg|::LawFailure = |judg|::uncited_to_failure(
         |judg|::UNCITED_DESCENT,
@@ -207,7 +204,6 @@ public machine test_failure_classification_and_verdict_theorems()
 public machine test_operand_licenses_first_wins_and_filtering()
     satisfies LawsTests::run
     crashes? Trap
-    terminates?
 {
     let pi_decl: |judg|::DeclarationSpec = |judg|::DeclarationSpec {
         decl_kind: |judg|::DECL_OTHER,
@@ -331,7 +327,6 @@ public machine test_operand_licenses_first_wins_and_filtering()
 public machine test_citation_scheduler_order_independence_and_precedence()
     satisfies LawsTests::run
     crashes? Trap
-    terminates?
 {
     let cits_a: [|cit|::CitationSpec; 4] = [
         |cit|::CitationSpec {

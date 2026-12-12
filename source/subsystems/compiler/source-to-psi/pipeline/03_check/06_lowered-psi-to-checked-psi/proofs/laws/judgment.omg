@@ -237,7 +237,7 @@ machine compute_carrier_prefixes_step(
     requires pos <= entries.length
     requires out_len <= out.length
     requires decls.length <= 4611686018427387903u64
-    terminates?
+    terminates by entries.length - pos
 {
     match pos < entries.length {
         false -> CarrierPrefixResult { ok: true, count: out_len },
@@ -298,7 +298,6 @@ public machine compute_carrier_prefixes(
     out: @mutable [DataCarrierPrefix]
 ) -> CarrierPrefixResult
     requires decls.length <= 4611686018427387903u64
-    terminates?
 {
     compute_carrier_prefixes_step(entries, decls, 0u64, out, 0u64)
 }
@@ -360,7 +359,7 @@ machine partition_law_judgments_step(
     requires theorem_len <= theorems_out.length
     requires unproved_len <= unproved_out.length
     requires proved_count <= laws.length
-    terminates?
+    terminates by laws.length - pos
 {
     match pos < laws.length {
         false -> LawVerdictSummary {
@@ -454,8 +453,6 @@ public machine partition_law_judgments(
     case_sites: @[LawCaseSite],
     theorems_out: @mutable [u64],
     unproved_out: @mutable [UnprovedLawRecord]
-) -> LawVerdictSummary
-    terminates?
-{
+) -> LawVerdictSummary {
     partition_law_judgments_step(laws, case_sites, 0u64, theorems_out, 0u64, unproved_out, 0u64, 0u64)
 }

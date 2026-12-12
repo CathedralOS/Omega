@@ -7,8 +7,7 @@ use operational.omg as op;
 
 public trait Stage06EffectsCheckTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
     satisfies Stage06EffectsCheckTests::run
     crashes? Trap
-    terminates?
 {
     // SYSCALL hardware entry (enters_with_user_gs = true):
     //   block 0: swapgs (User -> Kernel), ordinary call (ok!), branch -> {1, 2}
@@ -160,7 +158,6 @@ public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
 public machine test_fx_control_save_restore_invalidation_and_join()
     satisfies Stage06EffectsCheckTests::run
     crashes? Trap
-    terminates?
 {
     // Scenario 1 (valid):
     //   op 0: fxsave64 to exclusive slot 2 (root mask 4) while Canonical -> marks bit 2
@@ -253,7 +250,6 @@ public machine test_fx_control_save_restore_invalidation_and_join()
 public machine test_operational_reachable_return_and_must_effect_dataflow()
     satisfies Stage06EffectsCheckTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond CFG (4 blocks):
     //   0: body_must = MUST_SUSPEND (1), branches to {1, 2}
@@ -338,7 +334,6 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
 public machine test_service_reach_well_formedness_and_parent_closure()
     satisfies Stage06EffectsCheckTests::run
     crashes? Trap
-    terminates?
 {
     // Services: 10 (no parents), 20 (parent 10), 30 (parents 10, 20)
     let decls: [|op|::ServiceDeclRow; 3] = [
