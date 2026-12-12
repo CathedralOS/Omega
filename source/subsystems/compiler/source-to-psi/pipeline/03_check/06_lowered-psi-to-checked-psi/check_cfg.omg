@@ -45,6 +45,7 @@ public machine store_cfg_state(
     cs.cfg.ascii_inputs[slot] = cs.ascii_inputs;
     cs.cfg.nonul_inputs[slot] = cs.nonul_inputs;
     cs.cfg.math_app_active[slot] = cs.math_app_active;
+    cs.cfg.nonzero_active[slot] = cs.nonzero_active;
     cs.cfg.bobs_active[slot] = cs.bobs_active;
     cs.cfg.rel_count[slot] = cs.rel_count;
     cs.cfg.rel_le_count[slot] = cs.rel_le_count;
@@ -358,6 +359,7 @@ public machine load_cfg_state(
     cs.ascii_inputs = cs.cfg.ascii_inputs[slot];
     cs.nonul_inputs = cs.cfg.nonul_inputs[slot];
     cs.math_app_active = cs.cfg.math_app_active[slot];
+    cs.nonzero_active = cs.cfg.nonzero_active[slot];
     cs.bobs_active = cs.cfg.bobs_active[slot];
     let cmv_raw: u64 = cs.cfg.val_max[slot] as u64;
     let cmv: u64 = match cmv_raw < ir.val_count {
@@ -845,6 +847,7 @@ machine merge_cfg_state(
     cs.cfg.ascii_inputs[slot] = cs.cfg.ascii_inputs[slot] & cs.ascii_inputs;
     cs.cfg.nonul_inputs[slot] = cs.cfg.nonul_inputs[slot] & cs.nonul_inputs;
     cs.cfg.math_app_active[slot] = cs.cfg.math_app_active[slot] & cs.math_app_active;
+    cs.cfg.nonzero_active[slot] = cs.cfg.nonzero_active[slot] & cs.nonzero_active;
     cs.cfg.bobs_active[slot] = cs.cfg.bobs_active[slot] & cs.bobs_active;
     let rcnt: u64 = cs.cfg.rel_count[slot];
     let rle_cnt: u64 = cs.cfg.rel_le_count[slot];
