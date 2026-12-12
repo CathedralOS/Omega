@@ -91,16 +91,13 @@ pub(crate) fn substitute_member(
             variant.payload = if variant.payload.is_empty() {
                 HandleSpan::empty()
             } else {
-                let payload = syntax_items(syntax)
-                    .data_payload_fields(variant.payload)
-                    .to_vec();
                 let mut first = Handle::invalid();
                 let mut count = 0u32;
-                for field in payload {
+                for field in syntax_items(snapshot).data_payload_fields(variant.payload) {
                     let field = substitute_data_field(
                         syntax,
                         snapshot,
-                        field,
+                        field.clone(),
                         substitution,
                         selection,
                         warnings,
@@ -149,7 +146,7 @@ fn expression_mentions_in<V>(
             members: path,
             application: path_application,
         } if path_application.is_none() => {
-            let [member] = syntax.expressions.identifier_path_members(path.to_owned()) else {
+            let [member] = syntax.expressions.identifier_path_members(*path) else {
                 return false;
             };
             members.contains_key(member.as_str(syntax))
@@ -178,7 +175,7 @@ pub(crate) fn decide_instance_type_equalities(
     if type_identities.is_empty() {
         return Ok(());
     }
-    let single_name = |side: ExpressionHandle| -> Option<Identifier> {
+    fn single_name(syntax: &SyntaxTrees, side: ExpressionHandle) -> Option<&Identifier> {
         let ExpressionNode::Name {
             members: path,
             application: path_application,
@@ -192,48 +189,58 @@ pub(crate) fn decide_instance_type_equalities(
         let [member] = syntax.expressions.identifier_path_members(*path) else {
             return None;
         };
-        Some(member.clone())
-    };
+        Some(member)
+    }
     match *syntax.expressions.expression(expression) {
         ExpressionNode::Binary(binary) => {
             if matches!(
                 binary.operator,
                 BinaryOperator::Equal | BinaryOperator::NotEqual
             ) {
-                let binder = match (single_name(binary.left), single_name(binary.right)) {
-                    (Some(left), Some(_)) if type_identities.contains_key(left.as_str(syntax)) => {
-                        Some((left, binary.right))
+                let decided = {
+                    let binder = match (
+                        single_name(syntax, binary.left),
+                        single_name(syntax, binary.right),
+                    ) {
+                        (Some(left), Some(right))
+                            if type_identities.contains_key(left.as_str(syntax)) =>
+                        {
+                            Some((left, right))
+                        }
+                        (Some(left), Some(right))
+                            if type_identities.contains_key(right.as_str(syntax)) =>
+                        {
+                            Some((right, left))
+                        }
+                        _ => None,
+                    };
+                    if let Some((parameter, other)) = binder {
+                        let parameter_identity = type_identities
+                            .get(parameter.as_str(syntax))
+                            .expect("the gate admits only listed type binders");
+                        let Some(other_identity) = closed_name_identity(syntax, selection, other)
+                        else {
+                            return Err(vec![
+                                Diagnostic::error(format!(
+                                    "data constraint on generic instance `{instance_name}` cannot decide `{}`: the opposite side does not name a closed type",
+                                    parameter.as_str(syntax),
+                                ))
+                                .with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                                ),
+                            ]);
+                        };
+                        let equal = *parameter_identity == other_identity;
+                        Some(match binary.operator {
+                            BinaryOperator::Equal => equal,
+                            BinaryOperator::NotEqual => !equal,
+                            _ => unreachable!("the equality check above admits only == or !="),
+                        })
+                    } else {
+                        None
                     }
-                    (Some(_), Some(right))
-                        if type_identities.contains_key(right.as_str(syntax)) =>
-                    {
-                        Some((right, binary.left))
-                    }
-                    _ => None,
                 };
-                if let Some((parameter, other)) = binder {
-                    let parameter_identity = type_identities
-                        .get(parameter.as_str(syntax))
-                        .expect("the gate admits only listed type binders");
-                    let other_identity = single_name(other)
-                        .and_then(|other| closed_name_identity(syntax, selection, &other));
-                    let Some(other_identity) = other_identity else {
-                        return Err(vec![
-                            Diagnostic::error(format!(
-                                "data constraint on generic instance `{instance_name}` cannot decide `{}`: the opposite side does not name a closed type",
-                                parameter.as_str(syntax),
-                            ))
-                            .with_refusal_kind(
-                                diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
-                            ),
-                        ]);
-                    };
-                    let equal = *parameter_identity == other_identity;
-                    let holds = match binary.operator {
-                        BinaryOperator::Equal => equal,
-                        BinaryOperator::NotEqual => !equal,
-                        _ => unreachable!("the equality check above admits only == or !="),
-                    };
+                if let Some(holds) = decided {
                     syntax
                         .expressions
                         .replace_expression(expression, ExpressionNode::Boolean(holds));
@@ -525,24 +532,37 @@ fn substitute_mathematical_type(
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::item::MathematicalTypeHandle {
     use syntax_trees::item::MathematicalTypeNode;
-    let node = syntax.items.mathematical_type(handle).clone();
-    let replaced = match node {
+    match syntax.items.mathematical_type(handle) {
         MathematicalTypeNode::Ordinary(type_reference) => {
-            MathematicalTypeNode::Ordinary(substitute_type_reference(
+            let type_reference = *type_reference;
+            let substituted = substitute_type_reference(
                 syntax,
                 snapshot,
                 type_reference,
                 substitution,
                 selection,
                 warnings,
-            ))
+            );
+            if substituted == type_reference {
+                return handle;
+            }
+            syntax
+                .items
+                .insert_mathematical_type(MathematicalTypeNode::Ordinary(substituted))
         }
         MathematicalTypeNode::Arrow {
             binder,
             domain,
             codomain,
         } => {
-            let domain = substitute_mathematical_type(
+            let domain = *domain;
+            let codomain = *codomain;
+            let shadow_name = binder
+                .as_ref()
+                .map(|ident| ident.as_str(syntax))
+                .filter(|name| substitution.contains_key(*name))
+                .map(str::to_owned);
+            let new_domain = substitute_mathematical_type(
                 syntax,
                 snapshot,
                 domain,
@@ -550,24 +570,12 @@ fn substitute_mathematical_type(
                 selection,
                 warnings,
             );
-            let codomain = if let Some(ref ident) = binder {
-                let name_str = ident.as_str(syntax);
-                if substitution.contains_key(name_str) {
-                    let mut inner = substitution.clone();
-                    inner.remove(name_str);
-                    substitute_mathematical_type(
-                        syntax, snapshot, codomain, &inner, selection, warnings,
-                    )
-                } else {
-                    substitute_mathematical_type(
-                        syntax,
-                        snapshot,
-                        codomain,
-                        substitution,
-                        selection,
-                        warnings,
-                    )
-                }
+            let new_codomain = if let Some(name_str) = shadow_name {
+                let mut inner = substitution.clone();
+                inner.remove(&name_str);
+                substitute_mathematical_type(
+                    syntax, snapshot, codomain, &inner, selection, warnings,
+                )
             } else {
                 substitute_mathematical_type(
                     syntax,
@@ -578,14 +586,25 @@ fn substitute_mathematical_type(
                     warnings,
                 )
             };
-            MathematicalTypeNode::Arrow {
-                binder,
-                domain,
-                codomain,
+            if new_domain == domain && new_codomain == codomain {
+                return handle;
             }
+            let binder = match syntax.items.mathematical_type(handle) {
+                MathematicalTypeNode::Arrow { binder, .. } => binder.clone(),
+                _ => unreachable!("matched Arrow above"),
+            };
+            syntax
+                .items
+                .insert_mathematical_type(MathematicalTypeNode::Arrow {
+                    binder,
+                    domain: new_domain,
+                    codomain: new_codomain,
+                })
         }
         MathematicalTypeNode::Application { callee, arguments } => {
-            let callee = substitute_mathematical_type(
+            let callee = *callee;
+            let arguments = *arguments;
+            let new_callee = substitute_mathematical_type(
                 syntax,
                 snapshot,
                 callee,
@@ -593,24 +612,39 @@ fn substitute_mathematical_type(
                 selection,
                 warnings,
             );
-            let arguments = if arguments.is_empty() {
+            let mut changed = new_callee != callee;
+            let new_arguments = if arguments.is_empty() {
                 HandleSpan::empty()
             } else {
                 let argument_handles = syntax.expressions.expression_handles(arguments).to_vec();
-                let substituted_arguments: Vec<ExpressionHandle> = argument_handles
-                    .into_iter()
-                    .map(|argument| {
-                        substitute_math_expression(syntax, snapshot, argument, substitution)
-                    })
-                    .collect();
-                syntax
-                    .expressions
-                    .insert_expression_handles(substituted_arguments)
+                let mut args_changed = false;
+                let mut substituted_arguments = Vec::with_capacity(argument_handles.len());
+                for argument in argument_handles {
+                    let substituted =
+                        substitute_math_expression(syntax, snapshot, argument, substitution);
+                    args_changed |= substituted != argument;
+                    substituted_arguments.push(substituted);
+                }
+                if args_changed {
+                    changed = true;
+                    syntax
+                        .expressions
+                        .insert_expression_handles(substituted_arguments)
+                } else {
+                    arguments
+                }
             };
-            MathematicalTypeNode::Application { callee, arguments }
+            if !changed {
+                return handle;
+            }
+            syntax
+                .items
+                .insert_mathematical_type(MathematicalTypeNode::Application {
+                    callee: new_callee,
+                    arguments: new_arguments,
+                })
         }
-    };
-    syntax.items.insert_mathematical_type(replaced)
+    }
 }
 
 fn substitute_math_expression(
@@ -676,33 +710,61 @@ fn substitute_copied_math_expression(
             handle
         }
         ExpressionNode::Call(call) => {
-            let mut call = call.clone();
-            let callee = substitute_copied_math_expression(syntax, call.callee, substitution);
-            let arguments = if call.arguments.is_empty() {
+            let orig_callee = call.callee;
+            let orig_arguments = call.arguments;
+            let callee = substitute_copied_math_expression(syntax, orig_callee, substitution);
+            let mut changed = callee != orig_callee;
+            let arguments = if orig_arguments.is_empty() {
                 HandleSpan::empty()
             } else {
-                let arguments: Vec<ExpressionHandle> = syntax
+                let raw_arguments = syntax
                     .expressions
-                    .expression_handles(call.arguments)
-                    .to_vec()
-                    .into_iter()
-                    .map(|arg| substitute_copied_math_expression(syntax, arg, substitution))
-                    .collect();
-                syntax.expressions.insert_expression_handles(arguments)
+                    .expression_handles(orig_arguments)
+                    .to_vec();
+                let mut args_changed = false;
+                let mut substituted = Vec::with_capacity(raw_arguments.len());
+                for arg in raw_arguments {
+                    let next = substitute_copied_math_expression(syntax, arg, substitution);
+                    args_changed |= next != arg;
+                    substituted.push(next);
+                }
+                if args_changed {
+                    changed = true;
+                    syntax.expressions.insert_expression_handles(substituted)
+                } else {
+                    orig_arguments
+                }
             };
+            if !changed {
+                return handle;
+            }
+            let ExpressionNode::Call(call) = syntax.expressions.expression(handle) else {
+                unreachable!("matched Call above");
+            };
+            let mut call = call.clone();
             call.callee = callee;
             call.arguments = arguments;
             syntax.expressions.insert(ExpressionNode::Call(call))
         }
         ExpressionNode::Binary(binary) => {
             let mut binary = *binary;
-            binary.left = substitute_copied_math_expression(syntax, binary.left, substitution);
-            binary.right = substitute_copied_math_expression(syntax, binary.right, substitution);
+            let new_left = substitute_copied_math_expression(syntax, binary.left, substitution);
+            let new_right = substitute_copied_math_expression(syntax, binary.right, substitution);
+            if new_left == binary.left && new_right == binary.right {
+                return handle;
+            }
+            binary.left = new_left;
+            binary.right = new_right;
             syntax.expressions.insert(ExpressionNode::Binary(binary))
         }
         ExpressionNode::Unary(unary) => {
             let mut unary = *unary;
-            unary.operand = substitute_copied_math_expression(syntax, unary.operand, substitution);
+            let new_operand =
+                substitute_copied_math_expression(syntax, unary.operand, substitution);
+            if new_operand == unary.operand {
+                return handle;
+            }
+            unary.operand = new_operand;
             syntax.expressions.insert(ExpressionNode::Unary(unary))
         }
         _ => handle,
@@ -718,15 +780,13 @@ pub(crate) fn substitute_type_reference(
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
     match syntax_type_references(syntax).type_reference(type_reference) {
-        TypeReferenceNode::Named(name) => {
-            return substitution
-                .get(name.as_str(syntax))
-                .copied()
-                .unwrap_or(type_reference);
-        }
+        TypeReferenceNode::Named(name) => substitution
+            .get(name.as_str(syntax))
+            .copied()
+            .unwrap_or(type_reference),
         TypeReferenceNode::Slice { element_type } => {
             let element_type = *element_type;
-            let element_type = substitute_type_reference(
+            let substituted_element = substitute_type_reference(
                 syntax,
                 snapshot,
                 element_type,
@@ -734,10 +794,15 @@ pub(crate) fn substitute_type_reference(
                 selection,
                 warnings,
             );
-            return syntax
+            if substituted_element == element_type {
+                return type_reference;
+            }
+            syntax
                 .tables
                 .type_references
-                .insert(TypeReferenceNode::Slice { element_type });
+                .insert(TypeReferenceNode::Slice {
+                    element_type: substituted_element,
+                })
         }
         TypeReferenceNode::Constrained {
             base_type,
@@ -745,7 +810,7 @@ pub(crate) fn substitute_type_reference(
         } => {
             let base_type = *base_type;
             let constraints = *constraints;
-            return substitute_constrained_type_reference(
+            substitute_constrained_type_reference(
                 syntax,
                 snapshot,
                 type_reference,
@@ -754,95 +819,131 @@ pub(crate) fn substitute_type_reference(
                 substitution,
                 selection,
                 warnings,
-            );
+            )
         }
-        TypeReferenceNode::Generic { .. }
-        | TypeReferenceNode::FixedArray { .. }
-        | TypeReferenceNode::Reference { .. } => {}
-        _ => return type_reference,
-    }
-    let node = syntax_type_references(syntax)
-        .type_reference(type_reference)
-        .clone();
-    match node {
-        TypeReferenceNode::Generic {
-            base_name,
-            lifetime_arguments,
-            arguments,
-        } => {
-            let new_span = if arguments.is_empty() {
-                HandleSpan::empty()
-            } else {
-                let argument_handles: Vec<TypeReferenceHandle> = syntax_type_references(syntax)
-                    .type_reference_handles(arguments)
-                    .to_vec();
-                let mut const_context = None;
-                let mut substituted_arguments = Vec::with_capacity(argument_handles.len());
-                for (index, argument) in argument_handles.into_iter().enumerate() {
-                    let substituted = match syntax_type_references(syntax).type_reference(argument)
-                    {
-                        TypeReferenceNode::Named(name) => substitution
-                            .get(name.as_str(syntax))
-                            .copied()
-                            .unwrap_or(argument),
-                        TypeReferenceNode::ConstExpression(expression) => {
-                            let expression = *expression;
-                            let (integer_types, const_bindings) =
-                                const_context.get_or_insert_with(|| {
-                                    let integer_types =
-                                        generic_const_integer_types(syntax, &base_name, selection);
-                                    let const_bindings: SortedMap<String, BigInt> = substitution
-                                        .iter()
-                                        .filter_map(|(name, argument)| {
-                                            let value = syntax_type_references(syntax)
-                                                .type_reference(*argument)
-                                                .as_named()?;
-                                            Some((
-                                                name.clone(),
-                                                value.as_str(syntax).parse::<BigInt>().ok()?,
-                                            ))
-                                        })
-                                        .collect();
-                                    (integer_types, const_bindings)
-                                });
-                            let warning_watermark = warnings.len();
-                            match evaluate_const_argument_expression(
-                                syntax,
-                                expression,
-                                selection,
-                                const_bindings,
-                                &SortedSet::new(),
-                                integer_types.get(index).copied().flatten(),
-                                warnings,
-                            )
-                            .and_then(EvaluatedConst::into_concrete)
-                            {
-                                Ok(value) => syntax
-                                    .tables
-                                    .type_references
-                                    .insert_named(Identifier::generated(value.to_string())),
-                                Err(_) => {
-                                    warnings.truncate(warning_watermark);
-                                    argument
-                                }
+        TypeReferenceNode::Reference { referee, .. } => {
+            let referee = *referee;
+            let substituted_referee = substitute_type_reference(
+                syntax,
+                snapshot,
+                referee,
+                substitution,
+                selection,
+                warnings,
+            );
+            if substituted_referee == referee {
+                return type_reference;
+            }
+            let TypeReferenceNode::Reference {
+                access, lifetime, ..
+            } = syntax_type_references(syntax)
+                .type_reference(type_reference)
+                .clone()
+            else {
+                unreachable!("matched Reference above");
+            };
+            syntax
+                .tables
+                .type_references
+                .insert(TypeReferenceNode::Reference {
+                    referee: substituted_referee,
+                    access,
+                    lifetime,
+                })
+        }
+        TypeReferenceNode::Generic { arguments, .. } => {
+            let arguments = *arguments;
+            if arguments.is_empty() {
+                return type_reference;
+            }
+            let argument_handles: Vec<TypeReferenceHandle> = syntax_type_references(syntax)
+                .type_reference_handles(arguments)
+                .to_vec();
+            let mut const_context = None;
+            let mut any_changed = false;
+            let mut substituted_arguments = Vec::with_capacity(argument_handles.len());
+            for (index, argument) in argument_handles.into_iter().enumerate() {
+                let substituted = match syntax_type_references(syntax).type_reference(argument) {
+                    TypeReferenceNode::Named(name) => substitution
+                        .get(name.as_str(syntax))
+                        .copied()
+                        .unwrap_or(argument),
+                    TypeReferenceNode::ConstExpression(expression) => {
+                        let expression = *expression;
+                        let (integer_types, const_bindings) =
+                            const_context.get_or_insert_with(|| {
+                                let TypeReferenceNode::Generic { base_name, .. } =
+                                    syntax_type_references(syntax).type_reference(type_reference)
+                                else {
+                                    unreachable!("matched Generic above");
+                                };
+                                let integer_types =
+                                    generic_const_integer_types(syntax, base_name, selection);
+                                let const_bindings: SortedMap<String, BigInt> = substitution
+                                    .iter()
+                                    .filter_map(|(name, argument)| {
+                                        let value = syntax_type_references(syntax)
+                                            .type_reference(*argument)
+                                            .as_named()?;
+                                        Some((
+                                            name.clone(),
+                                            value.as_str(syntax).parse::<BigInt>().ok()?,
+                                        ))
+                                    })
+                                    .collect();
+                                (integer_types, const_bindings)
+                            });
+                        let warning_watermark = warnings.len();
+                        match evaluate_const_argument_expression(
+                            syntax,
+                            expression,
+                            selection,
+                            const_bindings,
+                            &SortedSet::new(),
+                            integer_types.get(index).copied().flatten(),
+                            warnings,
+                        )
+                        .and_then(EvaluatedConst::into_concrete)
+                        {
+                            Ok(value) => syntax
+                                .tables
+                                .type_references
+                                .insert_named(Identifier::generated(value.to_string())),
+                            Err(_) => {
+                                warnings.truncate(warning_watermark);
+                                argument
                             }
                         }
-                        _ => substitute_type_reference(
-                            syntax,
-                            snapshot,
-                            argument,
-                            substitution,
-                            selection,
-                            warnings,
-                        ),
-                    };
-                    substituted_arguments.push(substituted);
-                }
-                syntax
-                    .tables
-                    .type_references
-                    .insert_type_reference_handles(substituted_arguments)
+                    }
+                    _ => substitute_type_reference(
+                        syntax,
+                        snapshot,
+                        argument,
+                        substitution,
+                        selection,
+                        warnings,
+                    ),
+                };
+                any_changed |= substituted != argument;
+                substituted_arguments.push(substituted);
+            }
+            if !any_changed {
+                return type_reference;
+            }
+            let TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                ..
+            } = syntax_type_references(syntax)
+                .type_reference(type_reference)
+                .clone()
+            else {
+                unreachable!("matched Generic above");
             };
+            let new_span = syntax
+                .tables
+                .type_references
+                .insert_type_reference_handles(substituted_arguments);
             syntax
                 .tables
                 .type_references
@@ -856,18 +957,9 @@ pub(crate) fn substitute_type_reference(
             element_type,
             length,
         } => {
-            let substituted_element = substitute_type_reference(
-                syntax,
-                snapshot,
-                element_type,
-                substitution,
-                selection,
-                warnings,
-            );
-            let substituted_length = match length {
-                FixedArrayLength::Expression(value) => {
-                    FixedArrayLength::Expression(syntax.copy_type_reference_handle(snapshot, value))
-                }
+            let element_type = *element_type;
+            let length_update = match length {
+                FixedArrayLength::Expression(value) => Some(FixedArrayLength::Expression(*value)),
                 FixedArrayLength::ConstParameter(name) => substitution
                     .get(name.as_str(syntax))
                     .and_then(|argument| {
@@ -878,41 +970,49 @@ pub(crate) fn substitute_type_reference(
                             _ => None,
                         }
                     })
-                    .map(FixedArrayLength::Literal)
-                    .unwrap_or(FixedArrayLength::ConstParameter(name)),
-                length => length,
+                    .map(FixedArrayLength::Literal),
+                FixedArrayLength::Literal(_) | FixedArrayLength::ConstCall(_) => None,
+            };
+            let substituted_element = substitute_type_reference(
+                syntax,
+                snapshot,
+                element_type,
+                substitution,
+                selection,
+                warnings,
+            );
+            let substituted_length = match length_update {
+                Some(FixedArrayLength::Expression(value)) => Some(FixedArrayLength::Expression(
+                    syntax.copy_type_reference_handle(snapshot, value),
+                )),
+                Some(literal) => Some(literal),
+                None => None,
+            };
+            if substituted_element == element_type && substituted_length.is_none() {
+                return type_reference;
+            }
+            let length = match substituted_length {
+                Some(length) => length,
+                None => {
+                    let TypeReferenceNode::FixedArray { length, .. } =
+                        syntax_type_references(syntax)
+                            .type_reference(type_reference)
+                            .clone()
+                    else {
+                        unreachable!("matched FixedArray above");
+                    };
+                    length
+                }
             };
             syntax
                 .tables
                 .type_references
                 .insert(TypeReferenceNode::FixedArray {
                     element_type: substituted_element,
-                    length: substituted_length,
+                    length,
                 })
         }
-        TypeReferenceNode::Reference {
-            referee,
-            access,
-            lifetime,
-        } => {
-            let referee = substitute_type_reference(
-                syntax,
-                snapshot,
-                referee,
-                substitution,
-                selection,
-                warnings,
-            );
-            syntax
-                .tables
-                .type_references
-                .insert(TypeReferenceNode::Reference {
-                    referee,
-                    access,
-                    lifetime,
-                })
-        }
-        _ => unreachable!("handled above"),
+        _ => type_reference,
     }
 }
 
@@ -923,6 +1023,7 @@ pub(crate) fn substitute_type_reference(
     or a `0..N` range endpoint that does mention one is rebuilt onto the
     instance so the open binder never escapes its owning telescope.
 */
+#[allow(clippy::too_many_arguments)]
 fn substitute_constrained_type_reference(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
@@ -941,7 +1042,17 @@ fn substitute_constrained_type_reference(
         selection,
         warnings,
     );
-    if constraints.is_empty() {
+    let has_domain_arguments = !constraints.is_empty()
+        && syntax_type_references(syntax)
+            .constraints(constraints)
+            .iter()
+            .any(|constraint| {
+                matches!(
+                    constraint,
+                    TypeConstraintNode::Domain(domain) if !domain.arguments.is_empty()
+                )
+            });
+    if !has_domain_arguments {
         if substituted_base == base_type {
             return type_reference;
         }
@@ -950,7 +1061,7 @@ fn substitute_constrained_type_reference(
             .type_references
             .insert(TypeReferenceNode::Constrained {
                 base_type: substituted_base,
-                constraints: HandleSpan::empty(),
+                constraints,
             });
     }
     let source_constraints = syntax_type_references(syntax)

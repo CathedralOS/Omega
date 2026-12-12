@@ -279,3 +279,81 @@ public machine needs_binder_shadow_clone(
 ) -> bool {
     has_binder && binder_in_substitution
 }
+
+public data ConstrainedRewritePlan [copy] {
+    case KeepUnchanged;
+    case ReuseConstraintSpan;
+    case ScanDomainArguments;
+}
+
+machine any_nonzero_u32_step(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx >= values.length {
+        true -> false,
+        false ->
+            match values[idx] > 0u32 {
+                true -> true,
+                false -> any_nonzero_u32_step(values, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Prechecks whether a constrained type needs to clone and scan its constraint
+    span: when no domain constraint carries arguments, unchanged bases return
+    immediately and changed bases reuse the existing `constraints` span.
+*/
+public machine plan_constrained_type_rewrite(
+    base_changed: bool,
+    domain_arg_counts: @[u32]
+) -> ConstrainedRewritePlan {
+    match any_nonzero_u32_step(domain_arg_counts, 0u64) {
+        true -> ConstrainedRewritePlan::ScanDomainArguments,
+        false ->
+            match base_changed {
+                true -> ConstrainedRewritePlan::ReuseConstraintSpan,
+                false -> ConstrainedRewritePlan::KeepUnchanged
+            }
+    }
+}
+
+machine any_handle_differs_step(
+    original: @[u32],
+    substituted: @[u32],
+    idx: u64
+) -> bool
+    requires original.length == substituted.length && idx <= original.length
+    terminates by original.length - idx
+{
+    match idx >= original.length {
+        true -> false,
+        false ->
+            match original[idx] != substituted[idx] {
+                true -> true,
+                false -> any_handle_differs_step(original, substituted, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Returns whether a composite type/expression substitution modified any child
+    handle or side payload; when false, the caller preserves the original handle
+    without cloning metadata or inserting a duplicate arena node.
+*/
+public machine composite_substitution_needs_insert(
+    original_handles: @[u32],
+    substituted_handles: @[u32],
+    extra_changed: bool
+) -> bool
+    requires original_handles.length == substituted_handles.length
+{
+    match extra_changed {
+        true -> true,
+        false -> any_handle_differs_step(original_handles, substituted_handles, 0u64)
+    }
+}
