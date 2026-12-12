@@ -421,3 +421,202 @@ public machine should_run_dead_local_store_elimination(
 ) -> bool {
     virtual_register_count > 0u64 && has_structural_local_slot && has_candidate_store
 }
+
+public data SlotReadRecord [copy] {
+    slot_index: u64;
+    start_offset: u32;
+    end_offset: u32;
+}
+
+// Mirrors the lazy flat CSR read-range table for non-escaping slots in
+// `eliminate_dead_local_slot_stores`: ignores escaped slots and returns total
+// kept read ranges written into `read_ranges_out`.
+public machine build_non_escaping_slot_read_csr(
+    slot_count: u64,
+    escaped: @[bool],
+    raw_reads: @[SlotReadRecord],
+    raw_read_count: u64,
+    offsets_out: @mutable [u64],
+    write_cursor_scratch: @mutable [u64],
+    read_ranges_out: @mutable [ClippedInterval]
+) -> u64
+    requires slot_count <= 4096u64 && slot_count <= escaped.length
+    requires slot_count + 1u64 <= offsets_out.length && slot_count <= write_cursor_scratch.length
+    requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
+    requires raw_read_count <= read_ranges_out.length
+{
+    zero_offsets(offsets_out, slot_count + 1u64, 0u64);
+    let kept_total: u64 = count_non_escaping(slot_count, escaped, raw_reads, raw_read_count, offsets_out, 0u64, 0u64);
+    match kept_total == 0u64 {
+        true -> 0u64,
+        false -> {
+            prefix_sum(offsets_out, write_cursor_scratch, slot_count, 0u64, 0u64);
+            scatter_reads(slot_count, escaped, raw_reads, raw_read_count, write_cursor_scratch, read_ranges_out, 0u64);
+            kept_total
+        }
+    }
+
+    machine zero_offsets(
+        offsets: @mutable [u64],
+        len: u64,
+        idx: u64
+    )
+        requires len <= offsets.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {
+            },
+            true -> {
+                offsets[idx] = 0u64;
+                zero_offsets(offsets, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_non_escaping(
+        slot_count: u64,
+        escaped: @[bool],
+        raw_reads: @[SlotReadRecord],
+        raw_read_count: u64,
+        offsets: @mutable [u64],
+        read_index: u64,
+        kept_acc: u64
+    ) -> u64
+        requires slot_count <= 4096u64 && slot_count <= escaped.length && slot_count + 1u64 <= offsets.length
+        requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
+        requires read_index <= raw_read_count && kept_acc <= read_index
+        terminates by raw_read_count - read_index
+    {
+        transition read_index < raw_read_count {
+            false -> kept_acc,
+            true -> {
+                let rec: SlotReadRecord = raw_reads[read_index];
+                let kept: u64 = match rec.slot_index < slot_count && !escaped[rec.slot_index] {
+                    false -> 0u64,
+                    true -> {
+                        let cur: u64 = offsets[rec.slot_index + 1u64];
+                        match cur < 16384u64 {
+                            true -> {
+                                offsets[rec.slot_index + 1u64] = cur + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        1u64
+                    }
+                };
+                count_non_escaping(slot_count, escaped, raw_reads, raw_read_count, offsets, read_index + 1u64, kept_acc + kept)
+            }
+        }
+    }
+
+    machine prefix_sum(
+        offsets: @mutable [u64],
+        write_cursor: @mutable [u64],
+        slot_count: u64,
+        slot_index: u64,
+        running_sum: u64
+    )
+        requires slot_count <= 4096u64 && slot_count + 1u64 <= offsets.length && slot_count <= write_cursor.length
+        requires slot_index <= slot_count
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            false -> {
+                offsets[slot_count] = running_sum;
+            },
+            true -> {
+                let deg: u64 = offsets[slot_index + 1u64];
+                offsets[slot_index] = running_sum;
+                write_cursor[slot_index] = running_sum;
+                let next_sum: u64 = match running_sum <= 16384u64 && deg <= 16384u64 {
+                    true -> running_sum + deg,
+                    false -> running_sum
+                };
+                prefix_sum(offsets, write_cursor, slot_count, slot_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine scatter_reads(
+        slot_count: u64,
+        escaped: @[bool],
+        raw_reads: @[SlotReadRecord],
+        raw_read_count: u64,
+        write_cursor: @mutable [u64],
+        read_ranges_out: @mutable [ClippedInterval],
+        read_index: u64
+    )
+        requires slot_count <= 4096u64 && slot_count <= escaped.length && slot_count <= write_cursor.length
+        requires raw_read_count <= raw_reads.length && read_index <= raw_read_count
+        terminates by raw_read_count - read_index
+    {
+        transition read_index < raw_read_count {
+            false -> {
+            },
+            true -> {
+                let rec: SlotReadRecord = raw_reads[read_index];
+                match rec.slot_index < slot_count && !escaped[rec.slot_index] {
+                    true -> {
+                        let pos: u64 = write_cursor[rec.slot_index];
+                        match pos < read_ranges_out.length && pos < 16384u64 {
+                            true -> {
+                                read_ranges_out[pos] = ClippedInterval { start_offset: rec.start_offset, end_offset: rec.end_offset };
+                                write_cursor[rec.slot_index] = pos + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                scatter_reads(slot_count, escaped, raw_reads, raw_read_count, write_cursor, read_ranges_out, read_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the non-escaping slot-read overlap check in `eliminate_dead_local_slot_stores`.
+public machine has_overlapping_slot_read_csr(
+    offsets: @[u64],
+    read_ranges: @[ClippedInterval],
+    slot_index: u64,
+    write_start: u32,
+    write_end: u32
+) -> bool {
+    match slot_index < offsets.length && slot_index + 1u64 < offsets.length {
+        false -> false,
+        true -> {
+            let start_idx: u64 = offsets[slot_index];
+            let end_idx: u64 = offsets[slot_index + 1u64];
+            match start_idx <= end_idx && end_idx <= read_ranges.length {
+                false -> false,
+                true -> scan_range(read_ranges, start_idx, end_idx, write_start, write_end)
+            }
+        }
+    }
+
+    machine scan_range(
+        read_ranges: @[ClippedInterval],
+        cursor: u64,
+        end_idx: u64,
+        write_start: u32,
+        write_end: u32
+    ) -> bool
+        requires cursor <= end_idx && end_idx <= read_ranges.length
+        terminates by end_idx - cursor
+    {
+        transition cursor < end_idx {
+            false -> false,
+            true -> {
+                let r: ClippedInterval = read_ranges[cursor];
+                match r.start_offset < write_end && write_start < r.end_offset {
+                    true -> true,
+                    false -> scan_range(read_ranges, cursor + 1u64, end_idx, write_start, write_end)
+                }
+            }
+        }
+    }
+}

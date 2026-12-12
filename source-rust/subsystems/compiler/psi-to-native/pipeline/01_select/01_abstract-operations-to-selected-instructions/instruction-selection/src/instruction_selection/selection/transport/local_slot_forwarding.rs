@@ -1253,6 +1253,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
     // `AddressOffset` chains; any malformed/non-SSA/overflowing derivation
     // marks its slot escaped and unclean.
     let mut local_addr: Vec<Option<(usize, u32)>> = vec![None; vreg_count];
+    let mut any_local_addr_root = false;
     let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -1274,6 +1275,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                                 && (dst.0 as usize) < vreg_count
                             {
                                 local_addr[dst.0 as usize] = Some((s_idx, byte_offset));
+                                any_local_addr_root = true;
                             } else {
                                 escaped[s_idx] = true;
                                 addr_clean[s_idx] = false;
@@ -1331,7 +1333,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
             }
         }
     }
-    if !addr_edges.is_empty() {
+    if any_local_addr_root && !addr_edges.is_empty() {
         loop {
             let mut changed = false;
             for &(src, dst, delta) in &addr_edges {
@@ -1394,7 +1396,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
         .max()
         .unwrap_or(0);
     let mut recognized_slot_inst = vec![false; max_inst_id];
-    let mut slot_reads: Vec<Vec<(u32, u32)>> = vec![Vec::new(); candidate_slots.len()];
+    let mut raw_slot_reads: Vec<(usize, u32, u32)> = Vec::new();
 
     // Protect any instruction referenced by the origin of a virtual register
     // that still has a use, edge transport, or non-SSA definition.
@@ -1449,7 +1451,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
             {
                 if let Some(end) = byte_offset.checked_add(width) {
                     recognized_slot_inst[inst.id.0 as usize] = true;
-                    slot_reads[s_idx].push((byte_offset, end));
+                    raw_slot_reads.push((s_idx, byte_offset, end));
                 } else {
                     escaped[s_idx] = true;
                 }
@@ -1523,7 +1525,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         && let Some(end) = total_off.checked_add(load_size)
                     {
                         recognized_slot_inst[inst.id.0 as usize] = true;
-                        slot_reads[s_idx].push((total_off, end));
+                        raw_slot_reads.push((s_idx, total_off, end));
                     } else {
                         escaped[s_idx] = true;
                     }
@@ -1747,6 +1749,37 @@ pub(super) fn eliminate_dead_local_slot_stores(
         return false;
     }
 
+    // Build flat CSR read-range table lazily only for non-escaping slots.
+    let mut slot_read_offsets: Vec<usize> = Vec::new();
+    let mut slot_read_ranges: Vec<(u32, u32)> = Vec::new();
+    if !raw_slot_reads.is_empty() && escaped.iter().any(|&e| !e) {
+        let slot_count = candidate_slots.len();
+        let mut counts = vec![0usize; slot_count + 1];
+        let mut total_kept = 0usize;
+        for &(s_idx, _, _) in &raw_slot_reads {
+            if !escaped[s_idx] {
+                counts[s_idx + 1] += 1;
+                total_kept += 1;
+            }
+        }
+        if total_kept > 0 {
+            for s_idx in 0..slot_count {
+                counts[s_idx + 1] += counts[s_idx];
+            }
+            let mut ranges = vec![(0u32, 0u32); total_kept];
+            let mut write_cursor = counts[..slot_count].to_vec();
+            for &(s_idx, start_off, end_off) in &raw_slot_reads {
+                if !escaped[s_idx] {
+                    let pos = write_cursor[s_idx];
+                    ranges[pos] = (start_off, end_off);
+                    write_cursor[s_idx] = pos + 1;
+                }
+            }
+            slot_read_offsets = counts;
+            slot_read_ranges = ranges;
+        }
+    }
+
     let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<
         Option<selected_instructions::SelectedInstructionProvenanceData>,
@@ -1926,9 +1959,10 @@ pub(super) fn eliminate_dead_local_slot_stores(
             }
             let slot = candidate_slots[s_idx];
             let dead_unread = non_escaping
-                && !slot_reads[s_idx]
-                    .iter()
-                    .any(|&(r_start, r_end)| r_start < end && start < r_end);
+                && (slot_read_offsets.is_empty()
+                    || !slot_read_ranges[slot_read_offsets[s_idx]..slot_read_offsets[s_idx + 1]]
+                        .iter()
+                        .any(|&(r_start, r_end)| r_start < end && start < r_end));
             let dead_overwritten = is_range_covered(&written_after, slot, start, end);
             let clobbers_ok = inst.clobbers.is_empty() || is_zero_bytes;
             let can_delete = (dead_unread || dead_overwritten)
