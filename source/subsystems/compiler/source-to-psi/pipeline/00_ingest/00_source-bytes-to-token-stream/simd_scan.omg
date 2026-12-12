@@ -340,9 +340,7 @@ machine test_nonzero_mask16(
     cls: @|simd|::Lanes<u8, 16>,
     bits: @|simd|::Lanes<u8, 16>,
     zero: @|simd|::Lanes<u8, 16>
-) -> u64
-    terminates?
-{
+) -> u64 {
     let masked: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(cls, bits);
     let eq0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@masked, zero);
     (|mask|::to_bitmask_u8x16(@eq0) & 65535u64) ^ 65535u64
@@ -350,9 +348,7 @@ machine test_nonzero_mask16(
 
 machine classify_16(
     v: @|simd|::Lanes<u8, 16>
-) -> ChunkMasks16
-    terminates?
-{
+) -> ChunkMasks16 {
     let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
     let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI1_BYTES);
     let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO2_BYTES);
@@ -400,7 +396,6 @@ public machine classify_chunk64(
     pos: u64
 ) -> ChunkMasks
     requires src.length >= 72u64 && pos <= src.length - 72u64
-    terminates?
 {
     mutable masks: ChunkMasks;
     classify_chunk64_into(src, pos, @mutable masks);
@@ -414,7 +409,6 @@ public machine classify_chunk64_into(
     masks: @mutable ChunkMasks
 )
     requires src.length >= 72u64 && pos <= src.length - 72u64
-    terminates?
 {
     let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
     let m0: ChunkMasks16 = classify_16(@v0);
@@ -551,9 +545,7 @@ const OP_SECOND_HIGH: [u8; 16] = [
 machine eq_byte(
     v: @|simd|::Lanes<u8, 16>,
     byte: u8
-) -> |mask|::Mask<u8, 16>
-    terminates?
-{
+) -> |mask|::Mask<u8, 16> {
     let value: |simd|::Lanes<u8, 16> = |u8x16|::splat(byte);
     |u8x16|::cmp_eq(v, @value)
 }
@@ -563,9 +555,7 @@ machine operator_classes(
     low: @[u8; 16],
     high: @[u8; 16],
     pipe_classes: u8
-) -> |simd|::Lanes<u8, 16>
-    terminates?
-{
+) -> |simd|::Lanes<u8, 16> {
     let low_table: |simd|::Lanes<u8, 16> = |u8x16|::load(low);
     let high_table: |simd|::Lanes<u8, 16> = |u8x16|::load(high);
     let nibble: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
@@ -586,9 +576,7 @@ machine operator_classes(
 
 machine exponent_mask(
     current: @|simd|::Lanes<u8, 16>
-) -> u64
-    terminates?
-{
+) -> u64 {
     let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
     let folded: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(current, @case_bit);
     let exponents: |mask|::Mask<u8, 16> = eq_byte(@folded, 101u8);
@@ -601,9 +589,7 @@ machine operator_masks16(
     current_second: @|simd|::Lanes<u8, 16>,
     following_second: @|simd|::Lanes<u8, 16>,
     next_digits: u64
-) -> OperatorMasks
-    terminates?
-{
+) -> OperatorMasks {
     let first: |simd|::Lanes<u8, 16> = operator_classes(current, @OP_FIRST_LOW, @OP_FIRST_HIGH, 128u8);
     let second: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(current_second, following_second);
     let third: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(current_second, following_second);
@@ -652,7 +638,6 @@ machine operator_masks64(
     digits: u64
 ) -> OperatorMasks
     requires win.length >= 72u64 && pos <= win.length - 72u64
-    terminates?
 {
     let overlap: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(win, pos + 56u64);
     let v4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@overlap);
@@ -685,9 +670,7 @@ machine operator_masks64(
 // Branchless SWAR popcount for 64-bit bitmasks.
 public machine popcount_u64(
     x: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let a: u64 = x -% ((x >> 1u64) & 6148914691236517205u64);
     let b: u64 = (a & 3689348814741910323u64) +% ((a >> 2u64) & 3689348814741910323u64);
     let c: u64 = (b +% (b >> 4u64)) & 1085102592571150095u64;
@@ -702,7 +685,6 @@ public machine find_nl_simd(
 ) -> u64
     requires pos <= end, end <= src.length
     ensures result >= pos, result <= end
-    terminates?
 {
     let v_nl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_NL_BYTES);
     loop_nl(src, pos, end, @v_nl)
@@ -715,30 +697,19 @@ public machine find_nl_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates?
+        terminates by end - i
     {
-        transition end >= 16u64 && i <= end - 16u64 {
-            true -> step_vec(src, i, end, v_nl),
+        match end >= 16u64 && i <= end - 16u64 {
+            true -> {
+                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
+                let eq: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
+                let bits: u64 = |mask|::to_bitmask_u8x16(@eq) & 65535u64;
+                transition bits != 0u64 {
+                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
+                    _ -> loop_nl(src, i + 16u64, end, v_nl)
+                }
+            },
             _ -> tail_nl(src, i, end)
-        }
-    }
-
-    machine step_vec(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        v_nl: @|simd|::Lanes<u8, 16>
-    ) -> u64
-        requires end >= 16u64 && i <= end - 16u64 && end <= src.length
-        ensures result >= i, result <= end
-        terminates?
-    {
-        let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
-        let eq: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
-        let bits: u64 = |mask|::to_bitmask_u8x16(@eq) & 65535u64;
-        transition bits != 0u64 {
-            true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
-            _ -> loop_nl(src, i + 16u64, end, v_nl)
         }
     }
 
@@ -749,26 +720,15 @@ public machine find_nl_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates?
+        terminates by end - i
     {
-        transition i < end {
-            true -> check_tail(src, i, end),
+        match i < end {
+            true ->
+                match src[i] == 10u8 {
+                    true -> i,
+                    _ -> tail_nl(src, i + 1u64, end)
+                },
             _ -> end
-        }
-    }
-
-    machine check_tail(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        ensures result >= i, result <= end
-        terminates?
-    {
-        transition src[i] == 10u8 {
-            true -> i,
-            _ -> tail_nl(src, i + 1u64, end)
         }
     }
 }
@@ -781,7 +741,6 @@ public machine find_str_stop_simd(
 ) -> u64
     requires pos <= end, end <= src.length
     ensures result >= pos, result <= end
-    terminates?
 {
     let v_qt: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_QUOTE_BYTES);
     let v_bs: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_BSLASH_BYTES);
@@ -798,36 +757,23 @@ public machine find_str_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates?
+        terminates by end - i
     {
-        transition end >= 16u64 && i <= end - 16u64 {
-            true -> step_vec(src, i, end, v_qt, v_bs, v_nl),
+        match end >= 16u64 && i <= end - 16u64 {
+            true -> {
+                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
+                let eq_qt: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_qt);
+                let eq_bs: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_bs);
+                let eq_nl: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
+                let m01: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@eq_qt, @eq_bs);
+                let mall: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@m01, @eq_nl);
+                let bits: u64 = |mask|::to_bitmask_u8x16(@mall) & 65535u64;
+                transition bits != 0u64 {
+                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
+                    _ -> loop_str(src, i + 16u64, end, v_qt, v_bs, v_nl)
+                }
+            },
             _ -> tail_str(src, i, end)
-        }
-    }
-
-    machine step_vec(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        v_qt: @|simd|::Lanes<u8, 16>,
-        v_bs: @|simd|::Lanes<u8, 16>,
-        v_nl: @|simd|::Lanes<u8, 16>
-    ) -> u64
-        requires end >= 16u64 && i <= end - 16u64 && end <= src.length
-        ensures result >= i, result <= end
-        terminates?
-    {
-        let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
-        let eq_qt: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_qt);
-        let eq_bs: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_bs);
-        let eq_nl: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
-        let m01: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@eq_qt, @eq_bs);
-        let mall: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@m01, @eq_nl);
-        let bits: u64 = |mask|::to_bitmask_u8x16(@mall) & 65535u64;
-        transition bits != 0u64 {
-            true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
-            _ -> loop_str(src, i + 16u64, end, v_qt, v_bs, v_nl)
         }
     }
 
@@ -838,27 +784,17 @@ public machine find_str_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates?
+        terminates by end - i
     {
-        transition i < end {
-            true -> check_tail(src, i, end),
+        match i < end {
+            true -> {
+                let b: u8 = src[i];
+                transition b == 34u8 || b == 92u8 || b == 10u8 {
+                    true -> i,
+                    _ -> tail_str(src, i + 1u64, end)
+                }
+            },
             _ -> end
-        }
-    }
-
-    machine check_tail(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        ensures result >= i, result <= end
-        terminates?
-    {
-        let b: u8 = src[i];
-        transition b == 34u8 || b == 92u8 || b == 10u8 {
-            true -> i,
-            _ -> tail_str(src, i + 1u64, end)
         }
     }
 }
@@ -871,7 +807,6 @@ public machine find_blk_cmt_stop_simd(
 ) -> u64
     requires pos <= end, end <= src.length
     ensures result >= pos, result <= end
-    terminates?
 {
     let v_sl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_SLASH_BYTES);
     let v_st: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_STAR_BYTES);
@@ -886,33 +821,21 @@ public machine find_blk_cmt_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates?
+        terminates by end - i
     {
-        transition end >= 16u64 && i <= end - 16u64 {
-            true -> step_vec(src, i, end, v_sl, v_st),
+        match end >= 16u64 && i <= end - 16u64 {
+            true -> {
+                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
+                let eq_sl: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_sl);
+                let eq_st: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_st);
+                let both: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@eq_sl, @eq_st);
+                let bits: u64 = |mask|::to_bitmask_u8x16(@both) & 65535u64;
+                transition bits != 0u64 {
+                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
+                    _ -> loop_bc(src, i + 16u64, end, v_sl, v_st)
+                }
+            },
             _ -> tail_bc(src, i, end)
-        }
-    }
-
-    machine step_vec(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        v_sl: @|simd|::Lanes<u8, 16>,
-        v_st: @|simd|::Lanes<u8, 16>
-    ) -> u64
-        requires end >= 16u64 && i <= end - 16u64 && end <= src.length
-        ensures result >= i, result <= end
-        terminates?
-    {
-        let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
-        let eq_sl: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_sl);
-        let eq_st: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_st);
-        let both: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@eq_sl, @eq_st);
-        let bits: u64 = |mask|::to_bitmask_u8x16(@both) & 65535u64;
-        transition bits != 0u64 {
-            true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
-            _ -> loop_bc(src, i + 16u64, end, v_sl, v_st)
         }
     }
 
@@ -923,27 +846,17 @@ public machine find_blk_cmt_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates?
+        terminates by end - i
     {
-        transition i < end {
-            true -> check_tail(src, i, end),
+        match i < end {
+            true -> {
+                let b: u8 = src[i];
+                transition b == 47u8 || b == 42u8 {
+                    true -> i,
+                    _ -> tail_bc(src, i + 1u64, end)
+                }
+            },
             _ -> end
-        }
-    }
-
-    machine check_tail(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        ensures result >= i, result <= end
-        terminates?
-    {
-        let b: u8 = src[i];
-        transition b == 47u8 || b == 42u8 {
-            true -> i,
-            _ -> tail_bc(src, i + 1u64, end)
         }
     }
 }
