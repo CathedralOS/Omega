@@ -235,6 +235,8 @@ machine expand_callees_loop(
 ) -> u64
     requires t_idx <= t_end
     requires t_end <= targets.length
+    requires p_len <= pending.length
+    ensures result >= p_len && result <= pending.length
     terminates by t_end - t_idx
 {
     transition t_idx >= t_end {
@@ -267,31 +269,33 @@ machine call_graph_dfs(
     expanded: @mutable [bool],
     pending: @mutable [u32],
     p_len: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> bool
-    requires p_len <= pending.length
-    terminates by fuel
+    requires p_len <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 1048576u64
+    terminates by 2u64 * rem_unvisited + p_len
 {
     transition p_len == 0u64 {
         true -> true,
         _ -> {
-            transition fuel == 0u64 {
+            let next_len: u64 = p_len - 1u64;
+            let caller: u64 = pending[next_len] as u64;
+            transition caller >= target_starts.length || caller >= target_lens.length {
                 true -> false,
                 _ -> {
-                    let next_len: u64 = p_len - 1u64;
-                    let caller: u64 = pending[next_len] as u64;
-                    transition caller >= target_starts.length || caller >= target_lens.length {
+                    let s: u64 = target_starts[caller] as u64;
+                    let e: u64 = s + (target_lens[caller] as u64);
+                    transition s > targets.length || e > targets.length {
                         true -> false,
                         _ -> {
-                            let s: u64 = target_starts[caller] as u64;
-                            let e: u64 = s + (target_lens[caller] as u64);
-                            transition s > targets.length || e > targets.length {
-                                true -> false,
-                                _ -> {
-                                    let pushed: u64 = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
-                                    transition pushed > pending.length {
-                                        true -> false,
-                                        _ -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, fuel - 1u64)
+                            let pushed: u64 = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
+                            let added: u64 = pushed - next_len;
+                            transition added <= rem_unvisited {
+                                false -> false,
+                                true -> {
+                                    let next_rem: u64 = rem_unvisited - added;
+                                    transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + p_len {
+                                        true -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, next_rem),
+                                        false -> false
                                     }
                                 }
                             }
@@ -338,13 +342,13 @@ public machine calls_stay_within_reach(
         true -> true,
         _ -> {
             let s: u64 = start_fn as u64;
-            transition s >= expanded.length || pending.length == 0u64 {
+            let exp_cap: u64 = expanded.length;
+            transition s >= exp_cap || pending.length == 0u64 || exp_cap > 1048576u64 || pending.length > 1048576u64 {
                 true -> false,
                 _ -> {
                     expanded[s] = true;
                     pending[0u64] = start_fn;
-                    let max_steps: u64 = expanded.length;
-                    let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, max_steps);
+                    let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, exp_cap - 1u64);
                     transition !ok {
                         true -> false,
                         _ -> all_after_calls_reached(after_calls, 0u64, reached)

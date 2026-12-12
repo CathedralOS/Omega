@@ -738,7 +738,7 @@ public machine compute_rpo(
                 1u64,
                 @mutable post_order[..],
                 0u64,
-                64u64
+                block_count
             );
             let post_len: u64 = match raw_post_len <= 8u64 {
                 true -> raw_post_len,
@@ -762,18 +762,20 @@ public machine compute_rpo(
         sp: u64,
         post_order: @mutable [u32],
         post_len: u64,
-        fuel: u64
+        rem_unvisited: u64
     ) -> u64
         requires block_count <= 8u64 && block_count <=
         blocks.length
             && block_count <= visited.length
             && block_count <= post_order.length
             && sp <= stack_node.length
+            && stack_node.length <= 32u64
             && stack_node.length == stack_expanded.length
             && post_len <= post_order.length
-        terminates by fuel
+            && rem_unvisited <= 8u64
+        terminates by 33u64 * rem_unvisited + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let u: u64 = stack_node[top];
@@ -783,12 +785,12 @@ public machine compute_rpo(
                         match u < block_count && post_len < post_order.length {
                             true -> {
                                 post_order[post_len] = u as u32;
-                                dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len + 1u64, fuel - 1u64)
+                                dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len + 1u64, rem_unvisited)
                             },
-                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, fuel - 1u64)
+                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, rem_unvisited)
                         },
                     _ ->
-                        match u < block_count && !visited[u] {
+                        match u < block_count && !visited[u] && rem_unvisited > 0u64 {
                             true -> {
                                 visited[u] = true;
                                 stack_node[top] = u;
@@ -823,9 +825,10 @@ public machine compute_rpo(
                                     },
                                     _ -> sp2
                                 };
-                                dfs(blocks, block_count, visited, stack_node, stack_expanded, sp3, post_order, post_len, fuel - 1u64)
+                                let next_rem: u64 = rem_unvisited - 1u64;
+                                dfs(blocks, block_count, visited, stack_node, stack_expanded, sp3, post_order, post_len, next_rem)
                             },
-                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, fuel - 1u64)
+                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, rem_unvisited)
                         }
                 }
             },
