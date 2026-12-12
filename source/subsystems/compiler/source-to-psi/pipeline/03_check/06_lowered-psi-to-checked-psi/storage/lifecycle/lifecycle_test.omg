@@ -6,8 +6,7 @@ use effects.omg as eff;
 
 public trait StorageLifecycleTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_and_vacancies()
     satisfies StorageLifecycleTests::run
     crashes? Trap
-    terminates?
 {
     // segments[0..1] = [Field(0)], segments[1..2] = [Field(1)]
     let segs: [|cln|::PathSeg; 2] = [
@@ -91,7 +89,6 @@ public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_an
 public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_retires_contents_on_any()
     satisfies StorageLifecycleTests::run
     crashes? Trap
-    terminates?
 {
     let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
     let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
@@ -124,7 +121,6 @@ public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_re
 public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_and_erased_formals()
     satisfies StorageLifecycleTests::run
     crashes? Trap
-    terminates?
 {
     let segs: [|cln|::PathSeg; 2] = [
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
@@ -176,7 +172,6 @@ public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_an
 public machine test_operation_touch_and_storage_effect_classification_matches_rust()
     satisfies StorageLifecycleTests::run
     crashes? Trap
-    terminates?
 {
     let op_inv: [bool; 4] = [false, true, false, false];
     let leaf_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(

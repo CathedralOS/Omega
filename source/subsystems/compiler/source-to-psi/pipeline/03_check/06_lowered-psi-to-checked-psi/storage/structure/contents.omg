@@ -75,7 +75,8 @@ machine lineage_starts_with_step(
     prefix_len: u64,
     step: u64
 ) -> bool
-    terminates?
+    requires step <= prefix_len
+    terminates by prefix_len - step
 {
     match step < prefix_len {
         false -> true,
@@ -126,7 +127,8 @@ machine scan_call_args_step(
     has_found: bool,
     found_res: CallBoundaryResult
 ) -> CallBoundaryResult
-    terminates?
+    requires idx <= args.length
+    terminates by args.length - idx
 {
     match idx < args.length {
         false ->
@@ -189,9 +191,7 @@ public machine call_content_boundary(
     leaf_root: u64,
     leaf_seg_off: u64,
     leaf_seg_len: u64
-) -> CallBoundaryResult
-    terminates?
-{
+) -> CallBoundaryResult {
     match formal_arity != args.length {
         true -> boundary_err(),
         false -> {
@@ -221,7 +221,8 @@ machine segments_bound_at_entry_step(
     seg_len: u64,
     step: u64
 ) -> bool
-    terminates?
+    requires step <= seg_len
+    terminates by seg_len - step
 {
     match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
         false -> true,
@@ -243,9 +244,7 @@ public machine authenticate_entry_content_snapshot(
     seg_len: u64,
     leaf_shape: |sh|::ShapeValue,
     expected_scalar_id: u64
-) -> SnapshotAuthResult
-    terminates?
-{
+) -> SnapshotAuthResult {
     let scalar_ok: bool = leaf_shape.valid && leaf_shape.kind == |sh|::SHAPE_SCALAR && leaf_shape.id == expected_scalar_id;
     let bound_ok: bool = segments_bound_at_entry_step(segments, seg_off, seg_len, 0u64);
     match !scalar_ok || !bound_ok {
@@ -288,9 +287,7 @@ public machine authenticate_case_snapshot(
     types: @[|sh|::StructuralTypeDecl],
     cases: @[|sh|::StructuralCaseDecl],
     case_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let owner_ok: bool = match after_call {
         true -> call_boundary_valid,
         false -> root_kind == |sh|::ROOT_PARAMETER
@@ -314,7 +311,8 @@ machine has_case_step(
     step: u64,
     case_id: u64
 ) -> bool
-    terminates?
+    requires step <= len
+    terminates by len - step
 {
     match step < len && off <= cases.length && step < cases.length - off {
         false -> false,

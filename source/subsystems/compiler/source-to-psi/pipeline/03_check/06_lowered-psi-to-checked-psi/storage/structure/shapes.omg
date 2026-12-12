@@ -172,7 +172,8 @@ machine find_param_step(
     place_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= params.length
+    terminates by params.length - idx
 {
     match idx < params.length {
         false -> params.length,
@@ -194,9 +195,7 @@ public machine resolve_root_type(
     result_place: u64,
     result_type: u64,
     root_place: u64
-) -> RootTypeResult
-    terminates?
-{
+) -> RootTypeResult {
     match root_place > 0u64 && root_place - 1u64 < places.length {
         false -> root_type_err(),
         true -> {
@@ -300,7 +299,8 @@ machine find_field_in_range_step(
     step: u64,
     field_id: u64
 ) -> u64
-    terminates?
+    requires step <= len
+    terminates by len - step
 {
     match step < len && off <= fields.length && step < fields.length - off {
         false -> fields.length,
@@ -319,7 +319,8 @@ machine find_case_in_range_step(
     step: u64,
     case_id: u64
 ) -> u64
-    terminates?
+    requires step <= len
+    terminates by len - step
 {
     match step < len && off <= cases.length && step < cases.length - off {
         false -> cases.length,
@@ -336,9 +337,7 @@ machine resolve_field_decl_shape(
     off: u64,
     len: u64,
     field_id: u64
-) -> ShapeValue
-    terminates?
-{
+) -> ShapeValue {
     let idx: u64 = find_field_in_range_step(fields, off, len, 0u64, field_id);
     match idx < fields.length {
         false -> shape_err(),
@@ -390,9 +389,7 @@ machine step_segment(
     cases: @[StructuralCaseDecl],
     cur: ShapeValue,
     seg: PathSegment
-) -> ShapeValue
-    terminates?
-{
+) -> ShapeValue {
     match !cur.valid {
         true -> shape_err(),
         false ->
@@ -506,7 +503,8 @@ machine resolve_shape_step(
     seg_len: u64,
     step: u64
 ) -> ShapeValue
-    terminates?
+    requires step <= seg_len
+    terminates by seg_len - step
 {
     match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
         false -> cur,
@@ -534,9 +532,7 @@ public machine resolve_shape(
     segments: @[PathSegment],
     seg_off: u64,
     seg_len: u64
-) -> ShapeValue
-    terminates?
-{
+) -> ShapeValue {
     let rt: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
     match rt.valid {
         false -> shape_err(),
@@ -556,7 +552,8 @@ machine collect_referent_prefixes_step(
     out_prefix_lens: @mutable [u64],
     written: u64
 ) -> u64
-    terminates?
+    requires step <= seg_len
+    terminates by seg_len - step
 {
     match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
         false -> written,
@@ -576,8 +573,6 @@ public machine collect_backing_pointer_prefixes(
     seg_off: u64,
     seg_len: u64,
     out_prefix_lens: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     collect_referent_prefixes_step(segments, seg_off, seg_len, 0u64, out_prefix_lens, 0u64)
 }

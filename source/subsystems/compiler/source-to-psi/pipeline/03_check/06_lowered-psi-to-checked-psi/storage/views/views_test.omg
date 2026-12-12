@@ -6,8 +6,7 @@ use alignment_and_arrivals.omg as aa;
 
 public trait StorageViewsAndStructureTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_indexed_view_access_and_captured_array_and_incoming_view_cells()
     satisfies StorageViewsAndStructureTests::run
     crashes? Trap
-    terminates?
 {
     // Wide ByteSequenceRead (returning u64 instead of u8) flags wide_byte_access = true.
     let wide_read: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
@@ -145,7 +143,6 @@ public machine test_indexed_view_access_and_captured_array_and_incoming_view_cel
 public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()
     satisfies StorageViewsAndStructureTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|vc|::stable_byte_predicate_eligible(|vc|::BytePredicateSubject {
         is_boolean_literal: true,
@@ -197,7 +194,6 @@ public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()
 public machine test_fx_state_alignment_goal_and_call_alignment_cap_checks()
     satisfies StorageViewsAndStructureTests::run
     crashes? Trap
-    terminates?
 {
     let proven32: |aa|::FxStateAlignmentGoal = |aa|::resolve_fx_state_alignment_goal(|aa|::FxStateAlignmentInput {
         has_single_backed_place: true,
@@ -271,7 +267,6 @@ public machine test_fx_state_alignment_goal_and_call_alignment_cap_checks()
 public machine test_view_element_arrival_dfs_and_field_shape_classification()
     satisfies StorageViewsAndStructureTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: BlockParam (local element 20) with incoming edges [1 (back-edge via subslice), 2 (entry target element 10)].
     // Node 1: OpResult(Subslice, elem 20) -> source node 0 (loop back-edge).

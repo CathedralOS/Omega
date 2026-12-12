@@ -75,7 +75,7 @@ machine scan_crossings_step(
 ) -> CrossingSummary
     requires count <= steps.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false ->
@@ -107,9 +107,7 @@ public machine evaluate_entry_cell(
     input: EntryCellInput,
     steps: @[ProjectionStepInfo],
     step_count: u64
-) -> EntryCellOutcome
-    terminates?
-{
+) -> EntryCellOutcome {
     match !input.is_formal_parameter || step_count > steps.length {
         true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
         false -> {
@@ -164,7 +162,7 @@ machine all_writes_strictly_later_step(
     idx: u64
 ) -> bool
     requires idx <= writes.length
-    terminates?
+    terminates by writes.length - idx
 {
     match idx < writes.length {
         false -> true,
@@ -198,9 +196,7 @@ public machine unwritten_entry_observation_allowed(
     writes: @[WriteDominanceRow],
     has_interned_entry: bool,
     entry_type_matches: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match cell_admitted && type_matches && !read_block_in_cycle && has_interned_entry && entry_type_matches {
         false -> false,
         true -> all_writes_strictly_later_step(writes, read_block, read_pos, 0u64)

@@ -191,7 +191,7 @@ machine zero_bool_buf(
 ) -> u64
     requires count <= buf.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         true -> {
@@ -216,7 +216,7 @@ machine push_incoming_edges(
     requires offset <= count
     requires work_len <= worklist.length
     ensures result <= worklist.length
-    terminates?
+    terminates by count - offset
 {
     match offset < count {
         false -> work_len,
@@ -247,7 +247,7 @@ machine view_arrival_dfs_step(
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires work_len <= worklist.length
-    terminates?
+    terminates by steps_left
 {
     match work_len == 0u64 {
         true -> entered,
@@ -381,7 +381,6 @@ public machine view_arrives_with_element(
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires worklist.length >= 1u64
-    terminates?
 {
     match has_nominal_calls && start_node < node_count {
         false -> false,

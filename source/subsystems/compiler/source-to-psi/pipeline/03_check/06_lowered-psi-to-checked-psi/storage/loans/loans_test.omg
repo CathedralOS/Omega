@@ -6,8 +6,7 @@ use ancestry.omg as anc;
 
 public trait StorageLoansTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_loan_occurrences_sorted_take_and_first_unclaimed_match_rust()
     satisfies StorageLoansTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|conf|::LoanOccurrenceRow; 4] = [
         |conf|::LoanOccurrenceRow {
@@ -94,7 +92,6 @@ public machine test_loan_occurrences_sorted_take_and_first_unclaimed_match_rust(
 public machine test_competing_borrows_checks_regions_providers_image_bytes_and_disjoint_fields()
     satisfies StorageLoansTests::run
     crashes? Trap
-    terminates?
 {
     let segs: [|conf|::PathSegment; 4] = [
         |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 },
@@ -166,7 +163,6 @@ public machine test_competing_borrows_checks_regions_providers_image_bytes_and_d
 public machine test_ancestry_iterative_dag_handles_single_chain_selected_all_any_and_cycles()
     satisfies StorageLoansTests::run
     crashes? Trap
-    terminates?
 {
     // DAG:
     //   slot 0 (ob 1): Owner
@@ -272,7 +268,6 @@ public machine test_ancestry_iterative_dag_handles_single_chain_selected_all_any
 public machine test_selected_parents_access_attenuation_and_release_before_children()
     satisfies StorageLoansTests::run
     crashes? Trap
-    terminates?
 {
     // slot 0 (ob 1): Shared parent
     // slot 1 (ob 2): Mutable child reborrowing ob 1 WITHOUT upgrades_shared -> rejected

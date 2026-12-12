@@ -240,7 +240,7 @@ machine resolve_observation_key_step(
     requires count <= segments.length
     requires count <= out_coords.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -257,9 +257,7 @@ public machine build_observation_key(
     values: @[ValueOriginInfo],
     out_coords: @mutable [ReadCoordinate],
     count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match count <= segments.length && count <= out_coords.length {
         false -> 0u64,
         true -> resolve_observation_key_step(segments, values, out_coords, count, 0u64)
@@ -280,7 +278,7 @@ machine captured_read_selector_step(
     idx: u64
 ) -> u64
     requires idx <= candidates.length
-    terminates?
+    terminates by candidates.length - idx
 {
     match idx < candidates.length {
         false -> NO_ID,
@@ -305,9 +303,7 @@ public machine captured_read_selector(
     candidates: @[CapturedSelectorCandidate],
     values: @[ValueOriginInfo],
     expected: ReadCoordinate
-) -> u64
-    terminates?
-{
+) -> u64 {
     captured_read_selector_step(candidates, values, expected, 0u64)
 }
 

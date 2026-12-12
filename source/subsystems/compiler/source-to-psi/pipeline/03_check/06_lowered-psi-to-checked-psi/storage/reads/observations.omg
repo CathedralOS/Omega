@@ -72,17 +72,18 @@ machine lower_bound_block_writes(
     requires max_bound <= log.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> lo,
                 true ->
                     match log[mid].block_id < target_block {
-                        true -> lower_bound_block_writes(log, min_bound, mid + 1u64, hi, max_bound, target_block),
+                        true -> lower_bound_block_writes(log, min_bound, next_lo, hi, max_bound, target_block),
                         false -> lower_bound_block_writes(log, min_bound, lo, mid, max_bound, target_block)
                     }
             }
@@ -104,17 +105,18 @@ machine upper_bound_block_writes(
     requires max_bound <= log.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> lo,
                 true ->
                     match log[mid].block_id <= target_block {
-                        true -> upper_bound_block_writes(log, min_bound, mid + 1u64, hi, max_bound, target_block),
+                        true -> upper_bound_block_writes(log, min_bound, next_lo, hi, max_bound, target_block),
                         false -> upper_bound_block_writes(log, min_bound, lo, mid, max_bound, target_block)
                     }
             }
@@ -132,7 +134,7 @@ machine scan_writes_rev_overlap_step(
 ) -> u64
     requires begin <= cursor
     requires cursor <= log.length
-    terminates?
+    terminates by cursor - begin
 {
     match cursor > begin {
         false -> |sel|::NO_ID,
@@ -158,9 +160,7 @@ public machine find_local_overlapping_write_rev(
     block_id: u64,
     up_to: u64,
     watched_payload_mask: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
     let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
     match begin <= end {
@@ -176,7 +176,7 @@ machine clear_visited_step(
 ) -> u64
     requires count <= visited.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -201,7 +201,7 @@ machine push_predecessors_step(
     requires block_count <= visited.length
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates?
+    terminates by end - pos
 {
     match pos < end {
         false -> pending_len,
@@ -237,7 +237,7 @@ machine payloads_unchanged_walk_step(
     requires block_count < pred_offsets.length
     requires block_count <= visited.length
     requires pending_len <= pending.length
-    terminates?
+    terminates by steps_left
 {
     match pending_len == 0u64 {
         true -> true,
@@ -326,9 +326,7 @@ public machine payloads_unchanged_at(
     visited: @mutable [bool],
     pending: @mutable [PendingVisit],
     max_steps: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match watched_payload_mask == 0u64 {
         true -> true,
         false ->
@@ -371,9 +369,7 @@ public machine read_is_current(
     visited: @mutable [bool],
     pending: @mutable [PendingVisit],
     max_steps: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match read_dominates_use {
         false -> false,
         true ->
