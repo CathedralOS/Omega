@@ -18,6 +18,8 @@ Production selection now [compares target encodings](../../README.md#how-the-sel
 
 ## Comparing Omega and NOLTIS on the same tiles
 
+The [expanded study](noltis/README.md) checks exact matching and minimum cut on 16,960 graphs per target and literal family. It also measures which certificates apply to captured Omega and Squalr graphs.
+
 An add can absorb a shift or an immediate. Choosing the cheaper form for one result can leave another result paying for a shared operand. [The paired test](noltis.rs) exposes this choice to the production extractor, a reference implementation of [NOLTIS, section 4](https://llvm.org/pubs/2008-CGO-DagISel.pdf) and the [independent byte oracle](byte_oracle.rs). All three see the same graph and alternatives. The target encoder prices each instruction with the usual fixed low registers. The verifier walks all three plans from the roots and charges each selected producer once.
 
 The experiment measures extraction before placement. It excludes saturation, copies, fallback to the input, register allocation and final code size. The generated cases deliberately concentrate competing fusions. Their frequencies cannot estimate a win rate on SPEC CPU2006 or identify the paper's unsolved or suboptimal cases.
