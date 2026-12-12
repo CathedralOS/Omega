@@ -166,8 +166,7 @@ public data ProjectPool {
     err_dep_rel_l: u64;
     err_dep_site: u64;
     err_build_source_start: u64;
-    err_build_path_s: u64;
-    err_build_path_l: u64;
+    err_build_path: BuildPath;
     err_import: ImportFailure;
     ok: bool;
 }
@@ -195,6 +194,12 @@ public data ParsedUseList {
 
 public data FileSet [copy] {
     words: [u64; FILE_WORDS];
+}
+
+// A Build can live in a scratch window without a registered project file.
+public data BuildPath [copy] {
+    bytes: [u8; 512];
+    len: u64;
 }
 
 public data ImportFailure [copy] {
@@ -284,8 +289,7 @@ public machine project_pool_init(
     pool.err_dep_rel_l = 0;
     pool.err_dep_site = 0;
     pool.err_build_source_start = 0;
-    pool.err_build_path_s = 0;
-    pool.err_build_path_l = 0;
+    pool.err_build_path.len = 0;
     pool.err_import = ImportFailure { code: 0, .. };
     pool.ok = true;
 

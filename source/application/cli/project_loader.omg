@@ -1808,13 +1808,13 @@ public machine load_project_from_disk_for_target(
             let s0: u64 = bsrc_s;
             let l0: u64 = bsrc_l;
             transition ok_r && blen <= |pl_pool|::PATH_BUF_CAP && l0 == total && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 {
-                true -> blocks? parse_sib(@bpath[0..blen], s0, l0, dir_s, dir_l, depth, pool, ts, prog),
+                true -> blocks? parse_sib(|pl_pool|::BuildPath { bytes: bpath, len: blen }, s0, l0, dir_s, dir_l, depth, pool, ts, prog),
                 _ -> {
                 }
             }
         }
         machine parse_sib(
-            path: @[u8],
+            path: |pl_pool|::BuildPath,
             s0: u64,
             l0: u64,
             dir_s: u64,
@@ -1997,13 +1997,13 @@ public machine load_project_from_disk_for_target(
             !ok_r -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ),
             l0 != total -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP),
             clen <= |pl_pool|::PATH_BUF_CAP && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 ->
-                blocks? parse_build(@bpath_copy[0..clen], s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+                blocks? parse_build(|pl_pool|::BuildPath { bytes: bpath_copy, len: clen }, s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
 
     machine parse_build(
-        path: @[u8],
+        path: |pl_pool|::BuildPath,
         bsrc_s: u64,
         bsrc_l: u64,
         dir_s: u64,
@@ -2040,7 +2040,7 @@ public machine load_project_from_disk_for_target(
     }
 
     machine process_build(
-        path: @[u8],
+        path: |pl_pool|::BuildPath,
         bsrc_s: u64,
         dir_s: u64,
         dir_l: u64,

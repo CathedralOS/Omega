@@ -1091,7 +1091,7 @@ machine read_package_dependencies(
             let parsed: bool = match scanned {
                 true -> {
                     |pl_pool|::shift_toks(ts, start);
-                    |pl_deps|::read_build_dependencies(pool, @path[0..len], start, ts, @mutable uses, info, deps)
+                    |pl_deps|::read_build_dependencies(pool, |pl_pool|::BuildPath { bytes: path, len: len }, start, ts, @mutable uses, info, deps)
                 },
                 _ -> false
             };

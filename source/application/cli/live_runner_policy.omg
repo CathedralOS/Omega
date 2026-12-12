@@ -268,10 +268,9 @@ public machine report_load_fail_pool(
         stage == |loader|::LOAD_ERR_UNDECLARED_DEP -> report_undeclared_dep(path, pool),
         stage == |loader|::LOAD_ERR_GIT_SOURCE -> report_git_source(path, pool),
         stage == |pl_pool|::LOAD_ERR_BUILD_IMPORT -> {
-            let start: u64 = pool.err_build_path_s;
-            let len: u64 = pool.err_build_path_l;
-            transition len > 0 && start <= |pl_pool|::POOL_CAP && len <= |pl_pool|::POOL_CAP - start {
-                true -> report_import(@pool.buf[start..start + len], pool),
+            let len: u64 = pool.err_build_path.len;
+            transition len > 0 && len <= |pl_pool|::PATH_BUF_CAP {
+                true -> report_import(@pool.err_build_path.bytes[0..len], pool),
                 _ -> report_import(path, pool)
             }
         },
