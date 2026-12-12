@@ -12,6 +12,7 @@ use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
 use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
+use std::collections::BTreeSet;
 
 pub(super) struct SourceServices<'a, 's, 'p> {
     pub host: &'a mut SourceHost<'s, 'p>,
@@ -1184,16 +1185,13 @@ fn validate_unique_supplied_aliases<T>(
     if items.len() <= 1 {
         return Ok(());
     }
-    let mut seen_sorted: Option<Vec<&str>> = None;
+    let mut seen_aliases: Option<BTreeSet<&str>> = None;
     let mut previous_alias: Option<&str> = None;
     for (item_index, item) in items.iter().enumerate() {
         let alias = alias_of(item);
-        if let Some(seen) = &mut seen_sorted {
-            match seen.binary_search(&alias) {
-                Ok(_) => {
-                    return Err(format!("duplicate supplied Build library alias `{alias}`").into());
-                }
-                Err(insert_index) => seen.insert(insert_index, alias),
+        if let Some(seen) = &mut seen_aliases {
+            if !seen.insert(alias) {
+                return Err(format!("duplicate supplied Build library alias `{alias}`").into());
             }
         } else if let Some(previous) = previous_alias {
             match previous.cmp(alias) {
@@ -1202,20 +1200,14 @@ fn validate_unique_supplied_aliases<T>(
                     return Err(format!("duplicate supplied Build library alias `{alias}`").into());
                 }
                 std::cmp::Ordering::Greater => {
-                    let mut seen = Vec::with_capacity(items.len());
-                    for prior in &items[..item_index] {
-                        seen.push(alias_of(prior));
+                    let mut seen: BTreeSet<&str> =
+                        items[..item_index].iter().map(&alias_of).collect();
+                    if !seen.insert(alias) {
+                        return Err(
+                            format!("duplicate supplied Build library alias `{alias}`").into()
+                        );
                     }
-                    match seen.binary_search(&alias) {
-                        Ok(_) => {
-                            return Err(format!(
-                                "duplicate supplied Build library alias `{alias}`"
-                            )
-                            .into());
-                        }
-                        Err(insert_index) => seen.insert(insert_index, alias),
-                    }
-                    seen_sorted = Some(seen);
+                    seen_aliases = Some(seen);
                 }
             }
         } else {
@@ -1231,27 +1223,14 @@ fn merge_bundled_children_into_frame(
     self_child: super::bundled_store::StoredBundledChild,
 ) {
     if frame.len() + transitive_children.len() > 8 {
-        let mut seen_keys: Vec<[u8; 32]> =
-            Vec::with_capacity(frame.len() + transitive_children.len() + 1);
-        let mut is_sorted = true;
-        for existing in frame.iter() {
-            if let Some(last_key) = seen_keys.last()
-                && *last_key > existing.store_key
-            {
-                is_sorted = false;
-            }
-            seen_keys.push(existing.store_key);
-        }
-        if !is_sorted {
-            seen_keys.sort_unstable();
-        }
+        let mut seen_keys: BTreeSet<[u8; 32]> =
+            frame.iter().map(|existing| existing.store_key).collect();
         for child in transitive_children {
-            if let Err(insert_index) = seen_keys.binary_search(&child.store_key) {
-                seen_keys.insert(insert_index, child.store_key);
+            if seen_keys.insert(child.store_key) {
                 frame.push(child.clone());
             }
         }
-        if seen_keys.binary_search(&self_child.store_key).is_err() {
+        if !seen_keys.contains(&self_child.store_key) {
             frame.push(self_child);
         }
     } else {

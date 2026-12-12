@@ -26,6 +26,7 @@ use project_build::build_evaluation_result::bundled_record::{
     read_evaluated_build, write_evaluated_build,
 };
 use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 
@@ -69,11 +70,11 @@ pub(super) struct BundledStoreRecord {
     pub(super) transitive_children: Vec<StoredBundledChild>,
 }
 
-static RETAINED_BUNDLED_RECORDS: OnceLock<Mutex<Vec<([u8; 32], Arc<BundledStoreRecord>)>>> =
+static RETAINED_BUNDLED_RECORDS: OnceLock<Mutex<BTreeMap<[u8; 32], Arc<BundledStoreRecord>>>> =
     OnceLock::new();
 
-fn retained_records() -> &'static Mutex<Vec<([u8; 32], Arc<BundledStoreRecord>)>> {
-    RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(Vec::new()))
+fn retained_records() -> &'static Mutex<BTreeMap<[u8; 32], Arc<BundledStoreRecord>>> {
+    RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 pub(super) fn backing_is_empty(
@@ -459,9 +460,9 @@ fn entry_file_name<'a>(key: &[u8; 32], buffer: &'a mut [u8; 68]) -> &'a str {
 
 pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
     if let Ok(entries) = retained_records().lock()
-        && let Ok(index) = entries.binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+        && let Some(record) = entries.get(&key)
     {
-        return Some(Arc::clone(&entries[index].1));
+        return Some(Arc::clone(record));
     }
     let root = PrivateArtifactStoreRoot::open_bundled_build_v1().ok()?;
     let mut name_buffer = [0u8; 68];
@@ -488,10 +489,7 @@ pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
 
 fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
     if let Ok(mut entries) = retained_records().lock() {
-        match entries.binary_search_by_key(&key, |(entry_key, _)| *entry_key) {
-            Ok(index) => entries[index].1 = record,
-            Err(insert_pos) => entries.insert(insert_pos, (key, record)),
-        }
+        entries.insert(key, record);
     }
 }
 
@@ -698,8 +696,26 @@ machine build(builder: @mutable BuildPlan) {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library");
         package_compilation::toolchain_library::configure(&library).unwrap();
         let temp = TemporaryDirectory::create("bundled-sys-roundtrip", false).unwrap();
-        let fs_build = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../tools/bench/workloads/filesystem/build.omg");
+        let app = temp.path().join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("main.omg"), "machine main() {}").unwrap();
+        let fs_build = app.join("build.omg");
+        fs::write(
+            &fs_build,
+            r#"use {omega}/build/dependency.omg;
+use main.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |main|::main);
+}
+"#,
+        )
+        .unwrap();
         let lib_id = package_compilation::toolchain_library::identity().unwrap();
         let lib_root = package_compilation::toolchain_library::root().unwrap();
         let preparation = begin_local_project_preparation(&fs_build, &[host], false).unwrap();

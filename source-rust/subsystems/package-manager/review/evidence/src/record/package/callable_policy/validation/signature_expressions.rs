@@ -9,6 +9,7 @@ use crate::record::{
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
     PackageReviewMatchFieldAction, PackageReviewMatchPattern,
 };
+use std::collections::BTreeSet;
 
 pub(in crate::record) fn expression(
     value: &PackageReviewContractExpression,
@@ -90,11 +91,12 @@ fn expression_in_match(
                 owned_pair(data, case)?;
             }
             let mut fields_strictly_ascending = true;
-            let mut seen_fields: Option<Vec<&crate::record::PackageReviewNominalIdentity>> = None;
-            for (index, field) in fields.iter().enumerate() {
+            let mut seen_fields: Option<BTreeSet<&crate::record::PackageReviewNominalIdentity>> =
+                None;
+            for (field_index, field) in fields.iter().enumerate() {
                 owned_pair(data, &field.field)?;
-                if index > 0 {
-                    let previous_field = &fields[index - 1].field;
+                if field_index > 0 {
+                    let previous_field = &fields[field_index - 1].field;
                     if fields_strictly_ascending && previous_field < &field.field {
                         // Strictly ascending field identities guarantee uniqueness in O(1).
                     } else if previous_field == &field.field {
@@ -103,20 +105,15 @@ fn expression_in_match(
                         fields_strictly_ascending = false;
                         if fields.len() > 16 {
                             let seen = seen_fields.get_or_insert_with(|| {
-                                let mut prior = Vec::with_capacity(fields.len());
-                                prior.extend(fields[..index].iter().map(|entry| &entry.field));
-                                debug_assert!(prior.windows(2).all(|pair| pair[0] < pair[1]));
-                                prior
+                                fields[..field_index]
+                                    .iter()
+                                    .map(|entry| &entry.field)
+                                    .collect()
                             });
-                            if seen.last().is_none_or(|&last| last < &field.field) {
-                                seen.push(&field.field);
-                            } else {
-                                match seen.binary_search(&&field.field) {
-                                    Ok(_) => return Err("constructor repeats an exact field"),
-                                    Err(insert_index) => seen.insert(insert_index, &field.field),
-                                }
+                            if !seen.insert(&field.field) {
+                                return Err("constructor repeats an exact field");
                             }
-                        } else if fields[..index]
+                        } else if fields[..field_index]
                             .iter()
                             .any(|prior| prior.field == field.field)
                         {
