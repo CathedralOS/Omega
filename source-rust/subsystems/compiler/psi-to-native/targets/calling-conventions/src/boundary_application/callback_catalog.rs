@@ -147,26 +147,31 @@ impl BoundaryCallbackLayout {
         let inline_fields = self.fields()?;
         let mut parent = &self.root;
         let mut offset = 0u64;
-        let mut path = Vec::with_capacity(inline_fields.len() + 1);
-        let mut seen = Vec::with_capacity(inline_fields.len() + 1);
-        seen.push(parent.identity.as_str());
-        for field in inline_fields {
-            if field.identity.is_empty()
-                || !field.child.valid()
-                || seen.contains(&field.child.identity.as_str())
-                || !parent.contains(field.offset, field.child.size, field.child.alignment)
-            {
-                return Err("callback catalog inline field geometry is invalid".to_owned());
-            }
-            path.push(callback_layout_field_slot_id(
-                parent.layout,
-                &field.identity,
-            ));
-            offset = offset
-                .checked_add(field.offset)
-                .ok_or("callback offset overflow")?;
-            parent = &field.child;
+        let mut path_matches = field_path.len() == inline_fields.len() + 1;
+        if !inline_fields.is_empty() {
+            let mut seen = Vec::with_capacity(inline_fields.len() + 1);
             seen.push(parent.identity.as_str());
+            for (field_index, field) in inline_fields.iter().enumerate() {
+                if field.identity.is_empty()
+                    || !field.child.valid()
+                    || seen.contains(&field.child.identity.as_str())
+                    || !parent.contains(field.offset, field.child.size, field.child.alignment)
+                {
+                    return Err("callback catalog inline field geometry is invalid".to_owned());
+                }
+                if path_matches {
+                    let expected_slot =
+                        callback_layout_field_slot_id(parent.layout, &field.identity);
+                    if field_path[field_index] != expected_slot {
+                        path_matches = false;
+                    }
+                }
+                offset = offset
+                    .checked_add(field.offset)
+                    .ok_or("callback offset overflow")?;
+                parent = &field.child;
+                seen.push(parent.identity.as_str());
+            }
         }
         let terminal = &self.terminal;
         if parent.policy.as_deref() != Some(terminal.policy.as_str())
@@ -187,8 +192,7 @@ impl BoundaryCallbackLayout {
             parent.size,
             parent.alignment,
         )?;
-        path.push(terminal.slot);
-        if path != *field_path {
+        if !path_matches || field_path.last() != Some(&terminal.slot) {
             return Err("callback catalog ordered path is invalid".to_owned());
         }
         let placements = layout_plans::compose_private_callback_placements(

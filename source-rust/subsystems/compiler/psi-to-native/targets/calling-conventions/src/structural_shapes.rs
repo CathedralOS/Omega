@@ -43,11 +43,23 @@ pub fn classified_boundary_shape(
 
 trait ScalarLeafSink {
     fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool);
+    fn push_byte_run(&mut self, offset: u32, byte_size: u32) -> Result<(), InvalidStructuralShape>;
 }
 
 impl ScalarLeafSink for LeafClassifier {
     fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool) {
         self.push(offset, byte_size, is_float);
+    }
+
+    fn push_byte_run(&mut self, offset: u32, byte_size: u32) -> Result<(), InvalidStructuralShape> {
+        if byte_size == 0 {
+            return Ok(());
+        }
+        let last = offset
+            .checked_add(byte_size - 1)
+            .ok_or(InvalidStructuralShape)?;
+        self.push_integer_byte_run(offset, last);
+        Ok(())
     }
 }
 
@@ -55,6 +67,17 @@ impl ScalarLeafSink for LeafClassifier {
 impl ScalarLeafSink for Vec<(u32, u32, bool)> {
     fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool) {
         self.push((offset, byte_size, is_float));
+    }
+
+    fn push_byte_run(&mut self, offset: u32, byte_size: u32) -> Result<(), InvalidStructuralShape> {
+        for delta in 0..byte_size {
+            self.push((
+                offset.checked_add(delta).ok_or(InvalidStructuralShape)?,
+                1,
+                false,
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -195,15 +218,7 @@ fn collect_field_leaves<S: ScalarLeafSink>(
             carrier: ByteSequenceCarrier::BoundedOwned { .. },
             ..
         } => {
-            for offset in 0..leaf.byte_size {
-                leaves.push_leaf(
-                    base_offset
-                        .checked_add(offset)
-                        .ok_or(InvalidStructuralShape)?,
-                    1,
-                    false,
-                );
-            }
+            leaves.push_byte_run(base_offset, leaf.byte_size)?;
         }
         _ => leaves.push_leaf(base_offset, leaf.byte_size, false),
     }
@@ -276,6 +291,25 @@ impl LeafClassifier {
                 Some(existing_is_sse) => existing_is_sse && is_float,
                 None => is_float,
             });
+        }
+    }
+
+    pub(crate) fn push_integer_byte_run(&mut self, start_offset: u32, last_offset: u32) {
+        self.hfa_possible = false;
+        if self.policy == CallingPolicy::SystemVAMD64
+            && self.referent.byte_size <= 16
+            && self.sysv_error.is_none()
+        {
+            let first_eightbyte = start_offset / 8;
+            let last_eightbyte = last_offset / 8;
+            if first_eightbyte > 1 || last_eightbyte > 1 {
+                self.sysv_error =
+                    Some("aggregate has a scalar leaf crossing a SysV eightbyte boundary");
+                return;
+            }
+            for eightbyte in first_eightbyte..=last_eightbyte {
+                self.classes[eightbyte as usize] = Some(false);
+            }
         }
     }
 
@@ -632,5 +666,31 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn leaf_classifier_byte_run_matches_per_byte_classification() {
+        let shape16 = ValueShape::integer(16, 8);
+        let mut by_run = LeafClassifier::new(shape16, CallingPolicy::SystemVAMD64);
+        by_run.push_byte_run(0, 6).unwrap();
+        by_run.push(8, 8, true);
+        let mut by_byte = LeafClassifier::new(shape16, CallingPolicy::SystemVAMD64);
+        for offset in 0..6 {
+            by_byte.push(offset, 1, false);
+        }
+        by_byte.push(8, 8, true);
+        assert_eq!(by_run.finish(), by_byte.finish());
+        assert_eq!(
+            by_run.finish(),
+            Ok(ValueClass::SystemVAggregate {
+                first: SystemVEightbyteClass::Integer,
+                second: SystemVEightbyteClass::Sse,
+            })
+        );
+
+        let large_shape = ValueShape::integer(4096, 8);
+        let mut large = LeafClassifier::new(large_shape, CallingPolicy::SystemVAMD64);
+        large.push_byte_run(0, 4096).unwrap();
+        assert_eq!(large.finish(), Ok(ValueClass::Integer));
     }
 }
