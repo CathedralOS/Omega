@@ -2205,6 +2205,46 @@ machine lower_numeric_policy_before_arm_list(
     require_true(!lower_plain(@mixed[..], prog, mono, mixed_id, ts, ir) && !ir.ok);
 }
 
+machine lower_embedded_match_expressions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let arithmetic: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { 2u64 +% (match { b -> (id(10u64) +% 3u64) *% id(2u64), _ -> 11u64 }) }";
+    let reversed: @[u8] = "machine f(b:bool) -> u64 { 2u64 +% (match b { false -> 10u64, true -> 9u64 }) }";
+    let nested: @[u8] = "machine f(b:bool) -> u64 { 2u64 +% (match { b -> 1u64 +% (match b { true -> 7u64, _ -> 2u64 }), _ -> 11u64 }) }";
+    let logical: @[u8] = "machine id(x:bool) -> bool { x } machine f(b:bool) -> u64 { 2u64 +% (match { !id(b) && (id(!b) || id(b)) -> 2u64, _ -> 4u64 }) }";
+    let integer: @[u8] = "machine f(b:bool) -> u64 { 2u64 +% (match 1u64 { 1 -> 3u64, 2 -> 5u64, _ -> 9u64 }) }";
+    let duplicate: @[u8] = "machine f(b:bool) -> u64 { 2u64 +% (match b { false -> 3u64, false -> 2u64 }) }";
+    let wrong_type: @[u8] = "machine f(b:bool) -> u64 { 2u64 +% (match b { true -> 3u64, _ -> false }) }";
+    require_true(accepts(arithmetic, ts, prog, mono, ir));
+    require_true(accepts(reversed, ts, prog, mono, ir));
+    require_true(accepts(nested, ts, prog, mono, ir));
+    require_true(accepts(logical, ts, prog, mono, ir));
+    require_true(accepts(integer, ts, prog, mono, ir));
+    require_true(!accepts(duplicate, ts, prog, mono, ir));
+    require_true(!accepts(wrong_type, ts, prog, mono, ir));
+
+    machine accepts(
+        source: @[u8],
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        instances: @mutable |mcor|::MonoTable,
+        body: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let indexed: bool = |index|::scan_file(source, tokens, program);
+        let declaration: u64 = find_last_machine_did(program);
+        indexed && lower_plain(source, program, instances, declaration, tokens, body) && body.ok
+    }
+}
+
 machine lower_qualified_guard_before_arms(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

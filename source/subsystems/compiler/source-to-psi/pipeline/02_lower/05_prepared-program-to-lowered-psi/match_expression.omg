@@ -1,0 +1,249 @@
+// An embedded match suspends its caller's operators. Every subject,
+// guard and arm runs in the enclosing Pratt loop. These frames own only
+// control flow and result storage, never an alternative expression grammar.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as core;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as leaf;
+
+const SUBJECT: u8 = 1;
+const GUARD: u8 = 2;
+const BODY: u8 = 3;
+const JOINED: u8 = 4;
+
+public data Frame {
+    phase: u8;
+    position: u64;
+    expected: u16;
+    subject: u64;
+    subject_type: u16;
+    branch: u64;
+    on_true: bool;
+    result_place: u64;
+    result_type: u16;
+    jumps: [u16; 256];
+    count: u64;
+}
+
+public machine operand_type(
+    frame: @Frame
+) -> u16 {
+    match {
+        frame.phase == SUBJECT -> |psi|::TY_NONE,
+        frame.phase == GUARD -> |psi|::TY_BOOL,
+        frame.result_place != 0 -> frame.result_type,
+        _ -> frame.expected
+    }
+}
+
+public machine joined(
+    frame: @Frame
+) -> bool {
+    frame.phase == JOINED
+}
+
+machine operand(
+    token: u64
+) -> |core|::PrattState {
+    |core|::PrattState { mode: 0, tok: token, .. }
+}
+
+machine reject(
+    body: @mutable |psi|::TerminalMachine,
+    position: u64
+) -> |core|::PrattState
+    terminates?
+{
+    _ = |psi|::fail_machine_diagnostic(body, 169, position);
+    |core|::PrattState { mode: 3, .. }
+}
+
+public machine begin(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    token: u64,
+    base: u64,
+    expected: u16,
+    frame: @mutable Frame,
+    body: @mutable |psi|::TerminalMachine
+) -> |core|::PrattState
+    terminates?
+{
+    frame.position = |core|::tok_abs_start(tokens, token, base);
+    frame.expected = expected;
+    frame.phase = SUBJECT;
+    frame.subject = 0;
+    frame.subject_type = |psi|::TY_NONE;
+    frame.result_place = 0;
+    frame.result_type = |psi|::TY_NONE;
+    frame.count = 0;
+    frame.branch = 0;
+    frame.on_true = true;
+    transition {
+        token >= 4093 -> reject(body, frame.position),
+        |core|::tok_kind(tokens, token + 1) == |lex|::TOK_LBRACE -> next_arm(source, program, tokens, token + 2, base, frame, body),
+        _ -> operand(token + 1)
+    }
+}
+
+public machine resume(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    value: |core|::PrattState,
+    base: u64,
+    frame: @mutable Frame,
+    body: @mutable |psi|::TerminalMachine
+) -> |core|::PrattState
+    terminates?
+{
+    let at: u64 = value.tok;
+    let kind: u16 = |core|::tok_kind(tokens, at);
+    transition {
+        at >= |lex|::TOK_LAST || value.val_id == 0 -> reject(body, frame.position),
+        frame.phase == SUBJECT && kind == |lex|::TOK_LBRACE -> {
+            frame.subject = value.val_id;
+            frame.subject_type = value.type_id;
+            next_arm(source, program, tokens, at + 1, base, frame, body)
+        },
+        frame.phase == GUARD && kind == |lex|::TOK_ARROW && value.type_id == |psi|::TY_BOOL -> split(value.val_id, true, at + 1, frame, body),
+        frame.phase == BODY -> finish_arm(source, program, tokens, value, base, frame, body),
+        _ -> reject(body, frame.position)
+    }
+}
+
+machine next_arm(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    token: u64,
+    base: u64,
+    frame: @mutable Frame,
+    body: @mutable |psi|::TerminalMachine
+) -> |core|::PrattState
+    terminates?
+{
+    let kind: u16 = |core|::tok_kind(tokens, token);
+    let literal: bool = kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE;
+    let arrow: bool = token < 4093 && |core|::tok_kind(tokens, token + 1) == |lex|::TOK_ARROW;
+    let alternative: bool = frame.subject_type == |psi|::TY_BOOL && frame.count == 1 && literal && (kind == |lex|::TOK_TRUE) != frame.on_true;
+    transition {
+        token >= 4093 || frame.count >= 256 -> reject(body, frame.position),
+        arrow && (alternative || |leaf|::is_wildcard_tok(source, tokens, token, base)) -> {
+            frame.branch = 0;
+            frame.phase = BODY;
+            operand(token + 2)
+        },
+        frame.subject == 0 -> {
+            frame.phase = GUARD;
+            operand(token)
+        },
+        frame.subject_type == |psi|::TY_BOOL && frame.count == 0 && literal && arrow -> split(frame.subject, kind == |lex|::TOK_TRUE, token + 2, frame, body),
+        frame.subject_type == |psi|::TY_BOOL -> reject(body, frame.position),
+        _ -> {
+            let pattern: |core|::ExprResult = |core|::lower_pat_int(source, program, tokens, token, frame.subject_type, base, body);
+            transition pattern.val_id > 0 && pattern.next_tok < |lex|::TOK_LAST && |core|::tok_kind(tokens, pattern.next_tok) == |lex|::TOK_ARROW {
+                true -> {
+                    let test: u64 = |core|::emit_val_inst(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, frame.subject, pattern.val_id, 0, frame.position, body);
+                    split(test, true, pattern.next_tok + 1, frame, body)
+                },
+                _ -> reject(body, frame.position)
+            }
+        }
+    }
+}
+
+machine split(
+    condition: u64,
+    on_true: bool,
+    token: u64,
+    frame: @mutable Frame,
+    body: @mutable |psi|::TerminalMachine
+) -> |core|::PrattState
+    terminates?
+{
+    let pos: u64 = frame.position;
+    let branch: u64 = |core|::open_match_arm(body, condition, on_true, pos);
+    transition branch > 0 {
+        true -> {
+            frame.branch = branch;
+            frame.on_true = on_true;
+            frame.phase = BODY;
+            operand(token)
+        },
+        _ -> reject(body, pos)
+    }
+}
+
+machine finish_arm(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    value: |core|::PrattState,
+    base: u64,
+    frame: @mutable Frame,
+    body: @mutable |psi|::TerminalMachine
+) -> |core|::PrattState
+    terminates?
+{
+    let pos: u64 = frame.position;
+    let count: u64 = frame.count;
+    let comma: bool = |core|::tok_kind(tokens, value.tok) == |lex|::TOK_COMMA;
+    let token: u64 = match comma && value.tok < |lex|::TOK_LAST {
+        true -> value.tok + 1,
+        _ -> value.tok
+    };
+    transition {
+        count >= 256 || token >= |lex|::TOK_LAST || value.val_id == 0 || value.val_id >= |psi|::MAX_VALS -> reject(body, pos),
+        frame.branch == 0 && |core|::tok_kind(tokens, token) != |lex|::TOK_RBRACE -> reject(body, pos),
+        frame.branch != 0 && !comma -> reject(body, pos),
+        _ -> {
+            let element: u16 = body.val_elem_types[value.val_id];
+            match frame.result_place == 0 {
+                true -> {
+                    frame.result_type = value.type_id;
+                    frame.result_place = |leaf|::alloc_match_res_place(source, program, value.type_id, element, pos, body);
+                },
+                _ -> {
+                }
+            };
+            let place: u64 = frame.result_place;
+            let ty: u16 = frame.result_type;
+            let compatible: bool = place != 0 && ty == value.type_id && |core|::match_arm_elem_ok(program, body, place, ty, value.val_id);
+            match !compatible && place > 0 {
+                true -> {
+                    _ = |psi|::fail_machine_kind(body, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                },
+                _ -> {
+                }
+            };
+            let stored: u64 = match compatible {
+                true -> |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_STORE, type_id: ty, dst: place, arg0: value.val_id, src_tok: pos,.. }, pos),
+                _ -> 0
+            };
+            let jump: u64 = match stored > 0 {
+                true -> |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, src_tok: pos,.. }, pos),
+                _ -> 0
+            };
+            let block: u64 = match jump > 0 && jump <= 65535 && |psi|::close_block(body, jump, pos) {
+                true -> |psi|::open_block(body, pos),
+                _ -> 0
+            };
+            frame.jumps[count] = (jump & 65535) as u16;
+            frame.count = count + 1;
+            transition {
+                block == 0 -> reject(body, pos),
+                frame.branch == 0 && |core|::patch_jump_list(@frame.jumps, frame.count, block, body) -> {
+                    let result: u64 = |core|::emit_join_val(ty, place, pos, body);
+                    frame.phase = JOINED;
+                    |core|::PrattState { mode: 1, tok: token + 1, val_id: result, type_id: ty }
+                },
+                frame.branch != 0 && |core|::patch_remaining_edge(body, frame.branch, block) -> next_arm(source, program, tokens, token, base, frame, body),
+                _ -> reject(body, pos)
+            }
+        }
+    }
+}
