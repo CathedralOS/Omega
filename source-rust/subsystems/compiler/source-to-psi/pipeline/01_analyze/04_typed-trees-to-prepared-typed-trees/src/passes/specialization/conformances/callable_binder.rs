@@ -166,7 +166,6 @@ pub(super) fn binder_shape(
         ))
     };
     let required_parameters = program.state_signature_type_parameters(binder);
-    let supplied_parameters = program.machine_callable_parameters(machine);
     if !binder.conformance_bounds.is_empty()
         || !binder.native_callback_parameters.is_empty()
         || required_parameters.iter().any(|parameter| {
@@ -182,9 +181,11 @@ pub(super) fn binder_shape(
             "a callback binder needs a refinement proof for its full interface",
         ));
     }
-    if supplied_parameters.len() != required_parameters.len()
-        || !machine.conformance_bounds.is_empty()
-    {
+    if !machine.conformance_bounds.is_empty() {
+        return Err(refuse("its static parameters do not match the binder's"));
+    }
+    let supplied_parameters = program.machine_callable_parameters(machine);
+    if supplied_parameters.len() != required_parameters.len() {
         return Err(refuse("its static parameters do not match the binder's"));
     }
     let entry = program
