@@ -1237,7 +1237,7 @@ impl<'a> Analysis<'a> {
                         delegated.push(self.canonical(place, &cleanup.subject.path)?);
                     }
                 }
-                if delegated.len() > 1 {
+                if delegated.len() > 1 && !delegated.windows(2).all(|pair| pair[0] < pair[1]) {
                     delegated.sort_unstable();
                     delegated.dedup();
                 }
@@ -1311,7 +1311,7 @@ impl<'a> Analysis<'a> {
             .ok_or(Error::malformed("moved region has no typed storage path"))?;
             moved.push(storage);
         }
-        if moved.len() > 1 {
+        if moved.len() > 1 && !moved.windows(2).all(|pair| pair[0] < pair[1]) {
             moved.sort_unstable();
             moved.dedup();
         }
@@ -1399,7 +1399,7 @@ impl<'a> Analysis<'a> {
                 .ok_or(Error::malformed("moved region has no typed storage path"))?;
                 storage_paths.push(storage);
             }
-            if storage_paths.len() > 1 {
+            if storage_paths.len() > 1 && !storage_paths.windows(2).all(|pair| pair[0] < pair[1]) {
                 storage_paths.sort_unstable();
                 storage_paths.dedup();
             }
