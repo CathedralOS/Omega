@@ -1,0 +1,7 @@
+machine value() -> u64 {
+    43981u64
+}
+
+machine main() {
+    _ = value();
+}

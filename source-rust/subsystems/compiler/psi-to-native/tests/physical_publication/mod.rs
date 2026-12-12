@@ -22,6 +22,7 @@ mod callback;
 
 mod code_layout;
 mod layout_replay;
+mod scalar;
 
 fn check_missing_framed_reference(
     physical: &crate::driver::compile_body::PreparedPhysicalBody,
@@ -108,7 +109,9 @@ fn emit_body_with_target<'execution>(
             installation: admitted.providers.installation.take(),
         },
         selections,
-        optimization_core::OptimizationWorkBudget::new(10000, 10000, 10000, 10000, 10000).unwrap(),
+        // The source fixture also stages its bundled functions. Its x86-64
+        // preservation check exceeds 10,000 validation steps and iterations.
+        optimization_core::OptimizationWorkBudget::new(10000, 10000, 50000, 10000, 50000).unwrap(),
         &observation,
         true, // This fixture independently inspects the optimized input.
     )
