@@ -1,0 +1,8 @@
+use source_evaluated_bindings_test.omg as sebtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_source_evaluated_bindings" };
+    _ = builder.tests.group::<|sebtest|::SourceEvaluatedBindingsTests::run>();
+}

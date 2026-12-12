@@ -26,8 +26,8 @@ use provider_stack_contribution::{
 };
 use std::borrow::Cow;
 
-fn demanded_contains(demanded: &[String], requirement: &str) -> bool {
-    if demanded.len() > 8 && demanded.is_sorted() {
+fn demanded_contains(demanded: &[String], demanded_is_sorted: bool, requirement: &str) -> bool {
+    if demanded_is_sorted {
         demanded
             .binary_search_by(|entry| entry.as_str().cmp(requirement))
             .is_ok()
@@ -86,31 +86,43 @@ pub fn prepare_source_evaluated_bindings<'input>(
     supplied: &[SourceEvaluatedImportSettlement<'input>],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<PreparedSourceEvaluatedBindings<'input>, Vec<Diagnostic>> {
-    let imports = demanded_imports(plans, demanded)?;
-    let mut exact_plans: Vec<_> = imports
-        .iter()
-        .map(|import| (import.requirement, import.plan))
-        .collect();
-    exact_plans.sort_unstable_by_key(|(name, _)| *name);
-    if let Some(repeated) = exact_plans
-        .chunk_by(|a, b| a.0 == b.0)
-        .find(|group| group.len() > 1)
-    {
-        return Err(diagnostics::error_in_context(
-            "Terminal native proposal",
-            format!(
-                "demanded source-evaluated import `{}` resolves to {} selected import plans",
-                repeated[0].0,
-                repeated.len()
-            ),
-        ));
-    }
-    let evidence = if supplied.is_empty() {
-        SourceImportEvidence::Derived(mint_source_evaluated_imports(&imports, identities)?)
+    let demanded_is_sorted = demanded.len() > 8 && demanded.is_sorted();
+    let imports = demanded_imports(plans, demanded, demanded_is_sorted)?;
+    let evidence = if imports.is_empty() && supplied.is_empty() {
+        SourceImportEvidence::Derived(Vec::new())
     } else {
-        SourceImportEvidence::Supplied(rejoin_external_import_settlements(&exact_plans, supplied)?)
+        let mut exact_plans: Vec<_> = imports
+            .iter()
+            .map(|import| (import.requirement, import.plan))
+            .collect();
+        if exact_plans.len() > 1 {
+            if !exact_plans.is_sorted_by_key(|(name, _)| *name) {
+                exact_plans.sort_unstable_by_key(|(name, _)| *name);
+            }
+            if let Some(repeated) = exact_plans
+                .chunk_by(|a, b| a.0 == b.0)
+                .find(|group| group.len() > 1)
+            {
+                return Err(diagnostics::error_in_context(
+                    "Terminal native proposal",
+                    format!(
+                        "demanded source-evaluated import `{}` resolves to {} selected import plans",
+                        repeated[0].0,
+                        repeated.len()
+                    ),
+                ));
+            }
+        }
+        if supplied.is_empty() {
+            SourceImportEvidence::Derived(mint_source_evaluated_imports(&imports, identities)?)
+        } else {
+            SourceImportEvidence::Supplied(rejoin_external_import_settlements(
+                &exact_plans,
+                supplied,
+            )?)
+        }
     };
-    let syscalls = prepare_system_calls(plans, demanded)?;
+    let syscalls = prepare_system_calls(plans, demanded, demanded_is_sorted)?;
     Ok(PreparedSourceEvaluatedBindings { evidence, syscalls })
 }
 
@@ -221,12 +233,16 @@ struct DemandedImport<'plan> {
 fn demanded_imports<'plan>(
     plans: &'plan [ProviderPlan],
     demanded: &[String],
+    demanded_is_sorted: bool,
 ) -> Result<Vec<DemandedImport<'plan>>, Vec<Diagnostic>> {
+    if demanded.is_empty() || plans.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut imports = Vec::new();
     for plan in plans {
         for row in &plan.rows {
             let requirement = plan.identities.text(row.requirement_identity);
-            if !demanded_contains(demanded, requirement) {
+            if !demanded_contains(demanded, demanded_is_sorted, requirement) {
                 continue;
             }
             let locator = match &row.binding {
@@ -346,7 +362,11 @@ fn mint_source_evaluated_imports<'plan>(
 fn prepare_system_calls<'plan>(
     plans: &'plan [ProviderPlan],
     demanded: &[String],
+    demanded_is_sorted: bool,
 ) -> Result<Vec<PreparedSystemCall<'plan>>, Vec<Diagnostic>> {
+    if demanded.is_empty() || plans.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut prepared = Vec::new();
     for plan in plans {
         for row in &plan.rows {
@@ -354,7 +374,7 @@ fn prepare_system_calls<'plan>(
                 continue;
             };
             let requirement = plan.identities.text(row.requirement_identity);
-            if !demanded_contains(demanded, requirement) {
+            if !demanded_contains(demanded, demanded_is_sorted, requirement) {
                 continue;
             }
             let count = plans
@@ -422,6 +442,7 @@ where
     'evidence: 'proposal,
 {
     let mut seen = vec![false; exact_plans.len()];
+    let mut remaining = exact_plans.len();
     let mut settlements = Vec::with_capacity(imports.len());
     for import in imports {
         let requirement = import.provider_execution.requirement_identity();
@@ -440,6 +461,7 @@ where
             ));
         }
         seen[index] = true;
+        remaining -= 1;
         let provider_plan = exact_plans[index].1;
         if provider_plan.report_fingerprint()
             != import.provider_execution.provider_plan_report_identity()
@@ -457,11 +479,12 @@ where
             realization: NativeBoundaryRealization::NormalizedForeignCall(import.same_stack),
         });
     }
-    if let Some((missing, _)) = exact_plans
-        .iter()
-        .zip(&seen)
-        .find(|(_, present)| !**present)
-        .map(|(plan, _)| *plan)
+    if remaining > 0
+        && let Some((missing, _)) = exact_plans
+            .iter()
+            .zip(&seen)
+            .find(|(_, present)| !**present)
+            .map(|(plan, _)| *plan)
     {
         return Err(diagnostics::error_in_context(
             "source-evaluated import settlement",
