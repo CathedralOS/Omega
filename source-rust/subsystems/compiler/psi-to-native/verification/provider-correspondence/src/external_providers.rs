@@ -73,24 +73,80 @@ fn matches_requirement_schema(
         .matches(plan, method, row)
 }
 
-pub(super) fn selected_numeric_provider<'a>(
-    providers: &'a [ExternalProviderConformance],
+pub(crate) struct ExternalProviderIndex<'a> {
+    sealed_by_callable: Vec<(&'a str, usize, &'a ExternalProviderConformance)>,
+    numeric_by_req_callable: Vec<((&'a str, &'a str), usize, &'a ExternalProviderConformance)>,
+}
+
+impl<'a> ExternalProviderIndex<'a> {
+    pub(crate) fn build(
+        providers: &'a [ExternalProviderConformance],
+        identities: &'a TerminalIdentityTable,
+    ) -> Self {
+        let mut sealed_by_callable = Vec::new();
+        let mut numeric_by_req_callable = Vec::new();
+        for (pos, candidate) in providers.iter().enumerate() {
+            if candidate.binding != semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
+            {
+                continue;
+            }
+            let Some(callable) = identities.text(candidate.realization.callable) else {
+                continue;
+            };
+            if candidate.sealed_intrinsic.is_some() {
+                sealed_by_callable.push((callable, pos, candidate));
+            }
+            if candidate.numeric_intrinsic.is_some()
+                && let Some(requirement) = identities.text(candidate.requirement.identity())
+            {
+                numeric_by_req_callable.push(((requirement, callable), pos, candidate));
+            }
+        }
+        if sealed_by_callable.len() > 1 {
+            sealed_by_callable.sort_unstable_by_key(|&(callable, pos, _)| (callable, pos));
+        }
+        if numeric_by_req_callable.len() > 1 {
+            numeric_by_req_callable.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
+        }
+        Self {
+            sealed_by_callable,
+            numeric_by_req_callable,
+        }
+    }
+
+    fn sealed_candidates(
+        &self,
+        callable: &str,
+    ) -> &[(&'a str, usize, &'a ExternalProviderConformance)] {
+        let start = self
+            .sealed_by_callable
+            .partition_point(|&(key, _, _)| key < callable);
+        let len = self.sealed_by_callable[start..].partition_point(|&(key, _, _)| key == callable);
+        &self.sealed_by_callable[start..start + len]
+    }
+
+    fn numeric_candidates(
+        &self,
+        requirement: &str,
+        callable: &str,
+    ) -> &[((&'a str, &'a str), usize, &'a ExternalProviderConformance)] {
+        let target = (requirement, callable);
+        let start = self
+            .numeric_by_req_callable
+            .partition_point(|&(key, _, _)| key < target);
+        let len =
+            self.numeric_by_req_callable[start..].partition_point(|&(key, _, _)| key == target);
+        &self.numeric_by_req_callable[start..start + len]
+    }
+}
+
+fn finish_numeric_selection<'a>(
+    mut candidates: impl Iterator<Item = &'a ExternalProviderConformance>,
     identities: &TerminalIdentityTable,
     requirement: &str,
     realization: Option<&str>,
     plan: &ProviderPlan,
-    row: &ProviderPlanRow,
 ) -> Result<Option<&'a ExternalProviderConformance>, String> {
-    let ProviderBinding::CompilerIntrinsic { machine } = &row.binding else {
-        return Err("numeric provider does not select an external compiler intrinsic".into());
-    };
-    let mut candidates = providers.iter().filter(|candidate| {
-        identities.text(candidate.requirement.identity()) == Some(requirement)
-            && realization.is_none_or(|realization| {
-                identities.text(candidate.realization.machine.identity()) == Some(realization)
-            })
-            && matches_external_selection(candidate, identities, plan, row, machine)
-    });
     let candidate = candidates.next();
     if let (Some(first), Some(second)) = (candidate, candidates.next()) {
         return Err(format!(
@@ -120,6 +176,50 @@ pub(super) fn selected_numeric_provider<'a>(
         candidate.validate(identities)?;
     }
     Ok(candidate)
+}
+
+pub(super) fn selected_numeric_provider<'a>(
+    providers: &'a [ExternalProviderConformance],
+    identities: &TerminalIdentityTable,
+    requirement: &str,
+    realization: Option<&str>,
+    plan: &ProviderPlan,
+    row: &ProviderPlanRow,
+) -> Result<Option<&'a ExternalProviderConformance>, String> {
+    let ProviderBinding::CompilerIntrinsic { machine } = &row.binding else {
+        return Err("numeric provider does not select an external compiler intrinsic".into());
+    };
+    let candidates = providers.iter().filter(|candidate| {
+        identities.text(candidate.requirement.identity()) == Some(requirement)
+            && realization.is_none_or(|realization| {
+                identities.text(candidate.realization.machine.identity()) == Some(realization)
+            })
+            && matches_external_selection(candidate, identities, plan, row, machine)
+    });
+    finish_numeric_selection(candidates, identities, requirement, realization, plan)
+}
+
+pub(super) fn selected_numeric_provider_indexed<'a>(
+    index: &ExternalProviderIndex<'a>,
+    identities: &TerminalIdentityTable,
+    requirement: &str,
+    realization: Option<&str>,
+    plan: &ProviderPlan,
+    row: &ProviderPlanRow,
+) -> Result<Option<&'a ExternalProviderConformance>, String> {
+    let ProviderBinding::CompilerIntrinsic { machine } = &row.binding else {
+        return Err("numeric provider does not select an external compiler intrinsic".into());
+    };
+    let candidates = index
+        .numeric_candidates(requirement, machine)
+        .iter()
+        .map(|&(_, _, candidate)| candidate)
+        .filter(|candidate| {
+            realization.is_none_or(|realization| {
+                identities.text(candidate.realization.machine.identity()) == Some(realization)
+            }) && matches_external_selection(candidate, identities, plan, row, machine)
+        });
+    finish_numeric_selection(candidates, identities, requirement, realization, plan)
 }
 
 pub fn matches_external_selection(
@@ -263,6 +363,52 @@ pub(super) fn reconcile_sealed_execution(
     Ok(expected)
 }
 
+fn matches_sealed_native_candidate(
+    candidate: &ExternalProviderConformance,
+    identities: &TerminalIdentityTable,
+    required_or_realized_declaration: &str,
+    realization: Option<&str>,
+    plan: &ProviderPlan,
+    machine: &str,
+) -> bool {
+    candidate.sealed_intrinsic.is_some()
+        && candidate.binding == semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
+        && candidate.realization_package == plan.origin_package_identity
+        && candidate
+            .target
+            .as_deref()
+            .is_none_or(|target| target == plan.target)
+        && match &candidate.provider {
+            Some(provider) => {
+                provider.package == plan.provider_type_package_identity
+                    && identities.text(provider.identity) == Some(plan.provider_type.as_str())
+            }
+            None => plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none(),
+        }
+        && identities.text(candidate.realization.callable) == Some(machine)
+        && (identities.text(candidate.requirement.identity())
+            == Some(required_or_realized_declaration)
+            || identities.text(candidate.realization.machine.identity())
+                == Some(required_or_realized_declaration))
+        && realization.is_none_or(|realization| {
+            identities.text(candidate.realization.machine.identity()) == Some(realization)
+        })
+}
+
+fn finish_sealed_selection<'a>(
+    mut rows: impl Iterator<Item = &'a ExternalProviderConformance>,
+    identities: &TerminalIdentityTable,
+) -> Result<Option<&'a ExternalProviderConformance>, String> {
+    let row = rows.next();
+    if rows.next().is_some() {
+        return Err("selected sealed intrinsic has competing checked external declarations".into());
+    }
+    if let Some(row) = row {
+        row.validate(identities)?;
+    }
+    Ok(row)
+}
+
 pub fn selected_sealed_native_provider<'a>(
     providers: &'a [ExternalProviderConformance],
     identities: &TerminalIdentityTable,
@@ -274,40 +420,45 @@ pub fn selected_sealed_native_provider<'a>(
     let ProviderBinding::CompilerIntrinsic { machine } = &row.binding else {
         return Err("selected intrinsic row has another binding mechanism".into());
     };
-    let mut rows = providers.iter().filter(|candidate| {
-        candidate.sealed_intrinsic.is_some()
-            && candidate.binding == semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
-            && candidate.realization_package == plan.origin_package_identity
-            && candidate
-                .target
-                .as_deref()
-                .is_none_or(|target| target == plan.target)
-            && match &candidate.provider {
-                Some(provider) => {
-                    provider.package == plan.provider_type_package_identity
-                        && identities.text(provider.identity) == Some(plan.provider_type.as_str())
-                }
-                None => {
-                    plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none()
-                }
-            }
-            && identities.text(candidate.realization.callable) == Some(machine.as_str())
-            && (identities.text(candidate.requirement.identity())
-                == Some(required_or_realized_declaration)
-                || identities.text(candidate.realization.machine.identity())
-                    == Some(required_or_realized_declaration))
-            && realization.is_none_or(|realization| {
-                identities.text(candidate.realization.machine.identity()) == Some(realization)
-            })
+    let rows = providers.iter().filter(|candidate| {
+        matches_sealed_native_candidate(
+            candidate,
+            identities,
+            required_or_realized_declaration,
+            realization,
+            plan,
+            machine.as_str(),
+        )
     });
-    let row = rows.next();
-    if rows.next().is_some() {
-        return Err("selected sealed intrinsic has competing checked external declarations".into());
-    }
-    if let Some(row) = row {
-        row.validate(identities)?;
-    }
-    Ok(row)
+    finish_sealed_selection(rows, identities)
+}
+
+pub(super) fn selected_sealed_native_provider_indexed<'a>(
+    index: &ExternalProviderIndex<'a>,
+    identities: &TerminalIdentityTable,
+    required_or_realized_declaration: &str,
+    realization: Option<&str>,
+    plan: &ProviderPlan,
+    row: &ProviderPlanRow,
+) -> Result<Option<&'a ExternalProviderConformance>, String> {
+    let ProviderBinding::CompilerIntrinsic { machine } = &row.binding else {
+        return Err("selected intrinsic row has another binding mechanism".into());
+    };
+    let rows = index
+        .sealed_candidates(machine.as_str())
+        .iter()
+        .map(|&(_, _, candidate)| candidate)
+        .filter(|candidate| {
+            matches_sealed_native_candidate(
+                candidate,
+                identities,
+                required_or_realized_declaration,
+                realization,
+                plan,
+                machine.as_str(),
+            )
+        });
+    finish_sealed_selection(rows, identities)
 }
 
 #[cfg(test)]
