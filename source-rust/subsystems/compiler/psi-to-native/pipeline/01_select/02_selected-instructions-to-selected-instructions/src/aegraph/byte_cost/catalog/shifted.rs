@@ -168,7 +168,7 @@ fn observed(
 
 #[test]
 fn shifted_register_products_cover_both_coefficients_and_all_scales() {
-    let mut coefficients = vec![7, 10, 0x7fff_ffff_ffff_ffff, u64::MAX - 1];
+    let mut coefficients = vec![0, 1, 7, 10, 0x7fff_ffff_ffff_ffff, u64::MAX - 1];
     for shift in 1..64 {
         coefficients.extend([1 + (1u64 << shift), 1u64.wrapping_sub(1u64 << shift)]);
     }

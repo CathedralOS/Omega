@@ -117,6 +117,67 @@ fn arm64_products_by_one_minus_a_power_of_two_emit_one_word() {
 }
 
 #[test]
+fn exact_product_keeps_the_original_operation_values_and_obligation_after_fusion() {
+    use selected_instructions::{SelectedInstructionProvenanceData, ShiftDirection, ShiftedAluOp};
+    use semantic_vocabulary::{ObligationId, OperationId, ValueId};
+
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let obligation = ObligationId::new(57).unwrap();
+    let provenance = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        operations: vec![OperationId::new(42).unwrap()],
+        values: [7, 8, 9]
+            .map(|number| ValueId::new(number).unwrap())
+            .to_vec(),
+        obligations: vec![obligation],
+        ..Default::default()
+    });
+    let build = |node, destination| {
+        rows.build_instruction(
+            node,
+            VirtualRegisterId(destination),
+            SelectedInstructionId(destination - 1),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap()
+    };
+    let literal = build(ENode::Const((-7i64) as u64), 1);
+    let mut product = build(ENode::Mul(EClassId(0), EClassId(1)), 2);
+    product.kind = SelectedInstructionKind::ExactMultiplyI64 {
+        obligation,
+        accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]),
+    };
+    product.provenance = provenance.clone();
+    let (mut function, environment, keys, class) =
+        tests::build_single_block_fn(target, 1, 2, vec![literal, product], VirtualRegisterId(2));
+    assert!(optimize_function_aegraph(
+        &mut function,
+        &environment,
+        &keys,
+        class,
+        None
+    ));
+    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+    let [row] = &function.blocks[0].instructions[..] else {
+        panic!("expected a single shifted subtraction");
+    };
+    // The multiplication proof remains attached to the original operation.
+    // It cannot authorize an exact subtraction of the shifted operand.
+    assert_eq!(
+        row.kind,
+        SelectedInstructionKind::ShiftedAluI64 {
+            op: ShiftedAluOp::Subtract,
+            shift_kind: ShiftDirection::Left,
+            shift: 3,
+        }
+    );
+    assert_eq!(row.provenance, provenance);
+}
+
+#[test]
 fn all_ones_xor_can_use_a_single_complement() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         for (left, right) in [(0, 1), (1, 0)] {

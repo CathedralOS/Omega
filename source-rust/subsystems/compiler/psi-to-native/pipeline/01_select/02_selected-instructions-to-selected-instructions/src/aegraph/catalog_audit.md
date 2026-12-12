@@ -36,7 +36,7 @@ The [independent test](byte_cost/catalog/shifted.rs) enumerates legal words from
 | Per hosted target | Inputs | Arm64 forms | x86-64 forms |
 |---|---:|---:|---:|
 | Add, subtract, AND, OR and XOR with three shift directions and 63 nonzero counts | 945 | 945 | 3 |
-| Product by a scalar constant, including four controls outside the family | 129 | 126 | 3 |
+| Product by a scalar constant, including six controls outside the family | 131 | 126 | 3 |
 
 Run `timeout 240 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_cost::catalog::shifted -- --nocapture --test-threads=1 < /dev/null`. Run the same command with filter `arm64_products_by_one_minus` to check actual selection for both operand orders at shifts 1 through 62. The shift-63 tie has no required winner. Run `timeout 240 omega build --compare-tests source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-rewrites/build.omg < /dev/null` for the Omega rewrite test.
 
