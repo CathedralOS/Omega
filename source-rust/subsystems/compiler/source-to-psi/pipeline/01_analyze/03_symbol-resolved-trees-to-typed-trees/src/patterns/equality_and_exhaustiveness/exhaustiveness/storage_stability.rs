@@ -139,7 +139,7 @@ pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBindin
                         .flatten();
                     binding(
                         local.symbol,
-                        inferred.as_ref().unwrap_or(declared_type),
+                        inferred.as_deref().unwrap_or(declared_type),
                         local.is_mutable,
                     )
                 }),
@@ -167,18 +167,23 @@ pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBindin
         {
             return bindings;
         }
-        let mut unique = Vec::with_capacity(bindings.len());
-        for group in bindings.chunk_by(|left, right| left.symbol == right.symbol) {
-            if let [binding] = group {
-                unique.push(CoverageBinding {
-                    symbol: binding.symbol,
-                    primitive: binding.primitive,
-                    snapshot: binding.snapshot,
-                    shared: binding.shared,
-                });
+        let mut read = 0usize;
+        let mut write = 0usize;
+        while read < bindings.len() {
+            let symbol = bindings[read].symbol;
+            let mut run_end = read + 1;
+            while run_end < bindings.len() && bindings[run_end].symbol == symbol {
+                run_end += 1;
             }
+            if run_end == read + 1 {
+                if write != read {
+                    bindings.swap(write, read);
+                }
+                write += 1;
+            }
+            read = run_end;
         }
-        return unique;
+        bindings.truncate(write);
     }
     bindings
 }
@@ -340,13 +345,13 @@ pub(super) fn shared_subject(scope: &DispatchScope<'_>, expression: ExpressionHa
             shared_subject(scope, member.receiver)
                 && live_symbol(program, coverage_member_symbol(scope, member))
                 && selected_member_type(scope, member)
-                    .is_some_and(|reference| shared_read_type(program, &reference, true))
+                    .is_some_and(|reference| shared_read_type(program, reference, true))
         }
         ExpressionNode::Indexed(indexed) => {
             shared_subject(scope, indexed.collection)
                 && unchanged_subject(scope, indexed.index)
                 && builtin_index_element_type(scope, indexed)
-                    .is_some_and(|reference| shared_read_type(program, &reference, true))
+                    .is_some_and(|reference| shared_read_type(program, reference, true))
         }
         ExpressionNode::SavedSubject(saved) => {
             saved.capture.is_valid()
@@ -416,21 +421,20 @@ pub(super) fn ordinary_data_owner(
     .then_some(data)
 }
 
-pub(super) fn selected_member_type(
-    scope: &DispatchScope<'_>,
+pub(super) fn selected_member_type<'program>(
+    scope: &DispatchScope<'program>,
     member: &resolved::expression::TableMemberExpression,
-) -> Option<TypeReference> {
+) -> Option<&'program TypeReference> {
     let program = scope.program;
-    let field = field_declared_type(scope, member.member_symbol).or_else(|| {
-        nominal_member_field(scope, member).map(|field| field.type_reference.clone())
-    })?;
-    let TypeReference::Named { symbol, .. } = &field else {
+    let field = field_declared_type(scope, member.member_symbol)
+        .or_else(|| nominal_member_field(scope, member).map(|field| &field.type_reference))?;
+    let TypeReference::Named { symbol, .. } = field else {
         return Some(field);
     };
     let Some(receiver) = subject_declared_type(scope, member.receiver) else {
         return Some(field);
     };
-    let mut carrier = &receiver;
+    let mut carrier = receiver.as_ref();
     loop {
         match carrier {
             TypeReference::Reference(borrow) => {
@@ -455,7 +459,7 @@ pub(super) fn selected_member_type(
                     if parameters.len() != arguments.len() {
                         return None;
                     }
-                    return arguments.get(index).cloned();
+                    return arguments.get(index);
                 }
                 return Some(field);
             }
@@ -469,7 +473,7 @@ pub(super) fn nominal_member_field<'program>(
     member: &resolved::expression::TableMemberExpression,
 ) -> Option<&'program resolved::data::DataField> {
     let receiver = subject_declared_type(scope, member.receiver)?;
-    let mut carrier = &receiver;
+    let mut carrier = receiver.as_ref();
     loop {
         match carrier {
             TypeReference::Reference(borrow) => {
