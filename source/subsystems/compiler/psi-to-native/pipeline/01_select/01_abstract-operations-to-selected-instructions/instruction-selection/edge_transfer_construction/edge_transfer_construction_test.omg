@@ -238,3 +238,125 @@ public machine test_fallthrough_bridge_avoidance_and_cycles()
     );
     require_true(!cycle_dec.should_invert);
 }
+
+public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()
+    satisfies EdgeTransferConstructionTests::run
+    crashes? Trap
+{
+    // Acyclic diamond + exit jump chain:
+    //   0 (entry) -> {1, 2}
+    //   1 (continues) -> Jump 3
+    //   2 (exit jump chain) -> Jump 4
+    //   3 (join) -> Jump 4? No: 3 -> {4, 5}, 4 (exit), 5 (exit) => wait: keep 1 continuing vs 2 exiting:
+    //   0 -> {1, 2}, 1 -> Jump 3, 2 -> Jump 4, 3 -> {4, 4}? Better:
+    //   0 -> {1, 2}, 1 -> Jump 3 (non-exit? needs exit only on 4), actually in a DAG every path exits eventually,
+    //   so test that Jump chains to exit propagate to heat 0 while conditional blocks stay heat 1!
+    //   0 -> {1, 2}
+    //   1 -> {2, 3}   (conditional -> NOT unconditional jump -> heat 1)
+    //   2 -> Jump 3   (unconditional jump to exit 3 -> heat 0!)
+    //   3 -> {}       (exit -> heat 0)
+    mutable blocks: [|etc|::CfgBlockInfo; 4];
+    blocks[0u64] = |etc|::CfgBlockInfo {
+        successor_start: 0u32,
+        successor_count: 2u32,
+        pred_start: 0u32,
+        pred_count: 0u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+    blocks[1u64] = |etc|::CfgBlockInfo {
+        successor_start: 2u32,
+        successor_count: 2u32,
+        pred_start: 0u32,
+        pred_count: 1u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+    blocks[2u64] = |etc|::CfgBlockInfo {
+        successor_start: 4u32,
+        successor_count: 1u32,
+        pred_start: 1u32,
+        pred_count: 2u32,
+        is_unconditional_jump: true,
+        jump_target: 3u32
+    };
+    blocks[3u64] = |etc|::CfgBlockInfo {
+        successor_start: 5u32,
+        successor_count: 0u32,
+        pred_start: 3u32,
+        pred_count: 2u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+
+    mutable succ_pool: [u32; 5];
+    succ_pool[0u64] = 1u32;
+    succ_pool[1u64] = 2u32;
+    succ_pool[2u64] = 2u32;
+    succ_pool[3u64] = 3u32;
+    succ_pool[4u64] = 3u32;
+
+    mutable pred_pool: [u32; 5];
+    pred_pool[0u64] = 0u32;
+    pred_pool[1u64] = 0u32;
+    pred_pool[2u64] = 1u32;
+    pred_pool[3u64] = 1u32;
+    pred_pool[4u64] = 2u32;
+
+    mutable exits: [bool; 4];
+    mutable visited: [bool; 4];
+    mutable dfs_nodes: [u32; 16];
+    mutable dfs_expanded: [bool; 16];
+    mutable rpo_order: [u32; 4];
+    mutable rpo_num: [u32; 4];
+    mutable idom: [u32; 4];
+    mutable loop_depth: [u32; 4];
+    mutable seen_stamp: [u32; 4];
+    mutable loop_worklist: [u32; 4];
+    mutable heat: [u32; 4];
+
+    let rpo_len: u64 = |etc|::compute_block_heat(
+        @blocks[..],
+        @succ_pool[..],
+        @pred_pool[..],
+        0u32,
+        @mutable exits[..],
+        @mutable visited[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_expanded[..],
+        @mutable rpo_order[..],
+        @mutable rpo_num[..],
+        @mutable idom[..],
+        @mutable loop_depth[..],
+        @mutable seen_stamp[..],
+        @mutable loop_worklist[..],
+        @mutable heat[..]
+    );
+    require_true(rpo_len == 4u64);
+    require_true(heat[0u64] == 1u32 && heat[1u64] == 1u32 && heat[2u64] == 0u32 && heat[3u64] == 0u32);
+    // Acyclic CFG skips idom fixpoint, so idom entries remain NONE_BLOCK (no backedges possible).
+    require_true(idom[1u64] == |etc|::NONE_BLOCK);
+    require_true(!|etc|::dominates_in_idom_tree(@idom[..], 1u32, 0u32));
+
+    // Block 0: taken=1 (heat 1) vs fallthrough=2 (heat 0) -> inverts so hot continuing block 1 falls through.
+    mutable claimed: [bool; 4];
+    mutable ft_next: [u32; 4];
+    ft_next[0u64] = |etc|::NONE_BLOCK;
+    ft_next[1u64] = |etc|::NONE_BLOCK;
+    ft_next[2u64] = |etc|::NONE_BLOCK;
+    ft_next[3u64] = |etc|::NONE_BLOCK;
+    let dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::U64LessThan,
+        0u32,
+        1u32,
+        2u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @heat[..],
+        @idom[..]
+    );
+    require_true(dec.should_invert);
+}
