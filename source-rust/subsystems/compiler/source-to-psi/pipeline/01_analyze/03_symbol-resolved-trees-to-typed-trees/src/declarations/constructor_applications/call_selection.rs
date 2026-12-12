@@ -48,7 +48,12 @@ impl CallInput {
                 .expression_table
                 .name_path_node(call.receiver)
                 .map(|path| path.symbol)
-                .filter(|&symbol| program.trait_definition_by_symbol(symbol).is_some())
+                .filter(|&symbol| {
+                    symbol.is_valid()
+                        && program.symbols.symbols().nodes().is_valid(symbol)
+                        && program.symbols.get(symbol).kind == symbols::SymbolKind::Trait
+                        && program.trait_definition_by_symbol(symbol).is_some()
+                })
                 .unwrap_or_default()
         } else {
             SymbolHandle::invalid()
@@ -185,75 +190,85 @@ impl<'a> CallResultSelections<'a> {
         };
         let target_symbol = call_node.target_symbol;
         let application = call_node.authored_machine_application;
+        if !target_symbol.is_valid() && !application.is_valid() {
+            return Ok(Vec::new());
+        }
         let arguments_span = call_node.arguments;
         let source_span = program.expression_table.source_span(expression);
         let argument_count = program
             .expression_table
             .expression_handles(arguments_span)
             .len();
-        let (owner, parameters, formal_types, result) =
-            if let Some((owner, signature)) = program.trait_machine_signature(target_symbol) {
-                if !owner.type_parameters.is_empty()
-                    || !owner.lifetime_parameters.is_empty()
-                    || !signature.lifetime_parameters.is_empty()
-                    || signature.type_parameters.is_empty()
-                {
-                    return Ok(Vec::new());
-                }
-                let formals = program.state_signature_parameters(signature);
-                if formals.len() != argument_count {
-                    return Ok(Vec::new());
-                }
-                (
-                    signature.symbol,
-                    program.state_signature_type_parameters(signature).to_vec(),
-                    formals
-                        .iter()
-                        .map(|formal| formal.type_reference)
-                        .collect::<Vec<_>>(),
-                    signature.return_type,
-                )
+        let (owner, parameters, formal_types, result) = if target_symbol.is_valid()
+            && let Some((owner, signature)) = program.trait_machine_signature(target_symbol)
+        {
+            if !owner.type_parameters.is_empty()
+                || !owner.lifetime_parameters.is_empty()
+                || !signature.lifetime_parameters.is_empty()
+                || signature.type_parameters.is_empty()
+            {
+                return Ok(Vec::new());
+            }
+            let formals = program.state_signature_parameters(signature);
+            if formals.len() != argument_count {
+                return Ok(Vec::new());
+            }
+            (
+                signature.symbol,
+                program.state_signature_type_parameters(signature).to_vec(),
+                formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .collect::<Vec<_>>(),
+                signature.return_type,
+            )
+        } else {
+            let target = if application.is_valid() {
+                program
+                    .expression_table
+                    .static_machine_application(application)
+                    .binding_declaration
             } else {
-                let target = if application.is_valid() {
-                    program
-                        .expression_table
-                        .static_machine_application(application)
-                        .binding_declaration
-                } else {
-                    target_symbol
-                };
-                let Some(machine) = program.machine_by_own_or_state_symbol(target) else {
-                    return Ok(Vec::new());
-                };
-                let parameters = program.machine_callable_parameters(machine);
-                if parameters.is_empty() {
-                    return Ok(Vec::new());
-                }
-                let state = if target_symbol == machine.symbol {
-                    program.machine_states(machine).first()
-                } else {
-                    program
-                        .state_by_symbol(target_symbol)
-                        .filter(|state| program.symbols.get(state.symbol).parent == machine.symbol)
-                        .or_else(|| program.machine_states(machine).first())
-                };
-                let Some(state) = state else {
-                    return Ok(Vec::new());
-                };
-                let formals = program.state_parameters(state);
-                if formals.len() != argument_count {
-                    return Ok(Vec::new());
-                }
-                (
-                    machine.symbol,
-                    parameters,
-                    formals
-                        .iter()
-                        .map(|formal| formal.type_reference)
-                        .collect::<Vec<_>>(),
-                    state.return_type,
-                )
+                target_symbol
             };
+            let Some(machine) = program.machine_by_own_or_state_symbol(target) else {
+                return Ok(Vec::new());
+            };
+            if machine.type_parameters.is_empty() && machine.conformance_bounds.is_empty() {
+                return Ok(Vec::new());
+            }
+            let parameters = program.machine_callable_parameters(machine);
+            let state = if target_symbol == machine.symbol {
+                program.machine_states(machine).first()
+            } else {
+                (target_symbol.is_valid()
+                    && program.symbols.symbols().nodes().is_valid(target_symbol)
+                    && program.symbols.get(target_symbol).kind == symbols::SymbolKind::State)
+                    .then(|| {
+                        program.state_by_symbol(target_symbol).filter(|state| {
+                            program.symbols.get(state.symbol).parent == machine.symbol
+                        })
+                    })
+                    .flatten()
+                    .or_else(|| program.machine_states(machine).first())
+            };
+            let Some(state) = state else {
+                return Ok(Vec::new());
+            };
+            let formals = program.state_parameters(state);
+            if formals.len() != argument_count {
+                return Ok(Vec::new());
+            }
+            (
+                machine.symbol,
+                parameters,
+                formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .collect::<Vec<_>>(),
+                state.return_type,
+            )
+        };
         let mut substitutions = Vec::with_capacity(parameters.len());
         let supplied_len = if application.is_valid() {
             let supplied_len = program
@@ -394,9 +409,13 @@ fn ordinary_call_target(
             .get(machine.symbol)
             .declaration_owner
             .is_valid()
-        && let Some(state) = program
-            .state_by_symbol(call.target)
-            .or_else(|| program.machine_states(machine).first())
+        && let Some(state) = if call.target == machine.symbol {
+            program.machine_states(machine).first()
+        } else {
+            program
+                .state_by_symbol(call.target)
+                .or_else(|| program.machine_states(machine).first())
+        }
     {
         let actual = program.normalized_result_dispatch_set(state.return_type);
         let expected = program.normalized_result_dispatch_set(

@@ -20,12 +20,15 @@ pub(super) fn signature_operands(
     if inputs.len() != actual.len() {
         return Vec::new();
     }
-    let mut pairs: Vec<_> = inputs
-        .iter()
-        .zip(actual.iter())
-        .map(|(formal, actual)| (formal.type_reference, actual.type_reference))
-        .collect();
-    if required.return_type.is_valid() && result.is_valid() {
+    let has_result = required.return_type.is_valid() && result.is_valid();
+    let mut pairs = Vec::with_capacity(inputs.len() + usize::from(has_result));
+    pairs.extend(
+        inputs
+            .iter()
+            .zip(actual.iter())
+            .map(|(formal, actual)| (formal.type_reference, actual.type_reference)),
+    );
+    if has_result {
         pairs.push((required.return_type, result));
     }
     pairs
@@ -38,9 +41,10 @@ pub(super) fn unify(
     parameters: &[crate::source_state::data::TypeParameter],
     inferred: &mut [Option<TypeReferenceHandle>],
 ) -> Result<(), Diagnostic> {
-    let mut pending = vec![(formal, actual)];
+    let mut next = Some((formal, actual));
+    let mut pending = Vec::new();
     let mut visited_calls = Vec::new();
-    while let Some((formal, actual)) = pending.pop() {
+    while let Some((formal, actual)) = next.take().or_else(|| pending.pop()) {
         let types = &program.type_reference_table;
         match (types.type_reference(formal), types.type_reference(actual)) {
             (TypeReferenceNode::Named { symbol, .. }, _) => {
@@ -63,9 +67,9 @@ pub(super) fn unify(
                     constraints: actual_constraints,
                 },
             ) => {
-                pending.push((*formal_base, *actual_base));
                 let formal_slice = types.constraints(*formal_constraints);
                 let actual_slice = types.constraints(*actual_constraints);
+                let mut pushed_domain_arg = false;
                 // Two applications of the same domain form an unordered set;
                 // match domain indices only when both sides carry a unique
                 // application of that domain family.
@@ -105,7 +109,13 @@ pub(super) fn unify(
                     let (Some(actual_domain), None) = (matching.next(), matching.next()) else {
                         continue;
                     };
-                    if formal_domain.arguments.len() == actual_domain.arguments.len() {
+                    if formal_domain.arguments.len() == actual_domain.arguments.len()
+                        && !formal_domain.arguments.is_empty()
+                    {
+                        if !pushed_domain_arg {
+                            pending.push((*formal_base, *actual_base));
+                            pushed_domain_arg = true;
+                        }
                         pending.extend(
                             formal_domain
                                 .arguments
@@ -115,6 +125,9 @@ pub(super) fn unify(
                                 .rev(),
                         );
                     }
+                }
+                if !pushed_domain_arg {
+                    next = Some((*formal_base, *actual_base));
                 }
             }
             (
@@ -132,7 +145,11 @@ pub(super) fn unify(
                 let left = types.type_reference_handles(*left);
                 let right = types.type_reference_handles(*right);
                 if left.len() == right.len() {
-                    pending.extend(left.iter().copied().zip(right.iter().copied()).rev());
+                    if let ([left_only], [right_only]) = (left, right) {
+                        next = Some((*left_only, *right_only));
+                    } else {
+                        pending.extend(left.iter().copied().zip(right.iter().copied()).rev());
+                    }
                 }
             }
             (
@@ -145,7 +162,7 @@ pub(super) fn unify(
                     ..
                 },
             ) => {
-                pending.push((*left, *right));
+                next = Some((*left, *right));
                 if let FixedArrayLength::ConstParameter { symbol, .. } = length
                     && let Some(length) = program.closed_fixed_array_length(actual)
                 {
@@ -159,11 +176,11 @@ pub(super) fn unify(
                 TypeReferenceNode::Slice {
                     element_type: right,
                 },
-            ) => pending.push((*left, *right)),
+            ) => next = Some((*left, *right)),
             (
                 TypeReferenceNode::Reference { referee: left, .. },
                 TypeReferenceNode::Reference { referee: right, .. },
-            ) => pending.push((*left, *right)),
+            ) => next = Some((*left, *right)),
             (
                 TypeReferenceNode::Callable { contract: formal },
                 TypeReferenceNode::Callable { contract: actual },

@@ -107,6 +107,13 @@ pub(crate) fn prepare_in_cohort(
     for expression in expressions {
         if let ExpressionNode::StructLiteral(literal) =
             program.expression_table.expression(expression)
+            && literal.type_symbol.is_valid()
+            && program
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(literal.type_symbol)
+            && program.symbols.get(literal.type_symbol).kind == symbols::SymbolKind::Data
             && let Some(data) = program.unique_data_definition_by_symbol(literal.type_symbol)
             && !data.package_parameters.is_empty()
         {
@@ -262,6 +269,14 @@ pub(crate) fn prepare_in_cohort(
                                 trait_receiver: if call.static_requirement_dispatch.is_none()
                                     && call.machine_arguments.is_empty()
                                     && call.evidence_arguments.is_empty()
+                                    && call.receiver_symbol.is_valid()
+                                    && program
+                                        .symbols
+                                        .symbols()
+                                        .nodes()
+                                        .is_valid(call.receiver_symbol)
+                                    && program.symbols.get(call.receiver_symbol).kind
+                                        == symbols::SymbolKind::Trait
                                     && program
                                         .trait_definition_by_symbol(call.receiver_symbol)
                                         .is_some()
@@ -309,6 +324,13 @@ pub(crate) fn prepare_in_cohort(
                             else {
                                 continue;
                             };
+                            if path.symbol.is_valid()
+                                || path.receiver_symbol.is_valid()
+                                || static_machine_parameter.is_valid()
+                                || !evidence_arguments.is_empty()
+                            {
+                                continue;
+                            }
                             let [name] = program.statement_table.name_path_members(path.members)
                             else {
                                 continue;
@@ -322,9 +344,7 @@ pub(crate) fn prepare_in_cohort(
                                     name: name.clone(),
                                     application: Default::default(),
                                     explicit: false,
-                                    ordinary: !path.receiver_symbol.is_valid()
-                                        && !static_machine_parameter.is_valid()
-                                        && evidence_arguments.is_empty(),
+                                    ordinary: true,
                                     explicit_nominal: false,
                                     selection: *authored_call_selection,
                                     source_span: *source_span,
@@ -370,9 +390,6 @@ pub(crate) fn prepare_in_cohort(
     }
     for (caller, handle, mut input) in terminal_calls {
         let original = input.target;
-        if original.is_valid() || !input.ordinary {
-            continue;
-        }
         select_and_infer_call(source, program, &mut input, caller, &mut statement_mutated)?;
         if input.target != original
             && let crate::source_state::statement::TransitionTargetNode::Named { path, .. } =

@@ -634,3 +634,39 @@ public machine test_locator_const_defaults_and_operand_binding_source()
         |constructor_inference|::OPERAND_BIND_UNIFY_ACTUAL
     );
 }
+
+public machine test_terminal_call_prefilter_and_call_result_target_routing()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    // Unresolved ordinary single-segment terminal call is collected; resolved/receiver/static/evidence/multi-segment are skipped before cloning.
+    assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, false, false, false, true), true);
+    assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(true, false, false, false, true), false);
+    assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, true, false, false, true), false);
+    assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, false, true, false, true), false);
+    assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, false, false, true, true), false);
+    assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, false, false, false, false), false);
+
+    // Non-generic machines skip machine_callable_parameters allocation.
+    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(0u64, 0u64), false);
+    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(1u64, 0u64), true);
+    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(0u64, 1u64), true);
+
+    // Call-result target lookup routing.
+    assert_equal_u32(
+        |constructor_inference|::classify_call_result_target_lookup(false, |constructor_inference|::TARGET_SYM_MACHINE),
+        |constructor_inference|::CALL_TARGET_LOOKUP_NONE
+    );
+    assert_equal_u32(
+        |constructor_inference|::classify_call_result_target_lookup(true, |constructor_inference|::TARGET_SYM_MACHINE),
+        |constructor_inference|::CALL_TARGET_LOOKUP_TRAIT_OR_MACHINE
+    );
+    assert_equal_u32(
+        |constructor_inference|::classify_call_result_target_lookup(true, |constructor_inference|::TARGET_SYM_STATE),
+        |constructor_inference|::CALL_TARGET_LOOKUP_TRAIT_OR_STATE
+    );
+    assert_equal_u32(
+        |constructor_inference|::classify_call_result_target_lookup(true, |constructor_inference|::TARGET_SYM_OTHER),
+        |constructor_inference|::CALL_TARGET_LOOKUP_TRAIT_ONLY
+    );
+}
