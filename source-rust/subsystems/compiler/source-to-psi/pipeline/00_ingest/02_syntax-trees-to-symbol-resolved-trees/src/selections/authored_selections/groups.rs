@@ -260,13 +260,16 @@ pub(super) fn finalize_expression_groups(
     let mut type_predicate_nodes = arena::HandleSet::new();
     let mut type_parameters = None;
     for &(expression, _) in &authored_expressions {
+        let ExpressionNode::Binary(binary) =
+            program.tables.bodies.expressions.expression(expression)
+        else {
+            continue;
+        };
         if crate::names::type_predicates::is_type_predicate_cached(
             program,
             expression,
             &mut type_parameters,
-        ) && let ExpressionNode::Binary(binary) =
-            program.tables.bodies.expressions.expression(expression)
-        {
+        ) {
             if expression.is_valid() {
                 type_predicate_nodes.insert(expression);
             }
@@ -289,6 +292,7 @@ pub(super) fn finalize_expression_groups(
     let mut groups: Vec<CandidateGroup> = Vec::with_capacity(authored_expressions.len());
     let mut group_index = GroupIndex::with_capacity(authored_expressions.len());
     let mut candidate_scratch = Vec::new();
+    let mut path_scratch = Vec::new();
     for (expression, exposure) in authored_expressions {
         let compiler_partition = body_expressions(program).compiler_selection_partition(expression);
         candidate_scratch.clear();
@@ -298,6 +302,7 @@ pub(super) fn finalize_expression_groups(
             &type_predicates,
             &type_operands,
             &contract_clause_expressions,
+            &mut path_scratch,
             &mut candidate_scratch,
         )?;
         for candidate in candidate_scratch.drain(..) {
@@ -700,6 +705,9 @@ fn resolve_trait_struct_literal_fields(
     authored_expressions: &[(ExpressionHandle, Exposure)],
 ) -> Result<(), Diagnostic> {
     let mut updates = Vec::new();
+    let mut closure = Vec::new();
+    let mut visited_traits = arena::HandleSet::new();
+    let mut seen_members = arena::HandleSet::new();
     for &(expression, _) in authored_expressions {
         let ExpressionNode::StructLiteral(literal) =
             program.tables.bodies.expressions.expression(expression)
@@ -724,9 +732,9 @@ fn resolve_trait_struct_literal_fields(
         if fields.iter().all(|field| field.field_symbol.is_valid()) {
             continue;
         }
-        let mut closure = Vec::new();
-        let mut visited_traits = arena::HandleSet::new();
-        let mut seen_members = arena::HandleSet::new();
+        closure.clear();
+        visited_traits.clear();
+        seen_members.clear();
         collect_trait_operation_requirements(
             program,
             literal.type_symbol,

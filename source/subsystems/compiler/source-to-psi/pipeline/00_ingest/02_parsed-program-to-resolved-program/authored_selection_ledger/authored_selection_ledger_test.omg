@@ -484,3 +484,81 @@ public machine test_unique_occurrence_append()
     assert_equal_u32(buf[1u64], 12u32);
     assert_equal_u32(buf[2u64], 19u32);
 }
+
+// 8. Call candidate short-circuit and static-argument scan gate.
+public machine test_call_candidate_short_circuit_and_static_argument_scan_gate()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+{
+    let normal_call: |selection_reconciliation_and_groups|::CallCandidateFilterInput = |selection_reconciliation_and_groups|::CallCandidateFilterInput {
+        is_source_origin: true,
+        has_callback_result_relation: false,
+        is_data_layout_query: false,
+        is_builtin_special_form: false,
+        target_symbol_valid: true,
+        receiver_valid: false,
+        in_contract_clause: false,
+        top_level_lookup_not_found: false
+    };
+    assert_equal_bool(|selection_reconciliation_and_groups|::should_record_authored_call_candidate(normal_call), true);
+
+    let synthetic_call: |selection_reconciliation_and_groups|::CallCandidateFilterInput = |selection_reconciliation_and_groups|::CallCandidateFilterInput {
+        is_source_origin: false,
+        has_callback_result_relation: false,
+        is_data_layout_query: false,
+        is_builtin_special_form: false,
+        target_symbol_valid: true,
+        receiver_valid: false,
+        in_contract_clause: false,
+        top_level_lookup_not_found: false
+    };
+    assert_equal_bool(|selection_reconciliation_and_groups|::should_record_authored_call_candidate(synthetic_call), false);
+
+    let unbound_contract: |selection_reconciliation_and_groups|::CallCandidateFilterInput = |selection_reconciliation_and_groups|::CallCandidateFilterInput {
+        is_source_origin: true,
+        has_callback_result_relation: false,
+        is_data_layout_query: false,
+        is_builtin_special_form: false,
+        target_symbol_valid: false,
+        receiver_valid: false,
+        in_contract_clause: true,
+        top_level_lookup_not_found: true
+    };
+    assert_equal_bool(|selection_reconciliation_and_groups|::should_record_authored_call_candidate(unbound_contract), false);
+
+    let layout_query: |selection_reconciliation_and_groups|::CallCandidateFilterInput = |selection_reconciliation_and_groups|::CallCandidateFilterInput {
+        is_source_origin: true,
+        has_callback_result_relation: false,
+        is_data_layout_query: true,
+        is_builtin_special_form: false,
+        target_symbol_valid: false,
+        receiver_valid: false,
+        in_contract_clause: false,
+        top_level_lookup_not_found: false
+    };
+    assert_equal_bool(|selection_reconciliation_and_groups|::should_record_authored_call_candidate(layout_query), false);
+
+    let no_args: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
+        0u64,
+        false,
+        true
+    );
+    assert_equal_bool(no_args.should_scan_static_arguments, false);
+    assert_equal_bool(no_args.defer_call_arguments, false);
+
+    let deferred_args: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
+        2u64,
+        false,
+        true
+    );
+    assert_equal_bool(deferred_args.should_scan_static_arguments, true);
+    assert_equal_bool(deferred_args.defer_call_arguments, true);
+
+    let resolved_args: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
+        2u64,
+        true,
+        true
+    );
+    assert_equal_bool(resolved_args.should_scan_static_arguments, true);
+    assert_equal_bool(resolved_args.defer_call_arguments, false);
+}

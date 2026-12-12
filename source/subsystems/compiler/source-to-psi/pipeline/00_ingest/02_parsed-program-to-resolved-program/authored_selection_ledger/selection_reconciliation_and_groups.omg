@@ -839,3 +839,56 @@ public machine finalize_normalized_static_operands(
         }
     }
 }
+
+// --- Authored Call Candidate Short-Circuit & Static-Argument Scan Gate ---
+// Mirrors `authored_selections/candidates.rs` (`expression_candidates` Call arm)
+// and `authored_selections/groups.rs` (Binary pre-filter before type predicates).
+
+public data CallCandidateFilterInput [copy] {
+    is_source_origin: bool;
+    has_callback_result_relation: bool;
+    is_data_layout_query: bool;
+    is_builtin_special_form: bool;
+    target_symbol_valid: bool;
+    receiver_valid: bool;
+    in_contract_clause: bool;
+    top_level_lookup_not_found: bool;
+}
+
+public data StaticArgScanDecision [copy] {
+    should_scan_static_arguments: bool;
+    defer_call_arguments: bool;
+}
+
+// Mirrors `expression_candidates`'s short-circuit order for `ExpressionNode::Call`,
+// checking cheap local flags before layout/builtin/contract-clause queries.
+public machine should_record_authored_call_candidate(
+    input: CallCandidateFilterInput
+) -> bool {
+    match !input.is_source_origin || input.has_callback_result_relation || input.is_data_layout_query || input.is_builtin_special_form {
+        true -> false,
+        false -> {
+            let unbound_contract_call: bool = !input.target_symbol_valid && !input.receiver_valid && input.in_contract_clause && input.top_level_lookup_not_found;
+            !unbound_contract_call
+        }
+    }
+}
+
+// Mirrors skipping `BuildOperation::from_call_target` when `machine_arguments`
+// is empty or the call target is already resolved.
+public machine plan_static_argument_candidate_scan(
+    machine_argument_count: u64,
+    target_symbol_valid: bool,
+    target_selects_product_declarations: bool
+) -> StaticArgScanDecision {
+    match machine_argument_count == 0u64 {
+        true -> StaticArgScanDecision {
+                should_scan_static_arguments: false,
+                defer_call_arguments: false
+            },
+        false -> StaticArgScanDecision {
+                should_scan_static_arguments: true,
+                defer_call_arguments: !target_symbol_valid && target_selects_product_declarations
+            }
+    }
+}
