@@ -120,3 +120,53 @@ public machine test_assign_homes_affinity_coalescing_and_preservation_order()
     let status: u32 = |pl|::assign_homes_packed(@specs[..], 1u64, @mutable homes[..]);
     require_ok(status == |pl|::ASSIGN_OK && homes[0u64] == 2u16 && homes[1u64] == 2u16);
 }
+
+// 1:1 port of `x86_select_i64_coalesces_dst_with_when_false_or_when_true` (#13578).
+public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // v0 (when_true), v1 (when_false) -> SelectI64 -> v2 (dst): v1 = r2 -> v2 picks r2.
+    // v3 (when_true), v4 (when_false) -> SelectI64 -> v5 (dst): v3 = r1 (v4 unassigned) -> v5 picks r1.
+    let insts: [|pl|::TwoAddressInst; 2] = [
+        |pl|::TwoAddressInst {
+            kind: |pl|::TWO_ADDR_KIND_SELECT_I64,
+            first_source_domain: 0u32,
+            second_source_domain: 1u32,
+            destination_domain: 2u32
+        },
+        |pl|::TwoAddressInst {
+            kind: |pl|::TWO_ADDR_KIND_SELECT_I64,
+            first_source_domain: 3u32,
+            second_source_domain: 4u32,
+            destination_domain: 5u32
+        }
+    ];
+    let conflict_masks: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_edge: |pl|::TwoAddressPreferenceEdge = |pl|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
+    mutable edges: [|pl|::TwoAddressPreferenceEdge; 8] = [
+        zero_edge,
+        zero_edge,
+        zero_edge,
+        zero_edge,
+        zero_edge,
+        zero_edge,
+        zero_edge,
+        zero_edge
+    ];
+    let edge_count: u64 = |pl|::collect_x86_64_two_address_preferences(@insts[..], @conflict_masks[..], @mutable edges[..]);
+    require_ok(edge_count == 4u64 && edges[0u64].weight == 2u32 && edges[1u64].weight == 2u32);
+
+    let all_mask: u64 = 15u64; // views {0, 1, 2, 3}
+    let homes: [u16; 6] = [
+        |pl|::VIEW_NONE,
+        2u16,
+        |pl|::VIEW_NONE,
+        1u16,
+        |pl|::VIEW_NONE,
+        |pl|::VIEW_NONE
+    ];
+    let v2_pref: u16 = |pl|::preferred_view_for_two_address_domain(2u32, all_mask, @homes[..], @edges[..], edge_count);
+    let v5_pref: u16 = |pl|::preferred_view_for_two_address_domain(5u32, all_mask, @homes[..], @edges[..], edge_count);
+    require_ok(v2_pref == 2u16 && v5_pref == 1u16);
+}

@@ -14,6 +14,14 @@ public const REMAT_IMMEDIATE: u8 = 2u8;
 public const REMAT_CHEAP_FRAME_ADDRESS: u8 = 3u8;
 public const REMAT_FRAME_ADDRESS: u8 = 4u8;
 
+// Defining instruction classifications for `classify_rematerializable_kind`.
+public const DEF_KIND_OTHER: u8 = 0u8;
+public const DEF_KIND_MATERIALIZE_I64: u8 = 1u8;
+public const DEF_KIND_MATERIALIZE_FLOAT_IMM: u8 = 2u8;
+public const DEF_KIND_PACKED_ZERO: u8 = 3u8;
+public const DEF_KIND_LOCAL_FRAME_ADDRESS: u8 = 4u8;
+public const DEF_KIND_INCOMING_FRAME_LOAD: u8 = 5u8;
+
 public const MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES: u32 = 16u32;
 public const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4u32;
 public const MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES: u32 = 8u32;
@@ -321,6 +329,44 @@ public machine is_cheap_x86_64_immediate(
     bits: u64
 ) -> bool {
     bits <= 4294967295u64 || bits >= 18446744071562067968u64
+}
+
+// 1:1 port of `selection.rs::rematerializable_kind` (including immutable
+// incoming stack-argument loads from #13578).
+public machine classify_rematerializable_kind(
+    def_kind: u8,
+    is_x86_64: bool,
+    imm_bits: u64,
+    slot_alignment: u64
+) -> u8 {
+    match def_kind {
+        1u8 ->
+            match is_x86_64 {
+                true ->
+                    match is_cheap_x86_64_immediate(imm_bits) {
+                        true -> REMAT_CHEAP_IMMEDIATE,
+                        false -> REMAT_IMMEDIATE
+                    },
+                false ->
+                    match is_single_halfword_immediate(imm_bits) {
+                        true -> REMAT_CHEAP_IMMEDIATE,
+                        false -> REMAT_IMMEDIATE
+                    }
+            },
+        2u8 ->
+            match imm_bits == 0u64 {
+                true -> REMAT_CHEAP_IMMEDIATE,
+                false -> REMAT_IMMEDIATE
+            },
+        3u8 -> REMAT_CHEAP_IMMEDIATE,
+        4u8 ->
+            match slot_alignment <= 16u64 {
+                true -> REMAT_CHEAP_FRAME_ADDRESS,
+                false -> REMAT_FRAME_ADDRESS
+            },
+        5u8 -> REMAT_FRAME_ADDRESS,
+        _ -> REMAT_NONE
+    }
 }
 
 public machine remat_preemptive_limit(

@@ -171,6 +171,35 @@ public machine test_cold_headroom_selection_and_remat_classification()
     require_ok(|sel|::is_cheap_x86_64_immediate(4294967295u64));
     require_ok(|sel|::is_cheap_x86_64_immediate(18446744073709551615u64));
     require_ok(!|sel|::is_cheap_x86_64_immediate(4294967296u64));
+
+    // Incoming stack-argument loads classify as REMAT_FRAME_ADDRESS (#13578)
+    // and are eligible for preemptive rematerialization up to 3 occurrences.
+    let incoming_kind: u8 = |sel|::classify_rematerializable_kind(|sel|::DEF_KIND_INCOMING_FRAME_LOAD, true, 0u64, 8u64);
+    require_ok(incoming_kind == |sel|::REMAT_FRAME_ADDRESS);
+    let incoming_cand_ok: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 9u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 40u64,
+        is_member: false,
+        neighbor_degree: 6u64,
+        occurrences: 3u32,
+        remat_kind: incoming_kind
+    };
+    let incoming_cand_over: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 10u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 40u64,
+        is_member: false,
+        neighbor_degree: 6u64,
+        occurrences: 4u32,
+        remat_kind: incoming_kind
+    };
+    require_ok(|sel|::is_preemptive_remat_eligible(incoming_cand_ok));
+    require_ok(!|sel|::is_preemptive_remat_eligible(incoming_cand_over));
 }
 
 public machine test_dense_attempt_progression_and_roster_removal()
