@@ -308,7 +308,9 @@ impl<'machine> ReturnSources<'machine> {
                 }
             }
         }
-        carried.sort_unstable();
+        if carried.len() > 1 && !carried.is_sorted() {
+            carried.sort_unstable();
+        }
         validate_carried_permissions(self.machine, &carried, |place| {
             let source = self.structural(place).ok()?;
             let (multiplicity, _) = self

@@ -242,7 +242,7 @@ fn callable_result_refinements(
     if roots.is_empty() {
         return Ok(());
     }
-    if roots.len() > 1 {
+    if roots.len() > 1 && !roots.is_sorted() {
         roots.sort_unstable();
     }
     let graph = rows
@@ -676,7 +676,7 @@ pub fn contract_refinement_goals(
             .iter()
             .map(|bucket| bucket.cause)
             .collect::<Vec<_>>();
-        if causes.len() > 1 {
+        if causes.len() > 1 && causes.windows(2).any(|pair| pair[0] >= pair[1]) {
             causes.sort_unstable();
             causes.dedup();
         }
@@ -710,7 +710,9 @@ pub fn contract_refinement_goals(
             });
         }
     }
-    goals.sort_by(|left, right| left.kind.cmp(&right.kind));
+    if goals.len() > 1 && !goals.is_sorted_by(|left, right| left.kind <= right.kind) {
+        goals.sort_by(|left, right| left.kind.cmp(&right.kind));
+    }
     if goals.windows(2).any(|pair| pair[0].kind == pair[1].kind) {
         return Err("refinement repeats a contract goal coordinate");
     }

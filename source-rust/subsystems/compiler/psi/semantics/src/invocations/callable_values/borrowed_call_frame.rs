@@ -235,8 +235,10 @@ impl BorrowedCallFrame<'_> {
         if !borrows_package {
             return None;
         }
-        regions.sort_unstable();
-        regions.dedup();
+        if regions.len() > 1 && regions.windows(2).any(|pair| pair[0] >= pair[1]) {
+            regions.sort_unstable();
+            regions.dedup();
+        }
         Some(
             regions
                 .iter()
@@ -275,18 +277,17 @@ impl BorrowedCallFrame<'_> {
         ) {
             return None;
         }
-        if !initializers
+        let first_match = initializers
             .iter()
-            .any(|init| (init.record, init.field) == member)
-        {
-            return None;
-        }
+            .position(|init| (init.record, init.field) == member)?;
         let slot = self.types.descriptor_location(place, root, path, None)?;
         let homes = references.local_reference_homes(self.flow.id, self.at, &slot)?;
         let mut pending: Vec<_> = homes.iter().collect();
-        pending.sort_unstable();
-        pending.dedup();
-        for init in initializers
+        if pending.len() > 1 && pending.windows(2).any(|pair| pair[0] >= pair[1]) {
+            pending.sort_unstable();
+            pending.dedup();
+        }
+        for init in initializers[first_match..]
             .iter()
             .filter(|init| (init.record, init.field) == member)
         {

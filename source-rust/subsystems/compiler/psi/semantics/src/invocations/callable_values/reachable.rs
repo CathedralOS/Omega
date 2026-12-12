@@ -590,6 +590,7 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         solver.mark_root(root)?;
         solver.mark_reached(root)?;
     }
+    let mut pending_inputs = Vec::new();
     loop {
         solver.queries.clear();
         let input_count = solver.inputs.len();
@@ -618,12 +619,9 @@ pub fn reachable_callable_invocations_with_roots<'p>(
             }
         }
         if !solver.inputs.is_empty() {
-            let inputs = solver
-                .inputs
-                .iter()
-                .map(|(input, _)| input.clone())
-                .collect::<Vec<_>>();
-            for input in inputs {
+            pending_inputs.clear();
+            pending_inputs.extend(solver.inputs.iter().map(|(input, _)| input.clone()));
+            for input in pending_inputs.drain(..) {
                 changed |= solver.update_input(&input)?;
             }
         }

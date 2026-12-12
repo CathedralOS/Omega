@@ -235,7 +235,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         .iter()
         .map(|machine| (machine.id, machine))
         .collect();
-    machines.sort_unstable_by_key(|(id, _)| *id);
+    if machines.len() > 1 && !machines.is_sorted_by_key(|(id, _)| *id) {
+        machines.sort_unstable_by_key(|(id, _)| *id);
+    }
     if machines.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("closed reach machine identities are ambiguous");
     }
@@ -251,7 +253,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         .iter()
         .map(|service| (service.id, service))
         .collect();
-    services.sort_unstable_by_key(|(id, _)| *id);
+    if services.len() > 1 && !services.is_sorted_by_key(|(id, _)| *id) {
+        services.sort_unstable_by_key(|(id, _)| *id);
+    }
     if services.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("closed reach service identities are ambiguous");
     }
@@ -286,8 +290,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         Ok(())
     };
     let mut invocations = Vec::new();
+    let mut seen_operations = arena::IdSet::<semantic_vocabulary::OperationId>::new();
     for machine in &module.machines {
-        let mut seen_operations = arena::IdSet::<semantic_vocabulary::OperationId>::new();
+        seen_operations.clear();
         for operation in machine.operations() {
             if !seen_operations.insert(operation.id) {
                 return Err("closed reach owner operation identities are ambiguous");
@@ -300,7 +305,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         }
         invocations.clear();
         invocations.extend(machine.module_invocations());
-        invocations.sort_unstable_by_key(|invocation| invocation.site);
+        if invocations.len() > 1 && !invocations.is_sorted_by_key(|invocation| invocation.site) {
+            invocations.sort_unstable_by_key(|invocation| invocation.site);
+        }
         if invocations
             .windows(2)
             .any(|pair| pair[0].site == pair[1].site)
@@ -614,11 +621,17 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 forwarded_binders.push(caller_binder);
             }
         }
-        forwarded_binders.sort_unstable();
-        forwarded_binders.dedup();
+        if forwarded_binders.len() > 1
+            && forwarded_binders.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            forwarded_binders.sort_unstable();
+            forwarded_binders.dedup();
+        }
         let mut called_binders: Vec<_> = application.calls.iter().map(|call| call.binder).collect();
-        called_binders.sort_unstable();
-        called_binders.dedup();
+        if called_binders.len() > 1 && called_binders.windows(2).any(|pair| pair[0] >= pair[1]) {
+            called_binders.sort_unstable();
+            called_binders.dedup();
+        }
         let union = application.reach_dependency.evaluate(|dependency| {
             let Some(ClosedReachParameter::Machine(binding)) = application.parameter(dependency)
             else {

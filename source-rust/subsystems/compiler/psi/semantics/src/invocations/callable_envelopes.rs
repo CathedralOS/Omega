@@ -286,6 +286,8 @@ fn validate_bounds(
     // Invocation positions are ordered, so consume each formal once. Read its
     // actual scalar type instead of manufacturing declaration/value identities.
     let mut next_parameter = 0;
+    let mut projected_cursor = 0usize;
+    let mut projected_structural_prefix = 0usize;
     for invocation in envelope.invocations {
         match invocation {
             TerminalCallableInvocation::Service(service)
@@ -322,11 +324,13 @@ fn validate_bounds(
                 if order.get(position) != Some(&BoundaryParameterKind::Structural) {
                     return Err("projected invocation does not name a structural parameter");
                 }
-                let lane = order[..position]
-                    .iter()
-                    .filter(|kind| **kind == BoundaryParameterKind::Structural)
-                    .count();
-                let root = structures[lane].structural_type;
+                while projected_cursor < position {
+                    if order[projected_cursor] == BoundaryParameterKind::Structural {
+                        projected_structural_prefix += 1;
+                    }
+                    projected_cursor += 1;
+                }
+                let root = structures[projected_structural_prefix].structural_type;
                 if projected_callable_with_dense(module, root, path, dense_types).is_none() {
                     return Err("projected invocation does not name a callable field");
                 }
@@ -626,16 +630,42 @@ pub fn validate_callable_bounds(
     )
 }
 
+fn all_present_in<T: Ord>(needles: &[T], haystack: &[T]) -> bool {
+    if needles.is_empty() {
+        return true;
+    }
+    if haystack.is_empty() {
+        return false;
+    }
+    if needles.len() <= 4 && haystack.len() <= 8 {
+        return needles.iter().all(|needle| haystack.contains(needle));
+    }
+    if haystack.is_sorted() {
+        if needles.is_sorted() {
+            let mut haystack_cursor = 0usize;
+            for needle in needles {
+                while haystack_cursor < haystack.len() && &haystack[haystack_cursor] < needle {
+                    haystack_cursor += 1;
+                }
+                if haystack_cursor == haystack.len() || &haystack[haystack_cursor] != needle {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return needles
+            .iter()
+            .all(|needle| haystack.binary_search(needle).is_ok());
+    }
+    needles.iter().all(|needle| haystack.contains(needle))
+}
+
 /// A supplied contract may use only permissions the required contract grants.
 pub fn callable_envelope_refines(
     required: &TerminalCallableEnvelope,
     selected: &TerminalCallableEnvelope,
 ) -> Result<(), &'static str> {
-    if selected
-        .service_reach
-        .iter()
-        .any(|service| !required.service_reach.contains(service))
-    {
+    if !all_present_in(&selected.service_reach, &required.service_reach) {
         return Err("selected machine exceeds the callable service ceiling");
     }
     callable_operational_refines(
@@ -652,6 +682,9 @@ pub fn contract_progress_premises(
     structural_parameters: &[StructuralParameterDeclaration],
     termination_premises: &[terminal_psi::RuntimeDomainMembership],
 ) -> Result<Vec<terminal_psi::TerminalCallableTerminationPremise>, &'static str> {
+    if termination_premises.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut premises = Vec::with_capacity(termination_premises.len());
     for row in termination_premises {
         let terminal_psi::RuntimeDomainMembership::Structural {
@@ -718,11 +751,7 @@ pub fn callable_operational_refines(
     required: CallableOperationalView<'_>,
     selected: CallableOperationalView<'_>,
 ) -> Result<(), &'static str> {
-    if selected
-        .invocations
-        .iter()
-        .any(|invocation| !required.invocations.contains(invocation))
-    {
+    if !all_present_in(selected.invocations, required.invocations) {
         return Err("selected machine exceeds the callable invocation ceiling");
     }
     if selected.suspends && !required.suspends {
