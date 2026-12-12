@@ -358,7 +358,8 @@ public machine insert_sorted_unique_pair_loop(
     pair: ForwardedPair,
     index: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     let cur: u64 = $count;
     match index >= cur || index >= 8u64 {
@@ -401,7 +402,7 @@ public machine shift_pairs_right_loop(
     pos: u64,
     stop: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match pos <= stop || pos >= 8u64 {
         true -> pos < 8u64,
@@ -420,7 +421,8 @@ public machine collect_explicit_forwarded_loop(
     out: @mutable [ForwardedPair; 8],
     out_count: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= entry_count || index >= 8u64 {
         true -> true,
@@ -442,7 +444,8 @@ public machine collect_same_inst_forwarded_loop(
     out: @mutable [ForwardedPair; 8],
     out_count: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= binding_count || index >= 8u64 {
         true -> true,
@@ -469,9 +472,7 @@ public machine collect_forwarded_machine_binders(
     binding_kinds: @[u64; 8],
     binding_count: u64,
     out: @mutable [ForwardedPair; 8]
-) -> ForwardedResult
-    terminates?
-{
+) -> ForwardedResult {
     mutable out_count: u64 = 0u64;
     match has_application && (explicit_count > 0u64) {
         true -> {
@@ -535,7 +536,8 @@ public machine bind_callable_args_loop(
     binding_count: @mutable u64,
     witness_count: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= arg_count || index >= 8u64 {
         true -> cb_ok(),
@@ -553,9 +555,7 @@ public machine evaluate_callable_application_arguments(
     has_callee_context: bool,
     args: @[CallbackArgEntry; 8],
     arg_count: u64
-) -> ApplicationBindResult
-    terminates?
-{
+) -> ApplicationBindResult {
     // Fast path: skip context fetch and scope clone completely when `arg_count == 0`.
     match arg_count == 0u64 {
         true -> ApplicationBindResult {
@@ -628,7 +628,8 @@ public machine bind_record_members_loop(
     index: u64,
     binding_count: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= member_count || index >= 8u64 {
         true -> cb_ok(),
@@ -646,9 +647,7 @@ public machine evaluate_record_application_arguments(
     has_callee_context: bool,
     members: @[RecordMemberEntry; 8],
     member_count: u64
-) -> ApplicationBindResult
-    terminates?
-{
+) -> ApplicationBindResult {
     // Fast path: skip context fetch and scope cloning when there are no record members.
     match member_count == 0u64 {
         true -> ApplicationBindResult {

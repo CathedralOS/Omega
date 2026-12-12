@@ -32,9 +32,7 @@ public data InhabitationResult [copy] {
 }
 
 public machine empty_contract_type(
-) -> ContractType
-    terminates?
-{
+) -> ContractType {
     ContractType {
         shape_kind: 3u64,
         has_unsat_requires: false,
@@ -48,9 +46,7 @@ public machine empty_contract_type(
 }
 
 public machine empty_contract_table(
-) -> ContractTable
-    terminates?
-{
+) -> ContractTable {
     let t: ContractType = empty_contract_type();
     ContractTable { types: [t, t, t, t, t, t, t, t], len: 0u64 }
 }
@@ -59,9 +55,7 @@ machine is_empty_record_id(
     statuses: @[u64; 8],
     len: u64,
     rec_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match (rec_id > 0u64) && (rec_id <= len) && (rec_id <= 8u64) {
         false -> false,
         true -> statuses[rec_id - 1u64] == 1u64
@@ -74,7 +68,8 @@ machine record_has_empty_field(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < ct.child_count) && (idx < 4u64) {
         false -> false,
@@ -97,7 +92,8 @@ machine sum_case_is_empty(
     target_case: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < ct.child_count) && (idx < 4u64) {
         false -> false,
@@ -119,7 +115,8 @@ machine all_sum_cases_empty(
     len: u64,
     case_idx: u64
 ) -> bool
-    terminates?
+    requires case_idx <= 4u64
+    terminates by 4u64 - case_idx
 {
     match (case_idx < ct.case_count) && (case_idx < 4u64) {
         false -> true,
@@ -139,9 +136,7 @@ machine type_is_now_empty(
     ct: ContractType,
     statuses: @[u64; 8],
     len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match ct.has_unsat_requires {
         true -> true,
         false ->
@@ -170,7 +165,8 @@ machine propagate_pass(
     idx: u64,
     changed: bool
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < tbl.len) && (idx < 8u64) {
         false -> changed,
@@ -202,7 +198,7 @@ machine fixpoint_loop(
     statuses: @mutable [u64; 8],
     rounds_left: u64
 ) -> bool
-    terminates?
+    terminates by rounds_left
 {
     match rounds_left == 0u64 {
         true -> true,
@@ -216,9 +212,7 @@ machine fixpoint_loop(
 
 public machine compute_inhabitation(
     tbl: @ContractTable
-) -> InhabitationResult
-    terminates?
-{
+) -> InhabitationResult {
     mutable statuses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     _ = fixpoint_loop(tbl, @mutable statuses, 8u64);
     InhabitationResult { status: statuses, len: tbl.len }
@@ -228,9 +222,7 @@ public machine excludes_result(
     res: @InhabitationResult,
     has_record_result: bool,
     record_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match has_record_result {
         false -> false,
         true ->

@@ -42,9 +42,7 @@ public data ByteObsOutcome [copy] {
 
 public machine byte_observation(
     call: ByteObservationCall
-) -> ByteObsOutcome
-    terminates?
-{
+) -> ByteObsOutcome {
     match call.is_byte_observation {
         false -> ByteObsOutcome {
                 status: 0u64,
@@ -109,9 +107,7 @@ public machine byte_observation(
 
 public machine byte_observation_clause_call(
     call: ByteObservationClauseCall
-) -> ByteObsOutcome
-    terminates?
-{
+) -> ByteObsOutcome {
     match call.is_byte_observation {
         false -> ByteObsOutcome {
                 status: 0u64,

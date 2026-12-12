@@ -163,7 +163,8 @@ public machine find_tail_start_loop(
     count: u64,
     index: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> count,
@@ -180,7 +181,8 @@ public machine all_ordinary_when_loop(
     start: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires start <= 8u64
+    terminates by 8u64 - start
 {
     match start >= end || start >= 8u64 {
         true -> true,
@@ -199,7 +201,8 @@ public machine all_structural_eligible_loop(
     start: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires start <= 8u64
+    terminates by 8u64 - start
 {
     match start >= end || start >= 8u64 {
         true -> true,
@@ -216,9 +219,7 @@ public machine all_structural_eligible_loop(
 public machine classify_dispatch_tail(
     stmts: @[DispatchStmt; 8],
     count: u64
-) -> TailClassification
-    terminates?
-{
+) -> TailClassification {
     match count == 0u64 || count > 8u64 {
         true ->
             TailClassification {
@@ -382,7 +383,8 @@ public machine eval_guarded_chain_loop(
     enclosing_pushes: @mutable u64,
     definitely_taken: @mutable bool
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= arm_count || index >= 8u64 {
         true -> disp_ok(),
@@ -482,9 +484,7 @@ public machine evaluate_guarded_chain(
     arms: @[GuardedArmInput; 8],
     arm_count: u64,
     closed_only: bool
-) -> GuardedChainResult
-    terminates?
-{
+) -> GuardedChainResult {
     mutable emitted: u64 = 0u64;
     mutable prior_negs: u64 = 0u64;
     mutable enclosing_pushes: u64 = 0u64;
@@ -518,7 +518,8 @@ public machine apply_sum_fallback_cases_loop(
     emitted: @mutable u64,
     enclosing_pushes: @mutable u64
 ) -> u64
-    terminates?
+    requires case_idx <= 8u64
+    terminates by 8u64 - case_idx
 {
     match case_idx >= case_count || case_idx >= 8u64 {
         true -> disp_ok(),
@@ -606,7 +607,8 @@ public machine eval_sum_arms_loop(
     emitted: @mutable u64,
     enclosing_pushes: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= arm_count || index >= 8u64 {
         true -> disp_ok(),
@@ -723,7 +725,8 @@ public machine count_covered_cases_loop(
     index: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= case_count || index >= 8u64 {
         true -> acc,
@@ -742,9 +745,7 @@ public machine evaluate_sum_structural_dispatch(
     arm_count: u64,
     case_count: u64,
     closed_only: bool
-) -> SumDispatchResult
-    terminates?
-{
+) -> SumDispatchResult {
     mutable covered: [bool; 8];
     mutable case_failures: [u64; 8];
     mutable emitted: u64 = 0u64;
@@ -787,7 +788,8 @@ public machine eval_record_arms_loop(
     enclosing_pushes: @mutable u64,
     exhaustive: @mutable bool
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= arm_count || index >= 8u64 {
         true -> disp_ok(),
@@ -885,9 +887,7 @@ public machine evaluate_record_structural_dispatch(
     arms: @[RecordArmInput; 8],
     arm_count: u64,
     closed_only: bool
-) -> RecordDispatchResult
-    terminates?
-{
+) -> RecordDispatchResult {
     mutable prior_negs: u64 = 0u64;
     mutable emitted: u64 = 0u64;
     mutable enclosing_pushes: u64 = 0u64;

@@ -3,8 +3,7 @@ use source_views.omg as sv;
 
 public trait Stage05ResultLifetimesAndViewsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_region_resolution_and_storage_paths()
     satisfies Stage05ResultLifetimesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     let r_p0: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 0u64);
     let r_p1: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 1u64);
@@ -88,7 +86,6 @@ public machine test_region_resolution_and_storage_paths()
 public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     satisfies Stage05ResultLifetimesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     mutable types: [|rl|::TypeShapeEntry; 16];
     // 0: Scalar
@@ -168,7 +165,6 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
 public machine test_declared_reference_outputs_and_anchors()
     satisfies Stage05ResultLifetimesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     let r_a: |rl|::RegionKey = |rl|::make_region_param(2u32, 1u32, 0u64);
     let slot_path: |rl|::StructuralPath = |rl|::path_push(|rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), 1u64), |rl|::seg_fixed_index(), 0u64);
@@ -218,7 +214,6 @@ public machine test_declared_reference_outputs_and_anchors()
 public machine test_source_view_resolution()
     satisfies Stage05ResultLifetimesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     let missing_ref: |sv|::SourceViewInput = |sv|::SourceViewInput {
         reference_valid: false,
