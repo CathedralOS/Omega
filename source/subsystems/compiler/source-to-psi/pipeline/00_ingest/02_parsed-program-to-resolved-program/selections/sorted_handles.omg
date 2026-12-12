@@ -24,7 +24,6 @@ public machine ehk_is_valid(
     key: ExprHandleKey
 ) -> bool
     reaches none
-    terminates?
 {
     key.generation != 0u32
 }
@@ -34,7 +33,6 @@ public machine ehk_lt(
     b: ExprHandleKey
 ) -> bool
     reaches none
-    terminates?
 {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
@@ -44,7 +42,6 @@ public machine ehk_eq(
     b: ExprHandleKey
 ) -> bool
     reaches none
-    terminates?
 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
@@ -53,7 +50,6 @@ public machine seh_reset(
     set: @mutable SortedExpressionHandles
 )
     reaches none
-    terminates?
 {
     set.len = 0u64;
 }
@@ -63,7 +59,6 @@ public machine seh_push_raw(
     key: ExprHandleKey
 ) -> bool
     reaches none
-    terminates?
 {
     transition ehk_is_valid(key) {
         true -> {
@@ -88,7 +83,7 @@ machine seh_is_strictly_sorted(
 ) -> bool
     requires len <= SEH_MAX_KEYS && i <= len
     reaches none
-    terminates?
+    terminates by len - i
 {
     transition i + 1u64 < len {
         true -> {
@@ -109,7 +104,7 @@ machine seh_insert_into_prefix(
 )
     requires j < SEH_MAX_KEYS
     reaches none
-    terminates?
+    terminates by j
 {
     transition j > 0u64 {
         true -> {
@@ -137,7 +132,7 @@ machine seh_insertion_sort(
 )
     requires len <= SEH_MAX_KEYS && i <= len
     reaches none
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -159,7 +154,7 @@ machine seh_dedup_sorted(
     requires len <= SEH_MAX_KEYS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
     ensures result <= len
     reaches none
-    terminates?
+    terminates by len - read_idx
 {
     transition read_idx < len {
         true -> {
@@ -183,7 +178,6 @@ public machine seh_finalize(
     set: @mutable SortedExpressionHandles
 )
     reaches none
-    terminates?
 {
     let len: u64 = set.len;
     transition len > 1u64 && len <= SEH_MAX_KEYS {
@@ -207,13 +201,14 @@ machine seh_bsearch(
     set: @SortedExpressionHandles,
     lo: u64,
     hi: u64,
-    key: ExprHandleKey
+    key: ExprHandleKey,
+    remaining_steps: u64
 ) -> bool
     requires lo <= hi && hi <= SEH_MAX_KEYS
     reaches none
-    terminates?
+    terminates by remaining_steps
 {
-    transition lo < hi {
+    transition remaining_steps > 0u64 && lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let cur: ExprHandleKey = set.keys[mid];
@@ -221,8 +216,8 @@ machine seh_bsearch(
                 true -> true,
                 _ -> {
                     transition ehk_lt(cur, key) {
-                        true -> seh_bsearch(set, mid + 1u64, hi, key),
-                        _ -> seh_bsearch(set, lo, mid, key)
+                        true -> seh_bsearch(set, mid + 1u64, hi, key, remaining_steps - 1u64),
+                        _ -> seh_bsearch(set, lo, mid, key, remaining_steps - 1u64)
                     }
                 }
             }
@@ -236,11 +231,10 @@ public machine seh_contains(
     key: ExprHandleKey
 ) -> bool
     reaches none
-    terminates?
 {
     let len: u64 = set.len;
     transition len > 0u64 && len <= SEH_MAX_KEYS && ehk_is_valid(key) {
-        true -> seh_bsearch(set, 0u64, len, key),
+        true -> seh_bsearch(set, 0u64, len, key, len),
         _ -> false
     }
 }

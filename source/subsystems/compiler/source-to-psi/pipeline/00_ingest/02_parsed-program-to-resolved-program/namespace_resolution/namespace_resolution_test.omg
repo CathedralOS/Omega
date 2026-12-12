@@ -4,8 +4,7 @@ use binder_roles_and_lexical_lookup.omg as brl;
 
 public trait Stage02NamespaceResolutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -27,7 +26,6 @@ machine assert_equal_u32(
 public machine test_scoped_path_head_nested_data_and_ambiguity_preservation()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Nested Data: Command (symbol 10) -> Command::Operation (symbol 11) -> case GetUser (symbol 12).
     mutable nested_probes: [|path_and_constructor_lookup|::PrefixLookupProbe; 2];
@@ -101,7 +99,6 @@ public machine test_scoped_path_head_nested_data_and_ambiguity_preservation()
 public machine test_constructor_membership_and_alias_case_selection()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Competing unique record (30) and unique case (31) must report ambiguity.
     let conflict: |path_and_constructor_lookup|::ConstructorSelectionResult = |path_and_constructor_lookup|::select_constructor_type(
@@ -183,7 +180,6 @@ public machine test_constructor_membership_and_alias_case_selection()
 public machine test_trait_lexical_requirement_closure_and_shadowing()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Trait 0 -> parents 1, 2; both 1 and 2 -> parent 3. Requirements: 10, 11, 12, 13 (13 shared via diamond).
     mutable traits: [|declaration_and_trait_scopes|::LexicalTraitNode; 4];
@@ -279,7 +275,6 @@ public machine test_trait_lexical_requirement_closure_and_shadowing()
 public machine test_declaration_type_scope_attached_call_and_self_chain()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     mutable local_parameters: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 1];
     local_parameters[0u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 1u32, name_hash: 111u64 };
@@ -331,7 +326,6 @@ public machine test_declaration_type_scope_attached_call_and_self_chain()
 public machine test_binder_role_classification_and_table_lookup()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, true) as u32, |brl|::BINDER_ROLE_IMPLEMENTATION as u32);
     assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, false) as u32, |brl|::BINDER_ROLE_VALUE as u32);
@@ -368,7 +362,6 @@ public machine test_binder_role_classification_and_table_lookup()
 public machine test_single_pass_lexical_requirement_lookup()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|brl|::LexicalReqRow; 4];
     rows[0u64] = |brl|::LexicalReqRow {
@@ -415,7 +408,6 @@ public machine test_single_pass_lexical_requirement_lookup()
 public machine test_in_place_scope_extension_and_realization_validation()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [|brl|::ScopeBinderRow; 4];
     buf[0u64] = |brl|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };

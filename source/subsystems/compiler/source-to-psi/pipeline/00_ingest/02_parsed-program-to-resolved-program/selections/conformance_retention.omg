@@ -32,7 +32,7 @@ machine cr_fill_identity(
 )
     requires n <= CR_MAX_MACHINES && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -52,7 +52,7 @@ machine cr_collect_discarded_roots(
 )
     requires i <= candidates.length
     reaches none
-    terminates?
+    terminates by candidates.length - i
 {
     transition i < candidates.length {
         true -> {
@@ -81,7 +81,7 @@ machine cr_assign_ordinals(
 )
     requires n <= CR_MAX_MACHINES && n <= machines.length && i <= n && (retained as u64) <= i && (discarded as u64) <= i
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -116,7 +116,6 @@ public machine cr_plan_retention(
 )
     requires machines.length <= CR_MAX_MACHINES
     reaches none
-    terminates?
 {
     let n: u64 = machines.length;
     transition synthesized_candidates.length == 0u64 {

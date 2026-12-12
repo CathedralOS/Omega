@@ -4,8 +4,7 @@ use machine_token_bindings.omg;
 
 public trait Stage02DomainAndTokenSelectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -27,7 +26,6 @@ machine assert_equal_u32(
 public machine test_domain_access_policy_selection()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable conformances: [|domain_establishment|::ConformanceCandidateRow; 4];
     conformances[0u64] = |domain_establishment|::ConformanceCandidateRow {
@@ -127,7 +125,6 @@ public machine test_domain_access_policy_selection()
 public machine test_nominal_and_trait_requirement_arguments()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable traits: [|machine_parameter_requirements|::TraitGraphNode; 2];
     traits[0u64] = |machine_parameter_requirements|::TraitGraphNode {
@@ -318,7 +315,6 @@ public machine test_nominal_and_trait_requirement_arguments()
 public machine test_token_binding_home_and_custody_rules()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Vec2 (owned declaration, pkg 1, symbol 50)
     // Node 1: u64 (builtin, symbol 1)
@@ -488,7 +484,6 @@ public machine test_token_binding_home_and_custody_rules()
 public machine test_alpha_normalized_shape_duplicates_and_pending()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Box<T1> (Generic symbol 50, child [node 1])
     // Node 1: T1 (binder symbol 801)
