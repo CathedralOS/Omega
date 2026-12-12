@@ -40,8 +40,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -3208,4 +3207,56 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
     ];
     let zero_escape: |source_publication|::EscapeAnalysisResult = |source_publication|::analyze_shared_borrow_escapes(3u64, 0u64, @call_edges[..], 2u64);
     require_true(zero_escape.escaping_mask == 0u64 && zero_escape.returned_borrow_mask == 0u64);
+
+    // O(B)-space dominator-tree Euler tour `(tin, tout)` agrees with bitset dominance
+    // on diamond + loop + unreachable block (0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 4, 5 unreachable).
+    let dom_edges: [|invariant_parameters|::CfgEdge; 5] = [
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 1u32,
+            from_block: 0u64,
+            to_block: 1u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 2u32,
+            from_block: 0u64,
+            to_block: 2u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 3u32,
+            from_block: 1u64,
+            to_block: 3u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 4u32,
+            from_block: 2u64,
+            to_block: 3u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 5u32,
+            from_block: 3u64,
+            to_block: 4u64,
+            is_case_edge: false
+        }
+    ];
+    let reach_mask: u64 = |invariant_parameters|::compute_cfg_dominance(6u64, 0u64, @dom_edges[..], 5u64, @mutable test_buffers.dominator_masks[..]);
+    require_true(reach_mask == 31u64);
+    let idoms: [u64; 6] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        |invariant_parameters|::IDOM_NONE
+    ];
+    let euler_tree: |invariant_parameters|::DominatorTreeEuler = |invariant_parameters|::build_dominator_euler_from_idom(6u64, 0u64, @idoms[..]);
+    require_true(|invariant_parameters|::euler_dominates(@euler_tree, 0u64, 4u64));
+    require_true(|invariant_parameters|::euler_dominates(@euler_tree, 3u64, 4u64));
+    require_true(!|invariant_parameters|::euler_dominates(@euler_tree, 1u64, 3u64));
+    require_true(!|invariant_parameters|::euler_dominates(@euler_tree, 2u64, 4u64));
+    require_true(!|invariant_parameters|::euler_dominates(@euler_tree, 0u64, 5u64));
+    require_true(!|invariant_parameters|::euler_dominates(@euler_tree, 5u64, 5u64));
 }

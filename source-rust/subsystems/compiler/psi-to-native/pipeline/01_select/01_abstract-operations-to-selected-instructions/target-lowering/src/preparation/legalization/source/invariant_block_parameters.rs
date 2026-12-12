@@ -65,8 +65,8 @@ struct CfgDominance {
     entry_idx: usize,
     entry_has_predecessors: bool,
     reachable: Vec<bool>,
-    dom_words: usize,
-    dom_bits: Vec<u64>,
+    tin: Vec<u32>,
+    tout: Vec<u32>,
 }
 
 impl CfgDominance {
@@ -93,9 +93,9 @@ impl CfgDominance {
             succ_offsets.push(succ_targets.len());
         }
 
-        // Compute reachability and postorder via iterative DFS from entry.
+        // Compute reachability and reverse postorder via iterative DFS from entry.
         let mut reachable = vec![false; n];
-        let mut postorder = Vec::with_capacity(n);
+        let mut rpo = Vec::with_capacity(n);
         let mut stack: Vec<(usize, usize)> = vec![(entry_idx, succ_offsets[entry_idx])];
         reachable[entry_idx] = true;
         while let Some((node, edge_cursor)) = stack.pop() {
@@ -108,14 +108,19 @@ impl CfgDominance {
                     stack.push((succ, succ_offsets[succ]));
                 }
             } else {
-                postorder.push(node);
+                rpo.push(node);
             }
         }
-        postorder.reverse(); // reverse postorder
+        rpo.reverse();
+
+        let mut rpo_index = vec![usize::MAX; n];
+        for (order_pos, &block_index) in rpo.iter().enumerate() {
+            rpo_index[block_index] = order_pos;
+        }
 
         let mut pred_counts = vec![0usize; n];
         let mut total_reachable_edges = 0usize;
-        for &u in &postorder {
+        for &u in &rpo {
             for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
                 pred_counts[v] += 1;
                 total_reachable_edges += 1;
@@ -132,7 +137,7 @@ impl CfgDominance {
             pred_offsets.push(running);
         }
         let mut pred_targets = vec![0usize; total_reachable_edges];
-        for &u in &postorder {
+        for &u in &rpo {
             for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
                 let slot = pred_cursor[v];
                 pred_targets[slot] = u;
@@ -140,53 +145,89 @@ impl CfgDominance {
             }
         }
 
-        let dom_words = n.div_ceil(64);
-        let mut all_reachable = vec![0u64; dom_words];
-        for (idx, &is_reach) in reachable.iter().enumerate() {
-            if is_reach {
-                all_reachable[idx / 64] |= 1u64 << (idx % 64);
+        // Cooper-Harvey-Kennedy immediate dominators in O(B) space.
+        let mut idom = vec![usize::MAX; n];
+        idom[entry_idx] = entry_idx;
+        let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
+            while left != right {
+                while rpo_index[left] > rpo_index[right] {
+                    left = idom[left];
+                }
+                while rpo_index[right] > rpo_index[left] {
+                    right = idom[right];
+                }
             }
-        }
-
-        let mut dom_bits = vec![0u64; n * dom_words];
-        for (idx, &is_reach) in reachable.iter().enumerate() {
-            if !is_reach {
-                continue;
-            }
-            let base = idx * dom_words;
-            if idx == entry_idx {
-                dom_bits[base + idx / 64] = 1u64 << (idx % 64);
-            } else {
-                dom_bits[base..base + dom_words].copy_from_slice(&all_reachable);
-            }
-        }
-
-        let mut scratch = vec![0u64; dom_words];
+            left
+        };
         let mut changed = true;
         while changed {
             changed = false;
-            for &b in &postorder {
-                if b == entry_idx {
-                    continue;
-                }
-                let preds = &pred_targets[pred_offsets[b]..pred_offsets[b + 1]];
-                if preds.is_empty() {
-                    continue;
-                }
-                let first_base = preds[0] * dom_words;
-                scratch.copy_from_slice(&dom_bits[first_base..first_base + dom_words]);
-                for &p in &preds[1..] {
-                    let pred_base = p * dom_words;
-                    for w in 0..dom_words {
-                        scratch[w] &= dom_bits[pred_base + w];
+            for &block_index in rpo.iter().skip(1) {
+                let mut new_idom = usize::MAX;
+                for &pred_index in
+                    &pred_targets[pred_offsets[block_index]..pred_offsets[block_index + 1]]
+                {
+                    if idom[pred_index] != usize::MAX {
+                        new_idom = if new_idom == usize::MAX {
+                            pred_index
+                        } else {
+                            intersect(pred_index, new_idom, &idom)
+                        };
                     }
                 }
-                scratch[b / 64] |= 1u64 << (b % 64);
-                let b_base = b * dom_words;
-                if dom_bits[b_base..b_base + dom_words] != scratch[..] {
-                    dom_bits[b_base..b_base + dom_words].copy_from_slice(&scratch);
+                if new_idom != usize::MAX && idom[block_index] != new_idom {
+                    idom[block_index] = new_idom;
                     changed = true;
                 }
+            }
+        }
+
+        // Build CSR dominator-tree children and compute Euler-tour `(tin, tout)`
+        // timestamps so every `dominates(a, b)` query runs in O(1) time.
+        let mut child_counts = vec![0usize; n];
+        let mut total_children = 0usize;
+        for (block_index, &parent_index) in idom.iter().enumerate() {
+            if block_index != entry_idx && parent_index != usize::MAX {
+                child_counts[parent_index] += 1;
+                total_children += 1;
+            }
+        }
+        let mut child_offsets = Vec::with_capacity(n + 1);
+        let mut child_cursors = Vec::with_capacity(n);
+        let mut child_running = 0usize;
+        child_offsets.push(0);
+        for &count in &child_counts {
+            child_cursors.push(child_running);
+            child_running += count;
+            child_offsets.push(child_running);
+        }
+        let mut child_targets = vec![0usize; total_children];
+        for (block_index, &parent_index) in idom.iter().enumerate() {
+            if block_index != entry_idx && parent_index != usize::MAX {
+                let slot = child_cursors[parent_index];
+                child_targets[slot] = block_index;
+                child_cursors[parent_index] = slot + 1;
+            }
+        }
+
+        let mut tin = vec![0u32; n];
+        let mut tout = vec![0u32; n];
+        let mut timer = 1u32;
+        let mut tour_stack: Vec<(usize, usize)> = Vec::with_capacity(rpo.len());
+        tin[entry_idx] = timer;
+        timer += 1;
+        tour_stack.push((entry_idx, child_offsets[entry_idx]));
+        while let Some((node, child_cursor)) = tour_stack.pop() {
+            let child_end = child_offsets[node + 1];
+            if child_cursor < child_end {
+                tour_stack.push((node, child_cursor + 1));
+                let child = child_targets[child_cursor];
+                tin[child] = timer;
+                timer += 1;
+                tour_stack.push((child, child_offsets[child]));
+            } else {
+                tout[node] = timer;
+                timer += 1;
             }
         }
 
@@ -194,20 +235,119 @@ impl CfgDominance {
             entry_idx,
             entry_has_predecessors,
             reachable,
-            dom_words,
-            dom_bits,
+            tin,
+            tout,
         })
     }
 
     fn dominates(&self, dominator: usize, node: usize) -> bool {
-        if !self.reachable[dominator] || !self.reachable[node] || self.dom_words == 0 {
-            return false;
-        }
-        (self.dom_bits[node * self.dom_words + dominator / 64] & (1u64 << (dominator % 64))) != 0
+        self.reachable[dominator]
+            && self.reachable[node]
+            && self.tin[dominator] <= self.tin[node]
+            && self.tout[node] <= self.tout[dominator]
     }
 
     fn strictly_dominates(&self, dominator: usize, node: usize) -> bool {
         dominator != node && self.dominates(dominator, node)
+    }
+}
+
+fn solve_flat_lattice_worklist<Id>(
+    keys: &[Id],
+    incoming: &DenseIdMap<Id, Option<Vec<Id>>>,
+    state: &mut DenseIdMap<Id, Lattice<Id>>,
+    mut evaluate: impl FnMut(Id, &DenseIdMap<Id, Lattice<Id>>) -> Lattice<Id>,
+) where
+    Id: arena::NumericId + Copy + Eq,
+{
+    if keys.is_empty() {
+        return;
+    }
+    let key_count = keys.len();
+    let mut slot_of: DenseIdMap<Id, usize> = DenseIdMap::new();
+    for (slot_index, &key) in keys.iter().enumerate() {
+        slot_of.insert(key, slot_index);
+    }
+
+    let mut dependent_counts = vec![0usize; key_count];
+    let mut total_dependents = 0usize;
+    for &key in keys {
+        if state.get(&key).copied().unwrap_or(Lattice::Bottom) == Lattice::Bottom {
+            continue;
+        }
+        let Some(Some(sources)) = incoming.get(&key) else {
+            continue;
+        };
+        for &source_id in sources {
+            if source_id != key
+                && let Some(&source_slot) = slot_of.get(&source_id)
+            {
+                dependent_counts[source_slot] += 1;
+                total_dependents += 1;
+            }
+        }
+    }
+    let mut dependent_offsets = Vec::with_capacity(key_count + 1);
+    let mut dependent_cursors = Vec::with_capacity(key_count);
+    let mut running = 0usize;
+    dependent_offsets.push(0);
+    for &count in &dependent_counts {
+        dependent_cursors.push(running);
+        running += count;
+        dependent_offsets.push(running);
+    }
+    let mut dependents = vec![0usize; total_dependents];
+    for (target_slot, &key) in keys.iter().enumerate() {
+        if state.get(&key).copied().unwrap_or(Lattice::Bottom) == Lattice::Bottom {
+            continue;
+        }
+        let Some(Some(sources)) = incoming.get(&key) else {
+            continue;
+        };
+        for &source_id in sources {
+            if source_id != key
+                && let Some(&source_slot) = slot_of.get(&source_id)
+            {
+                let write_slot = dependent_cursors[source_slot];
+                dependents[write_slot] = target_slot;
+                dependent_cursors[source_slot] = write_slot + 1;
+            }
+        }
+    }
+
+    let mut in_queue = vec![false; key_count];
+    let mut queue = std::collections::VecDeque::with_capacity(key_count);
+    for (slot_index, &key) in keys.iter().enumerate() {
+        if state.get(&key).copied().unwrap_or(Lattice::Bottom) != Lattice::Bottom {
+            in_queue[slot_index] = true;
+            queue.push_back(slot_index);
+        }
+    }
+    while let Some(slot_index) = queue.pop_front() {
+        in_queue[slot_index] = false;
+        let key = keys[slot_index];
+        let current = state.get(&key).copied().unwrap_or(Lattice::Bottom);
+        if current == Lattice::Bottom {
+            continue;
+        }
+        let next = evaluate(key, state);
+        if next != current {
+            state.insert(key, next);
+            for &dependent_slot in
+                &dependents[dependent_offsets[slot_index]..dependent_offsets[slot_index + 1]]
+            {
+                if !in_queue[dependent_slot]
+                    && state
+                        .get(&keys[dependent_slot])
+                        .copied()
+                        .unwrap_or(Lattice::Bottom)
+                        != Lattice::Bottom
+                {
+                    in_queue[dependent_slot] = true;
+                    queue.push_back(dependent_slot);
+                }
+            }
+        }
     }
 }
 
@@ -715,42 +855,35 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         state.insert(place, init);
     }
 
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (place, (_, _, decl)) in &candidates {
-            let cur = state.get(&place).copied().unwrap_or(Lattice::Bottom);
-            if cur == Lattice::Bottom {
+    let candidate_places: Vec<PlaceId> = candidates.keys().collect();
+    solve_flat_lattice_worklist(&candidate_places, &incoming, &mut state, |place, state| {
+        let Some((_, _, decl)) = candidates.get(&place) else {
+            return Lattice::Bottom;
+        };
+        let Some(Some(sources)) = incoming.get(&place) else {
+            return Lattice::Bottom;
+        };
+        let mut acc = Lattice::Top;
+        for &src in sources {
+            if src == place {
                 continue;
             }
-            let Some(Some(sources)) = incoming.get(&place) else {
-                continue;
-            };
-            let mut acc = Lattice::Top;
-            for &src in sources {
-                if src == place {
-                    continue;
-                }
-                let contrib = if let Some((_, _, src_decl)) = candidates.get(&src) {
-                    if same_borrowed_contract(src_decl, decl) {
-                        state.get(&src).copied().unwrap_or(Lattice::Bottom)
-                    } else {
-                        Lattice::Bottom
-                    }
+            let contrib = if let Some((_, _, src_decl)) = candidates.get(&src) {
+                if same_borrowed_contract(src_decl, decl) {
+                    state.get(&src).copied().unwrap_or(Lattice::Bottom)
                 } else {
-                    Lattice::Candidate(src)
-                };
-                acc = acc.meet(contrib);
-                if acc == Lattice::Bottom {
-                    break;
+                    Lattice::Bottom
                 }
-            }
-            if acc != cur {
-                state.insert(place, acc);
-                changed = true;
+            } else {
+                Lattice::Candidate(src)
+            };
+            acc = acc.meet(contrib);
+            if acc == Lattice::Bottom {
+                break;
             }
         }
-    }
+        acc
+    });
 
     // Pass 2: inner loops whose invariant root is a strictly dominating outer block parameter
     // that stayed `Bottom` in Pass 1 (varies across the outer loop's own predecessors).
@@ -765,52 +898,40 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         }
     }
     let pass2_keys: Vec<PlaceId> = pass2.keys().collect();
-    let mut changed2 = !pass2_keys.is_empty();
-    while changed2 {
-        changed2 = false;
-        for &place in &pass2_keys {
-            let cur = pass2.get(&place).copied().unwrap_or(Lattice::Bottom);
-            if cur == Lattice::Bottom {
+    solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |place, pass2| {
+        let Some(&(block_idx, _, ref decl)) = candidates.get(&place) else {
+            return Lattice::Bottom;
+        };
+        let Some(Some(sources)) = incoming.get(&place) else {
+            return Lattice::Bottom;
+        };
+        let mut acc = Lattice::Top;
+        for &src in sources {
+            if src == place {
                 continue;
             }
-            let Some(&(block_idx, _, ref decl)) = candidates.get(&place) else {
-                continue;
-            };
-            let Some(Some(sources)) = incoming.get(&place) else {
-                continue;
-            };
-            let mut acc = Lattice::Top;
-            for &src in sources {
-                if src == place {
-                    continue;
-                }
-                let contrib = if let Some(&(src_block_idx, _, ref src_decl)) = candidates.get(&src)
+            let contrib = if let Some(&(src_block_idx, _, ref src_decl)) = candidates.get(&src) {
+                if !same_borrowed_contract(src_decl, decl) {
+                    Lattice::Bottom
+                } else if cfg.strictly_dominates(src_block_idx, block_idx)
+                    && state.get(&src).copied() == Some(Lattice::Bottom)
                 {
-                    if !same_borrowed_contract(src_decl, decl) {
-                        Lattice::Bottom
-                    } else if cfg.strictly_dominates(src_block_idx, block_idx)
-                        && state.get(&src).copied() == Some(Lattice::Bottom)
-                    {
-                        Lattice::Candidate(src)
-                    } else if let Some(&p2) = pass2.get(&src) {
-                        p2
-                    } else {
-                        Lattice::Bottom
-                    }
+                    Lattice::Candidate(src)
+                } else if let Some(&p2) = pass2.get(&src) {
+                    p2
                 } else {
                     Lattice::Bottom
-                };
-                acc = acc.meet(contrib);
-                if acc == Lattice::Bottom {
-                    break;
                 }
-            }
-            if acc != cur {
-                pass2.insert(place, acc);
-                changed2 = true;
+            } else {
+                Lattice::Bottom
+            };
+            acc = acc.meet(contrib);
+            if acc == Lattice::Bottom {
+                break;
             }
         }
-    }
+        acc
+    });
 
     let has_any_candidate_root = candidates.keys().any(|place| {
         matches!(
@@ -1800,42 +1921,35 @@ fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) 
         state.insert(val, init);
     }
 
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (val, &(_, scalar_type)) in &candidates {
-            let cur = state.get(&val).copied().unwrap_or(Lattice::Bottom);
-            if cur == Lattice::Bottom {
+    let candidate_values: Vec<ValueId> = candidates.keys().collect();
+    solve_flat_lattice_worklist(&candidate_values, &incoming, &mut state, |val, state| {
+        let Some(&(_, scalar_type)) = candidates.get(&val) else {
+            return Lattice::Bottom;
+        };
+        let Some(Some(sources)) = incoming.get(&val) else {
+            return Lattice::Bottom;
+        };
+        let mut acc = Lattice::Top;
+        for &src in sources {
+            if src == val {
                 continue;
             }
-            let Some(Some(sources)) = incoming.get(&val) else {
-                continue;
-            };
-            let mut acc = Lattice::Top;
-            for &src in sources {
-                if src == val {
-                    continue;
-                }
-                let contrib = if let Some(&(_, src_ty)) = candidates.get(&src) {
-                    if src_ty == scalar_type {
-                        state.get(&src).copied().unwrap_or(Lattice::Bottom)
-                    } else {
-                        Lattice::Bottom
-                    }
+            let contrib = if let Some(&(_, src_ty)) = candidates.get(&src) {
+                if src_ty == scalar_type {
+                    state.get(&src).copied().unwrap_or(Lattice::Bottom)
                 } else {
-                    Lattice::Candidate(src)
-                };
-                acc = acc.meet(contrib);
-                if acc == Lattice::Bottom {
-                    break;
+                    Lattice::Bottom
                 }
-            }
-            if acc != cur {
-                state.insert(val, acc);
-                changed = true;
+            } else {
+                Lattice::Candidate(src)
+            };
+            acc = acc.meet(contrib);
+            if acc == Lattice::Bottom {
+                break;
             }
         }
-    }
+        acc
+    });
 
     // Pass 2: inner loops invariant over a strictly dominating outer block parameter.
     let mut pass2: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
@@ -1849,51 +1963,40 @@ fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) 
         }
     }
     let pass2_keys: Vec<ValueId> = pass2.keys().collect();
-    let mut changed2 = !pass2_keys.is_empty();
-    while changed2 {
-        changed2 = false;
-        for &val in &pass2_keys {
-            let cur = pass2.get(&val).copied().unwrap_or(Lattice::Bottom);
-            if cur == Lattice::Bottom {
+    solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |val, pass2| {
+        let Some(&(block_idx, scalar_type)) = candidates.get(&val) else {
+            return Lattice::Bottom;
+        };
+        let Some(Some(sources)) = incoming.get(&val) else {
+            return Lattice::Bottom;
+        };
+        let mut acc = Lattice::Top;
+        for &src in sources {
+            if src == val {
                 continue;
             }
-            let Some(&(block_idx, scalar_type)) = candidates.get(&val) else {
-                continue;
-            };
-            let Some(Some(sources)) = incoming.get(&val) else {
-                continue;
-            };
-            let mut acc = Lattice::Top;
-            for &src in sources {
-                if src == val {
-                    continue;
-                }
-                let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&src) {
-                    if src_ty != scalar_type {
-                        Lattice::Bottom
-                    } else if cfg.strictly_dominates(src_block_idx, block_idx)
-                        && state.get(&src).copied() == Some(Lattice::Bottom)
-                    {
-                        Lattice::Candidate(src)
-                    } else if let Some(&p2) = pass2.get(&src) {
-                        p2
-                    } else {
-                        Lattice::Bottom
-                    }
+            let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&src) {
+                if src_ty != scalar_type {
+                    Lattice::Bottom
+                } else if cfg.strictly_dominates(src_block_idx, block_idx)
+                    && state.get(&src).copied() == Some(Lattice::Bottom)
+                {
+                    Lattice::Candidate(src)
+                } else if let Some(&p2) = pass2.get(&src) {
+                    p2
                 } else {
                     Lattice::Bottom
-                };
-                acc = acc.meet(contrib);
-                if acc == Lattice::Bottom {
-                    break;
                 }
-            }
-            if acc != cur {
-                pass2.insert(val, acc);
-                changed2 = true;
+            } else {
+                Lattice::Bottom
+            };
+            acc = acc.meet(contrib);
+            if acc == Lattice::Bottom {
+                break;
             }
         }
-    }
+        acc
+    });
 
     let has_any_candidate_root = candidates.keys().any(|val| {
         matches!(

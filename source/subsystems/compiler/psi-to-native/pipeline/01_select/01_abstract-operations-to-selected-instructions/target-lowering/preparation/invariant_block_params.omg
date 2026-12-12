@@ -152,7 +152,10 @@ machine reach_passes_loop(
         false -> reachable_mask,
         _ -> {
             let next_mask: u64 = reach_step_edges_loop(edges, edge_count, block_count, reachable_mask, 0u64);
-            reach_passes_loop(edges, edge_count, block_count, next_mask, remaining_passes - 1u64)
+            match next_mask == reachable_mask {
+                true -> reachable_mask,
+                false -> reach_passes_loop(edges, edge_count, block_count, next_mask, remaining_passes - 1u64)
+            }
         }
     }
 }
@@ -190,8 +193,7 @@ machine initialize_dominator_masks_loop(
     terminates by block_count - cursor
 {
     transition cursor < block_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             dominator_masks[cursor] = match mask_has_block(reachable_mask, cursor) {
                 false -> 0u64,
@@ -276,19 +278,20 @@ machine relax_dominators_once_loop(
     edges: @[CfgEdge],
     edge_count: u64,
     dominator_masks: @mutable [u64],
-    cursor: u64
-)
+    cursor: u64,
+    changed: bool
+) -> bool
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires cursor <= block_count
     terminates by block_count - cursor
 {
     transition cursor < block_count {
-        false -> {
-        },
+        false -> changed,
         _ -> {
             match cursor == entry_block || !mask_has_block(reachable_mask, cursor) {
-                true -> relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, cursor + 1u64),
+                true -> relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, cursor + 1u64, changed),
                 _ -> {
+                    let previous_dominators: u64 = dominator_masks[cursor];
                     let next_dominators: u64 = intersect_reachable_predecessors_loop(
                         cursor,
                         edges,
@@ -301,7 +304,16 @@ machine relax_dominators_once_loop(
                         false
                     );
                     dominator_masks[cursor] = next_dominators;
-                    relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, cursor + 1u64)
+                    relax_dominators_once_loop(
+                        block_count,
+                        entry_block,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        dominator_masks,
+                        cursor + 1u64,
+                        changed || next_dominators != previous_dominators
+                    )
                 }
             }
         }
@@ -321,11 +333,13 @@ machine relax_dominators_passes_loop(
     terminates by remaining_passes
 {
     transition remaining_passes > 0u64 {
-        false -> {
-        },
+        false -> {},
         _ -> {
-            relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, 0u64);
-            relax_dominators_passes_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, remaining_passes - 1u64)
+            let changed: bool = relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, 0u64, false);
+            match changed {
+                false -> {},
+                true -> relax_dominators_passes_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, remaining_passes - 1u64)
+            }
         }
     }
 }
@@ -693,8 +707,7 @@ machine initialize_pass1_states_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             let current_parameter: BlockParameterDeclaration = parameters[cursor];
             let eligible: bool = parameter_is_eligible(current_parameter, entry_block, block_count, reachable_mask, edges, edge_count, is_scalar_mode);
@@ -869,8 +882,7 @@ machine pass1_step_all_parameters_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             match pass1_states[cursor].state == LATTICE_BOTTOM {
                 true ->
@@ -954,8 +966,7 @@ machine pass1_fixpoint_loop(
     terminates by remaining_rounds
 {
     transition remaining_rounds > 0u64 {
-        false -> {
-        },
+        false -> {},
         _ -> {
             pass1_step_all_parameters_loop(
                 parameters,
@@ -1006,8 +1017,7 @@ machine initialize_pass2_states_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             let starts_top: bool = incoming_valid_flags[cursor] && pass1_states[cursor].state == LATTICE_BOTTOM;
             pass2_states[cursor] = match starts_top {
@@ -1173,8 +1183,7 @@ machine pass2_step_all_parameters_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             match pass2_states[cursor].state == LATTICE_BOTTOM {
                 true ->
@@ -1268,8 +1277,7 @@ machine pass2_fixpoint_loop(
     terminates by remaining_rounds
 {
     transition remaining_rounds > 0u64 {
-        false -> {
-        },
+        false -> {},
         _ -> {
             pass2_step_all_parameters_loop(
                 parameters,
@@ -1355,8 +1363,7 @@ machine select_resolved_roots_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             let current_parameter: BlockParameterDeclaration = parameters[cursor];
             let pass1_entry: LatticeEntry = pass1_states[cursor];
@@ -1427,8 +1434,7 @@ machine copy_bool_slice_loop(
     terminates by flag_count - cursor
 {
     transition cursor < flag_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             destination_flags[cursor] = source_flags[cursor];
             copy_bool_slice_loop(source_flags, destination_flags, flag_count, cursor + 1u64)
@@ -1471,20 +1477,17 @@ machine drop_chained_resolutions_once_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             match snapshot_resolved_flags[cursor] {
-                false -> {
-                },
+                false -> {},
                 _ ->
                     match identifier_is_resolved_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_roots[cursor], 0u64) {
                         true -> {
                             resolved_flags[cursor] = false;
                             resolved_roots[cursor] = 0u32;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
             };
             drop_chained_resolutions_once_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_flags, resolved_roots, cursor + 1u64)
@@ -1505,8 +1508,7 @@ machine chain_guard_fixpoint_loop(
     terminates by remaining_rounds
 {
     transition remaining_rounds > 0u64 {
-        false -> {
-        },
+        false -> {},
         _ -> {
             copy_bool_slice_loop(@resolved_flags[..], snapshot_resolved_flags, parameter_count, 0u64);
             drop_chained_resolutions_once_loop(parameters, parameter_count, @snapshot_resolved_flags[..], resolved_flags, resolved_roots, 0u64);
@@ -1560,14 +1562,12 @@ machine audit_all_uses_loop(
     terminates by use_count - cursor
 {
     transition cursor < use_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             let current_use: ParameterUseRow = uses[cursor];
             let resolved_index: u64 = find_resolved_index_by_identifier_loop(parameters, parameter_count, @resolved_flags[..], current_use.identifier, 0u64);
             match resolved_index < parameter_count {
-                false -> {
-                },
+                false -> {},
                 _ -> {
                     let use_dominated: bool = dominates(
                         reachable_mask,
@@ -1577,8 +1577,7 @@ machine audit_all_uses_loop(
                         current_use.use_block
                     );
                     match current_use.is_supported_use && use_dominated {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             resolved_flags[resolved_index] = false;
                             resolved_roots[resolved_index] = 0u32;
@@ -1707,8 +1706,7 @@ machine clear_resolved_flags_loop(
     terminates by parameter_count - cursor
 {
     transition cursor < parameter_count {
-        false -> {
-        },
+        false -> {},
         _ -> {
             resolved_flags[cursor] = false;
             clear_resolved_flags_loop(resolved_flags, parameter_count, cursor + 1u64)
@@ -1852,5 +1850,312 @@ public machine solve_invariant_block_parameters(
                     }
                 }
             }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// O(B)-space dominator-tree Euler-tour `(tin, tout)` timestamps for O(1)
+// `dominates(dominator, node)` queries. Mirrors `CfgDominance` in
+// `invariant_block_parameters.rs` 1:1.
+// ---------------------------------------------------------------------------
+
+public const EULER_MAX_BLOCKS: u64 = 16u64;
+public const IDOM_NONE: u64 = 16u64;
+
+public data DominatorTreeEuler [copy] {
+    block_count: u64;
+    reachable: [bool; 16];
+    tin: [u64; 16];
+    tout: [u64; 16];
+}
+
+public machine build_dominator_euler_from_idom(
+    block_count: u64,
+    entry_block: u64,
+    idom: @[u64]
+) -> DominatorTreeEuler {
+    mutable tree: DominatorTreeEuler;
+    tree.block_count = 0u64;
+    zero_tree_arrays(@mutable tree.reachable, @mutable tree.tin, @mutable tree.tout, 0u64);
+    match block_count <= EULER_MAX_BLOCKS && entry_block < block_count && idom.length >= block_count {
+        false -> tree,
+        true -> {
+            tree.block_count = block_count;
+            mark_reachable(idom, block_count, @mutable tree.reachable, 0u64);
+            mutable child_offsets: [u64; 17];
+            zero_offsets(@mutable child_offsets, block_count + 1u64, 0u64);
+            count_children(idom, block_count, entry_block, @mutable child_offsets, 0u64);
+            mutable child_cursors: [u64; 16];
+            prefix_sum_children(@mutable child_offsets, @mutable child_cursors, block_count, 0u64);
+            mutable child_targets: [u64; 16];
+            scatter_children(idom, block_count, entry_block, @mutable child_cursors, @mutable child_targets, 0u64);
+
+            mutable stack_nodes: [u64; 16];
+            mutable stack_cursors: [u64; 16];
+            tree.tin[entry_block] = 1u64;
+            stack_nodes[0u64] = entry_block;
+            stack_cursors[0u64] = child_offsets[entry_block];
+            let step_budget: u64 = block_count * 4u64;
+            euler_dfs(
+                block_count,
+                @child_offsets,
+                @child_targets,
+                @mutable stack_nodes,
+                @mutable stack_cursors,
+                1u64,
+                2u64,
+                @mutable tree.tin,
+                @mutable tree.tout,
+                step_budget
+            );
+            tree
+        }
+    }
+
+    machine zero_tree_arrays(
+        reachable: @mutable [bool; 16],
+        tin: @mutable [u64; 16],
+        tout: @mutable [u64; 16],
+        slot_index: u64
+    )
+        requires slot_index <= EULER_MAX_BLOCKS
+        terminates by EULER_MAX_BLOCKS - slot_index
+    {
+        transition slot_index < EULER_MAX_BLOCKS {
+            false -> {},
+            true -> {
+                reachable[slot_index] = false;
+                tin[slot_index] = 0u64;
+                tout[slot_index] = 0u64;
+                zero_tree_arrays(reachable, tin, tout, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine mark_reachable(
+        idom: @[u64],
+        block_count: u64,
+        reachable: @mutable [bool; 16],
+        block_index: u64
+    )
+        requires block_count <= EULER_MAX_BLOCKS && block_count <= idom.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                reachable[block_index] = idom[block_index] < block_count;
+                mark_reachable(idom, block_count, reachable, block_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_offsets(
+        offsets: @mutable [u64; 17],
+        limit_count: u64,
+        slot_index: u64
+    )
+        requires limit_count <= 17u64 && slot_index <= limit_count
+        terminates by limit_count - slot_index
+    {
+        transition slot_index < limit_count {
+            false -> {},
+            true -> {
+                offsets[slot_index] = 0u64;
+                zero_offsets(offsets, limit_count, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine count_children(
+        idom: @[u64],
+        block_count: u64,
+        entry_block: u64,
+        child_offsets: @mutable [u64; 17],
+        block_index: u64
+    )
+        requires block_count <= EULER_MAX_BLOCKS && block_count <= idom.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                let parent_index: u64 = idom[block_index];
+                match block_index != entry_block && parent_index < block_count {
+                    true -> {
+                        let offset_slot: u64 = parent_index + 1u64;
+                        match child_offsets[offset_slot] < EULER_MAX_BLOCKS {
+                            true -> {
+                                child_offsets[offset_slot] = child_offsets[offset_slot] + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_children(idom, block_count, entry_block, child_offsets, block_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_children(
+        offsets: @mutable [u64; 17],
+        cursors: @mutable [u64; 16],
+        block_count: u64,
+        block_index: u64
+    )
+        requires block_count <= EULER_MAX_BLOCKS && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                let running_total: u64 = offsets[block_index];
+                cursors[block_index] = running_total;
+                let degree: u64 = offsets[block_index + 1u64];
+                match running_total <= EULER_MAX_BLOCKS && degree <= EULER_MAX_BLOCKS - running_total {
+                    true -> {
+                        offsets[block_index + 1u64] = running_total + degree;
+                    },
+                    false -> {
+                        offsets[block_index + 1u64] = EULER_MAX_BLOCKS;
+                    }
+                };
+                prefix_sum_children(offsets, cursors, block_count, block_index + 1u64)
+            }
+        }
+    }
+
+    machine scatter_children(
+        idom: @[u64],
+        block_count: u64,
+        entry_block: u64,
+        cursors: @mutable [u64; 16],
+        targets: @mutable [u64; 16],
+        block_index: u64
+    )
+        requires block_count <= EULER_MAX_BLOCKS && block_count <= idom.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                let parent_index: u64 = idom[block_index];
+                match block_index != entry_block && parent_index < block_count {
+                    true -> {
+                        let write_slot: u64 = cursors[parent_index];
+                        match write_slot < EULER_MAX_BLOCKS {
+                            true -> {
+                                targets[write_slot] = block_index;
+                                cursors[parent_index] = write_slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_children(idom, block_count, entry_block, cursors, targets, block_index + 1u64)
+            }
+        }
+    }
+
+    machine euler_dfs(
+        block_count: u64,
+        child_offsets: @[u64; 17],
+        child_targets: @[u64; 16],
+        stack_nodes: @mutable [u64; 16],
+        stack_cursors: @mutable [u64; 16],
+        stack_depth: u64,
+        timer: u64,
+        tin: @mutable [u64; 16],
+        tout: @mutable [u64; 16],
+        budget: u64
+    )
+        requires block_count <= EULER_MAX_BLOCKS && stack_depth <= EULER_MAX_BLOCKS
+        requires timer <= 1024u64 && budget <= 64u64
+        terminates by budget
+    {
+        transition stack_depth == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top_index: u64 = stack_depth - 1u64;
+                let node_index: u64 = stack_nodes[top_index];
+                let cursor_index: u64 = stack_cursors[top_index];
+                match node_index < block_count {
+                    false -> euler_dfs(block_count, child_offsets, child_targets, stack_nodes, stack_cursors, top_index, timer, tin, tout, budget - 1u64),
+                    true -> {
+                        let child_end: u64 = child_offsets[node_index + 1u64];
+                        match cursor_index < child_end && cursor_index < EULER_MAX_BLOCKS && stack_depth < EULER_MAX_BLOCKS {
+                            true -> {
+                                let child_index: u64 = child_targets[cursor_index];
+                                stack_cursors[top_index] = cursor_index + 1u64;
+                                match child_index < block_count && tin[child_index] == 0u64 && timer < 1024u64 {
+                                    true -> {
+                                        tin[child_index] = timer;
+                                        stack_nodes[stack_depth] = child_index;
+                                        stack_cursors[stack_depth] = child_offsets[child_index];
+                                        euler_dfs(
+                                            block_count,
+                                            child_offsets,
+                                            child_targets,
+                                            stack_nodes,
+                                            stack_cursors,
+                                            stack_depth + 1u64,
+                                            timer + 1u64,
+                                            tin,
+                                            tout,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false ->
+                                        euler_dfs(
+                                            block_count,
+                                            child_offsets,
+                                            child_targets,
+                                            stack_nodes,
+                                            stack_cursors,
+                                            stack_depth,
+                                            timer,
+                                            tin,
+                                            tout,
+                                            budget - 1u64
+                                        )
+                                }
+                            },
+                            false -> {
+                                tout[node_index] = timer;
+                                let next_timer: u64 = match timer < 1024u64 {
+                                    true -> timer + 1u64,
+                                    false -> timer
+                                };
+                                euler_dfs(
+                                    block_count,
+                                    child_offsets,
+                                    child_targets,
+                                    stack_nodes,
+                                    stack_cursors,
+                                    top_index,
+                                    next_timer,
+                                    tin,
+                                    tout,
+                                    budget - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine euler_dominates(
+    tree: @DominatorTreeEuler,
+    dominator: u64,
+    node: u64
+) -> bool {
+    match dominator < tree.block_count && node < tree.block_count && tree.block_count <= EULER_MAX_BLOCKS {
+        false -> false,
+        true -> tree.reachable[dominator] && tree.reachable[node] && tree.tin[dominator] <= tree.tin[node] && tree.tout[node] <= tree.tout[dominator]
     }
 }
