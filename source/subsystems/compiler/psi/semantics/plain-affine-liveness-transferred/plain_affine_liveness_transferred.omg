@@ -360,22 +360,79 @@ machine liveness_sweep_loop(
     }
 }
 
+machine popcount_live_u64(
+    mask: u64,
+    bit: u64,
+    acc: u64
+) -> u64
+    requires bit <= 64u64 && acc <= bit
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    match bit < 64u64 {
+        false -> acc,
+        true -> {
+            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            popcount_live_u64(mask, bit + 1u64, acc + inc)
+        }
+    }
+}
+
+machine total_live_bits_loop(
+    live: @[u64],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires live.length <= 256u64
+    requires idx <= live.length
+    requires acc <= 16384u64
+    ensures result <= 16384u64
+    terminates by live.length - idx
+{
+    match idx < live.length {
+        false -> acc,
+        true -> {
+            let b: u64 = popcount_live_u64(live[idx], 0u64, 0u64);
+            let next_acc: u64 = acc +% b;
+            let clamped: u64 = match next_acc <= 16384u64 {
+                true -> next_acc,
+                false -> 16384u64
+            };
+            total_live_bits_loop(live, idx + 1u64, clamped)
+        }
+    }
+}
+
 machine liveness_fixpoint_loop(
     transfers: @[BlockTransferRow],
     succs: @[u64],
     live: @mutable [u64],
-    fuel: u64
+    prev_bits: u64,
+    steps: u64,
+    max_steps: u64
 )
-    terminates by fuel
+    requires live.length <= 256u64
+    requires prev_bits <= 16384u64
+    terminates by 16384u64 - prev_bits
 {
-    match fuel == 0u64 {
+    match steps >= max_steps {
         true -> {
         },
         false ->
             match liveness_sweep_loop(transfers, succs, live, 0u64, false) {
                 false -> {
                 },
-                true -> liveness_fixpoint_loop(transfers, succs, live, fuel - 1u64)
+                true -> {
+                    let next_bits: u64 = total_live_bits_loop(@live[..], 0u64, 0u64);
+                    match next_bits > prev_bits && 16384u64 - next_bits < 16384u64 - prev_bits {
+                        true -> liveness_fixpoint_loop(transfers, succs, live, next_bits, steps +% 1u64, max_steps),
+                        false -> {
+                        }
+                    }
+                }
             }
     }
 }
@@ -386,8 +443,14 @@ public machine live_entries_fixpoint(
     live_out: @mutable [u64],
     fuel: u64
 ) {
-    clear_u64_loop(live_out, 0u64);
-    liveness_fixpoint_loop(transfers, succs, live_out, fuel)
+    match live_out.length <= 256u64 {
+        false -> {
+        },
+        true -> {
+            clear_u64_loop(live_out, 0u64);
+            liveness_fixpoint_loop(transfers, succs, live_out, 0u64, 0u64, fuel)
+        }
+    }
 }
 
 machine find_last_use_loop(

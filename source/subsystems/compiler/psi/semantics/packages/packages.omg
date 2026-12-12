@@ -151,42 +151,37 @@ machine find_schema_bsearch(
     schemas: @[PackageSchemaRow],
     record: u64
 ) -> LookupIdx {
-    search(schemas, record, 0u64, schemas.length, 64u64)
+    search(schemas, record, 0u64, schemas.length)
 
     machine search(
         schemas: @[PackageSchemaRow],
         target: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        span: u64
     ) -> LookupIdx
-        requires lo <= hi
-        requires hi <= schemas.length
-        terminates by fuel
+        requires lo <= schemas.length
+        requires span <= schemas.length - lo
+        terminates by span
     {
-        transition lo < hi && fuel > 0u64 {
-            false -> LookupIdx { found: false, index: 0u64 },
-            true -> {
-                let half: u64 = (hi - lo) >> 1u64;
-                match half < hi - lo {
+        transition span == 0u64 {
+            true -> LookupIdx { found: false, index: 0u64 },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < schemas.length - lo {
+                    false -> LookupIdx { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = lo + half;
-                        match mid >= lo && mid < hi {
-                            true -> {
-                                let row: PackageSchemaRow = schemas[mid];
-                                match row.record == target {
-                                    true -> LookupIdx { found: true, index: mid },
-                                    _ ->
-                                        match row.record < target {
-                                            true -> search(schemas, target, mid + 1u64, hi, fuel - 1u64),
-                                            _ -> search(schemas, target, lo, mid, fuel - 1u64)
-                                        }
+                        let row: PackageSchemaRow = schemas[mid];
+                        match row.record == target {
+                            true -> LookupIdx { found: true, index: mid },
+                            _ ->
+                                match row.record < target {
+                                    true -> search(schemas, target, mid + 1u64, span_m1 - half),
+                                    _ -> search(schemas, target, lo, half)
                                 }
-                            },
-                            _ -> LookupIdx { found: false, index: 0u64 }
                         }
-                    },
-                    _ -> LookupIdx { found: false, index: 0u64 }
+                    }
                 }
             }
         }

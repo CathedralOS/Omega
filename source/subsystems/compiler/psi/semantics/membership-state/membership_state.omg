@@ -571,8 +571,33 @@ public machine domain_supplies(
         _ ->
             match actual_id == required_id {
                 true -> true,
-                _ -> reach(edges, actual_kind, bit_u64(actual_id as u64), required_id, 16u64)
+                _ -> {
+                    let init_mask: u64 = bit_u64(actual_id as u64);
+                    let init_bits: u64 = popcount_reached_mask(init_mask, 0u64, 0u64);
+                    reach(edges, actual_kind, init_mask, required_id, init_bits)
+                }
             }
+    }
+
+    machine popcount_reached_mask(
+        mask: u64,
+        bit: u64,
+        acc: u64
+    ) -> u64
+        requires bit <= 64u64 && acc <= bit
+        ensures result <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            false -> acc,
+            true -> {
+                let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                popcount_reached_mask(mask, bit + 1u64, acc + inc)
+            }
+        }
     }
 
     machine step_edges(
@@ -603,23 +628,25 @@ public machine domain_supplies(
         kind: u8,
         reached_mask: u64,
         target_id: u32,
-        fuel: u64
+        prev_bits: u64
     ) -> bool
-        terminates by fuel
+        requires prev_bits <= 64u64
+        terminates by 64u64 - prev_bits
     {
-        transition fuel > 0u64 {
-            false -> (reached_mask & bit_u64(target_id as u64)) != 0u64,
-            true -> {
-                let next_mask: u64 = step_edges(edges, kind, reached_mask, 0u64, reached_mask);
-                match (next_mask & bit_u64(target_id as u64)) != 0u64 {
-                    true -> true,
-                    _ ->
-                        match next_mask == reached_mask {
-                            true -> false,
-                            _ -> reach(edges, kind, next_mask, target_id, fuel - 1u64)
+        let next_mask: u64 = step_edges(edges, kind, reached_mask, 0u64, reached_mask);
+        match (next_mask & bit_u64(target_id as u64)) != 0u64 {
+            true -> true,
+            _ ->
+                match next_mask == reached_mask {
+                    true -> false,
+                    _ -> {
+                        let next_bits: u64 = popcount_reached_mask(next_mask, 0u64, 0u64);
+                        match next_bits > prev_bits && 64u64 - next_bits < 64u64 - prev_bits {
+                            true -> reach(edges, kind, next_mask, target_id, next_bits),
+                            _ -> (next_mask & bit_u64(target_id as u64)) != 0u64
                         }
+                    }
                 }
-            }
         }
     }
 }

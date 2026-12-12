@@ -113,27 +113,24 @@ machine pair_list_contains_loop(
     }
 }
 
-data FindAtomResult [copy] {
-    found: bool;
-    atom: Atom;
-}
-
-machine find_eq_next_loop(
+machine find_eq_next_unvisited_loop(
     eqs: [AtomPair; 16],
     len: u64,
     cur: Atom,
+    visited_mask: u64,
     idx: u64
-) -> FindAtomResult
+) -> u64
     requires len <= 16u64
     requires idx <= len
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> FindAtomResult { found: false, atom: cur },
+        true -> 16u64,
         false -> {
-            transition (atom_eq(eqs[idx].left, cur)) {
-                true -> FindAtomResult { found: true, atom: eqs[idx].right },
-                false -> find_eq_next_loop(eqs, len, cur, idx + 1u64)
+            let bit: u64 = 1u64 << idx;
+            transition ((visited_mask & bit) == 0u64 && atom_eq(eqs[idx].left, cur)) {
+                true -> idx,
+                false -> find_eq_next_unvisited_loop(eqs, len, cur, visited_mask, idx + 1u64)
             }
         }
     }
@@ -143,17 +140,19 @@ machine representative_loop(
     eqs: [AtomPair; 16],
     len: u64,
     cur: Atom,
-    fuel: u64
+    visited_mask: u64,
+    rem_edges: u64
 ) -> Atom
     requires len <= 16u64
-    terminates by fuel
+    requires rem_edges <= 16u64
+    terminates by rem_edges
 {
-    transition (fuel == 0u64) {
+    transition (rem_edges == 0u64) {
         true -> cur,
         false -> {
-            let step: FindAtomResult = find_eq_next_loop(eqs, len, cur, 0u64);
-            transition (step.found) {
-                true -> representative_loop(eqs, len, step.atom, fuel - 1u64),
+            let hit: u64 = find_eq_next_unvisited_loop(eqs, len, cur, visited_mask, 0u64);
+            transition (hit < len) {
+                true -> representative_loop(eqs, len, eqs[hit].right, visited_mask | (1u64 << hit), rem_edges - 1u64),
                 false -> cur
             }
         }
@@ -166,7 +165,7 @@ public machine representative(
 ) -> Atom
     requires b.eq_len <= 16u64
 {
-    representative_loop(b.eqs, b.eq_len, a, 16u64)
+    representative_loop(b.eqs, b.eq_len, a, 0u64, b.eq_len)
 }
 
 public machine add_equal(

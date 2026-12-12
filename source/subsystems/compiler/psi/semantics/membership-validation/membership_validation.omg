@@ -94,30 +94,26 @@ public machine transport_scalar_bindings(
         facts: @[ScalarFactRow],
         target_id: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= facts.length
-        terminates by fuel
+        requires lo <= facts.length
+        requires span <= facts.length - lo
+        terminates by span
     {
-        transition lo < hi && fuel > 0u64 {
-            false -> lo,
-            true -> {
-                let half: u64 = (hi - lo) >> 1u64;
-                match half < hi - lo {
+        transition span == 0u64 {
+            true -> lo,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < facts.length - lo {
+                    false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
-                        match mid >= lo && mid < hi {
-                            true ->
-                                match facts[mid].value_id < target_id {
-                                    true -> lower_bound(facts, target_id, mid + 1u64, hi, fuel - 1u64),
-                                    _ -> lower_bound(facts, target_id, lo, mid, fuel - 1u64)
-                                },
-                            _ -> lo
+                        match facts[mid].value_id < target_id {
+                            true -> lower_bound(facts, target_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(facts, target_id, lo, half)
                         }
-                    },
-                    _ -> lo
+                    }
                 }
             }
         }
@@ -176,7 +172,7 @@ public machine transport_scalar_bindings(
                 match b.source_kind != BIND_VALUE {
                     true -> walk_bindings(facts, bindings, out, bi + 1u64, written),
                     _ -> {
-                        let start: u64 = lower_bound(facts, b.source_id, 0u64, facts.length, 64u64);
+                        let start: u64 = lower_bound(facts, b.source_id, 0u64, facts.length);
                         let next_w: u64 = match start <= facts.length {
                             true -> copy_matching(facts, b.source_id, b.destination_id, out, start, written),
                             _ -> written
