@@ -642,10 +642,35 @@ public machine mp_conjuncts(
                 _ -> {
                     mutable stack: [u64; 32];
                     mutable sp: u64 = 0u64;
+                    mutable visited: [u8; 64];
+                    zero_visited(@mutable visited[..], 0u64);
+                    visited[root] = 1u8;
                     push_members_rev(mp, root_node.a, root_node.b, @mutable stack, @mutable sp);
-                    walk(mp, limit, @mutable stack, @mutable sp, out, out_len, 1024u64);
+                    let init_sp: u64 = match sp <= 32u64 {
+                        true -> sp,
+                        _ -> 32u64
+                    };
+                    let rem0: u64 = limit - 1u64;
+                    walk(mp, limit, @mutable stack, init_sp, @mutable visited[..], rem0, out, out_len);
                     true
                 }
+            }
+        }
+    }
+
+    machine zero_visited(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires buf.length == 64u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        match idx >= 64u64 {
+            true -> {
+            },
+            _ -> {
+                buf[idx] = 0u8;
+                zero_visited(buf, idx + 1u64)
             }
         }
     }
@@ -691,24 +716,42 @@ public machine mp_conjuncts(
         mp: @MachinePropositions,
         limit: u64,
         stack: @mutable [u64; 32],
-        sp: @mutable u64,
+        sp_val: u64,
+        visited: @mutable [u8],
+        rem_unvisited: u64,
         out: @mutable [u64; 32],
-        out_len: @mutable u64,
-        fuel: u64
+        out_len: @mutable u64
     )
-        requires limit <= MP_MAX_NODES
-        terminates by fuel
+        requires limit <= 64u64 && sp_val <= 32u64 && visited.length == 64u64 && rem_unvisited <= 64u64
+        terminates by 33u64 * rem_unvisited + sp_val
     {
-        transition fuel > 0u64 && $sp > 0u64 && $sp <= MP_MAX_SCRATCH {
+        transition sp_val > 0u64 {
             true -> {
-                let next_sp: u64 = $sp - 1u64;
-                $sp = next_sp;
+                let next_sp: u64 = sp_val - 1u64;
                 let cur: u64 = stack[next_sp];
                 match cur < limit {
                     true -> {
                         let node: PropNode = mp.nodes[cur];
                         match node.kind == NODE_CONJUNCTION {
-                            true -> push_members_rev(mp, node.a, node.b, stack, sp),
+                            true ->
+                                match visited[cur] != 0u8 || rem_unvisited == 0u64 {
+                                    true -> walk(mp, limit, stack, next_sp, visited, rem_unvisited, out, out_len),
+                                    _ -> {
+                                        visited[cur] = 1u8;
+                                        mutable pushed_sp: u64 = next_sp;
+                                        push_members_rev(mp, node.a, node.b, stack, @mutable pushed_sp);
+                                        let clamped_sp: u64 = match pushed_sp <= 32u64 {
+                                            true -> pushed_sp,
+                                            _ -> 32u64
+                                        };
+                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                        match 33u64 * next_rem + clamped_sp < 33u64 * rem_unvisited + sp_val {
+                                            true -> walk(mp, limit, stack, clamped_sp, visited, next_rem, out, out_len),
+                                            _ -> {
+                                            }
+                                        }
+                                    }
+                                },
                             _ -> {
                                 let pos: u64 = $out_len;
                                 match pos < MP_MAX_SCRATCH {
@@ -719,13 +762,12 @@ public machine mp_conjuncts(
                                     _ -> {
                                     }
                                 };
+                                walk(mp, limit, stack, next_sp, visited, rem_unvisited, out, out_len)
                             }
-                        };
+                        }
                     },
-                    _ -> {
-                    }
-                };
-                walk(mp, limit, stack, sp, out, out_len, fuel - 1u64)
+                    _ -> walk(mp, limit, stack, next_sp, visited, rem_unvisited, out, out_len)
+                }
             },
             _ -> {
             }

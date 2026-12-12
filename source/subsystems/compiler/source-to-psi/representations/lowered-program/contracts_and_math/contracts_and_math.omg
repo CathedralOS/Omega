@@ -357,7 +357,7 @@ public machine classify_operand_law(
         from_left: false,
         product_first: false
     };
-    peel_pi(nodes, statement, 0u64, 0u64, 0u64, 0u64, nodes.length, none_law)
+    peel_pi(nodes, statement, 0u64, 0u64, 0u64, 0u64, none_law)
 
     machine is_var(
         ns: @[TermNode],
@@ -557,13 +557,13 @@ public machine classify_operand_law(
         d0: u64,
         d1: u64,
         d2: u64,
-        fuel: u64,
         none_res: OperandLawResult
     ) -> OperandLawResult
+        requires count <= 3u64
         reaches none
-        terminates by fuel
+        terminates by 3u64 - count
     {
-        match fuel == 0u64 || cur >= ns.length {
+        match cur >= ns.length {
             true -> none_res,
             false ->
                 match ns[cur].kind == TERM_PI {
@@ -575,11 +575,11 @@ public machine classify_operand_law(
                                 let dom: u64 = ns[cur].a;
                                 let cod: u64 = ns[cur].b;
                                 match count == 0u64 {
-                                    true -> peel_pi(ns, cod, 1u64, dom, d1, d2, fuel - 1u64, none_res),
+                                    true -> peel_pi(ns, cod, 1u64, dom, d1, d2, none_res),
                                     false ->
                                         match count == 1u64 {
-                                            true -> peel_pi(ns, cod, 2u64, d0, dom, d2, fuel - 1u64, none_res),
-                                            false -> peel_pi(ns, cod, 3u64, d0, d1, dom, fuel - 1u64, none_res)
+                                            true -> peel_pi(ns, cod, 2u64, d0, dom, d2, none_res),
+                                            false -> peel_pi(ns, cod, 3u64, d0, d1, dom, none_res)
                                         }
                                 }
                             }
