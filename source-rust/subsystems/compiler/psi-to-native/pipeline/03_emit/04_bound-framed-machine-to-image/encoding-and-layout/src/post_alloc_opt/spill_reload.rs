@@ -77,35 +77,85 @@ impl SlotKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Eq)]
 struct SlotState {
-    regs: [Option<SlotKey>; MAX_REGS],
+    occupied: u32,
+    regs: [SlotKey; MAX_REGS],
+}
+
+impl PartialEq for SlotState {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if self.occupied != other.occupied {
+            return false;
+        }
+        let mut mask = self.occupied;
+        while mask != 0 {
+            let reg = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.regs[reg] != other.regs[reg] {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 impl SlotState {
+    const DUMMY_KEY: SlotKey = SlotKey {
+        offset: 0,
+        size: NonZeroU8::MIN,
+    };
+
     const EMPTY: Self = Self {
-        regs: [None; MAX_REGS],
+        occupied: 0,
+        regs: [Self::DUMMY_KEY; MAX_REGS],
     };
 
     #[inline]
     fn clear(&mut self) {
-        self.regs = [None; MAX_REGS];
+        self.occupied = 0;
+    }
+
+    #[inline]
+    fn get(&self, reg: usize) -> Option<SlotKey> {
+        ((self.occupied & (1u32 << reg)) != 0).then(|| self.regs[reg])
+    }
+
+    #[inline]
+    fn set(&mut self, reg: usize, slot: Option<SlotKey>) {
+        let bit = 1u32 << reg;
+        match slot {
+            Some(key) => {
+                self.regs[reg] = key;
+                self.occupied |= bit;
+            }
+            None => {
+                self.occupied &= !bit;
+            }
+        }
+    }
+
+    #[inline]
+    fn clear_mask(&mut self, mask: u32) {
+        self.occupied &= !mask;
     }
 
     #[inline]
     fn keep_only_non_escaping(&mut self, escape: &StackEscapeInfo) {
-        if !escape.any_escape {
+        if !escape.any_escape || self.occupied == 0 {
             return;
         }
         if escape.unknown_escape {
             self.clear();
             return;
         }
-        for slot in &mut self.regs {
-            if let Some(key) = *slot
-                && !escape.is_slot_non_escaping(key)
-            {
-                *slot = None;
+        let mut mask = self.occupied;
+        while mask != 0 {
+            let reg = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if !escape.is_slot_non_escaping(self.regs[reg]) {
+                self.occupied &= !(1u32 << reg);
             }
         }
     }
@@ -116,32 +166,34 @@ impl SlotState {
             self.clear();
             return;
         }
-        for (reg, slot) in self.regs.iter_mut().enumerate() {
-            if (keep_mask & (1u32 << reg)) == 0 {
-                *slot = None;
-            } else if let Some(key) = *slot
-                && !escape.is_slot_non_escaping(key)
-            {
-                *slot = None;
-            }
-        }
+        self.occupied &= keep_mask;
+        self.keep_only_non_escaping(escape);
     }
 
     #[inline]
     fn invalidate_overlapping_slot(&mut self, offset: i64, size: u8) {
-        for slot in &mut self.regs {
-            if let Some(existing) = *slot
-                && existing.overlaps(offset, size)
-            {
-                *slot = None;
+        let mut mask = self.occupied;
+        while mask != 0 {
+            let reg = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.regs[reg].overlaps(offset, size) {
+                self.occupied &= !(1u32 << reg);
             }
         }
     }
 
     #[inline]
     fn find_reg_holding(&self, key: SlotKey, reg_count: usize) -> Option<u8> {
-        for (reg, slot) in self.regs[..reg_count].iter().enumerate() {
-            if *slot == Some(key) {
+        let reg_limit_mask = if reg_count >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << reg_count) - 1
+        };
+        let mut mask = self.occupied & reg_limit_mask;
+        while mask != 0 {
+            let reg = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.regs[reg] == key {
                 return Some(reg as u8);
             }
         }
@@ -150,10 +202,19 @@ impl SlotState {
 
     #[inline]
     fn intersect(&self, other: &Self, reg_count: usize) -> Self {
+        let reg_limit_mask = if reg_count >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << reg_count) - 1
+        };
         let mut out = Self::EMPTY;
-        for reg in 0..reg_count {
-            if self.regs[reg].is_some() && self.regs[reg] == other.regs[reg] {
+        let mut mask = self.occupied & other.occupied & reg_limit_mask;
+        while mask != 0 {
+            let reg = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.regs[reg] == other.regs[reg] {
                 out.regs[reg] = self.regs[reg];
+                out.occupied |= 1u32 << reg;
             }
         }
         out
@@ -198,7 +259,7 @@ pub(super) fn eliminate_redundant_spill_reloads(
         for row in &fragment.blocks[block_idx].instructions {
             step_row_analyze(row, &mut state, architecture, &escape);
         }
-        for &succ in &succs[block_idx] {
+        for &succ in succs.of(block_idx) {
             let merged = match in_state[succ] {
                 None => state,
                 Some(existing) => existing.intersect(&state, reg_count),
@@ -242,7 +303,19 @@ pub(super) fn eliminate_redundant_spill_reloads(
     changed
 }
 
-pub(super) fn build_successors(fragment: &FunctionFragment) -> Vec<Vec<usize>> {
+pub(super) struct SuccessorGraph {
+    offsets: Vec<usize>,
+    targets: Vec<usize>,
+}
+
+impl SuccessorGraph {
+    #[inline]
+    fn of(&self, block: usize) -> &[usize] {
+        &self.targets[self.offsets[block]..self.offsets[block + 1]]
+    }
+}
+
+pub(super) fn build_successors(fragment: &FunctionFragment) -> SuccessorGraph {
     let n = fragment.blocks.len();
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
     let id_to_idx: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
@@ -279,30 +352,33 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Vec<Vec<usize>> {
         }
     };
 
-    let mut succs = vec![Vec::new(); n];
+    let mut offsets = Vec::with_capacity(n + 1);
+    let mut targets = Vec::with_capacity(n.saturating_mul(2));
+    offsets.push(0);
     for (src, block) in fragment.blocks.iter().enumerate() {
+        let start = targets.len();
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block)
-                            && !succs[src].contains(&dst)
+                            && !targets[start..].contains(&dst)
                         {
-                            succs[src].push(dst);
+                            targets.push(dst);
                         }
                         terminated = true;
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block)
-                            && !succs[src].contains(&t)
+                            && !targets[start..].contains(&t)
                         {
-                            succs[src].push(t);
+                            targets.push(t);
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block)
-                            && !succs[src].contains(&f)
+                            && !targets[start..].contains(&f)
                         {
-                            succs[src].push(f);
+                            targets.push(f);
                         }
                         terminated = true;
                     }
@@ -325,11 +401,12 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Vec<Vec<usize>> {
                 terminated = true;
             }
         }
-        if !terminated && src + 1 < n {
-            succs[src].push(src + 1);
+        if !terminated && src + 1 < n && !targets[start..].contains(&(src + 1)) {
+            targets.push(src + 1);
         }
+        offsets.push(targets.len());
     }
-    succs
+    SuccessorGraph { offsets, targets }
 }
 
 /// Per-function stack-escape classification distinguishing non-escaping compiler
@@ -531,16 +608,16 @@ fn step_row_rewrite(
                 if let Some((dst, disp)) = match_x86_64_load_rsp64(&row.bytes)
                     && let Some(key) = SlotKey::new(disp, 8)
                 {
-                    if state.regs[usize::from(dst)] == Some(key) {
+                    if state.get(usize::from(dst)) == Some(key) {
                         row.bytes.clear();
                         return true;
                     }
                     if let Some(src) = state.find_reg_holding(key, reg_count) {
                         encode_x86_64_mov_r64_r64(src, dst, &mut row.bytes);
-                        state.regs[usize::from(dst)] = Some(key);
+                        state.set(usize::from(dst), Some(key));
                         return true;
                     }
-                    state.regs[usize::from(dst)] = Some(key);
+                    state.set(usize::from(dst), Some(key));
                     return false;
                 }
             }
@@ -554,7 +631,7 @@ fn step_row_rewrite(
                     && let Some(key) = SlotKey::new(op.offset, 8)
                 {
                     let dst = op.rt as u8;
-                    if state.regs[usize::from(dst)] == Some(key) {
+                    if state.get(usize::from(dst)) == Some(key) {
                         row.bytes.clear();
                         return true;
                     }
@@ -562,10 +639,10 @@ fn step_row_rewrite(
                         let mov = encode_aarch64_mov_x(dst, src);
                         row.bytes.clear();
                         row.bytes.extend_from_slice(&mov.to_le_bytes());
-                        state.regs[usize::from(dst)] = Some(key);
+                        state.set(usize::from(dst), Some(key));
                         return true;
                     }
-                    state.regs[usize::from(dst)] = Some(key);
+                    state.set(usize::from(dst), Some(key));
                     return false;
                 }
             }
@@ -596,21 +673,22 @@ fn apply_call_effect(state: &mut SlotState, architecture: Architecture, escape: 
 
 fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
     if let Some((dst, disp)) = match_x86_64_load_rsp64(bytes) {
-        state.regs[usize::from(dst)] = SlotKey::new(disp, 8);
+        state.set(usize::from(dst), SlotKey::new(disp, 8));
         return;
     }
     if let Some((src, disp)) = match_x86_64_store_rsp64(bytes) {
         state.invalidate_overlapping_slot(disp, 8);
-        state.regs[usize::from(src)] = SlotKey::new(disp, 8);
+        state.set(usize::from(src), SlotKey::new(disp, 8));
         return;
     }
     if let Some((src, dst)) = match_x86_64_mov_r64_r64(bytes) {
         if dst == X86_RSP {
             state.clear();
         } else if src == X86_RSP {
-            state.regs[usize::from(dst)] = None;
+            state.set(usize::from(dst), None);
         } else {
-            state.regs[usize::from(dst)] = state.regs[usize::from(src)];
+            let copied = state.get(usize::from(src));
+            state.set(usize::from(dst), copied);
         }
         return;
     }
@@ -620,7 +698,7 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
         if dst == X86_RSP {
             state.clear();
         } else {
-            state.regs[usize::from(dst)] = None;
+            state.set(usize::from(dst), None);
         }
         return;
     }
@@ -661,13 +739,7 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
         MemAccess::None | MemAccess::Load(_) => {}
     }
     let written_gprs = (d.writes as u32) & 0xffff;
-    if written_gprs != 0 {
-        for (reg, slot) in state.regs[..16].iter_mut().enumerate() {
-            if (written_gprs & (1u32 << reg)) != 0 {
-                *slot = None;
-            }
-        }
-    }
+    state.clear_mask(written_gprs);
 }
 
 fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
@@ -681,15 +753,16 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeI
         && op.rt < 31
     {
         if op.is_load {
-            state.regs[op.rt as usize] = SlotKey::new(op.offset, 8);
+            state.set(op.rt as usize, SlotKey::new(op.offset, 8));
             return;
         }
         state.invalidate_overlapping_slot(op.offset, 8);
-        state.regs[op.rt as usize] = SlotKey::new(op.offset, 8);
+        state.set(op.rt as usize, SlotKey::new(op.offset, 8));
         return;
     }
     if let Some((src, dst)) = match_aarch64_mov_x(word) {
-        state.regs[usize::from(dst)] = state.regs[usize::from(src)];
+        let copied = state.get(usize::from(src));
+        state.set(usize::from(dst), copied);
         return;
     }
 
@@ -712,13 +785,7 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeI
         MemAccess::None | MemAccess::Load(_) => {}
     }
     let written_gprs = (d.writes as u32) & 0x7fff_ffff;
-    if written_gprs != 0 {
-        for (reg, slot) in state.regs.iter_mut().enumerate() {
-            if (written_gprs & (1u32 << reg)) != 0 {
-                *slot = None;
-            }
-        }
-    }
+    state.clear_mask(written_gprs);
 }
 
 /// Match `mov [rsp + disp], r64` (`REX.W 0x8b /r` with SIB `0x24`, `dst != rsp`).

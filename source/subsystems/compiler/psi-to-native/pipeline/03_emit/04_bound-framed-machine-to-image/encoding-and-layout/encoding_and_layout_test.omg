@@ -6,6 +6,7 @@ use branch_patching.omg as bp;
 use ordinary_order.omg as oo;
 use text_placement.omg as tplace;
 use post_alloc_scheduler.omg as pas;
+use spill_reload.omg as sr;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -689,4 +690,185 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
     ];
     let r3: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_alias[..], @mutable ws);
     require_true(r3.ok && !r3.changed);
+}
+
+public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. x86-64 RSP load/store matchers (disp0, disp8 signed, disp32 signed) & mov r64,r64 roundtrip.
+    let x86_ld0: [u8; 4] = [0x48u8, 0x8bu8, 0x04u8, 0x24u8]; // mov rax, [rsp]
+    let m0: |sr|::X86MemMatch = |sr|::match_x86_64_load_rsp64(@x86_ld0[..]);
+    require_true(m0.matched && m0.reg == 0u8 && m0.disp == 0i64);
+
+    let x86_st_neg8: [u8; 5] = [0x4cu8, 0x89u8, 0x44u8, 0x24u8, 0xf8u8]; // mov [rsp-8], r8
+    let m1: |sr|::X86MemMatch = |sr|::match_x86_64_store_rsp64(@x86_st_neg8[..]);
+    require_true(m1.matched && m1.reg == 8u8 && m1.disp == -8i64);
+
+    let x86_ld256: [u8; 8] = [0x48u8, 0x8bu8, 0x8cu8, 0x24u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8]; // mov rcx, [rsp+256]
+    let m2: |sr|::X86MemMatch = |sr|::match_x86_64_load_rsp64(@x86_ld256[..]);
+    require_true(m2.matched && m2.reg == 1u8 && m2.disp == 256i64);
+
+    let enc_mov: [u8; 3] = |sr|::encode_x86_64_mov_r64_r64(12u8, 3u8); // mov rbx, r12
+    let mm: |sr|::MovRegMatch = |sr|::match_x86_64_mov_r64_r64(@enc_mov[..]);
+    require_true(mm.matched && mm.src == 12u8 && mm.dst == 3u8);
+
+    // Register-only x86-64 matchers: movsxd r9, eax; cmove rdx, rcx; setne dh (-> rdx).
+    let movsxd_b: [u8; 3] = [0x4cu8, 0x63u8, 0xc8u8];
+    let rw0: |sr|::RegOnlyWriteMatch = |sr|::match_x86_64_reg_only_write(@movsxd_b[..]);
+    require_true(rw0.matched && rw0.dst == 9u8);
+    let setne_dh: [u8; 3] = [0x0fu8, 0x95u8, 0xc6u8];
+    let rw1: |sr|::RegOnlyWriteMatch = |sr|::match_x86_64_reg_only_write(@setne_dh[..]);
+    require_true(rw1.matched && rw1.dst == 2u8);
+
+    // 2. AArch64 SP load/store & mov xDst, xSrc roundtrip.
+    let a64_ld: |sr|::Aarch64SpMemMatch = |sr|::match_aarch64_sp_x_mem(0xf940_0be5u32); // ldr x5, [sp, #16]
+    require_true(a64_ld.matched && a64_ld.is_load && a64_ld.rt == 5u8 && a64_ld.offset == 16i64);
+    let a64_mv: u32 = |sr|::encode_aarch64_mov_x(2u8, 19u8);
+    let a64_mm: |sr|::MovRegMatch = |sr|::match_aarch64_mov_x(a64_mv);
+    require_true(a64_mm.matched && a64_mm.src == 19u8 && a64_mm.dst == 2u8);
+
+    // 3. Multi-block diamond CFG dataflow with callee-saved preservation across calls:
+    //   B0: store [rsp+16] <- rbx (3); store [rsp+24] <- rax (0); branch -> B1, B2
+    //   B1: call (preserves rbx=3 [non-escaping], clobbers rax=0); jump -> B3
+    //   B2: write_gprs(rax); jump -> B3
+    //   B3: load rbx <- [rsp+16] (SAME-REG REDUNDANT -> DELETE!),
+    //       load rcx (1) <- [rsp+16] (CROSS-REG FORWARD from rbx -> MOV rbx->rcx!),
+    //       load rax (0) <- [rsp+24] (CLOBBERED in B1&B2 -> NONE).
+    let no_ranges: [|sr|::EscapeRange; 0] = [];
+    let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let blocks: [|sr|::SpillBlockSpec; 4] = [
+        |sr|::SpillBlockSpec {
+            row_start: 0u64,
+            row_len: 2u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 2u64,
+            row_len: 1u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 3u64,
+            row_len: 1u64,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 4u64,
+            row_len: 3u64,
+            succ_start: 4u64,
+            succ_len: 0u64
+        }
+    ];
+    let succs: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    let rows: [|sr|::SpillRowSpec; 7] = [
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 3u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 24i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_CALL,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_WRITE_GPRS,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 1u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 3u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 1u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 24i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        }
+    ];
+    mutable in_init: [bool; 4];
+    mutable in_states: [|sr|::SlotState; 4];
+    mutable wq: [u64; 16];
+    mutable inq: [bool; 4];
+    mutable rewrites: [|sr|::SpillRewriteOut; 7];
+
+    let df: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @blocks[..],
+        @rows[..],
+        @succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable wq[..],
+        @mutable inq[..],
+        @mutable rewrites[..]
+    );
+    require_true(df.ok && df.changed && df.deleted_count == 1u64 && df.forwarded_count == 1u64);
+    require_true(rewrites[4u64].kind == |sr|::REWRITE_DELETE);
+    require_true(rewrites[5u64].kind == |sr|::REWRITE_MOV_REG && rewrites[5u64].src_reg == 3u8 && rewrites[5u64].dst_reg == 1u8);
+    require_true(rewrites[6u64].kind == |sr|::REWRITE_NONE);
+
+    // 4. Unknown stack escape clears cached slots across calls so B3's reload of [rsp+16] is NOT deleted.
+    let unk_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: true };
+    let df_esc: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @blocks[..],
+        @rows[..],
+        @succs[..],
+        unk_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable wq[..],
+        @mutable inq[..],
+        @mutable rewrites[..]
+    );
+    require_true(df_esc.ok && df_esc.deleted_count == 0u64 && df_esc.forwarded_count == 1u64);
+    require_true(rewrites[4u64].kind == |sr|::REWRITE_NONE);
+    require_true(rewrites[5u64].kind == |sr|::REWRITE_MOV_REG && rewrites[5u64].src_reg == 3u8);
 }
