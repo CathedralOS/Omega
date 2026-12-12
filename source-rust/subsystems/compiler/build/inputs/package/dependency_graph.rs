@@ -9,7 +9,6 @@ use crate::BuildDeclarationKind;
 use crate::build_declarations::DependencyPurpose;
 use declaration_scope::PackageDeclarationScope;
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyClosure {
@@ -157,12 +156,9 @@ impl PackageCompilationInputs {
         self.source
             .packages
             .iter()
-            .flat_map(move |(&requester, record)| {
-                let edges = match purpose {
-                    DependencyPurpose::Build => &record.build_dependencies,
-                    DependencyPurpose::Product => &record.dependencies,
-                };
-                edges.iter().map(move |(alias, edge)| {
+            .flat_map(move |(requester, record)| {
+                let requester = *requester;
+                record.edges(purpose).iter().map(move |(alias, edge)| {
                     PackageDependencyBinding::for_purpose(requester, alias, edge.target, purpose)
                         .with_max_reach(edge.max_reach.clone())
                 })
@@ -175,30 +171,21 @@ impl PackageCompilationInputs {
         &self,
         purpose: DependencyPurpose,
     ) -> Vec<semantic_vocabulary::dependency_reach::DependencyServiceEdge> {
-        let package_count = self.source.packages.len();
-        let mut identities = Vec::with_capacity(package_count);
-        let mut records = Vec::with_capacity(package_count);
-        for (&identity, record) in &self.source.packages {
-            identities.push(identity);
-            records.push(record);
-        }
-        let Ok(root_index) = identities.binary_search(&self.root()) else {
+        let packages = &self.source.packages;
+        let Some(root_index) = self.source.package_index(self.root()) else {
             return Vec::new();
         };
         let mut edges = Vec::new();
         let mut pending = vec![root_index];
-        let mut visited = vec![false; package_count];
+        let mut visited = vec![false; packages.len()];
         while let Some(requester_index) = pending.pop() {
             if visited[requester_index] {
                 continue;
             }
             visited[requester_index] = true;
-            let requester = identities[requester_index];
-            let record = records[requester_index];
-            let dependencies = match self.declaration_selection_purpose(requester, purpose) {
-                DependencyPurpose::Build => &record.build_dependencies,
-                DependencyPurpose::Product => &record.dependencies,
-            };
+            let (requester, record) = &packages[requester_index];
+            let requester = *requester;
+            let dependencies = record.edges(self.declaration_selection_purpose(requester, purpose));
             for (alias, dependency) in dependencies {
                 edges.push(
                     semantic_vocabulary::dependency_reach::DependencyServiceEdge {
@@ -208,7 +195,7 @@ impl PackageCompilationInputs {
                         max_reach: dependency.max_reach.clone(),
                     },
                 );
-                if let Ok(target_index) = identities.binary_search(&dependency.target) {
+                if let Some(target_index) = self.source.package_index(dependency.target) {
                     pending.push(target_index);
                 }
             }
@@ -222,12 +209,10 @@ impl PackageCompilationInputs {
         purpose: DependencyPurpose,
         alias: &str,
     ) -> Option<&semantic_vocabulary::dependency_reach::DependencyReach> {
-        let record = self.source.packages.get(&requester)?;
-        let edges = match purpose {
-            DependencyPurpose::Build => &record.build_dependencies,
-            DependencyPurpose::Product => &record.dependencies,
-        };
-        edges.get(alias).map(|edge| &edge.max_reach)
+        let record = self.source.package(requester)?;
+        record
+            .dependency(purpose, alias)
+            .map(|edge| &edge.max_reach)
     }
 
     pub(crate) fn declaration_selection_purpose(
@@ -250,20 +235,18 @@ impl PackageCompilationInputs {
     /// A Build uses its own Build edges. Imported source always uses its supplier's Product edges.
     pub fn declaration_scope(&self, purpose: DependencyPurpose) -> PackageDeclarationScope {
         let packages = &self.source.packages;
-        let edges = packages.iter().flat_map(|(&requester, record)| {
-            let dependencies = match self.declaration_selection_purpose(requester, purpose) {
-                DependencyPurpose::Build => &record.build_dependencies,
-                DependencyPurpose::Product => &record.dependencies,
-            };
+        let edges = packages.iter().flat_map(|(requester, record)| {
+            let requester = *requester;
+            let dependencies = record.edges(self.declaration_selection_purpose(requester, purpose));
             dependencies
-                .values()
-                .map(move |edge| (requester, edge.target))
+                .iter()
+                .map(move |(_, edge)| (requester, edge.target))
         });
-        PackageDeclarationScope::from_direct_dependencies(packages.keys(), edges)
+        PackageDeclarationScope::from_direct_dependencies(packages.iter().map(|(id, _)| id), edges)
             .with_package_names(
                 packages
                     .iter()
-                    .map(|(&id, record)| (id, record.canonical_name.clone())),
+                    .map(|(id, record)| (*id, record.canonical_name.clone())),
             )
     }
     pub fn direct_dependencies(
@@ -271,15 +254,10 @@ impl PackageCompilationInputs {
         purpose: DependencyPurpose,
     ) -> impl Iterator<Item = (&str, PackageKeyIdentity)> {
         self.source
-            .packages
-            .get(&self.source.root)
+            .package(self.source.root)
             .into_iter()
             .flat_map(move |root| {
-                let dependencies = match purpose {
-                    DependencyPurpose::Product => &root.dependencies,
-                    DependencyPurpose::Build => &root.build_dependencies,
-                };
-                dependencies
+                root.edges(purpose)
                     .iter()
                     .map(|(alias, target)| (alias.as_str(), target.target))
             })
@@ -311,28 +289,15 @@ impl PackageCompilationInputs {
         self.dependency_closure_for(self.source.root)
     }
 
-    fn reachable_product_indices(
-        &self,
-        root: PackageKeyIdentity,
-    ) -> (
-        Vec<PackageKeyIdentity>,
-        Vec<&PackageCompilationSourceRecord>,
-        Vec<bool>,
-    ) {
-        let package_count = self.source.packages.len();
-        let mut identities = Vec::with_capacity(package_count);
-        let mut records = Vec::with_capacity(package_count);
-        for (&identity, record) in &self.source.packages {
-            identities.push(identity);
-            records.push(record);
-        }
-        let mut visited = vec![false; package_count];
-        if let Ok(root_index) = identities.binary_search(&root) {
+    fn reachable_product_indices(&self, root: PackageKeyIdentity) -> Vec<bool> {
+        let packages = &self.source.packages;
+        let mut visited = vec![false; packages.len()];
+        if let Some(root_index) = self.source.package_index(root) {
             visited[root_index] = true;
             let mut pending = vec![root_index];
             while let Some(package_index) = pending.pop() {
-                for edge in records[package_index].dependencies.values() {
-                    if let Ok(target_index) = identities.binary_search(&edge.target)
+                for (_, edge) in &packages[package_index].1.dependencies {
+                    if let Some(target_index) = self.source.package_index(edge.target)
                         && !visited[target_index]
                     {
                         visited[target_index] = true;
@@ -341,18 +306,20 @@ impl PackageCompilationInputs {
                 }
             }
         }
-        (identities, records, visited)
+        visited
     }
 
     pub(super) fn product_dependencies_of(
         &self,
         root: PackageKeyIdentity,
     ) -> Vec<PackageKeyIdentity> {
-        let (identities, _, visited) = self.reachable_product_indices(root);
-        let reachable: Vec<PackageKeyIdentity> = identities
-            .into_iter()
+        let visited = self.reachable_product_indices(root);
+        let reachable: Vec<PackageKeyIdentity> = self
+            .source
+            .packages
+            .iter()
             .zip(visited)
-            .filter_map(|(identity, is_visited)| is_visited.then_some(identity))
+            .filter_map(|((identity, _), is_visited)| is_visited.then_some(*identity))
             .collect();
         if reachable.is_empty() {
             vec![root]
@@ -366,19 +333,20 @@ impl PackageCompilationInputs {
         &self,
         root: PackageKeyIdentity,
     ) -> PackageDependencyClosure {
-        let (identities, records, visited) = self.reachable_product_indices(root);
+        let visited = self.reachable_product_indices(root);
         let mut packages = Vec::new();
         let mut dependencies = Vec::new();
-        for package_index in 0..identities.len() {
+        for (package_index, (requester, record)) in self.source.packages.iter().enumerate() {
             if !visited[package_index] {
                 continue;
             }
-            let requester = identities[package_index];
+            let requester = *requester;
             packages.push(requester);
-            for (alias, edge) in &records[package_index].dependencies {
-                if identities
-                    .binary_search(&edge.target)
-                    .is_ok_and(|target_index| visited[target_index])
+            for (alias, edge) in &record.dependencies {
+                if self
+                    .source
+                    .package_index(edge.target)
+                    .is_some_and(|target_index| visited[target_index])
                 {
                     dependencies.push(
                         PackageDependencyBinding::for_purpose(
@@ -411,17 +379,13 @@ impl PackageCompilationInputs {
         purpose: DependencyPurpose,
         alias: &str,
     ) -> Option<PackageKeyIdentity> {
-        let record = self.source.packages.get(&requester)?;
-        match purpose {
-            DependencyPurpose::Product => record.dependencies.get(alias),
-            DependencyPurpose::Build => record.build_dependencies.get(alias),
-        }
-        .map(|edge| edge.target)
+        let record = self.source.package(requester)?;
+        record.dependency(purpose, alias).map(|edge| edge.target)
     }
 }
 
 pub(super) fn dependency_cycle(
-    packages: &BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
+    packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
 ) -> Option<Vec<PackageKeyIdentity>> {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Visit {
@@ -432,15 +396,14 @@ pub(super) fn dependency_cycle(
 
     fn visit(
         package_index: usize,
-        identities: &[PackageKeyIdentity],
-        records: &[&PackageCompilationSourceRecord],
+        packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
         states: &mut [Visit],
         stack: &mut Vec<PackageKeyIdentity>,
     ) -> Option<Vec<PackageKeyIdentity>> {
         match states[package_index] {
             Visit::Complete => return None,
             Visit::Active => {
-                let identity = identities[package_index];
+                let identity = packages[package_index].0;
                 let start_index = stack.iter().position(|entry| *entry == identity)?;
                 let mut cycle = stack[start_index..].to_vec();
                 cycle.push(identity);
@@ -450,16 +413,17 @@ pub(super) fn dependency_cycle(
         }
 
         states[package_index] = Visit::Active;
-        stack.push(identities[package_index]);
-        let record = records[package_index];
+        let (identity, record) = &packages[package_index];
+        stack.push(*identity);
         for target in record
             .dependencies
-            .values()
-            .chain(record.build_dependencies.values())
-            .map(|edge| edge.target)
+            .iter()
+            .chain(record.build_dependencies.iter())
+            .map(|(_, edge)| edge.target)
         {
-            if let Ok(target_index) = identities.binary_search(&target)
-                && let Some(cycle) = visit(target_index, identities, records, states, stack)
+            if let Ok(target_index) =
+                packages.binary_search_by_key(&target, |(existing, _)| *existing)
+                && let Some(cycle) = visit(target_index, packages, states, stack)
             {
                 return Some(cycle);
             }
@@ -469,22 +433,10 @@ pub(super) fn dependency_cycle(
         None
     }
 
-    let mut identities = Vec::with_capacity(packages.len());
-    let mut records = Vec::with_capacity(packages.len());
-    for (&identity, record) in packages {
-        identities.push(identity);
-        records.push(record);
-    }
-    let mut states = vec![Visit::Unvisited; identities.len()];
-    let mut stack = Vec::with_capacity(identities.len());
-    for package_index in 0..identities.len() {
-        if let Some(cycle) = visit(
-            package_index,
-            &identities,
-            &records,
-            &mut states,
-            &mut stack,
-        ) {
+    let mut states = vec![Visit::Unvisited; packages.len()];
+    let mut stack = Vec::with_capacity(packages.len());
+    for package_index in 0..packages.len() {
+        if let Some(cycle) = visit(package_index, packages, &mut states, &mut stack) {
             return Some(cycle);
         }
     }
