@@ -1,5 +1,6 @@
 // Tests for Native Stage 03 foreign and internal call plan custody.
 
+use descriptor_input.omg as di;
 use foreign_calls.omg as fc;
 use internal_calls.omg as ic;
 use primitive_locals.omg as pl;
@@ -585,4 +586,120 @@ public machine test_primitive_locals_establishment_argument_and_frame_location()
     assert_true(|pl|::argument_matches_primitive_source(7u64, 8u64, false, true, |pl|::ACCESS_MUTABLE_BORROW, 7u64, 64u64, true, @types[..]));
     assert_true(!|pl|::argument_matches_primitive_source(7u64, 8u64, true, false, |pl|::ACCESS_MUTABLE_BORROW, 7u64, 64u64, true, @types[..]));
     assert_true(!|pl|::argument_matches_primitive_source(7u64, 7u64, true, false, |pl|::ACCESS_OWNED, 7u64, 64u64, false, @types[..]));
+}
+
+public machine test_descriptor_input_guard_validation()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    let spec: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
+        has_guard: true,
+        has_operation: true,
+        operation: 50u64,
+        count_arg_index: 1u64,
+        count_type_tag: 64u64,
+        max_bytes: 1024u64,
+        call_instruction_id: 30u32
+    };
+    let scalar_args: [u64; 2] = [10u64, 77u64];
+    let inst_mat: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+        instruction_id: 10u32,
+        kind: |di|::DI_INST_MATERIALIZE_U64,
+        carrier_type_tag: 0u64,
+        materialize_value: 1024u64,
+        single_op: true,
+        op_id: 50u64,
+        single_value: true,
+        value_id: 77u64,
+        has_work: false,
+        operand_count: 1u8,
+        op0_vreg: 0u32,
+        op1_vreg: 0u32,
+        op2_vreg: 0u32,
+        op3_vreg: 0u32
+    };
+    let inst_guard: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+        instruction_id: 20u32,
+        kind: |di|::DI_INST_TRAPPING_SUB,
+        carrier_type_tag: 64u64,
+        materialize_value: 0u64,
+        single_op: true,
+        op_id: 50u64,
+        single_value: true,
+        value_id: 77u64,
+        has_work: false,
+        operand_count: 4u8,
+        op0_vreg: 0u32,
+        op1_vreg: 1u32,
+        op2_vreg: 2u32,
+        op3_vreg: 3u32
+    };
+    let inst_call: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+        instruction_id: 30u32,
+        kind: |di|::DI_INST_OTHER,
+        carrier_type_tag: 0u64,
+        materialize_value: 0u64,
+        single_op: true,
+        op_id: 50u64,
+        single_value: false,
+        value_id: 0u64,
+        has_work: false,
+        operand_count: 0u8,
+        op0_vreg: 0u32,
+        op1_vreg: 0u32,
+        op2_vreg: 0u32,
+        op3_vreg: 0u32
+    };
+    let vregs: [|di|::DescriptorVreg; 4] = [
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            source_value: 0u64,
+            scratch_instruction_id: 10u32,
+            scratch_operand: 0u16
+        },
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            origin_kind: |di|::DI_VREG_VALUE_PRODUCER,
+            source_value: 77u64,
+            scratch_instruction_id: 0u32,
+            scratch_operand: 0u16
+        },
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            source_value: 0u64,
+            scratch_instruction_id: 20u32,
+            scratch_operand: 2u16
+        },
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            source_value: 0u64,
+            scratch_instruction_id: 20u32,
+            scratch_operand: 3u16
+        }
+    ];
+    let block_ok: [|di|::DescriptorBlockInst; 3] = [inst_mat, inst_guard, inst_call];
+    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_ok[..], @vregs[..]) == |di|::DI_OK);
+
+    // Negative: materialize appearing AFTER guard fails bounded prefix search.
+    let block_late_mat: [|di|::DescriptorBlockInst; 3] = [inst_guard, inst_mat, inst_call];
+    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_late_mat[..], @vregs[..]) == |di|::DI_ERR_BAD_BOUND_OR_MAT);
+
+    // Negative: duplicate guard before call fails uniqueness.
+    let block_dup: [|di|::DescriptorBlockInst; 4] = [inst_mat, inst_guard, inst_guard, inst_call];
+    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_dup[..], @vregs[..]) == |di|::DI_ERR_GUARD_NOT_UNIQUE);
+
+    // No guard requested -> immediately OK.
+    let no_guard: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
+        has_guard: false,
+        has_operation: false,
+        operation: 0u64,
+        count_arg_index: 99u64,
+        count_type_tag: 0u64,
+        max_bytes: 0u64,
+        call_instruction_id: 0u32
+    };
+    assert_true(|di|::validate_descriptor_input_guard(no_guard, @scalar_args[..], @block_ok[..], @vregs[..]) == |di|::DI_OK);
 }

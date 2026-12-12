@@ -1,0 +1,213 @@
+// Native Stage 03 foreign call descriptor-input guard validation.
+// 1:1 Omega port of `frame_planning/foreign_call_plans/descriptor_input.rs`.
+
+public const DI_OK: u8 = 0u8;
+public const DI_ERR_NO_OPERATION: u8 = 1u8;
+public const DI_ERR_BAD_COUNT_ARG: u8 = 2u8;
+public const DI_ERR_NO_CALL_POS: u8 = 3u8;
+public const DI_ERR_GUARD_NOT_UNIQUE: u8 = 4u8;
+public const DI_ERR_GUARD_WORK_OR_OPERANDS: u8 = 5u8;
+public const DI_ERR_BAD_INPUT_VREG: u8 = 6u8;
+public const DI_ERR_BAD_BOUND_OR_MAT: u8 = 7u8;
+public const DI_ERR_BAD_SCRATCH_ORIGINS: u8 = 8u8;
+
+public const DI_INST_OTHER: u8 = 0u8;
+public const DI_INST_TRAPPING_SUB: u8 = 1u8;
+public const DI_INST_MATERIALIZE_U64: u8 = 2u8;
+
+public const DI_VREG_OTHER: u8 = 0u8;
+public const DI_VREG_VALUE_PRODUCER: u8 = 1u8;
+public const DI_VREG_INST_SCRATCH: u8 = 2u8;
+
+public data DescriptorGuardSpec [copy] {
+    has_guard: bool;
+    has_operation: bool;
+    operation: u64;
+    count_arg_index: u64;
+    count_type_tag: u64;
+    max_bytes: u64;
+    call_instruction_id: u32;
+}
+
+public data DescriptorBlockInst [copy] {
+    instruction_id: u32;
+    kind: u8;
+    carrier_type_tag: u64;
+    materialize_value: u64;
+    single_op: bool;
+    op_id: u64;
+    single_value: bool;
+    value_id: u64;
+    has_work: bool;
+    operand_count: u8;
+    op0_vreg: u32;
+    op1_vreg: u32;
+    op2_vreg: u32;
+    op3_vreg: u32;
+}
+
+public data DescriptorVreg [copy] {
+    scalar_type_tag: u64;
+    origin_kind: u8;
+    source_value: u64;
+    scratch_instruction_id: u32;
+    scratch_operand: u16;
+}
+
+data GuardScanHit [copy] {
+    count: u64;
+    position: u64;
+}
+
+machine find_inst_pos(
+    insts: @[DescriptorBlockInst],
+    target_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx < insts.length {
+        true ->
+            match insts[idx].instruction_id == target_id {
+                true -> idx,
+                _ -> find_inst_pos(insts, target_id, idx + 1u64)
+            },
+        _ -> insts.length
+    }
+}
+
+machine scan_trapping_guards(
+    prefix: @[DescriptorBlockInst],
+    carrier_type_tag: u64,
+    operation: u64,
+    count_value: u64,
+    idx: u64,
+    hit: GuardScanHit
+) -> GuardScanHit
+    requires idx <= prefix.length && hit.count <= idx
+    terminates by prefix.length - idx
+{
+    transition idx < prefix.length {
+        true -> {
+            let inst: DescriptorBlockInst = prefix[idx];
+            let matches_guard: bool = inst.kind == DI_INST_TRAPPING_SUB && inst.carrier_type_tag == carrier_type_tag && inst.single_op && inst.op_id == operation
+                && inst.single_value && inst.value_id == count_value;
+            match matches_guard {
+                true ->
+                    scan_trapping_guards(prefix, carrier_type_tag, operation, count_value, idx + 1u64, GuardScanHit { count: hit.count + 1u64, position: idx }),
+                _ -> scan_trapping_guards(prefix, carrier_type_tag, operation, count_value, idx + 1u64, hit)
+            }
+        },
+        _ -> hit
+    }
+}
+
+// Mirrors `foreign_call_plans::descriptor_input::validate`.
+public machine validate_descriptor_input_guard(
+    spec: DescriptorGuardSpec,
+    scalar_arg_values: @[u64],
+    block_insts: @[DescriptorBlockInst],
+    vregs: @[DescriptorVreg]
+) -> u8 {
+    match !spec.has_guard {
+        true -> DI_OK,
+        _ ->
+            match !spec.has_operation {
+                true -> DI_ERR_NO_OPERATION,
+                _ -> {
+                    let arg_idx: u64 = spec.count_arg_index;
+                    transition arg_idx < scalar_arg_values.length {
+                        true -> {
+                            let count_value: u64 = scalar_arg_values[arg_idx];
+                            let call_pos: u64 = find_inst_pos(block_insts, spec.call_instruction_id, 0u64);
+                            transition call_pos < block_insts.length {
+                                true -> {
+                                    let before_call: @[DescriptorBlockInst] = @block_insts[0u64..call_pos];
+                                    let guard_hit: GuardScanHit = scan_trapping_guards(
+                                        before_call,
+                                        spec.count_type_tag,
+                                        spec.operation,
+                                        count_value,
+                                        0u64,
+                                        GuardScanHit { count: 0u64, position: 0u64 }
+                                    );
+                                    transition guard_hit.count == 1u64 && guard_hit.position < before_call.length {
+                                        true -> {
+                                            let guard_inst: DescriptorBlockInst = before_call[guard_hit.position];
+                                            match guard_inst.has_work || guard_inst.operand_count != 4u8 {
+                                                true -> DI_ERR_GUARD_WORK_OR_OPERANDS,
+                                                _ -> {
+                                                    let bound_idx: u64 = guard_inst.op0_vreg as u64;
+                                                    let input_idx: u64 = guard_inst.op1_vreg as u64;
+                                                    let out_idx: u64 = guard_inst.op2_vreg as u64;
+                                                    let scratch_idx: u64 = guard_inst.op3_vreg as u64;
+                                                    transition bound_idx < vregs.length && input_idx < vregs.length && out_idx < vregs.length
+                                                            && scratch_idx < vregs.length {
+                                                        true -> {
+                                                            let input_reg: DescriptorVreg = vregs[input_idx];
+                                                            let input_ok: bool = input_reg.scalar_type_tag == spec.count_type_tag && input_reg.origin_kind == DI_VREG_VALUE_PRODUCER
+                                                                && input_reg.source_value == count_value;
+                                                            match !input_ok {
+                                                                true -> DI_ERR_BAD_INPUT_VREG,
+                                                                _ -> {
+                                                                    let bound_reg: DescriptorVreg = vregs[bound_idx];
+                                                                    let bound_origin_ok: bool = bound_reg.origin_kind == DI_VREG_INST_SCRATCH
+                                                                        && bound_reg.scratch_operand == 0u16 && bound_reg.scalar_type_tag == spec.count_type_tag;
+                                                                    match !bound_origin_ok {
+                                                                        true -> DI_ERR_BAD_BOUND_OR_MAT,
+                                                                        _ -> {
+                                                                            let before_guard: @[DescriptorBlockInst] = @before_call[0u64..guard_hit.position];
+                                                                            let mat_pos: u64 = find_inst_pos(
+                                                                                before_guard,
+                                                                                bound_reg.scratch_instruction_id,
+                                                                                0u64
+                                                                            );
+                                                                            transition mat_pos < before_guard.length {
+                                                                                true -> {
+                                                                                    let mat: DescriptorBlockInst = before_guard[mat_pos];
+                                                                                    let mat_ok: bool = mat.kind == DI_INST_MATERIALIZE_U64 && mat.materialize_value == spec.max_bytes
+                                                                                        && mat.single_op && mat.op_id == spec.operation && mat.single_value
+                                                                                        && mat.value_id == count_value && !mat.has_work && mat.operand_count == 1u8
+                                                                                        && mat.op0_vreg == guard_inst.op0_vreg;
+                                                                                    match !mat_ok {
+                                                                                        true -> DI_ERR_BAD_BOUND_OR_MAT,
+                                                                                        _ -> {
+                                                                                            let out_reg: DescriptorVreg = vregs[out_idx];
+                                                                                            let scr_reg: DescriptorVreg = vregs[scratch_idx];
+                                                                                            let scratch_ok: bool = out_reg.origin_kind == DI_VREG_INST_SCRATCH
+                                                                                                && out_reg.scratch_instruction_id == guard_inst.instruction_id
+                                                                                                && out_reg.scratch_operand == 2u16 && scr_reg.origin_kind == DI_VREG_INST_SCRATCH
+                                                                                                && scr_reg.scratch_instruction_id == guard_inst.instruction_id
+                                                                                                && scr_reg.scratch_operand == 3u16;
+                                                                                            match scratch_ok {
+                                                                                                true -> DI_OK,
+                                                                                                _ -> DI_ERR_BAD_SCRATCH_ORIGINS
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                },
+                                                                                _ -> DI_ERR_BAD_BOUND_OR_MAT
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> DI_ERR_BAD_INPUT_VREG
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> DI_ERR_GUARD_NOT_UNIQUE
+                                    }
+                                },
+                                _ -> DI_ERR_NO_CALL_POS
+                            }
+                        },
+                        _ -> DI_ERR_BAD_COUNT_ARG
+                    }
+                }
+            }
+    }
+}

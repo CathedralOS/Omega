@@ -60,13 +60,14 @@ pub(super) fn validate(
     else {
         return None;
     };
-    let materialize_position = block.instruction_index(materialize)?;
-    let materialize = block.instructions.get(materialize_position)?;
-    if materialize_position >= guard_position
-        || materialize.kind
-            != (Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(guard.max_bytes)),
-            })
+    let materialize_position = block.instructions[..guard_position]
+        .iter()
+        .position(|instruction| instruction.id == materialize)?;
+    let materialize = &block.instructions[materialize_position];
+    if materialize.kind
+        != (Kind::MaterializeI64 {
+            value: IntegerValue::Unsigned(u128::from(guard.max_bytes)),
+        })
         || materialize.provenance.operations.as_slice() != [operation]
         || materialize.provenance.values.as_slice() != [count]
         || !materialize.provenance.work.is_empty()

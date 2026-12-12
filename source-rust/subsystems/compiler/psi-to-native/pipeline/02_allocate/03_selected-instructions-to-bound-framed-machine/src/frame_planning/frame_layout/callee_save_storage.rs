@@ -29,11 +29,11 @@ fn derive_storage_functions(
     catalog: &ValidatedPreservationStorageCatalog,
 ) -> Result<Vec<FunctionNonAuthoritativeCalleeSaveStorage>, NonAuthoritativeCalleeSaveStorageError>
 {
-    source
-        .functions
-        .iter()
-        .map(|function| derive_storage_function(function, catalog))
-        .collect()
+    let mut functions = Vec::with_capacity(source.functions.len());
+    for function in &source.functions {
+        functions.push(derive_storage_function(function, catalog)?);
+    }
+    Ok(functions)
 }
 
 fn derive_storage_function(
@@ -48,11 +48,29 @@ fn derive_storage_function(
             slots: Vec::new(),
         });
     }
+    let mut modified_mask = 0u128;
+    let mut all_below_128 = true;
+    for requirement in &source.modified_units {
+        if usize::from(requirement.unit.0) < 128 {
+            modified_mask |= 1u128 << requirement.unit.0;
+        } else {
+            all_below_128 = false;
+            break;
+        }
+    }
     let mut slots = Vec::new();
     let mut extent = 0_u64;
     let mut max_alignment = 1_u64;
     let mut matched_count = 0_usize;
     for group in &catalog.catalog().groups {
+        if all_below_128
+            && !group
+                .preserved_units
+                .iter()
+                .any(|unit| usize::from(unit.0) < 128 && (modified_mask & (1u128 << unit.0)) != 0)
+        {
+            continue;
+        }
         let modified_units = source
             .modified_units
             .iter()
