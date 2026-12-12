@@ -30,8 +30,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -110,6 +109,42 @@ public machine test_layout_geometry_and_trampolines(
     require_ok(bufs.tramps.exits[0u64].elided_jump && bufs.tramps.exits[1u64].elided_jump);
     // Cycle blocks 3 & 4 are marked STATE_CYCLE and not elided as a resolved end.
     require_ok(bufs.tramps.exits[3u64].state == |lg|::STATE_CYCLE && bufs.tramps.exits[4u64].state == |lg|::STATE_CYCLE);
+
+    // Multi-hop zero-body fallthrough chain: 0 -> 2 (tramp), 1 -> 3 (tramp), 2 -> 3 (tramp), 3 (non-empty end).
+    // All 3 jumps elide in O(1) via contiguous suffix range `(idx + 1)..at_end_limit`.
+    let chain_blocks: [|lg|::TrampolineBlock; 4] = [
+        |lg|::TrampolineBlock {
+            block_id: 100u32,
+            offset: 0u64,
+            zero_body: false,
+            has_deferred_jump: true,
+            jump_target_idx: 2u64
+        },
+        |lg|::TrampolineBlock {
+            block_id: 101u32,
+            offset: 8u64,
+            zero_body: true,
+            has_deferred_jump: true,
+            jump_target_idx: 3u64
+        },
+        |lg|::TrampolineBlock {
+            block_id: 102u32,
+            offset: 8u64,
+            zero_body: true,
+            has_deferred_jump: true,
+            jump_target_idx: 3u64
+        },
+        |lg|::TrampolineBlock {
+            block_id: 103u32,
+            offset: 8u64,
+            zero_body: false,
+            has_deferred_jump: false,
+            jump_target_idx: |lg|::TRAMP_NONE
+        }
+    ];
+    require_ok(|lg|::resolve_trampolines_and_elide(@mutable bufs.tramps, @chain_blocks[..]));
+    require_ok(bufs.tramps.exits[0u64].elided_jump && bufs.tramps.exits[1u64].elided_jump && bufs.tramps.exits[2u64].elided_jump);
+    require_ok(!bufs.tramps.exits[3u64].elided_jump);
 
     // Flat sorted BlockOffsetTable insertion, duplicate rejection, and binary search.
     bufs.offsets.count = 0u64;

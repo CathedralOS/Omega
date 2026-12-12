@@ -330,7 +330,7 @@ pub fn resolve_baseline_branches(
 
     let empty_widened = WidenedBranches::new();
     let mut zero_body = vec![false; count];
-    let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId)>> =
+    let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId, Option<usize>)>> =
         vec![None; count];
     let mut trampoline_next: Vec<Option<usize>> = vec![None; count];
 
@@ -366,10 +366,11 @@ pub fn resolve_baseline_branches(
                     ..
                 }
             ) {
-                deferred_jump[block_index] = Some((jump.id, successor.block));
+                let next_block_index = find_block_index(successor.block);
+                deferred_jump[block_index] = Some((jump.id, successor.block, next_block_index));
                 if body_is_zero
                     && successor.block != block.id
-                    && let Some(next_block_index) = find_block_index(successor.block)
+                    && let Some(next_block_index) = next_block_index
                     && next_block_index != block_index
                 {
                     trampoline_next[block_index] = Some(next_block_index);
@@ -383,13 +384,13 @@ pub fn resolve_baseline_branches(
         Forward(usize),
         Visiting,
         Cycle,
-        End(SelectedBlockId),
+        End(usize, SelectedBlockId),
     }
 
     let mut states: Vec<State> = (0..count)
         .map(|block_index| match trampoline_next[block_index] {
             Some(next) => State::Forward(next),
-            None => State::End(blocks[block_index].id),
+            None => State::End(block_index, blocks[block_index].id),
         })
         .collect();
     let mut path = Vec::new();
@@ -413,7 +414,7 @@ pub fn resolve_baseline_branches(
 
     let mut resolved: Vec<(SelectedBlockId, SelectedBlockId)> = Vec::new();
     for (block_index, block) in blocks.iter().enumerate() {
-        if let State::End(target) = states[block_index]
+        if let State::End(_, target) = states[block_index]
             && target != block.id
         {
             resolved.push((block.id, target));
@@ -423,43 +424,34 @@ pub fn resolve_baseline_branches(
         resolved.sort_unstable_by_key(|(id, _)| *id);
     }
 
-    let resolve_id = |id: SelectedBlockId| -> SelectedBlockId {
-        resolved
-            .binary_search_by_key(&id, |(block_id, _)| *block_id)
-            .map_or(id, |resolved_block_lookup_index| {
-                resolved[resolved_block_lookup_index].1
-            })
-    };
-
     // Walk backward in emission order: a deferred jump whose resolved destination
     // or immediate trampoline successor already starts at the jump's own byte
     // offset falls through with zero bytes. Falling through directly into an
     // adjacent non-elided trampoline avoids emitting two identical jumps back to
     // back (one for the predecessor and one for the trampoline itself).
+    // The blocks currently sitting at the jump's own byte offset always form the
+    // contiguous index range `(block_index + 1)..at_end_limit`.
     let mut elided_jumps: Vec<(SelectedInstructionId, SelectedBlockId)> = Vec::new();
-    let mut blocks_at_end: Vec<SelectedBlockId> = Vec::new();
+    let mut at_end_limit: usize = count;
     for block_index in (0..count).rev() {
-        let block = blocks[block_index];
         let mut elided_target = None;
-        if let Some((jump_id, successor)) = deferred_jump[block_index] {
-            let resolved_target = resolve_id(successor);
-            if blocks_at_end.contains(&resolved_target) {
+        if let Some((jump_id, successor, Some(succ_index))) = deferred_jump[block_index] {
+            if let State::End(resolved_index, resolved_target) = states[succ_index]
+                && resolved_index > block_index
+                && resolved_index < at_end_limit
+            {
                 elided_target = Some((jump_id, resolved_target));
-            } else if blocks_at_end.contains(&successor) {
+            } else if succ_index > block_index && succ_index < at_end_limit {
                 elided_target = Some((jump_id, successor));
             }
         }
         if let Some((jump_id, target)) = elided_target {
             elided_jumps.push((jump_id, target));
-            if zero_body[block_index] {
-                blocks_at_end.push(block.id);
-            } else {
-                blocks_at_end.clear();
-                blocks_at_end.push(block.id);
+            if !zero_body[block_index] {
+                at_end_limit = block_index + 1;
             }
         } else {
-            blocks_at_end.clear();
-            blocks_at_end.push(block.id);
+            at_end_limit = block_index + 1;
         }
     }
     elided_jumps.reverse();
