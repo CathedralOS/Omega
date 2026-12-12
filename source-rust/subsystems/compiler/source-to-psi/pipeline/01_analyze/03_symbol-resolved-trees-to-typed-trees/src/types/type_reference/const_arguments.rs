@@ -22,6 +22,36 @@ pub(crate) mod closed_applications {
         normalize_in_cohort(source, program, &cohort, &mut owners)
     }
 
+    fn has_frontier_work(
+        program: &TypedTrees,
+        declaration: SymbolHandle,
+        arguments: &[TypeReferenceHandle],
+        frontier: usize,
+    ) -> bool {
+        program
+            .symbols
+            .universe_sort_for_symbol(declaration)
+            .is_some()
+            || arguments
+                .iter()
+                .any(|argument| argument.arena_index() as usize > frontier)
+    }
+
+    fn domain_constraint_has_const_argument(
+        program: &TypedTrees,
+        domain: &crate::source_state::types::DomainConstraint,
+    ) -> bool {
+        domain.arguments.iter().any(|argument| {
+            match program.type_reference_table.type_reference(*argument) {
+                TypeReferenceNode::ConstExpression(_) => true,
+                TypeReferenceNode::Named { symbol, .. } => {
+                    program.const_declaration_by_symbol(*symbol).is_some()
+                }
+                _ => false,
+            }
+        })
+    }
+
     pub(crate) fn normalize_in_cohort(
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
@@ -31,67 +61,71 @@ pub(crate) mod closed_applications {
         let frontier = cohort.typed_type_references;
         // A shared argument may appear in several applications. Check each target
         // type while the declaration and literal still exist, then publish canonical keys.
-        let mut applications = program
+        // Scan cohort type references once for both Generic applications and
+        // Constrained domain qualifiers carrying const arguments.
+        let mut applications = Vec::new();
+        let mut constrained_sites = Vec::new();
+        for (reference, node) in program
             .type_reference_table
             .type_reference_rows_from(frontier)
-            .filter_map(|(reference, node)| {
-                let TypeReferenceNode::Generic {
+        {
+            match node {
+                TypeReferenceNode::Generic {
                     base_symbol,
                     arguments,
                     ..
-                } = node
-                else {
-                    return None;
-                };
-                Some((
-                    *base_symbol,
-                    program
+                } => {
+                    let handles = program
                         .type_reference_table
-                        .type_reference_handles(*arguments)
-                        .to_vec(),
-                    program
-                        .type_reference_table
-                        .operand_lifetime_owner(reference),
-                ))
-            })
-            .collect::<Vec<_>>();
-        // A qualifier applies the selected domain's parameters; resolve it with the
-        // same base type and visibility that determine its semantic identity.
-        let constrained_sites = program
-            .type_reference_table
-            .type_reference_rows_from(frontier)
-            .filter_map(|(site, node)| match node {
+                        .type_reference_handles(*arguments);
+                    if has_frontier_work(program, *base_symbol, handles, frontier) {
+                        applications.push((
+                            *base_symbol,
+                            handles.to_vec(),
+                            program
+                                .type_reference_table
+                                .operand_lifetime_owner(reference),
+                        ));
+                    }
+                }
                 TypeReferenceNode::Constrained {
                     base_type,
                     constraints,
-                } => Some((site, *base_type, *constraints)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+                } => {
+                    let has_const_domain = program
+                        .type_reference_table
+                        .constraints(*constraints)
+                        .iter()
+                        .any(|constraint| match constraint {
+                            crate::source_state::types::TypeConstraintNode::Domain(domain) => {
+                                domain_constraint_has_const_argument(program, domain)
+                            }
+                            _ => false,
+                        });
+                    if has_const_domain {
+                        constrained_sites.push((reference, *base_type, *constraints));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A qualifier applies the selected domain's parameters; resolve it with the
+        // same base type and visibility that determine its semantic identity.
         for (site, carrier, constraints) in constrained_sites {
             let domain_constraints: Vec<_> = program
                 .type_reference_table
                 .constraints(constraints)
                 .iter()
                 .filter_map(|constraint| match constraint {
-                    crate::source_state::types::TypeConstraintNode::Domain(domain) => {
+                    crate::source_state::types::TypeConstraintNode::Domain(domain)
+                        if domain_constraint_has_const_argument(program, domain) =>
+                    {
                         Some(domain.clone())
                     }
                     _ => None,
                 })
                 .collect();
             for domain in domain_constraints {
-                if !domain.arguments.iter().any(|argument| {
-                    match program.type_reference_table.type_reference(*argument) {
-                        TypeReferenceNode::ConstExpression(_) => true,
-                        TypeReferenceNode::Named { symbol, .. } => {
-                            program.const_declaration_by_symbol(*symbol).is_some()
-                        }
-                        _ => false,
-                    }
-                }) {
-                    continue;
-                }
                 let reference = domain
                     .source_selection
                     .map(|selection| selection.source_span)
@@ -107,18 +141,20 @@ pub(crate) mod closed_applications {
                         &domain.arguments,
                     );
                 if let [selected] = candidates.as_slice() {
-                    let mut arguments = Vec::new();
+                    let mut arguments = Vec::with_capacity(domain.arguments.len() + 1);
                     if let Some(implicit) = crate::source_state::domain::extract_carrier_argument(
                         program, selected, carrier,
                     )? {
                         arguments.push(implicit);
                     }
                     arguments.extend_from_slice(&domain.arguments);
-                    applications.push((
-                        selected.symbol,
-                        arguments,
-                        program.type_reference_table.operand_lifetime_owner(site),
-                    ));
+                    if has_frontier_work(program, selected.symbol, &arguments, frontier) {
+                        applications.push((
+                            selected.symbol,
+                            arguments,
+                            program.type_reference_table.operand_lifetime_owner(site),
+                        ));
+                    }
                 }
             }
         }
@@ -130,73 +166,63 @@ pub(crate) mod closed_applications {
                 Diagnostic::error("an applied service lost the receiver of its static arguments")
                     .with_refusal_kind(diagnostics::TypingRefusalKind::BoundaryServiceInvalid)
             })?;
-            let args: Vec<_> = program
-                .trait_type_parameters(scope.declaration)
+            let parameters = program.trait_type_parameters(scope.declaration);
+            let needs_check = frontier == 0
+                || parameters.iter().any(|binder| {
+                    scope
+                        .parameter_argument(program, binder.symbol)
+                        .arena_index() as usize
+                        > frontier
+                });
+            if !needs_check {
+                continue;
+            }
+            let args: Vec<_> = parameters
                 .iter()
                 .map(|binder| scope.parameter_argument(program, binder.symbol))
                 .collect();
-            if frontier == 0
-                || args
-                    .iter()
-                    .any(|argument| argument.arena_index() as usize > frontier)
-            {
+            if has_frontier_work(program, scope.declaration.symbol, &args, frontier) {
                 applications.push((scope.declaration.symbol, args, scope.argument_owner));
             }
         }
-        applications.extend(program.conformances().iter().skip(cohort.conformances).map(
-            |declaration| {
-                (
-                    declaration.trait_symbol,
-                    program
-                        .type_reference_table
-                        .type_reference_handles(declaration.arguments)
-                        .to_vec(),
-                    declaration.symbol,
-                )
-            },
-        ));
-        for machine in program.machines().iter().skip(cohort.typed_machines) {
-            applications.extend(
-                program
-                    .machine_trait_conformances(machine)
-                    .iter()
-                    .map(|edge| {
-                        (
-                            edge.symbol,
-                            program
-                                .type_reference_table
-                                .type_reference_handles(edge.arguments)
-                                .to_vec(),
-                            machine.symbol,
-                        )
-                    }),
-            );
-        }
-        for declaration in program.traits().iter().skip(cohort.traits) {
-            applications.extend(
-                program
-                    .trait_requirements(declaration)
-                    .iter()
-                    .map(|parent| {
-                        (
-                            parent.symbol,
-                            program
-                                .type_reference_table
-                                .type_reference_handles(parent.arguments)
-                                .to_vec(),
-                            declaration.symbol,
-                        )
-                    }),
-            );
-            if let Some(base) = &declaration.refines {
+        for declaration in program.conformances().iter().skip(cohort.conformances) {
+            let handles = program
+                .type_reference_table
+                .type_reference_handles(declaration.arguments);
+            if has_frontier_work(program, declaration.trait_symbol, handles, frontier) {
                 applications.push((
-                    base.symbol,
-                    program
-                        .type_reference_table
-                        .type_reference_handles(base.arguments)
-                        .to_vec(),
+                    declaration.trait_symbol,
+                    handles.to_vec(),
                     declaration.symbol,
                 ));
+            }
+        }
+        for machine in program.machines().iter().skip(cohort.typed_machines) {
+            for edge in program.machine_trait_conformances(machine) {
+                let handles = program
+                    .type_reference_table
+                    .type_reference_handles(edge.arguments);
+                if has_frontier_work(program, edge.symbol, handles, frontier) {
+                    applications.push((edge.symbol, handles.to_vec(), machine.symbol));
+                }
+            }
+        }
+        for declaration in program.traits().iter().skip(cohort.traits) {
+            for parent in program.trait_requirements(declaration) {
+                let handles = program
+                    .type_reference_table
+                    .type_reference_handles(parent.arguments);
+                if has_frontier_work(program, parent.symbol, handles, frontier) {
+                    applications.push((parent.symbol, handles.to_vec(), declaration.symbol));
+                }
+            }
+            if let Some(base) = &declaration.refines {
+                let handles = program
+                    .type_reference_table
+                    .type_reference_handles(base.arguments);
+                if has_frontier_work(program, base.symbol, handles, frontier) {
+                    applications.push((base.symbol, handles.to_vec(), declaration.symbol));
+                }
             }
         }
         let bounds = program
@@ -226,14 +252,17 @@ pub(crate) mod closed_applications {
                     .map(|item| (item.symbol, &item.conformance_bounds)),
             );
         for (owner, bounds) in bounds {
-            applications.extend(bounds.iter().map(|bound| {
+            for bound in bounds {
+                if !has_frontier_work(program, bound.trait_symbol, &bound.arguments, frontier) {
+                    continue;
+                }
                 let owner = if bound.binder.is_valid() {
                     program.symbols.get(bound.binder).parent
                 } else {
                     owner
                 };
-                (bound.trait_symbol, bound.arguments.clone(), owner)
-            }));
+                applications.push((bound.trait_symbol, bound.arguments.clone(), owner));
+            }
         }
         for (argument, spelling) in
             replacements_in_cohort(program, cohort, frontier, owners, applications)?
@@ -280,7 +309,7 @@ pub(crate) mod closed_applications {
                         .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                 })?
                 .clone();
-            let mut complete = Vec::new();
+            let mut complete = Vec::with_capacity(indices.len() + 1);
             if let Some(implicit) =
                 crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?
             {
@@ -338,21 +367,25 @@ pub(crate) mod closed_applications {
                 }
                 continue;
             }
-            let has_closed_demand = arguments.iter().any(|argument| {
-                argument.arena_index() as usize > frontier && needs_admission(program, *argument)
-            });
-            let Some(parameters) = parameter_declarations(program, declaration)
-                .filter(|parameters| parameters.len() == arguments.len())
-            else {
-                if has_closed_demand {
-                    let demanded = arguments
-                        .iter()
-                        .copied()
-                        .filter(|argument| {
-                            argument.arena_index() as usize > frontier
-                                && needs_admission(program, *argument)
-                        })
-                        .collect::<Vec<_>>();
+            if !arguments
+                .iter()
+                .any(|argument| argument.arena_index() as usize > frontier)
+            {
+                continue;
+            }
+            ensure_integer_family_parameter(program, declaration);
+            let arity_matches = parameter_declarations_ref(program, declaration)
+                .is_some_and(|parameters| parameters.len() == arguments.len());
+            if !arity_matches {
+                let demanded = arguments
+                    .iter()
+                    .copied()
+                    .filter(|argument| {
+                        argument.arena_index() as usize > frontier
+                            && needs_admission(program, *argument)
+                    })
+                    .collect::<Vec<_>>();
+                if !demanded.is_empty() {
                     defer_to_holders(
                         program,
                         cohort,
@@ -364,43 +397,73 @@ pub(crate) mod closed_applications {
                     )?;
                 }
                 continue;
-            };
+            }
             // Record the supplying scope for ordinary type arguments too, not just const checks.
-            for argument in &arguments {
-                if argument.arena_index() as usize > frontier
-                    && owner.is_valid()
-                    && !program
-                        .type_reference_table
-                        .operand_lifetime_owner(*argument)
-                        .is_valid()
-                {
-                    program
-                        .type_reference_table
-                        .retain_operand_lifetime_owner(*argument, owner)
-                        .map_err(|reason| {
-                            Diagnostic::error(reason).with_refusal_kind(
-                                diagnostics::TypingRefusalKind::TypingStateDefect,
-                            )
-                        })?;
+            if owner.is_valid() {
+                for argument in &arguments {
+                    if argument.arena_index() as usize > frontier
+                        && !program
+                            .type_reference_table
+                            .operand_lifetime_owner(*argument)
+                            .is_valid()
+                    {
+                        program
+                            .type_reference_table
+                            .retain_operand_lifetime_owner(*argument, owner)
+                            .map_err(|reason| {
+                                Diagnostic::error(reason).with_refusal_kind(
+                                    diagnostics::TypingRefusalKind::TypingStateDefect,
+                                )
+                            })?;
+                    }
                 }
             }
-            for (parameter, argument) in parameters.iter().zip(arguments.iter().copied()) {
-                if argument.arena_index() as usize <= frontier {
-                    continue;
+            let mut next_index = 0usize;
+            while next_index < arguments.len() {
+                let Some(parameter_list) = parameter_declarations_ref(program, declaration) else {
+                    break;
+                };
+                let parameters = parameter_list.as_rows();
+                if !parameters.iter().any(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+                    )
+                }) {
+                    break;
                 }
-                match const_argument(
-                    program,
-                    declaration,
-                    parameter,
-                    argument,
-                    &parameters,
-                    &arguments,
-                )? {
-                    ConstArgument::Canonical(spelling) => {
-                        replacements.push((argument, spelling));
+                let mut deferred_argument = None;
+                for (offset, (parameter, argument)) in parameters
+                    .slice(next_index..parameters.len())
+                    .iter()
+                    .zip(arguments[next_index..].iter().copied())
+                    .enumerate()
+                {
+                    if argument.arena_index() as usize <= frontier {
+                        continue;
                     }
-                    ConstArgument::Unchanged => {}
-                    ConstArgument::RequiresTyping => defer_to_holders(
+                    match const_argument(
+                        program,
+                        declaration,
+                        parameter,
+                        argument,
+                        parameters,
+                        &arguments,
+                    )? {
+                        ConstArgument::Canonical(spelling) => {
+                            replacements.push((argument, spelling));
+                        }
+                        ConstArgument::Unchanged => {}
+                        ConstArgument::RequiresTyping => {
+                            deferred_argument = Some(argument);
+                            next_index += offset + 1;
+                            break;
+                        }
+                    }
+                }
+                drop(parameter_list);
+                if let Some(argument) = deferred_argument {
+                    defer_to_holders(
                         program,
                         cohort,
                         owners,
@@ -412,7 +475,9 @@ pub(crate) mod closed_applications {
                              not typed against its declared data type",
                         )
                         .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute),
-                    )?,
+                    )?;
+                } else {
+                    break;
                 }
             }
         }
@@ -430,7 +495,7 @@ pub(crate) mod closed_applications {
         declaration: SymbolHandle,
         parameter: &crate::source_state::data::TypeParameter,
         argument: TypeReferenceHandle,
-        parameters: &[crate::source_state::data::TypeParameter],
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
         arguments: &[TypeReferenceHandle],
     ) -> Result<ConstArgument, Diagnostic> {
         // Value binders also accept static arguments of their declared type.
@@ -486,30 +551,37 @@ pub(crate) mod closed_applications {
             .clone();
         let implicit =
             crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?;
-        let parameters = program.domain_type_parameters(&domain).to_vec();
         let arguments: Vec<_> = implicit
             .into_iter()
             .chain(indices.iter().copied())
             .collect();
-        if parameters.len() != arguments.len() {
-            return Ok(indices);
-        }
-        let first = usize::from(implicit.is_some());
-        for (position, &index) in arguments[first..].iter().enumerate() {
-            if let ConstArgument::Canonical(spelling) = const_argument(
-                program,
-                declaration,
-                &parameters[first + position],
-                index,
-                &parameters,
-                &arguments,
-            )? {
-                let fresh = program.type_reference_table.fresh_occurrence(index);
-                program
-                    .type_reference_table
-                    .substitute_node(fresh, canonical_argument(spelling));
-                indices.to_mut()[position] = fresh;
+        let rewrites = {
+            let parameters = program.domain_type_parameters(&domain);
+            if parameters.len() != arguments.len() {
+                return Ok(indices);
             }
+            let first = usize::from(implicit.is_some());
+            let mut rewrites = Vec::new();
+            for (position, &index) in arguments[first..].iter().enumerate() {
+                if let ConstArgument::Canonical(spelling) = const_argument(
+                    program,
+                    declaration,
+                    &parameters[first + position],
+                    index,
+                    parameters,
+                    &arguments,
+                )? {
+                    rewrites.push((position, index, spelling));
+                }
+            }
+            rewrites
+        };
+        for (position, index, spelling) in rewrites {
+            let fresh = program.type_reference_table.fresh_occurrence(index);
+            program
+                .type_reference_table
+                .substitute_node(fresh, canonical_argument(spelling));
+            indices.to_mut()[position] = fresh;
         }
         Ok(indices)
     }
@@ -524,6 +596,7 @@ pub(crate) mod closed_applications {
         parameters: &[crate::source_state::data::TypeParameter],
         arguments: &[TypeReferenceHandle],
     ) -> Result<Option<DeferredRequest>, Diagnostic> {
+        let parameters = arena::RootRows::from_slice(parameters);
         if let ConstArgument::Canonical(_) = const_argument(
             program,
             declaration,
@@ -580,7 +653,7 @@ pub(crate) mod closed_applications {
         parameter: &crate::source_state::data::TypeParameter,
         argument: crate::source_state::types::TypeReferenceHandle,
         carrier: crate::source_state::types::TypeReferenceHandle,
-        parameters: &[crate::source_state::data::TypeParameter],
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
         arguments: &[crate::source_state::types::TypeReferenceHandle],
     ) -> Result<Option<String>, Diagnostic> {
         let TypeReferenceNode::Named { symbol, name } =
@@ -798,7 +871,7 @@ pub(crate) mod closed_applications {
     fn builtin_carrier(
         program: &TypedTrees,
         carrier: crate::source_state::types::TypeReferenceHandle,
-        parameters: &[crate::source_state::data::TypeParameter],
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
         arguments: &[crate::source_state::types::TypeReferenceHandle],
     ) -> Option<Carrier> {
         use numeric_literals::LandedIntegerType as Landed;
@@ -850,47 +923,9 @@ pub(crate) mod closed_applications {
             _ => return Ok(None),
         };
         let refuse = |found| refuse(program.expression_table.source_span(expression), found);
-        let literal = program.static_const_literal_from_type_reference(argument);
-        match (
-            literal.as_ref(),
-            program.expression_table.expression(expression),
-            &carrier,
-        ) {
-            (Some(literal), _, Carrier::Integer(landed)) => {
-                if let Some(landing) = literal.landing() {
-                    if landing.landed_type != *landed {
-                        return Err(refuse(format!(
-                            "a `{}` literal",
-                            landing.landed_type.name()
-                        )));
-                    }
-                    if landing.domain != numerics::arithmetic::ArithmeticDomain::Exact {
-                        return Ok(None);
-                    }
-                }
-                let argument = crate::source_state::expression::StaticMachineArgument {
-                    const_literal: Some(literal.clone()),
-                    ..Default::default()
-                };
-                match program.prepare_callable_scalar_argument(
-                    crate::source_state::types::PrimitiveType::from_landed_integer(*landed),
-                    &argument,
-                ) {
-                    Ok(ExpressionNode::Integer(value)) => Ok(Some(
-                        value
-                            .value_bignum()
-                            .expect("admission retained the exact integer value")
-                            .to_string(),
-                    )),
-                    _ => Err(refuse(format!(
-                        "`{}`, which is outside that type",
-                        literal.canonical_spelling().as_str()
-                    ))),
-                }
-            }
-            (None, ExpressionNode::Boolean(value), Carrier::Boolean) => Ok(Some(value.to_string())),
-            (Some(_), _, Carrier::Boolean) => Err(refuse("an integer literal".to_owned())),
-            (None, ExpressionNode::Boolean(_), Carrier::Integer(_)) => {
+        match (program.expression_table.expression(expression), &carrier) {
+            (ExpressionNode::Boolean(value), Carrier::Boolean) => Ok(Some(value.to_string())),
+            (ExpressionNode::Boolean(_), Carrier::Integer(_)) => {
                 Err(refuse("a Boolean literal".to_owned()))
             }
             // `Buffer<capacity()>`: the evaluator computes the call's value in the
@@ -898,7 +933,7 @@ pub(crate) mod closed_applications {
             // of the declared carrier", "A computed const value retains its declared
             // carrier"). Reject a callee returning a different builtin scalar here;
             // leave other return types for later.
-            (None, ExpressionNode::Call(call), _) => {
+            (ExpressionNode::Call(call), _) => {
                 let result = program
                     .machine_by_symbol(call.target_symbol)
                     .or_else(|| program.machine_holding_state(call.target_symbol))
@@ -931,14 +966,90 @@ pub(crate) mod closed_applications {
                     _ => Ok(None),
                 }
             }
-            _ => Ok(None),
+            _ => match (
+                program.static_const_literal_from_type_reference(argument),
+                &carrier,
+            ) {
+                (Some(literal), Carrier::Integer(landed)) => {
+                    if let Some(landing) = literal.landing() {
+                        if landing.landed_type != *landed {
+                            return Err(refuse(format!(
+                                "a `{}` literal",
+                                landing.landed_type.name()
+                            )));
+                        }
+                        if landing.domain != numerics::arithmetic::ArithmeticDomain::Exact {
+                            return Ok(None);
+                        }
+                    }
+                    let argument = crate::source_state::expression::StaticMachineArgument {
+                        const_literal: Some(literal),
+                        ..Default::default()
+                    };
+                    match program.prepare_callable_scalar_argument(
+                        crate::source_state::types::PrimitiveType::from_landed_integer(*landed),
+                        &argument,
+                    ) {
+                        Ok(ExpressionNode::Integer(value)) => Ok(Some(
+                            value
+                                .value_bignum()
+                                .expect("admission retained the exact integer value")
+                                .to_string(),
+                        )),
+                        _ => Err(refuse(format!(
+                            "`{}`, which is outside that type",
+                            argument
+                                .const_literal
+                                .as_ref()
+                                .expect("literal was just stored")
+                                .canonical_spelling()
+                                .as_str()
+                        ))),
+                    }
+                }
+                (Some(_), Carrier::Boolean) => Err(refuse("an integer literal".to_owned())),
+                (None, _) => Ok(None),
+            },
         }
     }
 
-    fn parameter_declarations(
+    fn ensure_integer_family_parameter(
         program: &mut TypedTrees,
         declaration: symbols::SymbolHandle,
-    ) -> Option<Vec<crate::source_state::data::TypeParameter>> {
+    ) {
+        if declaration.is_valid()
+            && program.symbols.integer_family(declaration).is_some()
+            && program.integer_family_parameter(declaration).is_none()
+        {
+            let _ = program.fixed_integer_reference(numerics::integer_carrier::FixedInteger::U64);
+        }
+    }
+
+    enum ParameterList<'a> {
+        Borrowed(arena::RootRows<'a, crate::source_state::data::TypeParameter>),
+        Owned(Vec<crate::source_state::data::TypeParameter>),
+    }
+
+    impl ParameterList<'_> {
+        fn len(&self) -> usize {
+            match self {
+                Self::Borrowed(rows) => rows.len(),
+                Self::Owned(rows) => rows.len(),
+            }
+        }
+
+        fn as_rows(&self) -> arena::RootRows<'_, crate::source_state::data::TypeParameter> {
+            match self {
+                Self::Borrowed(rows) => *rows,
+                Self::Owned(rows) => arena::RootRows::from_slice(rows),
+            }
+        }
+    }
+
+    fn parameter_declarations_ref(
+        program: &TypedTrees,
+        declaration: symbols::SymbolHandle,
+    ) -> Option<ParameterList<'_>> {
         fn unique<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
             let row = rows.next()?;
             rows.next().is_none().then_some(row)
@@ -947,22 +1058,20 @@ pub(crate) mod closed_applications {
             return None;
         }
         if program.symbols.integer_family(declaration).is_some() {
-            if let Some(parameter) = program.integer_family_parameter(declaration) {
-                return Some(vec![parameter]);
-            }
-            program
-                .fixed_integer_reference(numerics::integer_carrier::FixedInteger::U64)
-                .ok()?;
-            return Some(vec![program.integer_family_parameter(declaration)?]);
+            return Some(ParameterList::Owned(vec![
+                program.integer_family_parameter(declaration)?,
+            ]));
         }
         match program.symbols.get(declaration).kind {
             symbols::SymbolKind::Domain => {
                 let domain = program.domain_definition(declaration)?;
-                Some(program.domain_type_parameters(domain).to_vec())
+                Some(ParameterList::Borrowed(
+                    program.domain_type_parameters(domain),
+                ))
             }
             symbols::SymbolKind::Data => {
                 let data = program.unique_data_definition_by_symbol(declaration)?;
-                Some(program.data_type_parameters(data).to_vec())
+                Some(ParameterList::Borrowed(program.data_type_parameters(data)))
             }
             symbols::SymbolKind::Trait => {
                 let interface = unique(
@@ -971,7 +1080,9 @@ pub(crate) mod closed_applications {
                         .iter()
                         .filter(|row| row.symbol == declaration),
                 )?;
-                Some(program.trait_type_parameters(interface).to_vec())
+                Some(ParameterList::Borrowed(
+                    program.trait_type_parameters(interface),
+                ))
             }
             symbols::SymbolKind::Conformance => {
                 let implementation = unique(
@@ -980,7 +1091,9 @@ pub(crate) mod closed_applications {
                         .iter()
                         .filter(|row| row.symbol == declaration),
                 )?;
-                Some(program.conformance_type_parameters(implementation).to_vec())
+                Some(ParameterList::Borrowed(
+                    program.conformance_type_parameters(implementation),
+                ))
             }
             symbols::SymbolKind::TypeAlias => {
                 let alias = unique(
@@ -993,13 +1106,15 @@ pub(crate) mod closed_applications {
                     .tables
                     .data_type_parameters
                     .span(alias.type_parameters)
-                    .map(|rows| rows.to_vec())
+                    .map(ParameterList::Borrowed)
             }
             symbols::SymbolKind::Machine | symbols::SymbolKind::State => {
                 let machine = program
                     .machine_by_symbol(declaration)
                     .or_else(|| program.machine_holding_state(declaration))?;
-                Some(program.machine_callable_parameters(machine))
+                Some(ParameterList::Owned(
+                    program.machine_callable_parameters(machine),
+                ))
             }
             _ => None,
         }

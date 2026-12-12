@@ -1,0 +1,407 @@
+// Closed-application const-argument admission, builtin scalar carrier
+// resolution, domain-constraint const filtering, and alias deferred-request
+// classification for Stage 03 type-reference lowering.
+// Mirrors `types/type_reference/const_arguments.rs` in the Rust compiler.
+
+public const APPLICATION_WORK_SKIP_NO_FRONTIER_WORK: u32 = 0u32;
+public const APPLICATION_WORK_SORT_ARITY_OK: u32 = 1u32;
+public const APPLICATION_WORK_SORT_ARITY_ERROR: u32 = 2u32;
+public const APPLICATION_WORK_SKIP_NO_DEMAND: u32 = 3u32;
+public const APPLICATION_WORK_DEFER_UNAVAILABLE_DECLARATION: u32 = 4u32;
+public const APPLICATION_WORK_CHECK_ARGUMENTS: u32 = 5u32;
+
+public const ARG_NODE_OTHER: u32 = 0u32;
+public const ARG_NODE_CONST_EXPRESSION: u32 = 1u32;
+public const ARG_NODE_NAMED_CONST_DECLARATION: u32 = 2u32;
+public const ARG_NODE_NAMED_CONST_PARAMETER: u32 = 3u32;
+public const ARG_NODE_NAMED_OTHER_VALID: u32 = 4u32;
+public const ARG_NODE_NAMED_CANONICAL_ATOM: u32 = 5u32;
+
+public const PARAM_KIND_TYPE: u32 = 0u32;
+public const PARAM_KIND_CONST: u32 = 1u32;
+public const PARAM_KIND_VALUE: u32 = 2u32;
+
+public const CARRIER_KIND_NONE: u32 = 0u32;
+public const CARRIER_KIND_BOOL: u32 = 1u32;
+public const CARRIER_KIND_INTEGER: u32 = 2u32;
+
+public const EXPR_KIND_OTHER: u32 = 0u32;
+public const EXPR_KIND_INTEGER_LITERAL: u32 = 1u32;
+public const EXPR_KIND_BOOLEAN_LITERAL: u32 = 2u32;
+public const EXPR_KIND_CALL: u32 = 3u32;
+
+public const CONST_ARG_UNCHANGED: u32 = 0u32;
+public const CONST_ARG_CANONICAL: u32 = 1u32;
+public const CONST_ARG_REQUIRES_TYPING: u32 = 2u32;
+public const CONST_ARG_CARRIER_MISMATCH: u32 = 3u32;
+public const CONST_ARG_TYPE_MISMATCH: u32 = 4u32;
+public const CONST_ARG_OUT_OF_RANGE: u32 = 5u32;
+public const CONST_ARG_CALL_RETURN_MISMATCH: u32 = 6u32;
+
+public const ALIAS_REQUEST_NONE: u32 = 0u32;
+public const ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION: u32 = 1u32;
+public const ALIAS_REQUEST_TYPE_EXPRESSION_EVALUATION: u32 = 2u32;
+public const ALIAS_REQUEST_INVALID_CONST_ARGUMENT: u32 = 3u32;
+
+public data ClosedArgumentRow [copy] {
+    arena_index: u32;
+    node_kind: u32;
+    needs_admission: bool;
+    has_lifetime_owner: bool;
+}
+
+public data ClosedApplicationWorkPlan [copy] {
+    verdict: u32;
+    arguments_needing_owner: u32;
+    demanded_count: u32;
+}
+
+public data ParameterCarrierSlot [copy] {
+    parameter_symbol: u32;
+    parameter_kind: u32;
+    supplied_is_named_valid: bool;
+    supplied_builtin_kind: u32;
+    supplied_fixed_integer_id: u32;
+}
+
+public data ResolvedBuiltinCarrier [copy] {
+    kind: u32;
+    fixed_integer_id: u32;
+}
+
+public data ConstArgumentEvidence [copy] {
+    parameter_kind: u32;
+    argument_node_kind: u32;
+    needs_admission: bool;
+    named_carrier_matches: bool;
+    named_has_evaluated_value: bool;
+    carrier_kind: u32;
+    carrier_fixed_integer_id: u32;
+    expr_kind: u32;
+    literal_has_landing: bool;
+    literal_landed_integer_id: u32;
+    literal_is_exact_domain: bool;
+    literal_fits_carrier: bool;
+    call_return_carrier_kind: u32;
+    call_return_fixed_integer_id: u32;
+}
+
+// Single-pass filter used when scanning Constrained type references in a cohort:
+// returns true iff a domain constraint carries at least one const expression or
+// named const declaration argument.
+public machine domain_constraint_has_const_argument(
+    argument_node_kinds: @[u32]
+) -> bool {
+    scan_kinds(argument_node_kinds, 0u64)
+
+    machine scan_kinds(
+        kinds: @[u32],
+        cursor: u64
+    ) -> bool
+        requires cursor <= kinds.length
+        terminates by kinds.length - cursor
+    {
+        transition cursor >= kinds.length {
+            true -> false,
+            false -> {
+                let kind: u32 = kinds[cursor];
+                match kind == ARG_NODE_CONST_EXPRESSION || kind == ARG_NODE_NAMED_CONST_DECLARATION {
+                    true -> true,
+                    false -> scan_kinds(kinds, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Classifies a closed application in a typing cohort:
+// - Universe sorts (`core::Type`, `core::Strict`) require exactly one argument.
+// - Non-sort applications with no arguments past `frontier` are skipped before
+//   parameter lookup or copying.
+// - Missing or arity-mismatched declarations defer iff any argument past
+//   `frontier` demands closed admission.
+public machine classify_closed_application_work(
+    is_universe_sort: bool,
+    frontier: u32,
+    has_parameter_declarations: bool,
+    parameter_count: u32,
+    owner_is_valid: bool,
+    arguments: @[ClosedArgumentRow]
+) -> ClosedApplicationWorkPlan
+    requires arguments.length <= 1048576u64
+{
+    match is_universe_sort {
+        true ->
+            match arguments.length == 1u64 {
+                true -> ClosedApplicationWorkPlan {
+                        verdict: APPLICATION_WORK_SORT_ARITY_OK,
+                        arguments_needing_owner: 0u32,
+                        demanded_count: 0u32
+                    },
+                false -> ClosedApplicationWorkPlan {
+                        verdict: APPLICATION_WORK_SORT_ARITY_ERROR,
+                        arguments_needing_owner: 0u32,
+                        demanded_count: 0u32
+                    }
+            },
+        false -> scan_arguments(frontier, has_parameter_declarations, parameter_count, owner_is_valid, arguments, 0u64, false, 0u32, 0u32)
+    }
+
+    machine scan_arguments(
+        frontier: u32,
+        has_parameter_declarations: bool,
+        parameter_count: u32,
+        owner_is_valid: bool,
+        arguments: @[ClosedArgumentRow],
+        cursor: u64,
+        has_past_frontier: bool,
+        owner_count: u32,
+        demand_count: u32
+    ) -> ClosedApplicationWorkPlan
+        requires cursor <= arguments.length
+        requires arguments.length <= 1048576u64
+        requires owner_count <= 1048576u32
+        requires demand_count <= 1048576u32
+        terminates by arguments.length - cursor
+    {
+        transition cursor >= arguments.length {
+            true ->
+                match !has_past_frontier {
+                    true -> ClosedApplicationWorkPlan {
+                            verdict: APPLICATION_WORK_SKIP_NO_FRONTIER_WORK,
+                            arguments_needing_owner: 0u32,
+                            demanded_count: 0u32
+                        },
+                    false -> {
+                        let arity_matches: bool = has_parameter_declarations && (parameter_count as u64) == arguments.length;
+                        match arity_matches {
+                            true ->
+                                ClosedApplicationWorkPlan {
+                                    verdict: APPLICATION_WORK_CHECK_ARGUMENTS,
+                                    arguments_needing_owner: owner_count,
+                                    demanded_count: demand_count
+                                },
+                            false ->
+                                match demand_count > 0u32 {
+                                    true ->
+                                        ClosedApplicationWorkPlan {
+                                            verdict: APPLICATION_WORK_DEFER_UNAVAILABLE_DECLARATION,
+                                            arguments_needing_owner: 0u32,
+                                            demanded_count: demand_count
+                                        },
+                                    false ->
+                                        ClosedApplicationWorkPlan {
+                                            verdict: APPLICATION_WORK_SKIP_NO_DEMAND,
+                                            arguments_needing_owner: 0u32,
+                                            demanded_count: 0u32
+                                        }
+                                }
+                        }
+                    }
+                },
+            false -> {
+                let row: ClosedArgumentRow = arguments[cursor];
+                match row.arena_index > frontier {
+                    false ->
+                        scan_arguments(
+                            frontier,
+                            has_parameter_declarations,
+                            parameter_count,
+                            owner_is_valid,
+                            arguments,
+                            cursor + 1u64,
+                            has_past_frontier,
+                            owner_count,
+                            demand_count
+                        ),
+                    true -> {
+                        let next_owner: u32 = match owner_is_valid && !row.has_lifetime_owner && owner_count < 1048576u32 {
+                            true -> owner_count + 1u32,
+                            false -> owner_count
+                        };
+                        let next_demand: u32 = match row.needs_admission && demand_count < 1048576u32 {
+                            true -> demand_count + 1u32,
+                            false -> demand_count
+                        };
+                        scan_arguments(
+                            frontier,
+                            has_parameter_declarations,
+                            parameter_count,
+                            owner_is_valid,
+                            arguments,
+                            cursor + 1u64,
+                            true,
+                            next_owner,
+                            next_demand
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolves the builtin scalar carrier (`bool` or fixed integer) for a const
+// parameter, either directly or indirectly through an earlier `Type` parameter
+// (`<T, const N: T>` applied at `<u8, 4>`).
+public machine resolve_builtin_const_carrier(
+    carrier_is_named_valid: bool,
+    carrier_symbol: u32,
+    carrier_builtin_kind: u32,
+    carrier_fixed_integer_id: u32,
+    slots: @[ParameterCarrierSlot]
+) -> ResolvedBuiltinCarrier {
+    match !carrier_is_named_valid {
+        true -> ResolvedBuiltinCarrier { kind: CARRIER_KIND_NONE, fixed_integer_id: 0u32 },
+        false -> scan_slots(carrier_symbol, carrier_builtin_kind, carrier_fixed_integer_id, slots, 0u64)
+    }
+
+    machine scan_slots(
+        carrier_symbol: u32,
+        carrier_builtin_kind: u32,
+        carrier_fixed_integer_id: u32,
+        slots: @[ParameterCarrierSlot],
+        cursor: u64
+    ) -> ResolvedBuiltinCarrier
+        requires cursor <= slots.length
+        terminates by slots.length - cursor
+    {
+        transition cursor >= slots.length {
+            true -> ResolvedBuiltinCarrier {
+                    kind: carrier_builtin_kind,
+                    fixed_integer_id: carrier_fixed_integer_id
+                },
+            false -> {
+                let slot: ParameterCarrierSlot = slots[cursor];
+                match slot.parameter_symbol == carrier_symbol && slot.parameter_kind == PARAM_KIND_TYPE {
+                    true ->
+                        match slot.supplied_is_named_valid {
+                            true -> ResolvedBuiltinCarrier {
+                                    kind: slot.supplied_builtin_kind,
+                                    fixed_integer_id: slot.supplied_fixed_integer_id
+                                },
+                            false -> ResolvedBuiltinCarrier { kind: CARRIER_KIND_NONE, fixed_integer_id: 0u32 }
+                        },
+                    false -> scan_slots(carrier_symbol, carrier_builtin_kind, carrier_fixed_integer_id, slots, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Classifies admission of a single const/value argument against its resolved
+// parameter and optional builtin scalar carrier.
+public machine classify_const_argument_admission(
+    evidence: ConstArgumentEvidence
+) -> u32 {
+    let accepts_static: bool = evidence.parameter_kind == PARAM_KIND_CONST || evidence.parameter_kind == PARAM_KIND_VALUE;
+    match !accepts_static {
+        true -> CONST_ARG_UNCHANGED,
+        false -> {
+            let is_named_const_source: bool = evidence.argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION || evidence.argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER;
+            match is_named_const_source {
+                true ->
+                    match !evidence.named_carrier_matches {
+                        true -> CONST_ARG_CARRIER_MISMATCH,
+                        false ->
+                            match evidence.argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION && evidence.named_has_evaluated_value {
+                                true -> CONST_ARG_CANONICAL,
+                                false -> CONST_ARG_UNCHANGED
+                            }
+                    },
+                false -> {
+                    let proceed_to_carrier: bool = (evidence.argument_node_kind == ARG_NODE_CONST_EXPRESSION && evidence.needs_admission) || evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
+                    match !proceed_to_carrier {
+                        true ->
+                            match evidence.needs_admission {
+                                true -> CONST_ARG_REQUIRES_TYPING,
+                                false -> CONST_ARG_UNCHANGED
+                            },
+                        false ->
+                            match evidence.argument_node_kind != ARG_NODE_CONST_EXPRESSION || evidence.carrier_kind == CARRIER_KIND_NONE {
+                                true -> CONST_ARG_UNCHANGED,
+                                false ->
+                                    match evidence.expr_kind == EXPR_KIND_INTEGER_LITERAL {
+                                        true ->
+                                            match evidence.carrier_kind == CARRIER_KIND_INTEGER {
+                                                true ->
+                                                    match evidence.literal_has_landing && evidence.literal_landed_integer_id != evidence.carrier_fixed_integer_id {
+                                                        true -> CONST_ARG_TYPE_MISMATCH,
+                                                        false ->
+                                                            match evidence.literal_has_landing && !evidence.literal_is_exact_domain {
+                                                                true -> CONST_ARG_UNCHANGED,
+                                                                false ->
+                                                                    match evidence.literal_fits_carrier {
+                                                                        true -> CONST_ARG_CANONICAL,
+                                                                        false -> CONST_ARG_OUT_OF_RANGE
+                                                                    }
+                                                            }
+                                                    },
+                                                false -> CONST_ARG_TYPE_MISMATCH
+                                            },
+                                        false ->
+                                            match evidence.expr_kind == EXPR_KIND_BOOLEAN_LITERAL {
+                                                true ->
+                                                    match evidence.carrier_kind == CARRIER_KIND_BOOL {
+                                                        true -> CONST_ARG_CANONICAL,
+                                                        false -> CONST_ARG_TYPE_MISMATCH
+                                                    },
+                                                false ->
+                                                    match evidence.expr_kind == EXPR_KIND_CALL {
+                                                        true ->
+                                                            match evidence.call_return_carrier_kind == CARRIER_KIND_NONE {
+                                                                true -> CONST_ARG_UNCHANGED,
+                                                                false -> {
+                                                                    let matches_bool: bool = evidence.call_return_carrier_kind == CARRIER_KIND_BOOL
+                                                                        && evidence.carrier_kind == CARRIER_KIND_BOOL;
+                                                                    let matches_int: bool = evidence.call_return_carrier_kind == CARRIER_KIND_INTEGER
+                                                                        && evidence.carrier_kind == CARRIER_KIND_INTEGER && evidence.call_return_fixed_integer_id == evidence.carrier_fixed_integer_id;
+                                                                    match matches_bool || matches_int {
+                                                                        true -> CONST_ARG_UNCHANGED,
+                                                                        false -> CONST_ARG_CALL_RETURN_MISMATCH
+                                                                    }
+                                                                }
+                                                            },
+                                                        false -> CONST_ARG_UNCHANGED
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `alias_const_argument_request`: determines whether a type-alias const
+// argument is already satisfied, needs static-value admission or type-expression
+// evaluation, or is immediately rejected as non-static.
+public machine classify_alias_const_argument_request(
+    admission_verdict: u32,
+    parameter_kind: u32,
+    argument_node_kind: u32,
+    needs_admission: bool,
+    has_builtin_carrier: bool
+) -> u32 {
+    match admission_verdict == CONST_ARG_CANONICAL {
+        true -> ALIAS_REQUEST_NONE,
+        false ->
+            match argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER {
+                true -> ALIAS_REQUEST_NONE,
+                false ->
+                    match argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION {
+                        true -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION,
+                        false ->
+                            match argument_node_kind == ARG_NODE_CONST_EXPRESSION {
+                                true ->
+                                    match needs_admission && parameter_kind == PARAM_KIND_CONST && has_builtin_carrier {
+                                        true -> ALIAS_REQUEST_TYPE_EXPRESSION_EVALUATION,
+                                        false -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION
+                                    },
+                                false -> ALIAS_REQUEST_INVALID_CONST_ARGUMENT
+                            }
+                    }
+            }
+    }
+}
