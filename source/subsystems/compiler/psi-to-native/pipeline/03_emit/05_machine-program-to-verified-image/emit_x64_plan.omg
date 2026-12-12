@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
+use representations/target_program.omg as targets;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 
 public machine emit_read(
@@ -1248,66 +1249,147 @@ public machine emit_policy_divmod(
     }
 }
 
-// Policy-aware SHL / SHR (Wrapping: `and ecx, W-1`; Trapping: `cmp rcx, W; jb +2; ud2`).
+// Policy shifts use the stack homes and the reserved RAX, RCX, R10 and
+// R11 scratch registers of the allocated non-register operation.
 public machine emit_policy_shift(
-    out: @mutable |obuf|::OutputBuffer,
+    output: @mutable |obuf|::OutputBuffer,
     plan: @|ra|::RegAllocPlan,
-    vb: u64,
-    dst_v: u64,
-    a0: u64,
-    a1: u64,
-    is_shr: bool,
-    mode: u64,
-    bty: u16
+    base: u64,
+    destination: u64,
+    value: u64,
+    count: u64
 ) -> bool {
-    let sig: bool = |psi|::is_signed_type(bty);
-    let w: u64 = |psi|::int_bit_width(bty);
-    transition {
-        mode == |psi|::ARITH_EXACT -> |xops|::emit_shift(out, plan, vb, dst_v, a0, a1, is_shr, sig),
-        vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && a0 > 0 && a0 <= |psi|::MAX_VALS && a1 > 0 && a1 <= |psi|::MAX_VALS && w > 0 && w <= 64 ->
-            do_sh(out, |xops|::val_off(plan, vb, a0), |xops|::val_off(plan, vb, a1), |xops|::val_off(plan, vb, dst_v), is_shr, mode, sig, w as u8, bty),
+    transition base <= 16777216 && destination > 0 && destination < 1024 && value > 0 && value < 1024 && count > 0 && count < 1024 {
+        true -> {
+            let shift: |targets|::SelectedShift = plan.selected.shifts[destination];
+            shift.width > 0 && shift.width <= 64 && |xops|::emit_rbp_byte(output, 139, |xops|::val_off(plan, base, count)) && emit_norm_width(
+                output,
+                shift.count_type
+            ) && reduce_count(output, shift) && instruction(output, 72, 137, 193) // mov rcx, rax
+                && |xops|::emit_rbp_byte(output, 139, |xops|::val_off(plan, base, value)) && emit_norm_width(output, shift.carrier) && shift_value(
+                output,
+                shift
+            ) && |xops|::emit_rbp_byte(output, 137, |xops|::val_off(plan, base, destination))
+        },
         _ -> false
     }
-    machine do_sh(
-        out: @mutable |obuf|::OutputBuffer,
-        o0: u64,
-        o1: u64,
-        od: u64,
-        is_shr: bool,
-        mode: u64,
-        sig: bool,
-        w: u8,
-        bty: u16
+
+    machine instruction(
+        output: @mutable |obuf|::OutputBuffer,
+        prefix: u8,
+        opcode: u8,
+        operands: u8
+    ) -> bool {
+        |xops|::push_u8(output, prefix) && |xops|::push_u8(output, opcode) && |xops|::push_u8(output, operands)
+    }
+
+    machine reduce_count(
+        output: @mutable |obuf|::OutputBuffer,
+        shift: |targets|::SelectedShift
     ) -> bool
-        requires w > 0, w <= 64
+        requires shift.width > 0, shift.width <= 64
     {
-        let sh_modrm: u8 = match is_shr {
-            true ->
-                match sig {
-                    true -> 248,
-                    _ -> 232
-                },
-            _ -> 224
+        transition shift.reduction {
+            |targets|::ShiftCount::Proven -> true,
+            |targets|::ShiftCount::Check -> (instruction(output, 72, 131, 248) && |xops|::push_u8(output, shift.width) && |xops|::emit_trap_jcc(output, 114)), // cmp rax, width; jb
+            |targets|::ShiftCount::Mask -> instruction(output, 131, 224, shift.width - 1), // and eax, mask
+            |targets|::ShiftCount::FoldUnsigned -> fold_count(output, shift.width, false),
+            |targets|::ShiftCount::FoldSigned -> fold_count(output, shift.width, true)
+        }
+    }
+
+    // The same two radix folds as Rust's scalar_graph/arithmetic/shift_count.
+    // Replace high * 2^k + low by high * (2^k mod width) + low. The
+    // corrected value fits in 29 bits, so the rounded reciprocal gives the
+    // exact quotient with a single 64-bit product and a 36-bit shift.
+    machine fold_count(
+        output: @mutable |obuf|::OutputBuffer,
+        width: u8,
+        signed: bool
+    ) -> bool
+        requires width > 0, width <= 64
+    {
+        let divisor: u64 = width as u64;
+        let high_weight: u8 = (4294967296u64 % divisor) as u8;
+        let middle_weight: u8 = (65536u64 % divisor) as u8;
+        let correction: u8 = ((divisor - (9223372036854775808u64 % divisor)) % divisor) as u8;
+        let reciprocal: u64 = (68719476735u64 / divisor) + 1;
+        let biased: bool = !signed || (instruction(output, 72, 15, 186) && |xops|::push_u8(output, 248) && |xops|::push_u8(output, 63)); // btc rax, 63
+        biased && fold(output, 32, high_weight) && fold(output, 16, middle_weight) && (!signed || (instruction(output, 72, 131, 192) && |xops|::push_u8(
+            output,
+            correction
+        ))) // add rax, correction
+            && load_constant(output, reciprocal) && instruction(output, 72, 15, 175) && |xops|::push_u8(output, 200) // imul rcx, rax
+            && instruction(output, 72, 193, 233) && |xops|::push_u8(output, 36) // shr rcx, 36
+            && instruction(output, 72, 107, 201) && |xops|::push_u8(output, width) // imul rcx, rcx, width
+            && instruction(output, 72, 41, 200) // sub rax, rcx
+    }
+
+    machine fold(
+        output: @mutable |obuf|::OutputBuffer,
+        distance: u8,
+        weight: u8
+    ) -> bool {
+        let high: bool = instruction(output, 72, 137, 193) && instruction(output, 72, 193, 233) && |xops|::push_u8(output, distance);
+        let low: bool = match distance == 32 {
+            true -> |xops|::push_u8(output, 137) && |xops|::push_u8(output, 192), // mov eax, eax
+            _ -> instruction(output, 15, 183, 192) // movzx eax, ax
         };
-        let ok_ld: bool = |xops|::emit_rbp_byte(out, 139, o0) && |xops|::emit_rbp_reg_byte(out, 139, 141, o1);
-        let ok_cnt: bool = match mode == |psi|::ARITH_WRAP {
-            true -> (|xops|::push_u8(out, 131) && |xops|::push_u8(out, 225) && |xops|::push_u8(out, w - 1)), // 83 E1 (W-1): and ecx, W-1
-            _ ->
-                match mode == |psi|::ARITH_TRAP {
-                    true ->
-                        (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 131) && |xops|::push_u8(out, 249) && |xops|::push_u8(out, w) && |xops|::emit_trap_jcc(
-                            out,
-                            114
-                        )), // cmp rcx, W; jb +2; ud2
-                    _ -> true
-                }
+        high && low && instruction(output, 72, 107, 201) && |xops|::push_u8(output, weight) && instruction(output, 72, 1, 200)
+    }
+
+    machine load_constant(
+        output: @mutable |obuf|::OutputBuffer,
+        bits: u64
+    ) -> bool {
+        |xops|::push_u8(output, 72) && |xops|::push_u8(output, 185) && |xops|::push_u64_le(output, bits) // mov rcx, bits
+    }
+
+    machine shift_value(
+        output: @mutable |obuf|::OutputBuffer,
+        shift: |targets|::SelectedShift
+    ) -> bool {
+        transition shift.operation {
+            |targets|::ShiftOperation::ArithmeticRight -> instruction(output, 72, 211, 248),
+            |targets|::ShiftOperation::LogicalRight -> instruction(output, 72, 211, 232),
+            |targets|::ShiftOperation::WrappingLeft -> (instruction(output, 72, 211, 224) && emit_norm_width(output, shift.carrier)),
+            |targets|::ShiftOperation::CheckedLeft -> checked_left(output, shift.carrier, false),
+            |targets|::ShiftOperation::SaturatingLeft -> checked_left(output, shift.carrier, true)
+        }
+    }
+
+    // A normalized left shift fits iff reversing it recovers the original.
+    // This also detects bits lost above bit 63. For signed overflow, the
+    // recovered value is below the original on positive overflow and above
+    // it on negative overflow. Both conditional moves use that comparison.
+    machine checked_left(
+        output: @mutable |obuf|::OutputBuffer,
+        carrier: u16,
+        saturating: bool
+    ) -> bool {
+        let signed: bool = |psi|::is_signed_type(carrier);
+        let reverse: u8 = match signed {
+            true -> 251,
+            _ -> 235
         };
-        let ok_op: bool = |xops|::push_u8(out, 72) && |xops|::push_u8(out, 211) && |xops|::push_u8(out, sh_modrm);
-        let ok_norm: bool = match !is_shr {
-            true -> emit_norm_width(out, bty),
-            _ -> true
-        };
-        ok_ld && ok_cnt && ok_op && ok_norm && |xops|::emit_rbp_byte(out, 137, od)
+        let compared: bool = instruction(output, 73, 137, 194) // mov r10, rax
+            && instruction(output, 72, 211, 224) && emit_norm_width(output, carrier) && instruction(output, 73, 137, 195) // mov r11, rax
+            && instruction(output, 73, 211, reverse) // sar or shr r11, cl
+            && instruction(output, 77, 57, 211); // cmp r11, r10
+        transition {
+            !compared -> false,
+            !saturating -> |xops|::emit_trap_jcc(output, 116), // je
+            !signed -> select_bound(output, 69, |xops|::carrier_max_bits(carrier)), // cmovne
+            _ -> (select_bound(output, 76, |xops|::carrier_max_bits(carrier)) && select_bound(output, 79, |xops|::carrier_min_bits(carrier))) // cmovl, cmovg
+        }
+    }
+
+    machine select_bound(
+        output: @mutable |obuf|::OutputBuffer,
+        condition: u8,
+        bits: u64
+    ) -> bool {
+        load_constant(output, bits) && instruction(output, 72, 15, condition) && |xops|::push_u8(output, 193)
     }
 }
 

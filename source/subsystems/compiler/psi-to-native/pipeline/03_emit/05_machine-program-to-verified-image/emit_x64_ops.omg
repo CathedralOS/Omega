@@ -1,6 +1,7 @@
 // x86-64 low-level byte/REX/ModRM encoders, scalar/memory emitters, and fixup patcher.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/semantic-records/bit_ranges.omg as ranges;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/semantics/constant_bytes.omg;
@@ -1560,36 +1561,6 @@ machine emit_tail_call(
     }
 }
 
-// Shift (shift < bit width proved by Pass 3):
-//   mov rax,[a0]; mov rcx,[a1]; shl/shr/sar rax,cl (48 D3 E0 / E8 / F8); mov [dst],rax
-public machine emit_shift(
-    out: @mutable |obuf|::OutputBuffer,
-    plan: @|ra|::RegAllocPlan,
-    vb: u64,
-    dst_v: u64,
-    a0: u64,
-    a1: u64,
-    is_shr: bool,
-    is_signed: bool
-) -> bool {
-    let sh_modrm: u8 = match is_shr {
-        true ->
-            match is_signed {
-                true -> 248,
-                _ -> 232
-            }, // 0xF8 = sar, 0xE8 = shr
-        _ -> 224 // 0xE0 = shl
-    };
-    transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && a0 > 0 && a0 <= |psi|::MAX_VALS && a1 > 0 && a1 <= |psi|::MAX_VALS {
-        true ->
-            (
-                emit_rbp_byte(out, 139, val_off(plan, vb, a0)) && emit_rbp_reg_byte(out, 139, 141, val_off(plan, vb, a1)) // mov rcx, [a1]
-                    && push_u8(out, 72) && push_u8(out, 211) && push_u8(out, sh_modrm) && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
-            ),
-        _ -> false
-    }
-}
-
 // Logical NOT on 0/1 bool: mov rax, [a0]; xor rax, 1 (48 83 F0 01); mov [dst], rax
 machine emit_log_not(
     out: @mutable |obuf|::OutputBuffer,
@@ -1729,14 +1700,12 @@ public machine emit_unreachable(
     push_u8(out, 15) && push_u8(out, 11)
 }
 
+// Native words carry the sign-extended or zero-extended semantic value.
 public machine carrier_min_bits(
     ty: u16
 ) -> u64 {
-    transition {
-        ty == |psi|::TY_I8 -> 18446744073709551488, // -128i64 as u64
-        ty == |psi|::TY_I16 -> 18446744073709518848, // -32768i64 as u64
-        ty == |psi|::TY_I32 -> 18446744071562067968, // -2147483648i64 as u64
-        ty == |psi|::TY_I64 -> 9223372036854775808, // -2^63 as u64
+    transition |psi|::is_signed_type(ty) {
+        true -> (~carrier_max_bits(ty)),
         _ -> 0
     }
 }
@@ -1744,16 +1713,11 @@ public machine carrier_min_bits(
 public machine carrier_max_bits(
     ty: u16
 ) -> u64 {
+    let width: u64 = |psi|::int_bit_width(ty);
     transition {
-        ty == |psi|::TY_U8 -> 255,
-        ty == |psi|::TY_U16 -> 65535,
-        ty == |psi|::TY_U32 -> 4294967295,
-        ty == |psi|::TY_U64 -> 18446744073709551615,
-        ty == |psi|::TY_I8 -> 127,
-        ty == |psi|::TY_I16 -> 32767,
-        ty == |psi|::TY_I32 -> 2147483647,
-        ty == |psi|::TY_I64 -> 9223372036854775807,
-        _ -> 18446744073709551615
+        width == 0 || width > 64 -> 18446744073709551615,
+        |psi|::is_signed_type(ty) -> |ranges|::bit_width_mask_u64(width - 1),
+        _ -> |ranges|::bit_width_mask_u64(width)
     }
 }
 

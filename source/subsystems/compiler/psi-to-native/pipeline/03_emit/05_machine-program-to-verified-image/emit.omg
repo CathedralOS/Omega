@@ -4638,12 +4638,12 @@ public machine emit_x64_with_ready_plan(
                 26 ->
                     match ins.imm == 0 {
                         true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |psi|::is_signed_type(bty)),
-                        _ -> |xpln|::emit_policy_shift(out, plan, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty)
+                        _ -> |xpln|::emit_policy_shift(out, plan, vb, ins.dst, ins.arg0, ins.arg1)
                     }, // OP_SHL
                 27 ->
                     match ins.imm == 0 {
                         true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |psi|::is_signed_type(bty)),
-                        _ -> |xpln|::emit_policy_shift(out, plan, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty)
+                        _ -> |xpln|::emit_policy_shift(out, plan, vb, ins.dst, ins.arg0, ins.arg1)
                     }, // OP_SHR
                 28 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_LOG_AND
                 29 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false), // OP_LOG_OR

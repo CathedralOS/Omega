@@ -565,7 +565,7 @@ machine test_g9_exhaustive_introspect_and_plan_verifier(
     // 6. Negative twin: unknown opcode refused by both `01_select/01` and `verify_regalloc_plan`.
     ir.insts[3].op = 200;
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
-    let s0: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, ir);
+    let s0: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, prog, ir, @mutable plan.selected);
     let vr_unk: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, @plan);
     let neg_unk: bool = hdr.ok && !s0.ok && s0.err_code == |tp|::NATIVE_ERR_OP_CORRESP && !vr_unk.ok && vr_unk.err_code == |vplan|::PV_ERR_UNKNOWN_OP;
 

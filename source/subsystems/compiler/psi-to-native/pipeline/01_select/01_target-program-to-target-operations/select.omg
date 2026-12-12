@@ -5,6 +5,7 @@ enforces the `TargetOperationCorrespondence` seam (every non-erased instruction
 must carry a valid opcode and admitted target header).
 */
 
+use {compiler_foundation}/program_ops.omg as programs;
 use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
@@ -33,18 +34,67 @@ machine fail_ops(
     }
 }
 
+// Select count normalization independently of the result policy. The count
+// keeps its own signedness even when the value has a different carrier.
+machine select_shift(
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    instruction: |psi|::Inst,
+    selected: @mutable |tp|::SelectedOperations
+) -> bool {
+    let result: u64 = instruction.dst;
+    let count: u64 = instruction.arg1;
+    let policy: u64 = instruction.imm;
+    let carrier: u16 = |psi|::strip_domains(program, instruction.type_id);
+    let width: u64 = |psi|::int_bit_width(carrier);
+    transition result > 0 && result < 1024 && result <= body.val_count && count > 0 && count < 1024 && count <= body.val_count && width > 0 && width <= 64
+            && policy <= |psi|::ARITH_TRAP {
+        true -> {
+            let count_type: u16 = |psi|::strip_domains(program, body.vals[count].type_id);
+            let count_width: u64 = |psi|::int_bit_width(count_type);
+            let reduction: |tp|::ShiftCount = match {
+                policy == |psi|::ARITH_TRAP -> |tp|::ShiftCount::Check,
+                policy != |psi|::ARITH_WRAP -> |tp|::ShiftCount::Proven,
+                (width & (width - 1)) == 0 -> |tp|::ShiftCount::Mask,
+                |psi|::is_signed_type(count_type) -> |tp|::ShiftCount::FoldSigned,
+                _ -> |tp|::ShiftCount::FoldUnsigned
+            };
+            let operation: |tp|::ShiftOperation = match {
+                instruction.op == |psi|::OP_SHR && |psi|::is_signed_type(carrier) -> |tp|::ShiftOperation::ArithmeticRight,
+                instruction.op == |psi|::OP_SHR -> |tp|::ShiftOperation::LogicalRight,
+                policy == |psi|::ARITH_TRAP -> |tp|::ShiftOperation::CheckedLeft,
+                policy == |psi|::ARITH_SAT -> |tp|::ShiftOperation::SaturatingLeft,
+                _ -> |tp|::ShiftOperation::WrappingLeft
+            };
+            selected.shifts[result] = |tp|::SelectedShift {
+                carrier: carrier,
+                count_type: count_type,
+                width: width as u8,
+                reduction: reduction,
+                operation: operation
+            };
+            count_width > 0 && count_width <= 64
+        },
+        _ -> false
+    }
+}
+
 public machine select_target_operations(
     hdr: |tp|::TargetProgramHeader,
-    ir: @|psi|::TerminalMachine
+    program: @|programs|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    selected: @mutable |tp|::SelectedOperations
 ) -> |tp|::TargetOpSummary {
     transition !hdr.ok || !ir.ok {
         true -> fail_ops(|tp|::NATIVE_ERR_UNCHECKED, hdr),
-        _ -> walk(hdr, ir, 1, 0, 0, 0, 0, 0)
+        _ -> walk(hdr, program, ir, selected, 1, 0, 0, 0, 0, 0)
     }
 
     machine walk(
         hdr: |tp|::TargetProgramHeader,
+        program: @|programs|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        selected: @mutable |tp|::SelectedOperations,
         i: u64,
         total: u32,
         calls: u32,
@@ -59,7 +109,12 @@ public machine select_target_operations(
             true -> {
                 let ins: |psi|::Inst = ir.insts[i];
                 let is_erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-                let op_ok: bool = is_erased || |intr|::op_is_known(ins.op);
+                let op_ok: bool = match {
+                    is_erased -> true,
+                    hdr.arch == |tp|::ARCH_X86_64 && (ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && ins.imm != |psi|::ARITH_EXACT ->
+                        select_shift(program, ir, ins, selected),
+                    _ -> |intr|::op_is_known(ins.op)
+                };
                 let is_call: bool = ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT;
                 let is_br: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP;
                 let is_simd: bool = ins.type_id >= |psi|::TY_SIMD_BASE && ins.type_id < |psi|::TY_CALLABLE_BASE;
@@ -84,7 +139,7 @@ public machine select_target_operations(
                     _ -> erased
                 };
                 transition op_ok {
-                    true -> walk(hdr, ir, i + 1, n_tot, n_call, n_br, n_simd, n_er),
+                    true -> walk(hdr, program, ir, selected, i + 1, n_tot, n_call, n_br, n_simd, n_er),
                     _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
                 }
             },

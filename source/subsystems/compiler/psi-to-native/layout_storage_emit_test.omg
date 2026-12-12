@@ -653,6 +653,113 @@ machine emit_scalar_square_roots(
 
 // Decode an IMUL with a signed byte (0x6B) or signed 32-bit immediate (0x69).
 // Zero denotes a case that must keep the factor materialized.
+machine integer_shift_selection(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    output: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    program.decls[10].kind = |arena|::DECL_MACHINE;
+    state.ok = true;
+    state.err_kind = |cst|::CHK_OK;
+    state.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    let narrow: u16 = |psi|::width_int_tid(true, 13);
+    let signed_count: |tp|::SelectedShift = emit_shift(program, body, state, @mutable plan, output, 1, narrow, |psi|::TY_I64, |psi|::OP_SHR, |psi|::ARITH_WRAP);
+    require_true(
+        match signed_count.reduction {
+            |tp|::ShiftCount::FoldSigned -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match signed_count.operation {
+            |tp|::ShiftOperation::ArithmeticRight -> true,
+            _ -> false
+        }
+    );
+    let unsigned_count: |tp|::SelectedShift = emit_shift(
+        program,
+        body,
+        state,
+        @mutable plan,
+        output,
+        4,
+        narrow,
+        |psi|::TY_U64,
+        |psi|::OP_SHL,
+        |psi|::ARITH_WRAP
+    );
+    require_true(
+        match unsigned_count.reduction {
+            |tp|::ShiftCount::FoldUnsigned -> true,
+            _ -> false
+        }
+    );
+    let masked: |tp|::SelectedShift = emit_shift(program, body, state, @mutable plan, output, 6, |psi|::TY_U64, |psi|::TY_U64, |psi|::OP_SHL, |psi|::ARITH_WRAP);
+    require_true(
+        match masked.reduction {
+            |tp|::ShiftCount::Mask -> true,
+            _ -> false
+        }
+    );
+    let trapping: |tp|::SelectedShift = emit_shift(program, body, state, @mutable plan, output, 1, narrow, |psi|::TY_I64, |psi|::OP_SHL, |psi|::ARITH_TRAP);
+    require_true(
+        match trapping.reduction {
+            |tp|::ShiftCount::Check -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match trapping.operation {
+            |tp|::ShiftOperation::CheckedLeft -> true,
+            _ -> false
+        }
+    );
+    let saturating: |tp|::SelectedShift = emit_shift(program, body, state, @mutable plan, output, 4, narrow, |psi|::TY_U64, |psi|::OP_SHL, |psi|::ARITH_SAT);
+    require_true(
+        match saturating.operation {
+            |tp|::ShiftOperation::SaturatingLeft -> true,
+            _ -> false
+        }
+    );
+    require_true(|xops|::carrier_min_bits(narrow) == 18446744073709547520u64 && |xops|::carrier_max_bits(narrow) == 4095u64);
+}
+
+machine emit_shift(
+    program: @|pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    output: @mutable |obuf|::OutputBuffer,
+    target: u8,
+    carrier: u16,
+    count_type: u16,
+    operation: u8,
+    policy: u64
+) -> |tp|::SelectedShift
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(body);
+    |psi|::set_machine_address_bytes(body, 8);
+    |obuf|::reset_output(output);
+    body.decl_id = 10;
+    body.ret_type = carrier;
+    body.ok = true;
+    let source: u64 = read_operand(body, carrier, 1);
+    let count: u64 = read_operand(body, count_type, 2);
+    let shifted: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: operation, type_id: carrier, dst: shifted, arg0: source, arg1: count, imm: policy, src_tok: 0 }, 0);
+    let last: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: carrier, dst: 0, arg0: shifted, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    require_true(shifted == 3 && |native|::emit_body_with_plan(target, program, body, state, plan, output) && output.len > 0);
+    plan.selected.shifts[3]
+}
+
 machine product_immediate_x64_emit(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,

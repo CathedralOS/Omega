@@ -31,6 +31,7 @@ Part of MARK III Tier 4 Milestone M21 (`wiki/drafts/designs/mark3/26_m21_regallo
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
+use representations/target_program.omg as targets;
 use representations/regalloc_peephole.omg as peep;
 use representations/regalloc_cold_call.omg as cold;
 use representations/regalloc_next_use.omg as next;
@@ -80,6 +81,7 @@ public data IpraClobberTable {
 
 // Compact stack-local register allocation plan.
 public data RegAllocPlan {
+    selected: |targets|::SelectedOperations;
     val_reg: [u8; 1024]; // physical reg or REG_NONE (spilled)
     val_flags: [u8; 1024]; // VF_* bitflags
     val_def: [u16; 1024]; // defining inst idx (1..1023)

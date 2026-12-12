@@ -175,7 +175,7 @@ machine prepare_hosted_body(
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan
     ) -> bool {
-        let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(header, ir);
+        let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(header, prog, ir, @mutable plan.selected);
         let optimized: |tp|::TargetOpSummary = |sel01|::optimize_target_operations(selected, disable_opt);
         transition optimized.ok && optimized.corresp_ok {
             true -> run_alloc(header, prog, ir, disable_opt, plan),

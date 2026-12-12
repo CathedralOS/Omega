@@ -72,6 +72,36 @@ public data TargetProgramHeader [copy] {
     inst_count: u32;
 }
 
+// Non-exact x86-64 shifts are keyed by their SSA result. Selection fills
+// each live row before allocation. Emission consumes the same rows.
+public data ShiftCount [copy] {
+    case Proven;
+    case Check;
+    case Mask;
+    case FoldUnsigned;
+    case FoldSigned;
+}
+
+public data ShiftOperation [copy] {
+    case LogicalRight;
+    case ArithmeticRight;
+    case WrappingLeft;
+    case CheckedLeft;
+    case SaturatingLeft;
+}
+
+public data SelectedShift [copy] {
+    carrier: u16;
+    count_type: u16;
+    width: u8;
+    reduction: ShiftCount;
+    operation: ShiftOperation;
+}
+
+public data SelectedOperations {
+    shifts: [SelectedShift; 1024];
+}
+
 // Output of 01_select/01 (and 01_select/02 X->X target opt):
 public data TargetOpSummary [copy] {
     ok: bool;
