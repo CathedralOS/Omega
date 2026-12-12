@@ -184,7 +184,8 @@ public machine process_prefix_stmts_loop(
     citation_clones: @mutable u64,
     bound_written: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> 0u64,
@@ -204,9 +205,7 @@ public machine evaluate_body_value(
     tail_kind: u64,
     slot_count: u64,
     slots: @mutable [u64; 8]
-) -> BodyValueResult
-    terminates?
-{
+) -> BodyValueResult {
     mutable citations_recorded: u64 = 0u64;
     mutable citation_clones: u64 = 0u64;
     mutable bound_written: u64 = 0u64;
@@ -274,7 +273,8 @@ public machine find_existing_law_loop(
     owner: u64,
     statement_term: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> 8u64,
@@ -294,9 +294,7 @@ public machine record_obligation_dedup(
     next_entry_id: @mutable u64,
     owner: u64,
     statement_term: u64
-) -> ObligationResult
-    terminates?
-{
+) -> ObligationResult {
     let cur: u64 = $law_count;
     let found: u64 = find_existing_law_loop(@$laws, cur, 0u64, owner, statement_term);
     match found < 8u64 {
@@ -331,7 +329,8 @@ public machine u64_in_slice_loop(
     index: u64,
     target: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -358,7 +357,8 @@ public machine check_owed_premises_loop(
     new_obligations: @mutable u64,
     proofs: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= goal_count || index >= 8u64 {
         true -> true,
@@ -456,9 +456,7 @@ public machine evaluate_owed_premises(
     laws: @mutable [LawRecord; 8],
     law_count: @mutable u64,
     next_entry_id: @mutable u64
-) -> PremiseCheckResult
-    terminates?
-{
+) -> PremiseCheckResult {
     match has_membership_requires {
         true -> PremiseCheckResult {
                 status: sig_reject(),

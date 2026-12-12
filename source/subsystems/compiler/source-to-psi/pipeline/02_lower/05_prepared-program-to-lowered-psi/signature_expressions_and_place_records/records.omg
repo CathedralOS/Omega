@@ -97,7 +97,8 @@ public machine merge_children_owners_loop(
     has_owner: bool,
     owner: u64
 ) -> OwnerMergeResult
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> OwnerMergeResult { status: rec_ok(), has_owner: has_owner, owner: owner },
@@ -133,7 +134,8 @@ public machine mint_fields_in_authored_order_loop(
     minted_declared: @mutable u64,
     minted_erased: @mutable u64
 ) -> u64
-    terminates?
+    requires position <= 16u64
+    terminates by 16u64 - position
 {
     match position >= 16u64 {
         true -> rec_foreign(),
@@ -247,9 +249,7 @@ public machine mint_record_fields(
     erased_total: u64,
     start_field_id: u64,
     out_rows: @mutable [MintedFieldRow; 16]
-) -> MintResult
-    terminates?
-{
+) -> MintResult {
     mutable next_id: u64 = start_field_id;
     mutable out_count: u64 = 0u64;
     mutable minted_declared: u64 = 0u64;
@@ -284,7 +284,8 @@ public machine slice_contains_u64_loop(
     index: u64,
     needle: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -303,7 +304,8 @@ public machine has_erased_lifetimes_loop(
     used_regions: @[u64; 8],
     used_count: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= own_count || index >= 8u64 {
         true -> false,
@@ -320,9 +322,7 @@ public machine detect_erased_lifetimes(
     own_count: u64,
     used_regions: @[u64; 8],
     used_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match own_count == 0u64 {
         true -> false,
         false -> has_erased_lifetimes_loop(own_regions, own_count, 0u64, used_regions, used_count)

@@ -256,7 +256,8 @@ machine eval_arguments_loop(
     pos: u64,
     state: ArgLaneState
 ) -> ArgLaneState
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < arg_count) && (pos < 16u64) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
             && (state.erased_count < 1000u64) && (state.proof_count < 1000u64) && (state.loan_count < 1000u64) && (state.exclusive_loan_count < 1000u64)
@@ -409,9 +410,7 @@ public machine lower_call(
     sig: CallSignatureSpec,
     args: @[CallArgSpec; 16],
     arg_count: u64
-) -> CallLoweringSummary
-    terminates?
-{
+) -> CallLoweringSummary {
     match has_designated && (target_kind != target_boundary()) {
         true -> error_summary(status_err_designated_non_boundary()),
         false -> {

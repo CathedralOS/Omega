@@ -3,14 +3,12 @@ use records.omg as r;
 
 public trait Stage05SignatureExpressionsAndRecordsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_body_value_fast_path_and_citations()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
     crashes? Trap
-    terminates?
 {
     mutable before: [|e|::PrefixStatement; 8];
     mutable slots: [u64; 8];
@@ -53,7 +51,6 @@ public machine test_body_value_fast_path_and_citations()
 public machine test_owed_premises_dedup_and_ranking()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
     crashes? Trap
-    terminates?
 {
     mutable goals: [u64; 8];
     goals[0u64] = 10u64;
@@ -127,7 +124,6 @@ public machine test_owed_premises_dedup_and_ranking()
 public machine test_record_owner_merge_and_field_minting()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
     crashes? Trap
-    terminates?
 {
     mutable children: [|r|::ChildOwnerEntry; 8];
     children[0u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 5u64 };
@@ -171,7 +167,6 @@ public machine test_record_owner_merge_and_field_minting()
 public machine test_erased_lifetimes_and_clause_work_fast_paths()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
     crashes? Trap
-    terminates?
 {
     mutable own: [u64; 8];
     own[0u64] = 1u64;

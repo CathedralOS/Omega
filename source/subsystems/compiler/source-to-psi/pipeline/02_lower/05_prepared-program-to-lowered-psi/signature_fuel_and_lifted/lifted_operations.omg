@@ -124,7 +124,8 @@ machine u64_in_slice4_loop(
     target: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -141,7 +142,8 @@ machine all_received_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -164,9 +166,7 @@ machine step_check_lift_arg(
     distinct_classes: @mutable [u64; 4],
     distinct_count: @mutable u64,
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match idx < 4u64 {
         false -> false,
         true -> {
@@ -257,7 +257,8 @@ machine check_lift_args_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < input.arg_count && idx < 4u64 {
         true ->
@@ -285,9 +286,7 @@ machine check_lift_args_loop(
 // allocation when no argument is `LiftArgument::Computed`).
 public machine analyze_lift_shape(
     input: @LiftShapeInput
-) -> LiftShapeResult
-    terminates?
-{
+) -> LiftShapeResult {
     match input.public_has_ensures || input.public_has_structural {
         true ->
             LiftShapeResult {
@@ -406,9 +405,7 @@ public machine analyze_lift_shape(
 // and `read_lifted` congruence/transport/direct obligations.
 public machine plan_lifted_function(
     input: @LiftFunctionInput
-) -> LiftFunctionResult
-    terminates?
-{
+) -> LiftFunctionResult {
     let sr: LiftShapeResult = analyze_lift_shape(@input.shape);
     match sr.status == lift_ok() {
         false -> LiftFunctionResult {
@@ -488,9 +485,7 @@ public machine plan_lifted_function(
 
 public machine plan_lifted_obligations(
     input: @LiftFunctionInput
-) -> LiftFunctionResult
-    terminates?
-{
+) -> LiftFunctionResult {
     let sr: LiftShapeResult = analyze_lift_shape(@input.shape);
     match sr.status == lift_ok() {
         false -> LiftFunctionResult {

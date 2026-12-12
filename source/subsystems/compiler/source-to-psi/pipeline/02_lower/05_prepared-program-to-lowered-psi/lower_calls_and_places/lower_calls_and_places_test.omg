@@ -3,8 +3,7 @@ use reads.omg as r;
 
 public trait Stage05LowerCallsAndPlacesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_call_argument_lanes_and_fast_paths()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap
-    terminates?
 {
     mutable args: [|c|::CallArgSpec; 16];
     // Arg 0: scalar
@@ -116,7 +114,6 @@ public machine test_call_argument_lanes_and_fast_paths()
 public machine test_call_completion_no_normal_and_empty_result()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap
-    terminates?
 {
     mutable args: [|c|::CallArgSpec; 16];
     args[0u64] = |c|::CallArgSpec {
@@ -206,7 +203,6 @@ public machine test_call_completion_no_normal_and_empty_result()
 public machine test_readable_contents_view_split_and_payload_read()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap
-    terminates?
 {
     mutable steps: [|r|::PathStep; 16];
     // Step 0: Field on plain record
@@ -290,7 +286,6 @@ public machine test_readable_contents_view_split_and_payload_read()
 public machine test_structural_equal_and_collection_length_plans()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Byte sequence equality (0 cases, 0 heap vec allocs).
     let p_byte: |r|::StructuralEqualPlan = |r|::plan_structural_equal(0u64, false, true, false, false, false);

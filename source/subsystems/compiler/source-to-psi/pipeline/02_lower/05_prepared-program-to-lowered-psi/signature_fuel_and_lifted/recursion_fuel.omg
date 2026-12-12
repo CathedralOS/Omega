@@ -109,7 +109,8 @@ machine find_case_with_arity_loop(
     target_arity: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < case_count && idx < 4u64 {
         true ->
@@ -123,9 +124,7 @@ machine find_case_with_arity_loop(
 
 public machine validate_fuel_shape(
     shape: @FuelDataShape
-) -> FuelShapeCheck
-    terminates?
-{
+) -> FuelShapeCheck {
     match shape.is_data {
         false -> FuelShapeCheck {
                 status: fuel_err_not_data(),
@@ -162,9 +161,7 @@ public machine validate_fuel_shape(
 // Plans `by_fuel`, `bound`, and `equation` arities and fast paths.
 public machine plan_by_fuel(
     input: @FuelPlanInput
-) -> FuelPlanResult
-    terminates?
-{
+) -> FuelPlanResult {
     let skipped_scope: bool = input.callable_count == 0u64;
     match input.measure_slot < input.formal_count && input.formal_count < 1000u64 && input.callable_count < 1000u64 {
         false ->
@@ -241,7 +238,8 @@ machine scan_unfolding_arms_loop(
     matched_idx: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < arm_count && idx < 4u64 {
         true -> {
@@ -270,9 +268,7 @@ machine scan_unfolding_arms_loop(
 // single unconditioned non-crashing arm selection when dispatching on the ranked formal.
 public machine plan_unfolding_case(
     input: @UnfoldingInput
-) -> UnfoldingResult
-    terminates?
-{
+) -> UnfoldingResult {
     let skipped_shift: bool = input.depth == 0u64;
     let on_ranked: bool = input.has_ranked && input.has_dispatch && !input.dispatch_has_default && input.dispatch_subject_slot == input.measure_slot;
     match input.has_dispatch {
