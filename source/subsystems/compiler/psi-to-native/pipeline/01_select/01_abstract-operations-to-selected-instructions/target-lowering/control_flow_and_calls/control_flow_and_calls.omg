@@ -1,0 +1,815 @@
+// Target-lowering CFG adjacency construction with binary-search block lookup,
+// single-pass block structural-parameter classification, call result
+// qualification matching, cleanup/dynamic-access call checks, owned argument
+// validation, and access-lifecycle operand role validation.
+//
+// 1:1 port of:
+//   - target-lowering/src/target_lowering/control_flow/control_flow.rs
+//   - target-lowering/src/target_lowering/control_flow/calls/calls.rs
+//   - target-lowering/src/target_lowering/control_flow/calls/call_signature.rs
+//   - target-lowering/src/target_lowering/control_flow/calls/owned_arguments.rs
+//   - target-lowering/src/target_lowering/control_flow/storage/access_lifecycles.rs
+
+public const MAX_BLOCKS: u64 = 16u64;
+public const MAX_EDGES_PER_BLOCK: u64 = 8u64;
+public const MAX_PARAMS: u64 = 16u64;
+public const MAX_QUALS: u64 = 16u64;
+public const MAX_ACCESS_VIEWS: u64 = 16u64;
+
+// StructuralAccess tags
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// StructuralMultiplicity tags
+public const MULT_AFFINE: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+
+// Terminator kind tags
+public const TERM_RETURN_OR_EXIT: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_CONDITIONAL: u8 = 2u8;
+public const TERM_CASE: u8 = 3u8;
+public const TERM_INVALID: u8 = 4u8;
+
+// Owned argument source tags
+public const OWNED_SRC_HOME: u8 = 0u8;
+public const OWNED_SRC_TRIVIAL_AFFINE: u8 = 1u8;
+public const OWNED_SRC_PARAM: u8 = 2u8;
+public const OWNED_SRC_NONE: u8 = 3u8;
+
+// Access lifecycle operation tags
+public const LIFE_INITIALIZE: u8 = 0u8;
+public const LIFE_MOVE_OUT: u8 = 1u8;
+public const LIFE_VIEW: u8 = 2u8;
+public const LIFE_RELOCATE: u8 = 3u8;
+
+// Error codes
+public const ERR_OK: u8 = 0u8;
+public const ERR_EMPTY_BLOCKS: u8 = 1u8;
+public const ERR_UNSORTED_BLOCKS: u8 = 2u8;
+public const ERR_MISSING_ENTRY: u8 = 3u8;
+public const ERR_ENTRY_HAS_PREDECESSOR: u8 = 4u8;
+public const ERR_UNKNOWN_TARGET: u8 = 5u8;
+public const ERR_INVALID_TERMINATOR: u8 = 6u8;
+public const ERR_DUPLICATE_OWNED_HOME: u8 = 7u8;
+public const ERR_DYNAMIC_ACCESS_CALL: u8 = 8u8;
+public const ERR_CLEANUP_INVALID: u8 = 9u8;
+public const ERR_ABI_COUNT_MISMATCH: u8 = 10u8;
+public const ERR_OWNED_ARG_INVALID: u8 = 11u8;
+public const ERR_LIFECYCLE_INVALID: u8 = 12u8;
+
+// ---------------------------------------------------------------------------
+// 1. CFG construction with strictly-sorted block IDs + binary search
+//    (`control_flow/control_flow.rs`)
+// ---------------------------------------------------------------------------
+
+public data BlockTermSpec [copy] {
+    block_id: u64;
+    term_kind: u8;
+    targets: [u64; 8];
+    target_count: u64;
+}
+
+public data CfgAdjacency [copy] {
+    error: u8;
+    entry_position: u64;
+    outgoing: [[u64; 8]; 16];
+    out_counts: [u64; 16];
+    incoming: [[u64; 8]; 16];
+    in_counts: [u64; 16];
+}
+
+machine check_strictly_sorted_blocks_loop(
+    blocks: @[BlockTermSpec; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_BLOCKS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx + 1u64 >= count {
+        true -> true,
+        _ ->
+            match blocks[idx].block_id >= blocks[idx + 1u64].block_id {
+                true -> false,
+                _ -> check_strictly_sorted_blocks_loop(blocks, count, idx + 1u64)
+            }
+    }
+}
+
+machine bsearch_block_loop(
+    blocks: @[BlockTermSpec; 16],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires hi <= MAX_BLOCKS
+    requires lo <= hi
+    terminates by fuel
+{
+    match lo >= hi || fuel == 0u64 {
+        true -> MAX_BLOCKS,
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= MAX_BLOCKS {
+                true -> MAX_BLOCKS,
+                _ -> {
+                    let mid_id: u64 = blocks[mid].block_id;
+                    match mid_id == target_id {
+                        true -> mid,
+                        _ ->
+                            match mid_id < target_id {
+                                true ->
+                                    match mid + 1u64 <= hi {
+                                        true -> bsearch_block_loop(blocks, target_id, mid + 1u64, hi, fuel - 1u64),
+                                        _ -> MAX_BLOCKS
+                                    },
+                                _ ->
+                                    match lo <= mid && mid <= MAX_BLOCKS {
+                                        true -> bsearch_block_loop(blocks, target_id, lo, mid, fuel - 1u64),
+                                        _ -> MAX_BLOCKS
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_edge_loop(
+    edges: @[u64; 8],
+    count: u64,
+    target_pos: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_EDGES_PER_BLOCK
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        _ ->
+            match edges[idx] == target_pos {
+                true -> true,
+                _ -> contains_edge_loop(edges, count, target_pos, idx + 1u64)
+            }
+    }
+}
+
+machine add_block_edges_loop(
+    blocks: @[BlockTermSpec; 16],
+    block_count: u64,
+    src_pos: u64,
+    target_count: u64,
+    tidx: u64,
+    out: @mutable CfgAdjacency
+) -> u8
+    requires block_count <= MAX_BLOCKS
+    requires src_pos < block_count
+    requires target_count <= MAX_EDGES_PER_BLOCK
+    requires tidx <= target_count
+    terminates by target_count - tidx
+{
+    match tidx == target_count {
+        true -> ERR_OK,
+        _ -> {
+            let tid: u64 = blocks[src_pos].targets[tidx];
+            let tpos: u64 = bsearch_block_loop(blocks, tid, 0u64, block_count, MAX_BLOCKS);
+            match tpos >= block_count {
+                true -> ERR_UNKNOWN_TARGET,
+                _ -> {
+                    let oc: u64 = out.out_counts[src_pos];
+                    match oc <= MAX_EDGES_PER_BLOCK {
+                        true -> {
+                            match !contains_edge_loop(@out.outgoing[src_pos], oc, tpos, 0u64) {
+                                true -> {
+                                    match oc < MAX_EDGES_PER_BLOCK {
+                                        true -> {
+                                            out.outgoing[src_pos][oc] = tpos;
+                                            out.out_counts[src_pos] = oc + 1u64;
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    let ic: u64 = out.in_counts[tpos];
+                                    match ic < MAX_EDGES_PER_BLOCK {
+                                        true -> {
+                                            out.incoming[tpos][ic] = src_pos;
+                                            out.in_counts[tpos] = ic + 1u64;
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                },
+                                _ -> {
+                                }
+                            };
+                            add_block_edges_loop(blocks, block_count, src_pos, target_count, tidx + 1u64, out)
+                        },
+                        _ -> ERR_INVALID_TERMINATOR
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_cfg_blocks_loop(
+    blocks: @[BlockTermSpec; 16],
+    count: u64,
+    entry_block_id: u64,
+    pos: u64,
+    found_entry: u64,
+    out: @mutable CfgAdjacency
+) -> u8
+    requires count <= MAX_BLOCKS
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true ->
+            match found_entry >= count {
+                true -> ERR_MISSING_ENTRY,
+                _ -> {
+                    out.entry_position = found_entry;
+                    match out.in_counts[found_entry] != 0u64 {
+                        true -> ERR_ENTRY_HAS_PREDECESSOR,
+                        _ -> ERR_OK
+                    }
+                }
+            },
+        _ -> {
+            let b: BlockTermSpec = blocks[pos];
+            let next_entry: u64 = match b.block_id == entry_block_id {
+                true -> pos,
+                _ -> found_entry
+            };
+            match b.term_kind >= TERM_INVALID || b.target_count > MAX_EDGES_PER_BLOCK {
+                true -> ERR_INVALID_TERMINATOR,
+                _ -> {
+                    let expected_ok: bool = match b.term_kind {
+                        0u8 -> b.target_count == 0u64,
+                        1u8 -> b.target_count == 1u64,
+                        2u8 -> b.target_count == 2u64,
+                        _ -> true
+                    };
+                    match !expected_ok {
+                        true -> ERR_INVALID_TERMINATOR,
+                        _ -> {
+                            let err: u8 = add_block_edges_loop(blocks, count, pos, b.target_count, 0u64, out);
+                            match err != ERR_OK {
+                                true -> err,
+                                _ -> build_cfg_blocks_loop(blocks, count, entry_block_id, pos + 1u64, next_entry, out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_cfg_adjacency(
+    blocks: @[BlockTermSpec; 16],
+    count: u64,
+    entry_block_id: u64
+) -> CfgAdjacency
+    requires count <= MAX_BLOCKS
+{
+    mutable out: CfgAdjacency;
+    match count == 0u64 {
+        true -> {
+            out.error = ERR_EMPTY_BLOCKS;
+            out
+        },
+        _ ->
+            match !check_strictly_sorted_blocks_loop(blocks, count, 0u64) {
+                true -> {
+                    out.error = ERR_UNSORTED_BLOCKS;
+                    out
+                },
+                _ -> {
+                    let err: u8 = build_cfg_blocks_loop(blocks, count, entry_block_id, 0u64, MAX_BLOCKS, @mutable out);
+                    out.error = err;
+                    out
+                }
+            }
+    }
+}
+
+// Single-pass block structural-parameter classification (`control_flow.rs`).
+public data BlockParamSpec [copy] {
+    place: u64;
+    access: u8;
+    is_address_join: bool;
+}
+
+public data ClassifiedBlockParams [copy] {
+    error: u8;
+    join_count: u64;
+    view_count: u64;
+    owned_places: [u64; 16];
+    owned_count: u64;
+}
+
+machine contains_u64_loop(
+    arr: @[u64; 16],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_PARAMS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        _ ->
+            match arr[idx] == needle {
+                true -> true,
+                _ -> contains_u64_loop(arr, count, needle, idx + 1u64)
+            }
+    }
+}
+
+machine classify_params_loop(
+    params: @[BlockParamSpec; 16],
+    count: u64,
+    idx: u64,
+    joins: u64,
+    views: u64,
+    owned_count: u64,
+    out: @mutable ClassifiedBlockParams
+) -> u8
+    requires count <= MAX_PARAMS
+    requires idx <= count
+    requires joins <= idx
+    requires views <= idx
+    requires owned_count <= MAX_PARAMS
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+            out.join_count = joins;
+            out.view_count = views;
+            out.owned_count = owned_count;
+            ERR_OK
+        },
+        _ -> {
+            let p: BlockParamSpec = params[idx];
+            match p.access == ACCESS_OWNED {
+                true ->
+                    match contains_u64_loop(@out.owned_places, owned_count, p.place, 0u64) {
+                        true -> ERR_DUPLICATE_OWNED_HOME,
+                        _ ->
+                            match owned_count < MAX_PARAMS {
+                                true -> {
+                                    out.owned_places[owned_count] = p.place;
+                                    classify_params_loop(params, count, idx + 1u64, joins, views, owned_count + 1u64, out)
+                                },
+                                _ -> ERR_DUPLICATE_OWNED_HOME
+                            }
+                    },
+                _ ->
+                    match p.is_address_join {
+                        true -> classify_params_loop(params, count, idx + 1u64, joins + 1u64, views, owned_count, out),
+                        _ -> classify_params_loop(params, count, idx + 1u64, joins, views + 1u64, owned_count, out)
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_block_structural_params(
+    params: @[BlockParamSpec; 16],
+    count: u64
+) -> ClassifiedBlockParams
+    requires count <= MAX_PARAMS
+{
+    mutable out: ClassifiedBlockParams;
+    let err: u8 = classify_params_loop(params, count, 0u64, 0u64, 0u64, 0u64, @mutable out);
+    out.error = err;
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 2. Call result qualification matching, dynamic access & cleanup checks
+//    (`control_flow/calls/calls.rs`, `call_signature.rs`)
+// ---------------------------------------------------------------------------
+
+machine is_strictly_sorted_u64_loop(
+    arr: @[u64; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_QUALS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx + 1u64 >= count {
+        true -> true,
+        _ ->
+            match arr[idx] >= arr[idx + 1u64] {
+                true -> false,
+                _ -> is_strictly_sorted_u64_loop(arr, count, idx + 1u64)
+            }
+    }
+}
+
+machine slices_eq_u64_loop(
+    a: @[u64; 16],
+    b: @[u64; 16],
+    remaining: u64
+) -> bool
+    requires remaining <= MAX_QUALS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> true,
+        _ -> {
+            let pos: u64 = remaining - 1u64;
+            match a[pos] != b[pos] {
+                true -> false,
+                _ -> slices_eq_u64_loop(a, b, pos)
+            }
+        }
+    }
+}
+
+machine sift_u64(
+    arr: @mutable [u64; 16],
+    pos: u64
+) -> u8
+    requires pos < MAX_QUALS
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> 0u8,
+        _ ->
+            match arr[pos] < arr[pos - 1u64] {
+                true -> {
+                    let tmp: u64 = arr[pos - 1u64];
+                    arr[pos - 1u64] = arr[pos];
+                    arr[pos] = tmp;
+                    sift_u64(arr, pos - 1u64)
+                },
+                _ -> 0u8
+            }
+    }
+}
+
+machine sort_u64_loop(
+    arr: @mutable [u64; 16],
+    count: u64,
+    idx: u64
+) -> u8
+    requires count <= MAX_QUALS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> 0u8,
+        _ -> {
+            _ = sift_u64(arr, idx);
+            sort_u64_loop(arr, count, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_u64_loop(
+    arr: @mutable [u64; 16],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= MAX_QUALS
+    requires read_idx <= count
+    requires write_idx <= MAX_QUALS
+    terminates by count - read_idx
+{
+    match read_idx == count {
+        true -> write_idx,
+        _ -> {
+            let val: u64 = arr[read_idx];
+            match write_idx > 0u64 && arr[write_idx - 1u64] == val {
+                true -> dedup_u64_loop(arr, count, read_idx + 1u64, write_idx),
+                _ ->
+                    match write_idx < MAX_QUALS {
+                        true -> {
+                            arr[write_idx] = val;
+                            dedup_u64_loop(arr, count, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        _ -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64; 16],
+    count: u64,
+    dst: @mutable [u64; 16],
+    dst_offset: u64,
+    idx: u64
+) -> u8
+    requires count <= MAX_QUALS
+    requires dst_offset <= MAX_QUALS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> 0u8,
+        _ ->
+            match dst_offset + idx < MAX_QUALS {
+                true -> {
+                    dst[dst_offset + idx] = src[idx];
+                    copy_u64_loop(src, count, dst, dst_offset, idx + 1u64)
+                },
+                _ -> 0u8
+            }
+    }
+}
+
+// Mirrors `calls.rs::result_qualifications_match` with O(1) empty fast path
+// and zero-sort fast path when strictly sorted and equal.
+public machine result_qualifications_match(
+    callee_quals: @[u64; 16],
+    callee_count: u64,
+    minted: @[u64; 16],
+    minted_count: u64,
+    actual: @[u64; 16],
+    actual_count: u64
+) -> bool
+    requires callee_count <= MAX_QUALS
+    requires minted_count <= MAX_QUALS
+    requires actual_count <= MAX_QUALS
+    requires minted_count <= MAX_QUALS - callee_count
+{
+    match minted_count == 0u64 && callee_count == 0u64 {
+        true -> actual_count == 0u64,
+        _ ->
+            match (minted_count == 0u64 && callee_count == actual_count && slices_eq_u64_loop(callee_quals, actual, actual_count) && is_strictly_sorted_u64_loop(
+                    actual,
+                    actual_count,
+                    0u64
+                )) {
+                true -> true,
+                _ -> {
+                    mutable exp_buf: [u64; 16];
+                    _ = copy_u64_loop(callee_quals, callee_count, @mutable exp_buf, 0u64, 0u64);
+                    _ = copy_u64_loop(minted, minted_count, @mutable exp_buf, callee_count, 0u64);
+                    let exp_total: u64 = callee_count + minted_count;
+                    match exp_total > 1u64 {
+                        true -> {
+                            _ = sort_u64_loop(@mutable exp_buf, exp_total, 1u64);
+                        },
+                        _ -> {
+                        }
+                    };
+                    let exp_len: u64 = dedup_u64_loop(@mutable exp_buf, exp_total, 0u64, 0u64);
+
+                    mutable act_buf: [u64; 16];
+                    _ = copy_u64_loop(actual, actual_count, @mutable act_buf, 0u64, 0u64);
+                    match actual_count > 1u64 {
+                        true -> {
+                            _ = sort_u64_loop(@mutable act_buf, actual_count, 1u64);
+                        },
+                        _ -> {
+                        }
+                    };
+                    let act_len: u64 = dedup_u64_loop(@mutable act_buf, actual_count, 0u64, 0u64);
+
+                    match act_len == actual_count && act_len == exp_len && act_len <= MAX_QUALS {
+                        true -> slices_eq_u64_loop(@exp_buf, @act_buf, act_len),
+                        _ -> false
+                    }
+                }
+            }
+    }
+}
+
+machine dynamic_access_scan_loop(
+    formal_types: @[u64; 16],
+    formal_count: u64,
+    access_carriers: @[u64; 16],
+    access_count: u64,
+    idx: u64
+) -> u8
+    requires formal_count <= MAX_PARAMS
+    requires access_count <= MAX_ACCESS_VIEWS
+    requires idx <= formal_count
+    terminates by formal_count - idx
+{
+    match idx == formal_count {
+        true -> ERR_OK,
+        _ ->
+            match contains_u64_loop(access_carriers, access_count, formal_types[idx], 0u64) {
+                true -> ERR_DYNAMIC_ACCESS_CALL,
+                _ -> dynamic_access_scan_loop(formal_types, formal_count, access_carriers, access_count, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `calls.rs::lower_call` dynamic callable access-view guard with empty fast path.
+public machine validate_dynamic_access_call(
+    is_direct_machine: bool,
+    formal_types: @[u64; 16],
+    formal_count: u64,
+    access_carriers: @[u64; 16],
+    access_count: u64
+) -> u8
+    requires formal_count <= MAX_PARAMS
+    requires access_count <= MAX_ACCESS_VIEWS
+{
+    match is_direct_machine || access_count == 0u64 {
+        true -> ERR_OK,
+        _ -> dynamic_access_scan_loop(formal_types, formal_count, access_carriers, access_count, 0u64)
+    }
+}
+
+public data CleanupCallSpec [copy] {
+    has_nominal_cleanup: bool;
+    cleanup_machine_matches: bool;
+    declaration_identity_matches: bool;
+    subject_access: u8;
+    callee_result_is_unit: bool;
+    callee_scalar_params: u64;
+    callee_struct_params: u64;
+    param_position: u64;
+    param_type_matches: bool;
+    param_access: u8;
+    param_mult_matches: bool;
+    sig_scalar_params: u64;
+    sig_struct_params: u64;
+}
+
+public machine validate_cleanup_call(
+    spec: @CleanupCallSpec
+) -> u8 {
+    match (spec.has_nominal_cleanup && spec.cleanup_machine_matches && spec.declaration_identity_matches && spec.subject_access == ACCESS_OWNED
+            && spec.callee_result_is_unit && spec.callee_scalar_params == 0u64 && spec.callee_struct_params == 1u64 && spec.param_position == 0u64
+            && spec.param_type_matches && spec.param_access == ACCESS_OWNED && spec.param_mult_matches && spec.sig_scalar_params == 0u64 && spec.sig_struct_params == 1u64) {
+        true -> ERR_OK,
+        _ -> ERR_CLEANUP_INVALID
+    }
+}
+
+// Mirrors `call_signature.rs::prepare` total parameter count check without concat.
+public machine check_call_signature_plan_arity(
+    scalar_count: u64,
+    structural_count: u64,
+    plan_param_count: u64
+) -> u8
+    requires scalar_count <= MAX_PARAMS
+    requires structural_count <= MAX_PARAMS
+{
+    match plan_param_count == scalar_count + structural_count {
+        true -> ERR_OK,
+        _ -> ERR_ABI_COUNT_MISMATCH
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Owned argument & access-lifecycle validation
+//    (`owned_arguments.rs`, `access_lifecycles.rs`)
+// ---------------------------------------------------------------------------
+
+public data OwnedArgSpec [copy] {
+    decl_access: u8;
+    arg_access: u8;
+    dest_shape_matches: bool;
+    expected_byte_size: u64;
+    path_empty: bool;
+    source_kind: u8;
+    source_access: u8;
+    source_type_matches: bool;
+    source_layout_matches: bool;
+    source_mult_matches: bool;
+    decl_multiplicity: u8;
+}
+
+public machine validate_owned_argument(
+    spec: @OwnedArgSpec
+) -> u8 {
+    match spec.decl_access != ACCESS_OWNED || spec.arg_access != ACCESS_OWNED || !spec.dest_shape_matches {
+        true -> ERR_OWNED_ARG_INVALID,
+        _ ->
+            match spec.source_kind {
+                0u8 ->
+                    match spec.source_access != ACCESS_OWNED {
+                        true -> ERR_OWNED_ARG_INVALID,
+                        _ ->
+                            match spec.path_empty {
+                                true ->
+                                    match spec.source_type_matches && spec.source_layout_matches && spec.source_mult_matches {
+                                        true -> ERR_OK,
+                                        _ -> ERR_OWNED_ARG_INVALID
+                                    },
+                                _ ->
+                                    match spec.source_type_matches && spec.source_layout_matches {
+                                        true -> ERR_OK,
+                                        _ -> ERR_OWNED_ARG_INVALID
+                                    }
+                            }
+                    },
+                1u8 ->
+                    match (spec.path_empty && spec.source_type_matches && spec.decl_multiplicity == MULT_AFFINE && spec.expected_byte_size == 0u64) {
+                        true -> ERR_OK,
+                        _ -> ERR_OWNED_ARG_INVALID
+                    },
+                2u8 ->
+                    match spec.source_access != ACCESS_OWNED {
+                        true -> ERR_OWNED_ARG_INVALID,
+                        _ ->
+                            match spec.path_empty {
+                                true ->
+                                    match spec.source_mult_matches && spec.source_type_matches && spec.source_layout_matches {
+                                        true -> ERR_OK,
+                                        _ -> ERR_OWNED_ARG_INVALID
+                                    },
+                                _ ->
+                                    match spec.source_type_matches && spec.source_layout_matches {
+                                        true -> ERR_OK,
+                                        _ -> ERR_OWNED_ARG_INVALID
+                                    }
+                            }
+                    },
+                _ -> ERR_OWNED_ARG_INVALID
+            }
+    }
+}
+
+public data AccessLifecycleSpec [copy] {
+    op_kind: u8;
+    settlement_matches: bool;
+    scalar_arg_count: u64;
+    has_profile: bool;
+    storage_carrier: u64;
+    owner_carrier: u64;
+    schema_type: u64;
+    profile_type: u64;
+    arg_types: [u64; 4];
+    arg_count: u64;
+    result_is_structural: bool;
+    result_home_fresh: bool;
+}
+
+public machine validate_access_lifecycle(
+    spec: @AccessLifecycleSpec
+) -> u8 {
+    match !spec.settlement_matches || spec.scalar_arg_count != 0u64 || !spec.result_is_structural || !spec.result_home_fresh {
+        true -> ERR_LIFECYCLE_INVALID,
+        _ ->
+            match spec.op_kind {
+                0u8 -> {
+                    let expected_count: u64 = match spec.has_profile {
+                        true -> 3u64,
+                        _ -> 2u64
+                    };
+                    match (spec.arg_count == expected_count && spec.arg_types[0u64] == spec.storage_carrier && spec.arg_types[1u64] == spec.schema_type
+                            && (!spec.has_profile || spec.arg_types[2u64] == spec.profile_type)) {
+                        true -> ERR_OK,
+                        _ -> ERR_LIFECYCLE_INVALID
+                    }
+                },
+                1u8 -> {
+                    let expected_count: u64 = match spec.has_profile {
+                        true -> 2u64,
+                        _ -> 1u64
+                    };
+                    match (spec.arg_count == expected_count && spec.arg_types[0u64] == spec.owner_carrier && (!spec.has_profile || spec.arg_types[1u64] == spec.profile_type)) {
+                        true -> ERR_OK,
+                        _ -> ERR_LIFECYCLE_INVALID
+                    }
+                },
+                2u8 -> {
+                    let expected_count: u64 = match spec.has_profile {
+                        true -> 2u64,
+                        _ -> 1u64
+                    };
+                    match (spec.arg_count == expected_count && spec.arg_types[0u64] == spec.storage_carrier && (!spec.has_profile || spec.arg_types[1u64] == spec.profile_type)) {
+                        true -> ERR_OK,
+                        _ -> ERR_LIFECYCLE_INVALID
+                    }
+                },
+                3u8 -> {
+                    let expected_count: u64 = match spec.has_profile {
+                        true -> 4u64,
+                        _ -> 2u64
+                    };
+                    match (spec.arg_count == expected_count && spec.arg_types[0u64] == spec.owner_carrier && spec.arg_types[1u64] == spec.storage_carrier
+                            && (!spec.has_profile || (spec.arg_types[2u64] == spec.profile_type && spec.arg_types[3u64] == spec.profile_type))) {
+                        true -> ERR_OK,
+                        _ -> ERR_LIFECYCLE_INVALID
+                    }
+                },
+                _ -> ERR_LIFECYCLE_INVALID
+            }
+    }
+}

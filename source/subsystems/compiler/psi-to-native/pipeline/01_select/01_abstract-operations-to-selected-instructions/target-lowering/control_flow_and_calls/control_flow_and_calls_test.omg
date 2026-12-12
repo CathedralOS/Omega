@@ -1,0 +1,206 @@
+use control_flow_and_calls.omg as cfc;
+
+public trait ControlFlowAndCallsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_cfg_construction_and_block_params()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Diamond CFG: 10 -> {20, 30}, 20 -> 40, 30 -> 40, 40 -> return
+    mutable blocks: [|cfc|::BlockTermSpec; 16];
+    blocks[0u64].block_id = 10u64;
+    blocks[0u64].term_kind = |cfc|::TERM_CONDITIONAL;
+    blocks[0u64].targets[0u64] = 20u64;
+    blocks[0u64].targets[1u64] = 30u64;
+    blocks[0u64].target_count = 2u64;
+
+    blocks[1u64].block_id = 20u64;
+    blocks[1u64].term_kind = |cfc|::TERM_JUMP;
+    blocks[1u64].targets[0u64] = 40u64;
+    blocks[1u64].target_count = 1u64;
+
+    blocks[2u64].block_id = 30u64;
+    blocks[2u64].term_kind = |cfc|::TERM_JUMP;
+    blocks[2u64].targets[0u64] = 40u64;
+    blocks[2u64].target_count = 1u64;
+
+    blocks[3u64].block_id = 40u64;
+    blocks[3u64].term_kind = |cfc|::TERM_RETURN_OR_EXIT;
+    blocks[3u64].target_count = 0u64;
+
+    let cfg: |cfc|::CfgAdjacency = |cfc|::build_cfg_adjacency(@blocks, 4u64, 10u64);
+    require_true(cfg.error == |cfc|::ERR_OK);
+    require_true(cfg.entry_position == 0u64);
+    require_true(cfg.out_counts[0u64] == 2u64);
+    require_true(cfg.in_counts[3u64] == 2u64);
+    require_true(cfg.incoming[3u64][0u64] == 1u64);
+    require_true(cfg.incoming[3u64][1u64] == 2u64);
+
+    // Back-edge into entry fails closed
+    blocks[3u64].term_kind = |cfc|::TERM_JUMP;
+    blocks[3u64].targets[0u64] = 10u64;
+    blocks[3u64].target_count = 1u64;
+    require_true(|cfc|::build_cfg_adjacency(@blocks, 4u64, 10u64).error == |cfc|::ERR_ENTRY_HAS_PREDECESSOR);
+
+    // Unsorted block IDs fail closed before binary search
+    blocks[1u64].block_id = 35u64;
+    require_true(|cfc|::build_cfg_adjacency(@blocks, 4u64, 10u64).error == |cfc|::ERR_UNSORTED_BLOCKS);
+
+    // Single-pass block structural-parameter classification + duplicate owned rejection
+    mutable params: [|cfc|::BlockParamSpec; 16];
+    params[0u64] = |cfc|::BlockParamSpec {
+        place: 1u64,
+        access: |cfc|::ACCESS_SHARED_BORROW,
+        is_address_join: true
+    };
+    params[1u64] = |cfc|::BlockParamSpec {
+        place: 2u64,
+        access: |cfc|::ACCESS_MUTABLE_BORROW,
+        is_address_join: false
+    };
+    params[2u64] = |cfc|::BlockParamSpec {
+        place: 3u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    let cls: |cfc|::ClassifiedBlockParams = |cfc|::classify_block_structural_params(@params, 3u64);
+    require_true(cls.error == |cfc|::ERR_OK);
+    require_true(cls.join_count == 1u64);
+    require_true(cls.view_count == 1u64);
+    require_true(cls.owned_count == 1u64);
+    require_true(cls.owned_places[0u64] == 3u64);
+
+    params[3u64] = |cfc|::BlockParamSpec {
+        place: 3u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    require_true(|cfc|::classify_block_structural_params(@params, 4u64).error == |cfc|::ERR_DUPLICATE_OWNED_HOME);
+}
+
+public machine test_calls_owned_args_and_access_lifecycles()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Result qualification matching: empty fast path, sorted-equal fast path,
+    // minted union + dedup, and duplicate-actual rejection.
+    mutable cq: [u64; 16];
+    mutable minted: [u64; 16];
+    mutable actual: [u64; 16];
+    require_true(|cfc|::result_qualifications_match(@cq, 0u64, @minted, 0u64, @actual, 0u64));
+
+    cq[0u64] = 5u64;
+    cq[1u64] = 12u64;
+    actual[0u64] = 5u64;
+    actual[1u64] = 12u64;
+    require_true(|cfc|::result_qualifications_match(@cq, 2u64, @minted, 0u64, @actual, 2u64));
+
+    minted[0u64] = 8u64;
+    actual[0u64] = 12u64;
+    actual[1u64] = 5u64;
+    actual[2u64] = 8u64;
+    require_true(|cfc|::result_qualifications_match(@cq, 2u64, @minted, 1u64, @actual, 3u64));
+
+    // Duplicate in actual must fail closed
+    actual[2u64] = 5u64;
+    require_true(!|cfc|::result_qualifications_match(@cq, 2u64, @minted, 1u64, @actual, 3u64));
+
+    // Dynamic access call guard: empty access views fast-pass, matching carrier fails closed
+    mutable formals: [u64; 16];
+    formals[0u64] = 77u64;
+    mutable carriers: [u64; 16];
+    carriers[0u64] = 77u64;
+    require_true(|cfc|::validate_dynamic_access_call(false, @formals, 1u64, @carriers, 0u64) == |cfc|::ERR_OK);
+    require_true(|cfc|::validate_dynamic_access_call(false, @formals, 1u64, @carriers, 1u64) == |cfc|::ERR_DYNAMIC_ACCESS_CALL);
+    require_true(|cfc|::validate_dynamic_access_call(true, @formals, 1u64, @carriers, 1u64) == |cfc|::ERR_OK);
+
+    // Cleanup call & call signature plan arity
+    mutable clean: |cfc|::CleanupCallSpec;
+    clean.has_nominal_cleanup = true;
+    clean.cleanup_machine_matches = true;
+    clean.declaration_identity_matches = true;
+    clean.subject_access = |cfc|::ACCESS_OWNED;
+    clean.callee_result_is_unit = true;
+    clean.callee_struct_params = 1u64;
+    clean.param_type_matches = true;
+    clean.param_access = |cfc|::ACCESS_OWNED;
+    clean.param_mult_matches = true;
+    clean.sig_struct_params = 1u64;
+    require_true(|cfc|::validate_cleanup_call(@clean) == |cfc|::ERR_OK);
+
+    clean.callee_result_is_unit = false;
+    require_true(|cfc|::validate_cleanup_call(@clean) == |cfc|::ERR_CLEANUP_INVALID);
+    require_true(|cfc|::check_call_signature_plan_arity(3u64, 2u64, 5u64) == |cfc|::ERR_OK);
+    require_true(|cfc|::check_call_signature_plan_arity(3u64, 2u64, 4u64) == |cfc|::ERR_ABI_COUNT_MISMATCH);
+
+    // Owned argument validation (trivial affine local must be 0-sized & empty path)
+    mutable oa: |cfc|::OwnedArgSpec;
+    oa.decl_access = |cfc|::ACCESS_OWNED;
+    oa.arg_access = |cfc|::ACCESS_OWNED;
+    oa.dest_shape_matches = true;
+    oa.expected_byte_size = 0u64;
+    oa.path_empty = true;
+    oa.source_kind = |cfc|::OWNED_SRC_TRIVIAL_AFFINE;
+    oa.source_type_matches = true;
+    oa.decl_multiplicity = |cfc|::MULT_AFFINE;
+    require_true(|cfc|::validate_owned_argument(@oa) == |cfc|::ERR_OK);
+
+    oa.expected_byte_size = 8u64;
+    require_true(|cfc|::validate_owned_argument(@oa) == |cfc|::ERR_OWNED_ARG_INVALID);
+
+    // Access lifecycle validation (Initialize + Relocate with profile)
+    mutable lf: |cfc|::AccessLifecycleSpec;
+    lf.op_kind = |cfc|::LIFE_INITIALIZE;
+    lf.settlement_matches = true;
+    lf.has_profile = true;
+    lf.storage_carrier = 10u64;
+    lf.owner_carrier = 11u64;
+    lf.schema_type = 12u64;
+    lf.profile_type = 13u64;
+    lf.arg_types[0u64] = 10u64;
+    lf.arg_types[1u64] = 12u64;
+    lf.arg_types[2u64] = 13u64;
+    lf.arg_count = 3u64;
+    lf.result_is_structural = true;
+    lf.result_home_fresh = true;
+    require_true(|cfc|::validate_access_lifecycle(@lf) == |cfc|::ERR_OK);
+
+    lf.op_kind = |cfc|::LIFE_RELOCATE;
+    lf.arg_types[0u64] = 11u64;
+    lf.arg_types[1u64] = 10u64;
+    lf.arg_types[2u64] = 13u64;
+    lf.arg_types[3u64] = 13u64;
+    lf.arg_count = 4u64;
+    require_true(|cfc|::validate_access_lifecycle(@lf) == |cfc|::ERR_OK);
+
+    lf.arg_types[3u64] = 99u64;
+    require_true(|cfc|::validate_access_lifecycle(@lf) == |cfc|::ERR_LIFECYCLE_INVALID);
+}
