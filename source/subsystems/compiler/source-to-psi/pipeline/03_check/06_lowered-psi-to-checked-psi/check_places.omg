@@ -949,6 +949,7 @@ public machine store_scalar_bounds(
 {
     cs.place_live[slot] = 1;
     cs.place_val[slot] = vid;
+    cs.field_loan_id[slot] = cs.val_loan_id[vid];
     cs.place_lo[slot] = cs.val_lo[vid];
     cs.place_hi[slot] = cs.val_hi[vid];
     cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
@@ -1026,7 +1027,7 @@ machine write_record_bounds_ex(
                                 cs.place_bits_known[d] = cs.place_bits_known[s];
                                 cs.place_bits_lo[d] = cs.place_bits_lo[s];
                                 cs.place_val[d] = cs.place_val[s];
-                                cs.place_loan_id[d] = cs.place_loan_id[s];
+                                cs.field_loan_id[d] = cs.field_loan_id[s];
                                 cs.place_key[d] = match cs.place_key[s] != 0 {
                                     true -> cs.place_key[s],
                                     false -> |cown|::fresh_val_key(cs)
@@ -1050,7 +1051,7 @@ machine write_record_bounds_ex(
                                 cs.place_bits_known[d] = 0;
                                 cs.place_bits_lo[d] = 0;
                                 cs.place_val[d] = 0;
-                                cs.place_loan_id[d] = 0;
+                                cs.field_loan_id[d] = 0;
                                 cs.place_key[d] = |cown|::fresh_val_key(cs);
                                 copy_loop(dst, source, count, k + 1, zii_zero, cs)
                             }
@@ -2590,7 +2591,7 @@ public machine check_field_write_inst(
             false -> {
                 store_scalar_bounds(slot, vid, cs);
                 mark_span_live(slot, span, 1, cs);
-                copy_fw_loan_slot(pid, slot, vid, cs);
+                copy_fw_loan_root(pid, vid, cs);
             }
         };
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
@@ -3951,7 +3952,7 @@ machine exact_stored_loan(
     requires slot < |psi|::MAX_PLACES
 {
     let stored: u64 = cs.place_val[slot];
-    let recorded: u8 = cs.place_loan_id[slot];
+    let recorded: u8 = cs.field_loan_id[slot];
     let base: u16 = |psi|::strip_domains(prog, ty);
     transition stored > 0 && stored < |psi|::MAX_VALS && |psi|::is_borrow_type(base) && |psi|::strip_domains(prog, ir.vals[stored].type_id) == base {
         true -> {
@@ -5637,25 +5638,6 @@ machine copy_fw_loan_root(
     match lid != 0 && cs.place_loan_id[pid] == 0 {
         true -> {
             cs.place_loan_id[pid] = lid;
-        },
-        _ -> {
-        }
-    }
-}
-
-machine copy_fw_loan_slot(
-    pid: u64,
-    slot: u64,
-    vid: u64,
-    cs: @mutable |cst|::CheckState
-)
-    requires pid < |psi|::MAX_PLACES, slot < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
-{
-    let lid: u8 = cs.val_loan_id[vid];
-    match lid != 0 {
-        true -> {
-            cs.place_loan_id[slot] = lid;
-            copy_fw_loan_root(pid, vid, cs);
         },
         _ -> {
         }

@@ -1,7 +1,8 @@
 {
   "role": "intended-invalid",
   "entry": "build.omg",
-  "rejection_contains": [
-    "the Build selected Psi optimization `StateSpecialization`, which this compiler does not implement"
+  "rejection_any_contains": [
+    "data `Optimization` has no member `StateSpecialisation`",
+    "the Build selected Psi optimization `StateSpecialisation`, which this compiler does not implement"
   ]
 }

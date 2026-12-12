@@ -5654,6 +5654,65 @@ machine check_wave5_pr2(
     require_true(test_check_wave5_pr2(ts, prog, mono, ir, cs) == 0);
 }
 
+machine check_record_field_write_preserves_parent_loan(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let released: @[u8] = "data Record requires self.count <= 3 { bytes: [u8; 3]; count: u64; } machine touch(record: @mutable Record) {} machine observe(value: @u64) {} machine write(record: @mutable Record) { record.bytes = \"abc\"; let saved: @u64 = @record.count; observe(saved); touch(record); }";
+    let overlapping: @[u8] = "data Record requires self.count <= 3 { bytes: [u8; 3]; count: u64; } machine touch(record: @mutable Record) {} machine observe(value: @u64) {} machine write(record: @mutable Record) { record.bytes = \"abc\"; let saved: @u64 = @record.count; touch(record); observe(saved); }";
+    require_true(check_decl_id(released, 4, ts, prog, mono, ir, cs) && cs.ok);
+    require_true(!check_decl_id(overlapping, 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    // The conflict belongs to touch(record), after the shared field borrow succeeded.
+    require_true(cs.err_pos == 245);
+}
+
+machine check_widened_index_sum(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let same: @[u8] = "data Board requires self.r <= 4, self.c <= 6 { cells: [u8; 24]; r: u32; c: u32; } machine pick(b: @mutable Board) -> u8 requires b.r * 6 + b.c < 24 { b.cells[b.r * 6 + b.c] }";
+    let stride: @[u8] = "data Board requires self.r <= 4, self.c <= 6 { cells: [u8; 24]; r: u32; c: u32; } machine pick(b: @mutable Board) -> u8 requires b.r * 6 + b.c < 24 { b.cells[b.r * 7 + b.c] }";
+    let stale: @[u8] = "data Board requires self.r <= 4, self.c <= 6 { cells: [u8; 24]; r: u32; c: u32; } machine pick(b: @mutable Board) -> u8 requires b.r * 6 + b.c < 24 { b.r = 4; b.cells[b.r * 6 + b.c] }";
+    let edge: @[u8] = "data Board requires self.r <= 4, self.c <= 6 { cells: [u8; 24]; r: u32; c: u32; } machine pick(b: @mutable Board) -> u8 requires b.r * 6 + b.c <= 24 { b.cells[b.r * 6 + b.c] }";
+    require_true(check_decl_id(same, 2, ts, prog, mono, ir, cs) && cs.ok);
+    require_true(!check_decl_id(stride, 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(!check_decl_id(stale, 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(!check_decl_id(edge, 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
+machine check_compound_requirements_preserve_constant_sign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let boundary: [u8; 75] = "machine need(x: i32) requires x >= 3 && x <= 20 {} machine f() { need(3); }";
+    let below: [u8; 76] = "machine need(x: i32) requires x >= 3 && x <= 20 {} machine f() { need(-3); }";
+    let above: [u8; 77] = "machine need(x: i32) requires x >= -20 && x <= -3 {} machine f() { need(3); }";
+    require_true(check_decl_id(@boundary[..], 2, ts, prog, mono, ir, cs) && cs.ok);
+    require_true(!check_decl_id(@below[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    require_true(!check_decl_id(@above[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_live_call_alias_holds_backing_loan(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

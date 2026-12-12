@@ -71,6 +71,14 @@ public data PsiHostEnv {
     stderr_len: u64;
     stderr_limit: u64;
 
+    // The live CLI consumes one write before the next guest step. Its
+    // payload stays in guest memory. Single bytes and line endings use the
+    // existing buffers. Embedders and batch runs retain bounded capture.
+    stream_output: bool;
+    output_start: u64;
+    output_length: u64;
+    output_is_error: bool;
+
     // Monotonic clock & wait budget (nanoseconds)
     clock_ns: u64;
     wait_budget_ns: u64;
@@ -123,6 +131,10 @@ public machine reset_psi_host_env(
     env.stdout_limit = 2048;
     env.stderr_len = 0;
     env.stderr_limit = 1024;
+    env.stream_output = false;
+    env.output_start = 0;
+    env.output_length = 0;
+    env.output_is_error = false;
     env.clock_ns = 1000;
     env.wait_budget_ns = 1000000;
     env.waited_ns = 0;
@@ -2227,14 +2239,25 @@ machine dispatch_host_svc_call(
         is_err: bool,
         out_rval: @mutable u64
     ) -> u8 {
-        mutable tmp: [u8; 256];
-        let eff_len: u64 = match len <= 256 {
-            true -> len,
-            _ -> 256
+        let capability: u64 = match is_err {
+            true -> HOST_CAP_STDERR,
+            _ -> HOST_CAP_STDOUT
         };
-        let got: u64 = |psi_wire|::psi_read_exec_mem(st, addr, eff_len, @mutable tmp[..]);
-        transition got <= 256 && got == eff_len {
-            true -> do_wr(@tmp[0..got], env, is_err, out_rval),
+        transition {
+            !host_has_cap(env, capability) -> CHK_HOST_DENIED,
+            addr <= |pw_cod|::PSI_MAX_MEM && len <= |pw_cod|::PSI_MAX_MEM - addr -> {
+                transition env.stream_output {
+                    true -> {
+                        env.output_start = addr;
+                        env.output_length = len;
+                        env.output_is_error = is_err;
+                        env.dirty = 1;
+                        $out_rval = len;
+                        CHK_HOST_OK
+                    },
+                    _ -> do_wr(@st.mem[addr..addr + len], env, is_err, out_rval)
+                }
+            },
             _ -> CHK_HOST_LIMIT
         }
         machine do_wr(
@@ -2604,6 +2627,43 @@ public machine psi_resume_native_provider_with_host(
     }
 }
 
+public machine output_pending(
+    environment: @PsiHostEnv
+) -> bool {
+    environment.stream_output && (environment.output_length > 0 || environment.stdout_len > 0 || environment.stderr_len > 0)
+}
+
+// Acknowledge an already committed write. Keep the original work budget,
+// call count and entry memory instead of replaying the host instruction.
+public machine psi_resume_after_output(
+    module: @|pw_cod|::PsiModule,
+    previous: PsiHostRunResult,
+    state: @mutable |pw_cod|::PsiExecState,
+    memory: @mutable |pmem|::PsiMemArena,
+    environment: @mutable PsiHostEnv
+) -> PsiHostRunResult {
+    transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK && output_pending(environment) && previous.steps_used == state.steps
+            && state.steps <= state.work_budget {
+        true -> {
+            let remaining: u64 = state.work_budget - state.steps;
+            environment.output_length = 0;
+            environment.stdout_len = 0;
+            environment.stderr_len = 0;
+            run_host_steps(module, previous.entry_ram_slot, previous.host_calls, remaining, state, memory, environment)
+        },
+        _ ->
+            PsiHostRunResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: state.steps,
+                host_calls: previous.host_calls,
+                host_err: CHK_HOST_DENIED,
+                entry_ram_slot: previous.entry_ram_slot,
+                exited_via_host: false
+            }
+    }
+}
+
 machine run_host_steps(
     m: @|pw_cod|::PsiModule,
     ram_slot: u64,
@@ -2699,7 +2759,7 @@ machine run_host_steps(
                         _ -> {
                         }
                     };
-                    transition remaining_steps == 0 {
+                    transition remaining_steps == 0 || output_pending(env) {
                         true ->
                             PsiHostRunResult {
                                 outcome: |psi_wire|::PSI_OUTCOME_PAUSED,

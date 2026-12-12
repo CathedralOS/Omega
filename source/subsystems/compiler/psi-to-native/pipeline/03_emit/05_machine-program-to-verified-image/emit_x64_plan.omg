@@ -264,6 +264,41 @@ public machine emit_field_read(
     }
 }
 
+// Lowering packs the declared array byte count above the byte offset for
+// both direct and dereferenced writes. An unpacked write gets its extent
+// from the source. Never use the enclosing record as the array extent.
+public data FieldStore [copy] {
+    offset: u64;
+    array_bytes: u64;
+    valid: bool;
+}
+
+public machine field_store(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    source: u64,
+    immediate: u64,
+    field_type: u16
+) -> FieldStore {
+    transition {
+        field_type != |psi|::TY_ARRAY -> FieldStore { offset: immediate, array_bytes: 0, valid: true },
+        source > 0 && source < |psi|::MAX_VALS -> {
+            let declared: u64 = immediate >> 32;
+            let inferred: u64 = arr_val_byte_size(program, body, source);
+            let count: u64 = match declared > 0 {
+                true -> declared,
+                _ -> inferred
+            };
+            FieldStore {
+                offset: immediate & 4294967295u64,
+                array_bytes: count,
+                valid: count > 0 && count < 1073741824 && (inferred == 0 || count == inferred)
+            }
+        },
+        _ -> FieldStore { offset: 0, array_bytes: 0, valid: false }
+    }
+}
+
 public machine emit_field_write(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -272,11 +307,12 @@ public machine emit_field_write(
     vb: u64,
     dst_p: u64,
     src_v: u64,
-    f_byte_off: u64,
+    immediate: u64,
     ty: u16
 ) -> bool {
-    transition vb <= 16777216 && src_v > 0 && src_v <= |psi|::MAX_VALS && dst_p > 0 && dst_p <= ir.place_count && dst_p < |psi|::MAX_PLACES {
-        true -> do_fw(prog, ir, out, plan, vb, dst_p, src_v, f_byte_off, ty),
+    let field: FieldStore = field_store(prog, ir, src_v, immediate, ty);
+    transition field.valid && vb <= 16777216 && src_v > 0 && src_v <= |psi|::MAX_VALS && dst_p > 0 && dst_p <= ir.place_count && dst_p < |psi|::MAX_PLACES {
+        true -> do_fw(prog, ir, out, plan, vb, dst_p, src_v, field.offset, field.array_bytes, ty),
         _ -> false
     }
     machine do_fw(
@@ -288,6 +324,7 @@ public machine emit_field_write(
         dst_p: u64,
         src_v: u64,
         f_byte_off: u64,
+        array_bytes: u64,
         ty: u16
     ) -> bool
         requires vb <= 16777216, src_v <= |psi|::MAX_VALS, dst_p < |psi|::MAX_PLACES
@@ -302,10 +339,10 @@ public machine emit_field_write(
         let fsz: u64 = match {
             |xops|::is_record_or_layout(ty) -> |xops|::type_byte_size(prog, ty),
             ty == |psi|::TY_SLICE -> 16,
-            ty == |psi|::TY_ARRAY -> arr_val_byte_size(prog, ir, src_v),
+            ty == |psi|::TY_ARRAY -> array_bytes,
             _ -> 0
         };
-        transition base > f_byte_off {
+        transition base > f_byte_off && array_bytes <= base - f_byte_off {
             true ->
                 match is_pk_v {
                     true ->

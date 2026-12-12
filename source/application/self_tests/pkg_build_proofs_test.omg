@@ -3097,6 +3097,21 @@ machine m19_g9_r7_eu_sel(
     |fix|::require_true(g9_r7_eu_sel(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
 }
 
+// The name is in the catalog, but this compiler cannot run the pass yet.
+machine build_records_unsupported_state_specialization(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    let src: @[u8] = "use main.omg as app;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"check_optimization\" };\n    Optimizations::enable(@mutable builder.optimizations, Optimization::StateSpecialization);\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n}\n";
+    |fix|::require_true(|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable prov));
+    |fix|::require_true(|sa_cor|::span_eq(src, cfg.bad_opt_start, cfg.bad_opt_len, "StateSpecialization"));
+}
+
 machine m19_g9_r7_nt1(
     ts: @mutable |lex|::TokenStream
 )

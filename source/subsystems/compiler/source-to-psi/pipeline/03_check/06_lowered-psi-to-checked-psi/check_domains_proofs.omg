@@ -5177,11 +5177,18 @@ public machine check_assert_inst(
                         status: |polynomial|::POLY_OK,
                         form: |polynomial|::poly_atom((target.first * 256 + target.second) as u32, 0i64)
                     },
-                target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && ir.insts[target.first].op == |psi|::OP_CONST_INT && ir.insts[target.first].imm <= 9223372036854775807u64 ->
+                target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && ir.insts[target.first].op == |psi|::OP_CONST_INT && ir.insts[target.first].imm <= 9223372036854775807u64 -> {
+                    // OP_CONST_INT stores the sign separately from the magnitude.
+                    let magnitude: i64 = ir.insts[target.first].imm as i64;
+                    let coefficient: i64 = match ir.insts[target.first].arg0 == 0 {
+                        true -> magnitude,
+                        false -> 0i64 - magnitude
+                    };
                     |polynomial|::PolyResult {
                         status: |polynomial|::POLY_OK,
-                        form: |polynomial|::poly_constant(ir.insts[target.first].imm as i64, 0i64)
-                    },
+                        form: |polynomial|::poly_constant(coefficient, 0i64)
+                    }
+                },
                 target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && ir.insts[target.first].op == |psi|::OP_CALL && ir.insts[target.first].imm == 0 && ir.insts[target.first].arg0 < |arena|::MAX_DECLS ->
                     |polynomial|::PolyResult {
                         status: |polynomial|::POLY_OK,

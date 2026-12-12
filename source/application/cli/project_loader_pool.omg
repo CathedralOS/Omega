@@ -130,7 +130,7 @@ public data ProjectPool {
     file_src_len: [u64; 256];
     file_prog_fid: [u64; 256];
     file_deps: [u64; 1024]; // 4 x u64 (256-bit dependency bitmask per file)
-    file_scanned: [u8; 256]; // 0=queued, 1=scanned into ProgramArena, 2=verified-only bundled, 3=read-waiting-scan
+    file_scanned: [u8; 256]; // 0=queued, 1=scanned into ProgramArena, 2=verified-only bundled, 3=read-waiting-scan, 4=bundled index pending
 
     // Resolved project entry metadata
     is_build: bool;
@@ -322,6 +322,29 @@ public machine pool_fail(
     pool.err_stage = stage;
     pool.ok = false;
     false
+}
+
+// A bundled index file has already been read and counted. The contiguous
+// scanner uses the hosted declarations, and the streaming scanner reopens
+// the file by path. Neither consumes the just-appended source range.
+public machine mark_bundled_index(
+    pool: @mutable ProjectPool,
+    file: u64
+)
+    requires file < MAX_LOADED_FILES
+    terminates?
+{
+    let start: u64 = pool.file_src_start[file];
+    pool.file_scanned[file] = 4;
+    match !pool.streaming_mode && start >= META_CAP && start <= pool.len && pool.len <= POOL_CAP && pool.file_src_len[file] == pool.len - start {
+        true -> {
+            pool.len = start;
+            pool.file_src_start[file] = 0;
+            pool.file_src_len[file] = 0;
+        },
+        _ -> {
+        }
+    };
 }
 
 public machine begin_file_batch(

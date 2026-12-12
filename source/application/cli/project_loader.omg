@@ -487,7 +487,7 @@ machine load_and_index_queued_files(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        pool.file_scanned[cur] = 4;
+        |pl_pool|::mark_bundled_index(pool, cur);
         transition {
             _ -> blocks? read_loop(pool, cur + 1, ts, prog)
         }
