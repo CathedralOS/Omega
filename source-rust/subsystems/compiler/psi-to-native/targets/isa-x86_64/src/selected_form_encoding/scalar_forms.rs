@@ -28,6 +28,21 @@ const JAE: u8 = 0x73;
 const JE: u8 = 0x74;
 const JNE: u8 = 0x75;
 
+// Group 2 has a count-one opcode with the same flag semantics as C1 /n, 1.
+// A 32-bit operation needs a prefix only for the high register bank.
+fn append_immediate_shift(bytes: &mut Vec<u8>, wide: bool, register: u8, operation: u8, count: u8) {
+    let prefix = rex(wide, 0, 0, register);
+    if prefix != 0x40 {
+        bytes.push(prefix);
+    }
+    let operand = modrm(3, operation, register);
+    if count == 1 {
+        bytes.extend([0xd1, operand]);
+    } else {
+        bytes.extend([0xc1, operand, count]);
+    }
+}
+
 fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
     match value {
         IntegerValue::Signed(v) => i64::try_from(v)
@@ -522,15 +537,12 @@ pub(crate) fn encode_unchecked(
         Kind::ExtendIntegerWord(extension) => {
             let result = regs[1];
             let count = 64 - extension.bits();
-            rr64(&mut bytes, 0x89, regs[0], result);
+            if regs[0] != result {
+                rr64(&mut bytes, 0x89, regs[0], result);
+            }
             // Shift out the padding, then restore the low bits with the declared sign.
             for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
-                bytes.extend([
-                    rex64(0, 0, result),
-                    0xc1,
-                    modrm(3, operation, result),
-                    count,
-                ]);
+                append_immediate_shift(&mut bytes, true, result, operation, count);
             }
         }
         // A copy whose source and destination got the same register is
@@ -754,7 +766,7 @@ pub(crate) fn encode_unchecked(
                 Kind::ShiftRightI64Immediate { .. } => 7,
                 _ => 1,
             };
-            bytes.extend([rex64(0, 0, regs[1]), 0xc1, modrm(3, ext, regs[1]), shift]);
+            append_immediate_shift(&mut bytes, true, regs[1], ext, shift);
         }
         Kind::RotateRightI32Immediate { shift } => {
             if !(1..=31).contains(&shift) {
@@ -767,11 +779,7 @@ pub(crate) fn encode_unchecked(
                 }
                 bytes.extend([0x89, modrm(3, regs[0], regs[1])]);
             }
-            let ror_rex = rex(false, 0, 0, regs[1]);
-            if ror_rex != 0x40 {
-                bytes.push(ror_rex);
-            }
-            bytes.extend([0xc1, modrm(3, 1, regs[1]), shift]);
+            append_immediate_shift(&mut bytes, false, regs[1], 1, shift);
         }
         Kind::BitwiseAndI64Mask { width } => {
             if !(1..=31).contains(&width) {

@@ -1277,9 +1277,9 @@ mod tests {
         let model = TargetCostModel::for_architecture(target.architecture);
         // Both graphs choose a four-byte scaled address with a five-byte
         // constant base. The raw index dies at the first output. A shift
-        // and immediate add cost eleven bytes but avoid a three-byte save.
+        // and immediate add cost ten or eleven bytes but avoid a three-byte save.
         for (shift, offset, cutoffs, expected) in [
-            (1, 1, &[0, 1, 0][..], 30),
+            (1, 1, &[0, 1, 0][..], 29),
             (3, 104, &[0, 1, 2, 4, 5, 0][..], 26),
         ] {
             let mut graph = AeGraph::with_capacity(12);

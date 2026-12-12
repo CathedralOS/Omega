@@ -1864,8 +1864,7 @@ fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
         .filter(|k| {
             matches!(
                 k,
-                SelectedInstructionKind::WrappingMultiplyI64
-                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 64 }
             )
         })
         .count();
@@ -2265,8 +2264,7 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
         .filter(|k| {
             matches!(
                 k,
-                SelectedInstructionKind::WrappingMultiplyI64
-                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 16 }
             )
         })
         .count();

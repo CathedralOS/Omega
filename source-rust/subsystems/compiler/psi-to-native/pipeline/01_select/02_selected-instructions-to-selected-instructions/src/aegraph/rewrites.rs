@@ -706,6 +706,18 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::Const(ca.wrapping_shl(u32::from(c2)))));
                 return;
             }
+            // x86 shifts are destructive. A three-operand IMUL or a
+            // doubled address can avoid the input copy. The signed imm32
+            // field cannot represent positive 2^31. Use only rows whose
+            // clobbers are safe for this region's live register units.
+            if caps.architecture == target::Architecture::X86_64 {
+                if c2 == 1 && caps.max_add_shifted_left != 0 {
+                    equivs.push((class, ENode::Add(a, a)));
+                }
+                if caps.has_mul_imm && (1..=30).contains(&c2) {
+                    equivs.push((class, ENode::MulImm(a, 1i32 << c2)));
+                }
+            }
             for &child_nid in eg.class_nodes(a) {
                 if let ENode::ShlImm(inner, c1) = eg.node(child_nid) {
                     let sum = u16::from(c1) + u16::from(c2);

@@ -338,6 +338,34 @@ public machine encode_extend_scalar(
     }
 }
 
+// Use the implicit one-count form of Group 2 for both register banks.
+machine append_immediate_shift(
+    out: @mutable [u8],
+    pos: u64,
+    wide: bool,
+    register: u8,
+    operation: u8,
+    count: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && register < 16u8 && operation < 8u8
+    ensures result.next_len <= out.length
+{
+    let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, register);
+    let operand: u8 = |sfe|::modrm(3u8, operation, register);
+    transition count == 1u8 {
+        true ->
+            match prefix != 64u8 {
+                true -> p3(out, pos, prefix, 209u8, operand),
+                _ -> p2(out, pos, 209u8, operand)
+            },
+        _ ->
+            match prefix != 64u8 {
+                true -> p4(out, pos, prefix, 193u8, operand, count),
+                _ -> p3(out, pos, 193u8, operand, count)
+            }
+    }
+}
+
 public machine encode_extend_integer_word(
     src: u8,
     dst: u8,
@@ -351,11 +379,14 @@ public machine encode_extend_integer_word(
     transition bits >= 1u8 && bits < 64u8 {
         true -> {
             let count: u8 = 64u8 - bits;
-            let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, src, dst);
+            let r0: |sfe|::AppendResult = match src != dst {
+                true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
+                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
             transition !r0.ok {
                 true -> r0,
                 _ -> {
-                    let r1: |sfe|::AppendResult = p4(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 193u8, |sfe|::modrm(3u8, 4u8, dst), count);
+                    let r1: |sfe|::AppendResult = append_immediate_shift(out, r0.next_len, true, dst, 4u8, count);
                     transition !r1.ok {
                         true -> r1,
                         _ -> {
@@ -363,7 +394,7 @@ public machine encode_extend_integer_word(
                                 true -> 7u8,
                                 _ -> 5u8
                             };
-                            p4(out, r1.next_len, |sfe|::rex64(0u8, 0u8, dst), 193u8, |sfe|::modrm(3u8, sh_op, dst), count)
+                            append_immediate_shift(out, r1.next_len, true, dst, sh_op, count)
                         }
                     }
                 }
@@ -737,7 +768,7 @@ public machine encode_shift_rotate_imm64(
                 _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition r0.ok && r0.next_len <= out.length {
-                true -> p4(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 193u8, |sfe|::modrm(3u8, ext, dst), shift),
+                true -> append_immediate_shift(out, r0.next_len, true, dst, ext, shift),
                 _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
@@ -767,13 +798,7 @@ public machine encode_rotate_right_i32_imm(
                 _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition r0.ok && r0.next_len <= out.length {
-                true -> {
-                    let rrex: u8 = |sfe|::rex(false, 0u8, 0u8, dst);
-                    match rrex != 64u8 {
-                        true -> p4(out, r0.next_len, rrex, 193u8, |sfe|::modrm(3u8, 1u8, dst), shift),
-                        _ -> p3(out, r0.next_len, 193u8, |sfe|::modrm(3u8, 1u8, dst), shift)
-                    }
-                },
+                true -> append_immediate_shift(out, r0.next_len, false, dst, 1u8, shift),
                 _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
