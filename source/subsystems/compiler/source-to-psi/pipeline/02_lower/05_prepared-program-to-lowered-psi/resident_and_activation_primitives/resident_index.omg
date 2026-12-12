@@ -29,9 +29,7 @@ public data ResidentIndexResult [copy] {
 }
 
 public machine empty_type_ref_row(
-) -> TypeRefRow
-    terminates?
-{
+) -> TypeRefRow {
     TypeRefRow {
         ref_id: 0u64,
         is_rigid: false,
@@ -43,9 +41,7 @@ public machine empty_type_ref_row(
 }
 
 public machine empty_type_ref_table(
-) -> TypeRefTable
-    terminates?
-{
+) -> TypeRefTable {
     let r: TypeRefRow = empty_type_ref_row();
     TypeRefTable { rows: [r, r, r, r, r, r, r, r], len: 0u64 }
 }
@@ -55,7 +51,8 @@ machine find_ref_loop(
     ref_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < tbl.len) && (idx < 8u64) {
         false -> 8u64,
@@ -78,7 +75,7 @@ machine peel_carrier_loop(
     cur_ref: u64,
     steps_left: u64
 ) -> u64
-    terminates?
+    terminates by steps_left
 {
     match (cur_ref == 0u64) || (steps_left == 0u64) {
         true -> 0u64,
@@ -101,9 +98,7 @@ machine peel_carrier_loop(
 public machine qualified_storage_placement(
     tbl: @TypeRefTable,
     placement_ref: u64
-) -> ResidentIndexResult
-    terminates?
-{
+) -> ResidentIndexResult {
     let idx: u64 = find_ref_loop(tbl, placement_ref, 0u64);
     match idx < 8u64 {
         false -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
@@ -129,9 +124,7 @@ public machine resident_index(
     tbl: @TypeRefTable,
     placement_ref: u64,
     schema_ref: u64
-) -> ResidentIndexResult
-    terminates?
-{
+) -> ResidentIndexResult {
     let placed_res: ResidentIndexResult = qualified_storage_placement(tbl, placement_ref);
     match placed_res.status != 0u64 {
         true -> placed_res,

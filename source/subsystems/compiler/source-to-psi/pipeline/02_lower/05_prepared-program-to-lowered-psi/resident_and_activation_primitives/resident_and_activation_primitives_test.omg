@@ -4,15 +4,13 @@ use activation_claims.omg as act;
 
 public trait Stage05ResidentAndActivationPrimitivesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 public machine test_resident_index_carrier_peeling_and_domain_subset()
     satisfies Stage05ResidentAndActivationPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     mutable tbl: |ridx|::TypeRefTable = |ridx|::empty_type_ref_table();
     // 1: Base carrier T (unconstrained, identity 777, policy 1, domains 0b001)
@@ -108,7 +105,6 @@ public machine test_resident_index_carrier_peeling_and_domain_subset()
 public machine test_resident_storage_gate_classification()
     satisfies Stage05ResidentAndActivationPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     mutable tbl: |ridx|::TypeRefTable = |ridx|::empty_type_ref_table();
     tbl.rows[0u64] = |ridx|::TypeRefRow {
@@ -167,7 +163,6 @@ public machine test_resident_storage_gate_classification()
 public machine test_activation_backing_cache_sorted_binary_search()
     satisfies Stage05ResidentAndActivationPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     mutable cache: |act|::BackingCache = |act|::empty_backing_cache();
     let r512: u64 = |act|::activation_backing_record(@mutable cache, 512u64);
@@ -192,7 +187,6 @@ public machine test_activation_backing_cache_sorted_binary_search()
 public machine test_activation_claim_operations_and_refusals()
     satisfies Stage05ResidentAndActivationPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     mutable cache: |act|::BackingCache = |act|::empty_backing_cache();
 

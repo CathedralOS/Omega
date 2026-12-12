@@ -193,7 +193,7 @@ machine match_unique_field_loop(
 ) -> FieldSlotMatch
     requires idx <= count
     requires hits <= idx
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false ->
@@ -228,9 +228,7 @@ public machine match_unique_field(
     start: u64,
     count: u64,
     target_name: u64
-) -> FieldSlotMatch
-    terminates?
-{
+) -> FieldSlotMatch {
     match_unique_field_loop(fields, start, count, target_name, 0u64, 0u64, 0u64, 0u64)
 }
 
@@ -246,7 +244,7 @@ machine check_required_fields_loop(
     requires req_count <= required_names.length
     requires req_count <= required_types.length
     requires idx <= req_count
-    terminates?
+    terminates by req_count - idx
 {
     match idx < req_count {
         false -> REF_OK,
@@ -263,9 +261,7 @@ machine check_required_fields_loop(
 public machine validate_parameter_description_roster(
     fields: @[RecordFieldRow],
     case_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match fields.length != 6u64 || case_count != 0u64 {
         true -> REF_ERR_FOREIGN,
         false -> {
@@ -292,9 +288,7 @@ public machine validate_member_description_roster(
     result_kind: u64,
     fields: @[RecordFieldRow],
     case_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match case_count != 0u64 {
         true -> REF_ERR_FOREIGN,
         false ->
@@ -415,7 +409,7 @@ machine find_unique_case_loop(
 ) -> FieldSlotMatch
     requires idx <= cases.length
     requires hits <= idx
-    terminates?
+    terminates by cases.length - idx
 {
     match idx < cases.length {
         false ->
@@ -439,9 +433,7 @@ public machine validate_callable_description(
     input: CallableQueryInput,
     cases: @[CaseHeaderRow],
     case_fields: @[RecordFieldRow]
-) -> CallableQueryResult
-    terminates?
-{
+) -> CallableQueryResult {
     let err_foreign: CallableQueryResult = CallableQueryResult {
         status: REF_ERR_FOREIGN,
         case_index: 0u64,

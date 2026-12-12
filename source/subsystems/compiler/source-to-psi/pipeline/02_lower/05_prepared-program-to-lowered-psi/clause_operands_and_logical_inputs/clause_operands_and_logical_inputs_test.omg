@@ -3,14 +3,12 @@ use operands.omg as op;
 
 public trait Stage05ClauseOperandsAndLogicalInputsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_formal_operand_and_envelope_rules()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
     crashes? Trap
-    terminates?
 {
     mutable slots: [|op|::FormalSlot; 8];
     slots[0u64] = |op|::FormalSlot {
@@ -93,7 +91,6 @@ public machine test_formal_operand_and_envelope_rules()
 public machine test_struct_literal_and_applied_op_dedup()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
     crashes? Trap
-    terminates?
 {
     mutable authored: [|op|::AuthoredField; 8];
     authored[0u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 44u64 };
@@ -144,7 +141,6 @@ public machine test_struct_literal_and_applied_op_dedup()
 public machine test_logical_subject_path_and_domain_validation()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
     crashes? Trap
-    terminates?
 {
     mutable origins: [|inp|::InputOrigin; 8];
     origins[0u64] = |inp|::InputOrigin {
@@ -236,7 +232,6 @@ public machine test_logical_subject_path_and_domain_validation()
 public machine test_projected_arrival_validation()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
     crashes? Trap
-    terminates?
 {
     mutable req_syms: [u64; 8];
     req_syms[0u64] = 10u64;

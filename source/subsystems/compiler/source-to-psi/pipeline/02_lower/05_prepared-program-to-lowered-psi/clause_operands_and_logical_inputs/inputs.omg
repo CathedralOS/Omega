@@ -181,7 +181,8 @@ public machine find_origin_loop(
     index: u64,
     root: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> 8u64,
@@ -199,7 +200,8 @@ public machine any_root_leaf_mutable_loop(
     index: u64,
     root: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -222,7 +224,8 @@ public machine scan_leaves_for_path_loop(
     any_matching: @mutable bool,
     leaf_mutable: @mutable bool
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> true,
@@ -269,9 +272,7 @@ public machine resolve_subject_path(
     leaf_count: u64,
     query: SubjectPathQuery,
     fallback_theory_found: bool
-) -> ResolvedSubject
-    terminates?
-{
+) -> ResolvedSubject {
     let origin_idx: u64 = find_origin_loop(origins, origin_count, 0u64, query.root);
     match origin_idx >= 8u64 {
         true -> ResolvedSubject {
@@ -338,7 +339,8 @@ public machine expanding_contains_domain_loop(
     index: u64,
     key: DomainKey
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -356,9 +358,7 @@ public machine validate_domain_constraint(
     input: DomainCheckInput,
     expanding: @[DomainKey; 8],
     expanding_count: u64
-) -> DomainCheckResult
-    terminates?
-{
+) -> DomainCheckResult {
     match !input.is_declared_subject {
         true -> DomainCheckResult {
                 status: inp_unserved(),
@@ -503,7 +503,8 @@ public machine validate_projection_loop(
     has_prev: bool,
     prev_ordinal: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     // Checks strictly increasing ordinals matching required_parameters symbols.
     match index >= proj_count || index >= 8u64 {
@@ -529,9 +530,7 @@ public machine validate_projected_arrival_projection(
     required_count: u64,
     projection: @[ProjectionEntry; 8],
     proj_count: u64
-) -> ArrivalValidateResult
-    terminates?
-{
+) -> ArrivalValidateResult {
     let rc: u64 = validate_projection_loop(required_symbols, required_count, projection, proj_count, 0u64, false, 0u64);
     match rc == inp_ok() {
         true -> ArrivalValidateResult {

@@ -51,7 +51,8 @@ machine find_projection_loop(
     op: ContentOperand,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < row_count) && (idx < 8u64) {
         false -> 0u64,
@@ -73,9 +74,7 @@ machine resolve_side(
     a: ContentOperand,
     b: ContentOperand,
     out_sig: @mutable u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let proj_a: u64 = find_projection_loop(rows, row_count, algebra_id, a, 0u64);
     match proj_a == 0u64 {
         true -> 2u64,
@@ -122,7 +121,8 @@ machine has_existing_conservation(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < count) && (idx < 8u64) {
         false -> false,
@@ -140,7 +140,8 @@ machine max_obligation_loop(
     idx: u64,
     best: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < count) && (idx < 8u64) {
         false -> best,
@@ -163,7 +164,8 @@ machine has_duplicate_guarantee(
     right_sig: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < count) && (idx < 8u64) {
         false -> false,
@@ -189,7 +191,8 @@ machine qualify_equations_loop(
     last_ob: @mutable u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < eq_count) && (idx < 4u64) {
         false -> 0u64,
@@ -284,9 +287,7 @@ public machine qualify_content_equations(
     published_count: u64,
     ensures: @mutable [QualifiedEnsureClause; 8],
     ensures_count: @mutable u64
-) -> QualifyContentResult
-    terminates?
-{
+) -> QualifyContentResult {
     match eq_count == 0u64 {
         true -> QualifyContentResult {
                 error_code: 0u64,

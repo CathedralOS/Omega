@@ -4,15 +4,13 @@ use join_reads.omg as jr;
 
 public trait Stage05LowerConditionsContentJoinsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond_val: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond_val {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 public machine test_decision_arms_and_short_circuit_chain()
     satisfies Stage05LowerConditionsContentJoinsTests::run
     crashes? Trap
-    terminates?
 {
     // [true -> 10] + default 20: required=true selects (10, 20), required=false selects (20, 10).
     mutable arms_one: [|cond|::MatchArmSpec; 4];
@@ -65,7 +62,6 @@ public machine test_decision_arms_and_short_circuit_chain()
 public machine test_diverging_condition_chain_returns_remaining_subject()
     satisfies Stage05LowerConditionsContentJoinsTests::run
     crashes? Trap
-    terminates?
 {
     // Second operand diverges -> selected arm is NOT emitted, returns RemainingSubject (status=2).
     mutable ops: [|cond|::ChainOperand; 8];
@@ -80,7 +76,6 @@ public machine test_diverging_condition_chain_returns_remaining_subject()
 public machine test_qualify_content_equations_fast_paths_and_refusals()
     satisfies Stage05LowerConditionsContentJoinsTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|eq|::StructuralProjectionRow; 8];
     rows[0u64] = |eq|::StructuralProjectionRow {
@@ -204,7 +199,6 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
 public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting()
     satisfies Stage05LowerConditionsContentJoinsTests::run
     crashes? Trap
-    terminates?
 {
     let before: |jr|::BeforeArms = |jr|::BeforeArms { roots: 2u64, values: 10u64, writes: 1u64 };
     mutable arrivals: [u64; 4];

@@ -3,8 +3,7 @@ use reflection.omg as rf;
 
 public trait Stage05FloatAndReflectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_float_meaning_primitive_format_and_interning()
     satisfies Stage05FloatAndReflectionTests::run
     crashes? Trap
-    terminates?
 {
     // Meaning64 with f64 parameter succeeds; f32 mismatch refuses.
     let proj64: |fm|::FloatPrimitiveDecl = |fm|::FloatPrimitiveDecl {
@@ -138,7 +136,6 @@ public machine test_float_meaning_primitive_format_and_interning()
 public machine test_float_meaning_wrapper_verification()
     satisfies Stage05FloatAndReflectionTests::run
     crashes? Trap
-    terminates?
 {
     mutable vals: [|fm|::FloatMeaningValue; 4];
     vals[0u64] = |fm|::FloatMeaningValue {
@@ -189,7 +186,6 @@ public machine test_float_meaning_wrapper_verification()
 public machine test_reflection_parameter_and_member_descriptions()
     satisfies Stage05FloatAndReflectionTests::run
     crashes? Trap
-    terminates?
 {
     // Valid ParameterInfo 6-field roster.
     mutable param_fields: [|rf|::RecordFieldRow; 6];
@@ -306,7 +302,6 @@ public machine test_reflection_parameter_and_member_descriptions()
 public machine test_reflection_schema_callable_and_query_dispatch()
     satisfies Stage05FloatAndReflectionTests::run
     crashes? Trap
-    terminates?
 {
     // Query dispatch: clean Schema succeeds; disallowed receiver fails; invisible fails.
     let clean_call: |rf|::ReflectionCallFlags = |rf|::ReflectionCallFlags {
