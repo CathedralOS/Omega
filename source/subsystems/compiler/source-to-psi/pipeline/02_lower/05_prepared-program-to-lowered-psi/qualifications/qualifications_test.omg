@@ -428,3 +428,158 @@ public machine test_structural_establishments_and_scalar_set_interning()
     assert_eq_u64(minted.set_id, 2u64);
     assert_true(minted.is_new);
 }
+
+public machine test_scalar_sets_differ_and_sorted_intern_fast_paths()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let domains: [|c|::ScalarDomainRow; 3] = [
+        |c|::ScalarDomainRow {
+            id: 1u64,
+            semantic_domain: 1u64,
+            carrier: 10u64,
+            has_predicate: false,
+            has_establishment_routes: false
+        },
+        |c|::ScalarDomainRow {
+            id: 2u64,
+            semantic_domain: 2u64,
+            carrier: 10u64,
+            has_predicate: false,
+            has_establishment_routes: false
+        },
+        |c|::ScalarDomainRow {
+            id: 3u64,
+            semantic_domain: 3u64,
+            carrier: 20u64,
+            has_predicate: false,
+            has_establishment_routes: false
+        }
+    ];
+    let bindings: [|c|::ScalarDomainBinding; 3] = [
+        |c|::ScalarDomainBinding { symbol_id: 101u64, domain_id: 1u64 },
+        |c|::ScalarDomainBinding { symbol_id: 102u64, domain_id: 2u64 },
+        |c|::ScalarDomainBinding { symbol_id: 103u64, domain_id: 3u64 }
+    ];
+    let ab: [u64; 2] = [101u64, 102u64];
+    let ba: [u64; 2] = [102u64, 101u64];
+    let only_a: [u64; 1] = [101u64];
+    let wrong_carrier: [u64; 1] = [103u64];
+    mutable before_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable after_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Identical raw inputs validate once and return differs=false.
+    let same_raw: |c|::ScalarSetsDifferOutcome = |c|::scalar_sets_differ(
+        10u64,
+        true,
+        0u64,
+        @ab[..],
+        2u64,
+        0u64,
+        @ab[..],
+        2u64,
+        @bindings[..],
+        @domains[..],
+        @mutable before_buf[..],
+        @mutable after_buf[..]
+    );
+    assert_eq_u64(same_raw.status, |c|::QUAL_OK);
+    assert_true(!same_raw.differs);
+
+    // Reordered equal domain sets sort identically -> differs=false.
+    let reordered: |c|::ScalarSetsDifferOutcome = |c|::scalar_sets_differ(
+        10u64,
+        true,
+        0u64,
+        @ab[..],
+        2u64,
+        0u64,
+        @ba[..],
+        2u64,
+        @bindings[..],
+        @domains[..],
+        @mutable before_buf[..],
+        @mutable after_buf[..]
+    );
+    assert_eq_u64(reordered.status, |c|::QUAL_OK);
+    assert_true(!reordered.differs);
+
+    // Policy difference -> differs=true.
+    let pol_diff: |c|::ScalarSetsDifferOutcome = |c|::scalar_sets_differ(
+        10u64,
+        true,
+        0u64,
+        @ab[..],
+        2u64,
+        1u64,
+        @ab[..],
+        2u64,
+        @bindings[..],
+        @domains[..],
+        @mutable before_buf[..],
+        @mutable after_buf[..]
+    );
+    assert_eq_u64(pol_diff.status, |c|::QUAL_OK);
+    assert_true(pol_diff.differs);
+
+    // Domain subset difference -> differs=true.
+    let dom_diff: |c|::ScalarSetsDifferOutcome = |c|::scalar_sets_differ(
+        10u64,
+        true,
+        0u64,
+        @ab[..],
+        2u64,
+        0u64,
+        @only_a[..],
+        1u64,
+        @bindings[..],
+        @domains[..],
+        @mutable before_buf[..],
+        @mutable after_buf[..]
+    );
+    assert_eq_u64(dom_diff.status, |c|::QUAL_OK);
+    assert_true(dom_diff.differs);
+
+    // Non-integer carrier with policy refuses even on identical raw inputs.
+    let bad_pol: |c|::ScalarSetsDifferOutcome = |c|::scalar_sets_differ(
+        10u64,
+        false,
+        1u64,
+        @only_a[..],
+        1u64,
+        1u64,
+        @only_a[..],
+        1u64,
+        @bindings[..],
+        @domains[..],
+        @mutable before_buf[..],
+        @mutable after_buf[..]
+    );
+    assert_eq_u64(bad_pol.status, |c|::QUAL_ERR_POLICY_NONINTEGER);
+
+    // Wrong carrier domain refuses.
+    let bad_car: |c|::ScalarSetsDifferOutcome = |c|::scalar_sets_differ(
+        10u64,
+        true,
+        0u64,
+        @only_a[..],
+        1u64,
+        0u64,
+        @wrong_carrier[..],
+        1u64,
+        @bindings[..],
+        @domains[..],
+        @mutable before_buf[..],
+        @mutable after_buf[..]
+    );
+    assert_eq_u64(bad_car.status, |c|::QUAL_ERR_MISSING_DOMAIN);
+
+    // Already-sorted candidate hits guarded-sort fast path in intern_scalar_set.
+    let sets: [|c|::ScalarSetRow; 1] = [|c|::ScalarSetRow { id: 1u64, start: 0u64, len: 2u64 }];
+    let members: [u64; 2] = [1u64, 2u64];
+    mutable sorted_cand: [u64; 2] = [1u64, 2u64];
+    let hit: |c|::InternSetOutcome = |c|::intern_scalar_set(true, false, @mutable sorted_cand[..], 2u64, @sets[..], 1u64, @members[..]);
+    assert_eq_u64(hit.status, |c|::QUAL_OK);
+    assert_eq_u64(hit.set_id, 1u64);
+    assert_true(!hit.is_new);
+}
