@@ -26,7 +26,13 @@ impl Expansion<'_, '_> {
         collect_statement_expression_handles(syntax, statement, &mut expressions);
         if let StatementNode::Transition(transition) = syntax.statements.statement(statement) {
             let transition = *transition;
-            if !transition.patterns.is_empty() {
+            if !transition.patterns.is_empty()
+                && syntax
+                    .statements
+                    .transition_patterns(transition.patterns)
+                    .iter()
+                    .any(|row| row.pattern.application_type.is_valid())
+            {
                 let patterns = syntax
                     .statements
                     .transition_patterns(transition.patterns)
@@ -121,18 +127,19 @@ impl Expansion<'_, '_> {
             });
         }
         let mut references = Vec::new();
+        let mut scoped_bound = Vec::new();
         for expression in expressions {
-            let scoped_bound = if proof_scopes.is_empty() {
-                None
+            let bound = if !proof_scopes.is_empty()
+                && let Some(proofs) = proof_scopes.get(&expression)
+            {
+                scoped_bound.clear();
+                scoped_bound.reserve(bound.len() + proofs.len());
+                scoped_bound.extend_from_slice(bound);
+                scoped_bound.extend(proofs.iter().cloned());
+                scoped_bound.as_slice()
             } else {
-                proof_scopes.get(&expression).map(|proofs| {
-                    let mut scoped = Vec::with_capacity(bound.len() + proofs.len());
-                    scoped.extend_from_slice(bound);
-                    scoped.extend(proofs.iter().cloned());
-                    scoped
-                })
+                bound
             };
-            let bound = scoped_bound.as_deref().unwrap_or(bound);
             if declaration_operands.is_empty() || !declaration_operands.contains(&expression) {
                 self.applied_case_value(syntax, expression, bound)?;
             }
@@ -154,11 +161,28 @@ impl Expansion<'_, '_> {
             if let ExpressionNode::Call(call) = syntax.expressions.expression(expression)
                 && !call.machine_arguments.is_empty()
             {
-                let mut call = call.clone();
-                self.static_arguments(syntax, &mut call.machine_arguments, bound)?;
-                syntax
-                    .expressions
-                    .replace_expression(expression, ExpressionNode::Call(call));
+                if call
+                    .machine_arguments
+                    .iter()
+                    .all(|argument| argument.type_reference.is_valid())
+                {
+                    references.clear();
+                    references.extend(
+                        call.machine_arguments
+                            .iter()
+                            .map(|argument| argument.type_reference),
+                    );
+                    for &reference in &references {
+                        self.reference(syntax, reference, bound)?;
+                    }
+                } else {
+                    let mut call = call.clone();
+                    if self.static_arguments_tracked(syntax, &mut call.machine_arguments, bound)? {
+                        syntax
+                            .expressions
+                            .replace_expression(expression, ExpressionNode::Call(call));
+                    }
+                }
             }
             references.clear();
             visit_expression_type_inputs(syntax, expression, &mut |reference| {
@@ -169,6 +193,18 @@ impl Expansion<'_, '_> {
             }
             if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression)
                 && !dispatch.arms.is_empty()
+                && syntax
+                    .expressions
+                    .match_arms(dispatch.arms)
+                    .iter()
+                    .flat_map(|arm| syntax.expressions.match_patterns(arm.patterns))
+                    .any(|component| {
+                        matches!(
+                            component,
+                            syntax_trees::expression::MatchPattern::Destructure(pattern)
+                                if pattern.application_type.is_valid()
+                        )
+                    })
             {
                 let patterns = syntax
                     .expressions
@@ -321,14 +357,15 @@ impl Expansion<'_, '_> {
                 application,
             } => {
                 let members_slice = syntax.expressions.identifier_path_members(*members);
-                if members_slice.len() == 1 && application.is_none() {
-                    let first = &members_slice[0];
-                    let text = first.as_str(syntax);
-                    if bound.iter().any(|parameter| parameter == text)
-                        || self.selection.type_alias_source(syntax, first).is_none()
-                    {
-                        return Ok(());
-                    }
+                if members_slice.is_empty() {
+                    return Ok(());
+                }
+                let name = borrowed_path_name(syntax, members_slice)?;
+                let name_str = name.as_str(syntax);
+                if bound.iter().any(|parameter| parameter == name_str)
+                    || self.selection.type_alias_source(syntax, &name).is_none()
+                {
+                    return Ok(());
                 }
                 Action::Name(*members, application.clone())
             }
@@ -353,22 +390,11 @@ impl Expansion<'_, '_> {
         match action {
             Action::Name(members, path_application) => {
                 let path = syntax.expressions.identifier_path_members(members).to_vec();
-                if path.is_empty() {
-                    return Ok(());
-                }
                 let argument = StaticMachineArgument {
                     path: path.into_boxed_slice(),
                     application: path_application,
                     ..Default::default()
                 };
-                let first = &argument.path[0];
-                let name = argument_name(syntax, &argument, first)?;
-                let name_str = name.as_str(syntax);
-                if bound.iter().any(|parameter| parameter == name_str)
-                    || self.selection.type_alias_source(syntax, &name).is_none()
-                {
-                    return Ok(());
-                }
                 let reference = argument_reference(syntax, &argument)?;
                 self.reference(syntax, reference, bound)?;
                 syntax
@@ -461,27 +487,25 @@ impl Expansion<'_, '_> {
         if contracts.is_empty() {
             return Ok(());
         }
-        let contracts = syntax.items.capability_contracts(contracts).to_vec();
-        for contract in contracts {
-            if contract.facts.is_empty() {
+        for contract_index in 0..contracts.count() as usize {
+            let facts_span = syntax.items.capability_contracts(contracts)[contract_index].facts;
+            if facts_span.is_empty() {
                 continue;
             }
-            let facts = syntax.items.proof_facts(contract.facts).to_vec();
-            for fact in facts {
-                match fact {
+            for fact_index in 0..facts_span.count() as usize {
+                match syntax.items.proof_facts(facts_span)[fact_index] {
                     syntax_trees::item::ProofFact::Expression(expression) => {
-                        self.expression_static_operands(syntax, expression, bound)?
+                        self.expression_static_operands(syntax, expression, bound)?;
                     }
                     syntax_trees::item::ProofFact::Membership(membership) => {
-                        self.expression_static_operands(syntax, membership.value, bound)?;
-                        if !membership.domain_arguments.is_empty() {
-                            let arguments = syntax
+                        let value = membership.value;
+                        let domain_arguments = membership.domain_arguments;
+                        self.expression_static_operands(syntax, value, bound)?;
+                        for arg_index in 0..domain_arguments.count() as usize {
+                            let reference = syntax
                                 .type_references
-                                .type_reference_handles(membership.domain_arguments)
-                                .to_vec();
-                            for reference in arguments {
-                                self.reference(syntax, reference, bound)?;
-                            }
+                                .type_reference_handles(domain_arguments)[arg_index];
+                            self.reference(syntax, reference, bound)?;
                         }
                     }
                 }
@@ -496,13 +520,25 @@ impl Expansion<'_, '_> {
         arguments: &mut [StaticMachineArgument],
         bound: &[String],
     ) -> Result<(), Diagnostic> {
+        self.static_arguments_tracked(syntax, arguments, bound)?;
+        Ok(())
+    }
+
+    fn static_arguments_tracked(
+        &mut self,
+        syntax: &mut SyntaxTrees,
+        arguments: &mut [StaticMachineArgument],
+        bound: &[String],
+    ) -> Result<bool, Diagnostic> {
+        let mut changed = false;
         for argument in arguments {
             if argument.type_reference.is_valid() {
                 self.reference(syntax, argument.type_reference, bound)?;
                 continue;
             }
             if let Some(application) = &mut argument.application {
-                self.static_arguments(syntax, &mut application.arguments, bound)?;
+                changed |=
+                    self.static_arguments_tracked(syntax, &mut application.arguments, bound)?;
                 if application.member.is_valid() {
                     let mut member = syntax
                         .expressions
@@ -516,24 +552,29 @@ impl Expansion<'_, '_> {
                             )
                         })?
                         .clone();
-                    self.static_arguments(syntax, std::slice::from_mut(&mut member), bound)?;
-                    let target = syntax
-                        .expressions
-                        .static_member_mut(application.member)
-                        .ok_or_else(|| {
-                            Diagnostic::error("static alias operand lost its qualified member")
-                                .with_refusal_kind(
+                    if self.static_arguments_tracked(
+                        syntax,
+                        std::slice::from_mut(&mut member),
+                        bound,
+                    )? {
+                        let target = syntax
+                            .expressions
+                            .static_member_mut(application.member)
+                            .ok_or_else(|| {
+                                Diagnostic::error("static alias operand lost its qualified member")
+                                    .with_refusal_kind(
                                     diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
                                 )
-                        })?;
-                    *target = member;
+                            })?;
+                        *target = member;
+                    }
                     continue;
                 }
             }
-            let Some(first) = argument.path.first() else {
+            if argument.path.is_empty() {
                 continue;
-            };
-            let name = argument_name(syntax, argument, first)?;
+            }
+            let name = borrowed_path_name(syntax, &argument.path)?;
             let name_str = name.as_str(syntax);
             if bound.iter().any(|parameter| parameter == name_str)
                 || self.selection.type_alias_source(syntax, &name).is_none()
@@ -546,8 +587,9 @@ impl Expansion<'_, '_> {
                 type_reference: reference,
                 ..Default::default()
             };
+            changed = true;
         }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -619,7 +661,7 @@ fn argument_reference(
         Diagnostic::error("static alias argument has no retained operand")
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid)
     })?;
-    let name = argument_name(syntax, argument, first)?;
+    let name = borrowed_path_name(syntax, &argument.path)?.into_owned();
     let node = if let Some(application) = &argument.application {
         if application.member.is_valid() {
             return Err(Diagnostic::error("qualified static member requires its exact applied owner before type materialization")
@@ -644,16 +686,16 @@ fn argument_reference(
     Ok(syntax.type_references.insert(node))
 }
 
-fn argument_name(
+fn borrowed_path_name<'a>(
     syntax: &SyntaxTrees,
-    argument: &StaticMachineArgument,
-    first: &Identifier,
-) -> Result<Identifier, Diagnostic> {
-    if argument.path.len() == 1 {
-        return Ok(first.clone());
+    path: &'a [Identifier],
+) -> Result<std::borrow::Cow<'a, Identifier>, Diagnostic> {
+    let first = &path[0];
+    if path.len() == 1 {
+        return Ok(std::borrow::Cow::Borrowed(first));
     }
     let mut span = first.source_span();
-    for member in &argument.path[1..] {
+    for member in &path[1..] {
         let member_span = member.source_span();
         if member_span.source_id != span.source_id {
             return Err(
@@ -666,7 +708,10 @@ fn argument_name(
         }
         span.span.end = member_span.span.end;
     }
-    Ok(Identifier::new(argument.path.joined_path_in(syntax), span))
+    Ok(std::borrow::Cow::Owned(Identifier::new(
+        path.joined_path_in(syntax),
+        span,
+    )))
 }
 
 /*

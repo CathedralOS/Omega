@@ -1,0 +1,88 @@
+/*
+    Stage 02 static-operand expansion fast paths: type-ref-only call argument
+    pass, applied-pattern prechecks, and borrow-first alias candidacy gating
+    (`declarations/declared_types/static_operands.rs`).
+*/
+
+public data CallStaticArgPlan [copy] {
+    case SkipEmpty;
+    case ExpandTypeRefsOnly;
+    case CloneAndRewriteIfChanged;
+}
+
+machine all_true_step(
+    flags: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    match idx >= flags.length {
+        true -> true,
+        false ->
+            match flags[idx] {
+                false -> false,
+                true -> all_true_step(flags, idx + 1u64)
+            }
+    }
+}
+
+machine any_true_step(
+    flags: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    match idx >= flags.length {
+        true -> false,
+        false ->
+            match flags[idx] {
+                true -> true,
+                false -> any_true_step(flags, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Plans how `static_expression_inputs` processes a `Call` expression's
+    `machine_arguments`: when every argument already holds a valid
+    `TypeReferenceHandle`, expanding those `Copy` handles skips cloning the
+    `TableCallExpression` and skips `replace_expression`.
+*/
+public machine plan_call_static_arguments(
+    arg_has_type_ref: @[bool]
+) -> CallStaticArgPlan {
+    match arg_has_type_ref.length == 0u64 {
+        true -> CallStaticArgPlan::SkipEmpty,
+        false ->
+            match all_true_step(arg_has_type_ref, 0u64) {
+                true -> CallStaticArgPlan::ExpandTypeRefsOnly,
+                false -> CallStaticArgPlan::CloneAndRewriteIfChanged
+            }
+    }
+}
+
+/*
+    Zero-allocation precheck gating pattern-vector collection for `Transition`
+    and `Match` destructuring patterns carrying an `application_type`.
+*/
+public machine has_applied_destructure_pattern(
+    pattern_has_app_type: @[bool]
+) -> bool {
+    any_true_step(pattern_has_app_type, 0u64)
+}
+
+/*
+    Borrow-first predicate type-operand alias gate: checks alias presence,
+    non-empty path, lexical shadowing, and alias-table hit before cloning
+    path members or static applications.
+*/
+public machine predicate_alias_needs_expansion(
+    has_aliases: bool,
+    path_len: u64,
+    is_bound: bool,
+    is_alias_source: bool
+) -> bool {
+    has_aliases && (path_len > 0u64) && !is_bound && is_alias_source
+}
