@@ -222,8 +222,7 @@ machine init_doms_iter(
     terminates by count - idx
 {
     transition (idx >= count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let val: u64 = match (idx == entry) {
                 true -> bit_for_block(entry),
@@ -351,13 +350,11 @@ machine dom_fixpoint_iter(
     terminates by 64u64 - round
 {
     transition (round >= 64u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let changed: bool = dom_pass_iter(blocks, succs, entry, reach_mask, 0u64, false, doms);
             transition (!changed) {
-                true -> {
-                },
+                true -> {},
                 false -> dom_fixpoint_iter(blocks, succs, entry, reach_mask, round + 1u64, doms)
             }
         }
@@ -485,8 +482,7 @@ machine clear_bools_iter(
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = false;
             clear_bools_iter(buf, len, idx + 1u64)
@@ -529,6 +525,50 @@ machine correlate_phys_iter(
     }
 }
 
+machine owner_lt(
+    left: InstructionOwner,
+    right: InstructionOwner
+) -> bool {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.instruction_id < right.instruction_id)
+}
+
+machine is_owners_strictly_ascending(
+    owners: @[InstructionOwner],
+    owner_index: u64
+) -> bool
+    requires owners.length >= 1u64 && owner_index >= 1u64 && owner_index <= owners.length
+    terminates by owners.length - owner_index
+{
+    transition (owner_index < owners.length) {
+        true -> {
+            transition (owner_lt(owners[owner_index - 1u64], owners[owner_index])) {
+                true -> is_owners_strictly_ascending(owners, owner_index + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine owners_equal_iter(
+    selected: @[InstructionOwner],
+    physical: @[InstructionOwner],
+    owner_index: u64
+) -> bool
+    requires selected.length == physical.length && owner_index <= selected.length
+    terminates by selected.length - owner_index
+{
+    transition (owner_index < selected.length) {
+        true -> {
+            transition (owner_eq(selected[owner_index], physical[owner_index])) {
+                true -> owners_equal_iter(selected, physical, owner_index + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
 public machine correlate_native_instruction_sources(
     selected: @[InstructionOwner],
     physical: @[InstructionOwner],
@@ -537,12 +577,24 @@ public machine correlate_native_instruction_sources(
     transition (selected.length > seen_scratch.length) {
         true -> SEL_ERR_CAPACITY,
         false -> {
-            let dup: bool = has_dup_owner_iter(selected, 0u64);
+            let dup: bool = match (selected.length <= 1u64) {
+                true -> false,
+                false ->
+                    match (is_owners_strictly_ascending(selected, 1u64)) {
+                        true -> false,
+                        false -> has_dup_owner_iter(selected, 0u64)
+                    }
+            };
             transition (dup) {
                 true -> SEL_ERR_DUPLICATE_SELECTED_INSTR,
                 false -> {
-                    clear_bools_iter(seen_scratch, selected.length, 0u64);
-                    correlate_phys_iter(selected, physical, 0u64, seen_scratch, 0u64)
+                    transition (selected.length == physical.length && owners_equal_iter(selected, physical, 0u64)) {
+                        true -> SEL_OK,
+                        false -> {
+                            clear_bools_iter(seen_scratch, selected.length, 0u64);
+                            correlate_phys_iter(selected, physical, 0u64, seen_scratch, 0u64)
+                        }
+                    }
                 }
             }
         }

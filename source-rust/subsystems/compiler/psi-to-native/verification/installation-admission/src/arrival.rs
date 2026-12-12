@@ -58,45 +58,73 @@ pub fn compose(
     let _anchor = scope.context_anchor().ok_or(Error::Mismatch(
         "arrival composition has no exact timer anchor",
     ))?;
-    let mut req_index: Vec<(usize, usize)> = requirements
-        .iter()
-        .enumerate()
-        .map(|(index, row)| (row.placement_index, index))
-        .collect();
-    if req_index.len() > 1 && !req_index.is_sorted_by_key(|row| row.0) {
-        req_index.sort_unstable_by_key(|row| row.0);
-    }
+    let req_index =
+        if requirements.len() > 1 && !requirements.is_sorted_by_key(|row| row.placement_index) {
+            let mut rows: Vec<(usize, usize)> = requirements
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (row.placement_index, index))
+                .collect();
+            rows.sort_unstable_by_key(|row| row.0);
+            Some(rows)
+        } else {
+            None
+        };
     let acks = scope.acknowledgement_entries();
-    let mut ack_index: Vec<((u32, semantic_vocabulary::MachineId), usize)> = acks
-        .iter()
-        .enumerate()
-        .map(|(index, ack)| ((ack.application(), ack.machine()), index))
-        .collect();
-    if ack_index.len() > 1 && !ack_index.is_sorted() {
-        ack_index.sort_unstable();
-    }
+    let ack_index =
+        if acks.len() > 1 && !acks.is_sorted_by_key(|ack| (ack.application(), ack.machine())) {
+            let mut rows: Vec<((u32, semantic_vocabulary::MachineId), usize)> = acks
+                .iter()
+                .enumerate()
+                .map(|(index, ack)| ((ack.application(), ack.machine()), index))
+                .collect();
+            rows.sort_unstable();
+            Some(rows)
+        } else {
+            None
+        };
     let fatals = scope.fatal_entries();
-    let mut fatal_index: Vec<((u32, semantic_vocabulary::MachineId), usize)> = fatals
-        .iter()
-        .enumerate()
-        .map(|(index, fatal)| ((fatal.application(), fatal.machine()), index))
-        .collect();
-    if fatal_index.len() > 1 && !fatal_index.is_sorted_by_key(|row| row.0) {
-        fatal_index.sort_unstable_by_key(|row| row.0);
-    }
+    let fatal_index = if fatals.len() > 1
+        && !fatals.is_sorted_by_key(|fatal| (fatal.application(), fatal.machine()))
+    {
+        let mut rows: Vec<((u32, semantic_vocabulary::MachineId), usize)> = fatals
+            .iter()
+            .enumerate()
+            .map(|(index, fatal)| ((fatal.application(), fatal.machine()), index))
+            .collect();
+        rows.sort_unstable_by_key(|row| row.0);
+        Some(rows)
+    } else {
+        None
+    };
     let mut inputs = Vec::with_capacity(entries.len());
     for entry in entries {
-        let req_pos = req_index.partition_point(|row| row.0 < entry.placement_index);
-        let Some(&(placement, req_idx)) = req_index
-            .get(req_pos)
-            .filter(|row| row.0 == entry.placement_index)
-        else {
-            return Err(Error::Mismatch("arrival entry has no measured body"));
+        let (row, duplicate_req) = if let Some(indexed) = &req_index {
+            let req_pos = indexed.partition_point(|row| row.0 < entry.placement_index);
+            let Some(&(placement, req_idx)) = indexed
+                .get(req_pos)
+                .filter(|row| row.0 == entry.placement_index)
+            else {
+                return Err(Error::Mismatch("arrival entry has no measured body"));
+            };
+            let duplicate = indexed
+                .get(req_pos + 1)
+                .is_some_and(|next| next.0 == placement);
+            (&requirements[req_idx], duplicate)
+        } else {
+            let req_pos =
+                requirements.partition_point(|row| row.placement_index < entry.placement_index);
+            let Some(row) = requirements
+                .get(req_pos)
+                .filter(|row| row.placement_index == entry.placement_index)
+            else {
+                return Err(Error::Mismatch("arrival entry has no measured body"));
+            };
+            let duplicate = requirements
+                .get(req_pos + 1)
+                .is_some_and(|next| next.placement_index == entry.placement_index);
+            (row, duplicate)
         };
-        let row = &requirements[req_idx];
-        let duplicate_req = req_index
-            .get(req_pos + 1)
-            .is_some_and(|next| next.0 == placement);
         if duplicate_req
             || row.installation_machine != scope.machine()
             || row.operation != scope.operation()
@@ -114,24 +142,49 @@ pub fn compose(
             ));
         }
         let key = (entry.placement.application_index, row.entry);
-        let ack_pos = ack_index.partition_point(|row| row.0 < key);
-        let gate = if let Some(&(_, ack_idx)) = ack_index.get(ack_pos).filter(|row| row.0 == key) {
-            acks[ack_idx].gate_byte_offset()
+        let ack_gate = if let Some(indexed) = &ack_index {
+            let ack_pos = indexed.partition_point(|row| row.0 < key);
+            indexed
+                .get(ack_pos)
+                .filter(|row| row.0 == key)
+                .map(|&(_, ack_idx)| acks[ack_idx].gate_byte_offset())
         } else {
-            let fatal_pos = fatal_index.partition_point(|row| row.0 < key);
-            let Some(&(_, fatal_idx)) = fatal_index.get(fatal_pos).filter(|row| row.0 == key)
+            let ack_pos = acks.partition_point(|ack| (ack.application(), ack.machine()) < key);
+            acks.get(ack_pos)
+                .filter(|ack| (ack.application(), ack.machine()) == key)
+                .map(|ack| ack.gate_byte_offset())
+        };
+        let gate = if let Some(gate) = ack_gate {
+            gate
+        } else if let Some(indexed) = &fatal_index {
+            let fatal_pos = indexed.partition_point(|row| row.0 < key);
+            let Some(&(_, fatal_idx)) = indexed.get(fatal_pos).filter(|row| row.0 == key) else {
+                return Err(Error::Mismatch(
+                    "arrival entry has no admitted fatal identity",
+                ));
+            };
+            if indexed.get(fatal_pos + 1).is_some_and(|next| next.0 == key) {
+                return Err(Error::Mismatch("fatal arrival identity is duplicated"));
+            }
+            fatals[fatal_idx].gate_byte_offset()
+        } else {
+            let fatal_pos =
+                fatals.partition_point(|fatal| (fatal.application(), fatal.machine()) < key);
+            let Some(fatal) = fatals
+                .get(fatal_pos)
+                .filter(|fatal| (fatal.application(), fatal.machine()) == key)
             else {
                 return Err(Error::Mismatch(
                     "arrival entry has no admitted fatal identity",
                 ));
             };
-            if fatal_index
+            if fatals
                 .get(fatal_pos + 1)
-                .is_some_and(|next| next.0 == key)
+                .is_some_and(|next| (next.application(), next.machine()) == key)
             {
                 return Err(Error::Mismatch("fatal arrival identity is duplicated"));
             }
-            fatals[fatal_idx].gate_byte_offset()
+            fatal.gate_byte_offset()
         };
         if gate % 16 != 0 || gate / 16 > 255 {
             return Err(Error::Mismatch(
@@ -213,7 +266,9 @@ pub fn compose(
         let index = inputs
             .binary_search_by_key(&row.placement_index, |entry| entry.placement)
             .map_err(|_| Error::Mismatch("arrival requirement is outside its complete roster"))?;
-        if simultaneous[index].len() > 1 {
+        if simultaneous[index].len() > 1
+            && !simultaneous[index].windows(2).all(|pair| pair[0] < pair[1])
+        {
             if !simultaneous[index].is_sorted() {
                 simultaneous[index].sort_unstable();
             }
