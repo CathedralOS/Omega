@@ -8,39 +8,55 @@ use terminal_psi::{
     TerminalMachine, TerminalModule, Terminator,
 };
 
-fn machine_ordinal_index(module: &TerminalModule) -> Option<Vec<(MachineId, usize)>> {
-    let mut index: Vec<(MachineId, usize)> = Vec::with_capacity(module.machines.len());
-    let mut strictly_sorted = true;
-    let mut prev: Option<MachineId> = None;
-    for (ordinal, machine) in module.machines.iter().enumerate() {
-        if let Some(last) = prev
-            && machine.id <= last
-        {
-            strictly_sorted = false;
-        }
-        prev = Some(machine.id);
-        index.push((machine.id, ordinal));
-    }
-    if !strictly_sorted {
-        index.sort_unstable_by_key(|(id, _)| *id);
-        if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return None;
-        }
-    }
-    Some(index)
+// In publication order, one-based machine IDs usually name their slots
+// directly. Only sparse or reordered modules need an owned lookup table.
+enum MachineOrdinals {
+    Dense(usize),
+    Sparse(Box<[(MachineId, usize)]>),
 }
 
-fn lookup_ordinal(index: &[(MachineId, usize)], machine: MachineId) -> Option<usize> {
-    if let Ok(guess) = usize::try_from(machine.get() - 1)
-        && let Some(&(id, ordinal)) = index.get(guess)
-        && id == machine
-    {
-        return Some(ordinal);
+impl MachineOrdinals {
+    fn new(module: &TerminalModule) -> Option<Self> {
+        if module
+            .machines
+            .iter()
+            .enumerate()
+            .all(|(ordinal, machine)| machine.id.get() == ordinal as u64 + 1)
+        {
+            return Some(Self::Dense(module.machines.len()));
+        }
+        let mut pairs: Box<[_]> = module
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(ordinal, machine)| (machine.id, ordinal))
+            .collect();
+        if !pairs.is_sorted_by(|left, right| left.0 < right.0) {
+            pairs.sort_unstable_by_key(|&(id, _)| id);
+            if pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return None;
+            }
+        }
+        Some(Self::Sparse(pairs))
     }
-    index
-        .binary_search_by_key(&machine, |(id, _)| *id)
-        .ok()
-        .map(|pos| index[pos].1)
+
+    fn get(&self, machine: MachineId) -> Option<usize> {
+        let candidate = usize::try_from(machine.get() - 1).ok();
+        match self {
+            Self::Dense(count) => candidate.filter(|ordinal| ordinal < count),
+            Self::Sparse(pairs) => {
+                if let Some(&(id, ordinal)) = candidate.and_then(|slot| pairs.get(slot))
+                    && id == machine
+                {
+                    return Some(ordinal);
+                }
+                pairs
+                    .binary_search_by_key(&machine, |&(id, _)| id)
+                    .ok()
+                    .map(|slot| pairs[slot].1)
+            }
+        }
+    }
 }
 
 // The sorted type table doubles as the pending stack. Links are one-based
@@ -111,7 +127,7 @@ fn schedule_cleanup_type(
 
 fn collect_type_cleanup_machines(
     slots: &mut [CleanupSlot<'_>],
-    ordinals: &[(MachineId, usize)],
+    ordinals: &MachineOrdinals,
     root_type: StructuralTypeId,
     stamp: usize,
     record: &mut impl FnMut(usize),
@@ -124,7 +140,7 @@ fn collect_type_cleanup_machines(
         let declaration = slots[index].declaration;
         pending = slots[index].previous;
         if let Some(selection) = &declaration.nominal_cleanup {
-            let Some(target) = lookup_ordinal(ordinals, selection.cleanup_machine) else {
+            let Some(target) = ordinals.get(selection.cleanup_machine) else {
                 return false;
             };
             record(target);
@@ -235,7 +251,7 @@ fn collect_machine_reads(
 // ordinary calls, terminators and structural cleanup.
 fn direct_claim_edges(
     module: &TerminalModule,
-    ordinals: &[(MachineId, usize)],
+    ordinals: &MachineOrdinals,
     visits: &mut Box<[ClaimVisit]>,
 ) -> ClaimRows<usize> {
     let mut cleanup_types = cleanup_slots(&module.types.structural_types);
@@ -254,7 +270,7 @@ fn direct_claim_edges(
         for block in &machine.blocks {
             for operation in &block.operations {
                 if let Some(callee) = operation.kind.direct_callee() {
-                    let Some(target) = lookup_ordinal(ordinals, callee) else {
+                    let Some(target) = ordinals.get(callee) else {
                         return false;
                     };
                     record(target);
@@ -263,7 +279,7 @@ fn direct_claim_edges(
                 }
             }
             if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
-                let Some(target) = lookup_ordinal(ordinals, *callee) else {
+                let Some(target) = ordinals.get(*callee) else {
                     return false;
                 };
                 record(target);
@@ -271,7 +287,7 @@ fn direct_claim_edges(
             for (_, actions) in block.terminator.cleanup_rosters() {
                 for action in actions {
                     if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        let Some(target) = lookup_ordinal(ordinals, cleanup.cleanup_machine) else {
+                        let Some(target) = ordinals.get(cleanup.cleanup_machine) else {
                             return false;
                         };
                         record(target);
@@ -295,16 +311,19 @@ fn direct_claim_edges(
 /// `MachineAffine::plan_claims` can read from `module` for each machine.
 /// An incomplete row falls back to reading the whole module. This includes
 /// unresolved calls and missing or ambiguous cleanup dependencies.
-fn static_claim_read_sets(module: &TerminalModule) -> ClaimRows<MachineId> {
+fn static_claim_read_sets(
+    module: &TerminalModule,
+    ordinals: Option<&MachineOrdinals>,
+) -> ClaimRows<MachineId> {
     let count = module.machines.len();
-    let Some(ordinals) = machine_ordinal_index(module) else {
+    let Some(ordinals) = ordinals else {
         return ClaimRows {
             rows: Box::default(),
             entries: Box::default(),
         };
     };
     let mut visits = Box::default();
-    let direct = direct_claim_edges(module, &ordinals, &mut visits);
+    let direct = direct_claim_edges(module, ordinals, &mut visits);
     // Transitive visits use the same stamps as direct edge collection.
     visits.fill(ClaimVisit::default());
     ClaimRows::build(count, |root, reads| match direct.get(root) {
@@ -536,7 +555,7 @@ fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
 fn machine_needs_claim_walk(
     machine: &TerminalMachine,
     type_flags: &[bool],
-    ordinals: &[(MachineId, usize)],
+    ordinals: &MachineOrdinals,
     callee_has_claims: &[bool],
 ) -> bool {
     if !machine.contract.entry_claims.is_empty()
@@ -598,7 +617,7 @@ fn machine_needs_claim_walk(
                 return true;
             }
             if let Some(callee) = operation.kind.direct_callee() {
-                let Some(slot) = lookup_ordinal(ordinals, callee) else {
+                let Some(slot) = ordinals.get(callee) else {
                     return true;
                 };
                 if callee_has_claims[slot] {
@@ -625,7 +644,7 @@ fn machine_needs_claim_walk(
                 if !claim_transfers.is_empty() {
                     return true;
                 }
-                let Some(slot) = lookup_ordinal(ordinals, *callee) else {
+                let Some(slot) = ordinals.get(*callee) else {
                     return true;
                 };
                 if callee_has_claims[slot] {
@@ -723,7 +742,7 @@ pub(crate) fn publish(
     // A walk reads only this machine and its transitive callees/cleanups,
     // falling back to `None` (all machines) only when an unresolved/dynamic
     // callable or missing target is encountered.
-    let machine_ordinals = machine_ordinal_index(module);
+    let machine_ordinals = MachineOrdinals::new(module);
     let needs_walk: Vec<bool> = match (&type_flags, &machine_ordinals) {
         (Some(flags), Some(ordinals)) => {
             let callee_has_claims: Vec<bool> = module
@@ -749,7 +768,7 @@ pub(crate) fn publish(
         _ => vec![true; module.machines.len()],
     };
     if needs_walk.iter().any(|&flag| flag) {
-        let read_sets = static_claim_read_sets(module);
+        let read_sets = static_claim_read_sets(module, machine_ordinals.as_ref());
         struct PlannedClaims<'a> {
             reads: Option<&'a [MachineId]>,
             plan: Result<
@@ -767,8 +786,8 @@ pub(crate) fn publish(
             },
             |walks, machine| {
                 let slot = machine_ordinals
-                    .as_deref()
-                    .and_then(|ordinals| lookup_ordinal(ordinals, machine.id));
+                    .as_ref()
+                    .and_then(|ordinals| ordinals.get(machine.id));
                 if let Some(slot) = slot
                     && !needs_walk[slot]
                 {
@@ -932,7 +951,7 @@ mod tests {
             unit_machine(4, vec![call_machine_val]),
         ];
 
-        let sets = static_claim_read_sets(&module);
+        let sets = static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref());
         assert_eq!(sets.get(0).unwrap(), [id(2), id(3)]);
         assert_eq!(sets.get(1).unwrap(), [id(3)]);
         assert!(sets.get(2).unwrap().is_empty());
@@ -965,7 +984,7 @@ mod tests {
             unit_machine(4, vec![call(1, 2), call(2, 99)]),
             unit_machine(5, vec![call(1, 2)]),
         ];
-        let ordinals = machine_ordinal_index(&module).unwrap();
+        let ordinals = MachineOrdinals::new(&module).unwrap();
         let mut visits = Box::default();
         let direct = direct_claim_edges(&module, &ordinals, &mut visits);
         assert_eq!(direct.get(0).unwrap(), [1, 2]);
@@ -973,7 +992,7 @@ mod tests {
         assert_eq!(direct.get(3), None);
         assert_eq!(direct.get(4).unwrap(), [1]);
         assert_eq!(&*direct.entries, &[1, 2, 1]);
-        let reads = static_claim_read_sets(&module);
+        let reads = static_claim_read_sets(&module, Some(&ordinals));
         assert_eq!(reads.get(0).unwrap(), [id(2), id(3)]);
         assert_eq!(reads.get(3), None);
     }
@@ -1003,7 +1022,7 @@ mod tests {
             unit_machine(5, Vec::new()),
         ];
 
-        let sets = static_claim_read_sets(&module);
+        let sets = static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref());
         assert_eq!(sets.get(0).unwrap(), [id(4)]);
         assert_eq!(sets.get(1), None);
         assert_eq!(sets.get(2), None);
@@ -1154,7 +1173,7 @@ mod tests {
         assert!(cleanup_slots(&[leaf.clone(), leaf.clone()]).is_none());
         let declarations = [leaf, record, array];
         let mut slots = cleanup_slots(&declarations).unwrap();
-        let ordinals = [(id(9), 0)];
+        let ordinals = MachineOrdinals::Sparse(Box::new([(id(9), 0)]));
         let mut targets = Vec::new();
         for root in [1, 2, 7] {
             assert!(collect_type_cleanup_machines(
@@ -1184,7 +1203,7 @@ mod tests {
         ));
         assert!(!collect_type_cleanup_machines(
             &mut slots,
-            &[],
+            &MachineOrdinals::Dense(0),
             id(1),
             4,
             &mut |target| targets.push(target)
@@ -1258,7 +1277,7 @@ mod tests {
             },
         );
         let caller = unit_machine(3, vec![call_claiming]);
-        let ordinals = vec![(id(1), 0), (id(2), 1), (id(3), 2)];
+        let ordinals = MachineOrdinals::Dense(3);
         let callee_has_claims = vec![false, true, false];
 
         assert!(!machine_needs_claim_walk(
@@ -1282,7 +1301,25 @@ mod tests {
     }
 
     #[test]
-    fn static_claim_read_sets_handles_dense_and_sparse_ordinals_and_leaves() {
+    fn dense_claim_ids_need_no_table_and_duplicates_disable_static_reads() {
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![unit_machine(1, Vec::new()), unit_machine(2, Vec::new())];
+        let ordinals = MachineOrdinals::new(&module).unwrap();
+        assert!(matches!(ordinals, MachineOrdinals::Dense(2)));
+        assert_eq!(ordinals.get(id(1)), Some(0));
+        assert_eq!(ordinals.get(id(2)), Some(1));
+        assert_eq!(ordinals.get(id(3)), None);
+        assert_eq!(ordinals.get(id(u64::MAX)), None);
+
+        module.machines.push(unit_machine(1, Vec::new()));
+        let ordinals = MachineOrdinals::new(&module);
+        assert!(ordinals.is_none());
+        let reads = static_claim_read_sets(&module, ordinals.as_ref());
+        assert!((0..module.machines.len()).all(|root| reads.get(root).is_none()));
+    }
+
+    #[test]
+    fn static_claim_read_sets_handles_reordered_sparse_ordinals_and_leaves() {
         let m1 = unit_machine(1, Vec::new());
         let call_m1 = Operation::unsuspended(
             id::<OperationId>(1),
@@ -1312,13 +1349,13 @@ mod tests {
         let m5 = unit_machine(5, vec![call_m2]);
         let mut module = TerminalModule::declarations();
         module.machines = vec![m5, m1, m2];
-        let index = machine_ordinal_index(&module).expect("unique machine IDs");
-        assert_eq!(lookup_ordinal(&index, id(5)), Some(0));
-        assert_eq!(lookup_ordinal(&index, id(1)), Some(1));
-        assert_eq!(lookup_ordinal(&index, id(2)), Some(2));
-        assert_eq!(lookup_ordinal(&index, id(9)), None);
+        let index = MachineOrdinals::new(&module).expect("unique machine IDs");
+        assert_eq!(index.get(id(5)), Some(0));
+        assert_eq!(index.get(id(1)), Some(1));
+        assert_eq!(index.get(id(2)), Some(2));
+        assert_eq!(index.get(id(9)), None);
 
-        let sets = static_claim_read_sets(&module);
+        let sets = static_claim_read_sets(&module, Some(&index));
         assert_eq!(sets.get(0).unwrap(), [id(1), id(2)]);
         assert!(sets.get(1).unwrap().is_empty());
         assert_eq!(sets.get(2).unwrap(), [id(1)]);
