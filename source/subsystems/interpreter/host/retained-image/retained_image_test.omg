@@ -1,0 +1,227 @@
+// Psi+native tests for `retained_image` target parsing, prepared admission,
+// retained-artifact inspection, cohort agreement, and linked-image region checks.
+
+use retained_image.omg as ri;
+
+public trait RetainedImageTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed
+    ]
+}
+
+machine is_admitted(
+    status: |ri|::RetainedImageStatus
+) -> bool {
+    match status {
+        |ri|::RetainedImageStatus::AdmittedOk -> true,
+        _ -> false
+    }
+}
+
+machine is_invalid_provision(
+    status: |ri|::RetainedImageStatus
+) -> bool {
+    match status {
+        |ri|::RetainedImageStatus::InvalidProvision -> true,
+        _ -> false
+    }
+}
+
+machine is_inspection_error(
+    status: |ri|::RetainedImageStatus
+) -> bool {
+    match status {
+        |ri|::RetainedImageStatus::NativeArtifactInspection -> true,
+        _ -> false
+    }
+}
+
+public machine test_retained_image_admission_inspection_and_cohort()
+    satisfies RetainedImageTests::run
+    crashes? Trap
+{
+    let macos_arm64: [u8; 11] = [
+        109u8,
+        97u8,
+        99u8,
+        111u8,
+        115u8,
+        95u8,
+        97u8,
+        114u8,
+        109u8,
+        54u8,
+        52u8
+    ];
+    let linux_x64: [u8; 12] = [
+        108u8,
+        105u8,
+        110u8,
+        117u8,
+        120u8,
+        95u8,
+        120u8,
+        56u8,
+        54u8,
+        95u8,
+        54u8,
+        52u8
+    ];
+    let bad_target: [u8; 7] = [105u8, 110u8, 118u8, 97u8, 108u8, 105u8, 100u8];
+
+    // 1. Target parsing and prepare validation.
+    require_true(|ri|::parse_omega_target_code(@macos_arm64[..]) == |ri|::TARGET_MACOS_ARM64);
+    require_true(|ri|::parse_omega_target_code(@linux_x64[..]) == |ri|::TARGET_LINUX_X86_64);
+    require_true(|ri|::parse_omega_target_code(@bad_target[..]) == |ri|::TARGET_INVALID);
+
+    require_true(is_admitted(|ri|::validate_prepare_request(|ri|::TARGET_MACOS_ARM64, @macos_arm64[..])));
+    require_true(is_invalid_provision(|ri|::validate_prepare_request(|ri|::TARGET_LINUX_X86_64, @macos_arm64[..])));
+    require_true(is_inspection_error(|ri|::validate_prepare_request(|ri|::TARGET_MACOS_ARM64, @bad_target[..])));
+
+    // 2. Prepared layout admission: hit, provisions fallback, missing target, invalid target, manifest mismatch.
+    let manifest_a: [u8; 32] = make_digest(7u8);
+    let manifest_b: [u8; 32] = make_digest(8u8);
+    let prepared: |ri|::PreparedLayoutMetadata = |ri|::PreparedLayoutMetadata {
+        manifest_identity: manifest_a,
+        target_code: |ri|::TARGET_MACOS_ARM64
+    };
+    require_true(is_admitted(|ri|::validate_prepared_installation_admission(true, @macos_arm64[..], false, @linux_x64[..], @manifest_a, @prepared)));
+    require_true(is_admitted(|ri|::validate_prepared_installation_admission(false, @bad_target[..], true, @macos_arm64[..], @manifest_a, @prepared)));
+    require_true(is_invalid_provision(|ri|::validate_prepared_installation_admission(false, @macos_arm64[..], false, @macos_arm64[..], @manifest_a, @prepared)));
+    require_true(is_inspection_error(|ri|::validate_prepared_installation_admission(true, @bad_target[..], false, @macos_arm64[..], @manifest_a, @prepared)));
+    require_true(is_invalid_provision(|ri|::validate_prepared_installation_admission(true, @linux_x64[..], false, @macos_arm64[..], @manifest_a, @prepared)));
+    require_true(is_invalid_provision(|ri|::validate_prepared_installation_admission(true, @macos_arm64[..], false, @macos_arm64[..], @manifest_b, @prepared)));
+
+    // 3. Retained artifact inspection & zero image-identity rejection.
+    let view_a: [u8; 32] = make_digest(9u8);
+    let zero_digest: [u8; 32] = make_digest(0u8);
+    let good_image: |ri|::RetainedArtifactSummary = |ri|::RetainedArtifactSummary {
+        manifest_identity: manifest_a,
+        view_identity: view_a,
+        image_identity: make_digest(5u8),
+        target_code: |ri|::TARGET_MACOS_ARM64
+    };
+    let zero_id_image: |ri|::RetainedArtifactSummary = |ri|::RetainedArtifactSummary {
+        manifest_identity: manifest_a,
+        view_identity: view_a,
+        image_identity: zero_digest,
+        target_code: |ri|::TARGET_MACOS_ARM64
+    };
+    require_true(is_admitted(|ri|::validate_retained_image_inspection(true, @macos_arm64[..], false, @macos_arm64[..], @manifest_a, @view_a, @good_image)));
+    require_true(is_inspection_error(|ri|::validate_retained_image_inspection(
+        true,
+        @macos_arm64[..],
+        false,
+        @macos_arm64[..],
+        @manifest_a,
+        @view_a,
+        @zero_id_image
+    )));
+
+    // 4. Cohort session agreement validation.
+    let host: |ri|::CohortHostProfile = |ri|::CohortHostProfile {
+        artifact_handle: 100u64,
+        terminal_psi_handle: 200u64,
+        target_code: |ri|::TARGET_MACOS_ARM64,
+        has_provisions: true,
+        provisions_handle: 300u64,
+        x86_flags_fingerprint: 1u64,
+        cpu_features_fingerprint: 2u64,
+        memory_ordering_fingerprint: 3u64
+    };
+    let good_req: |ri|::CohortEntryRequest = |ri|::CohortEntryRequest {
+        has_containment: false,
+        has_explicit_entry: false,
+        has_provider_proposal: false,
+        has_private_entry_ram: false,
+        artifact_handle: 100u64,
+        entry_terminal_psi_handle: 200u64,
+        has_target: true,
+        target_code: |ri|::TARGET_MACOS_ARM64,
+        has_provisions: true,
+        provisions_handle: 300u64,
+        x86_flags_fingerprint: 1u64,
+        cpu_features_fingerprint: 2u64,
+        memory_ordering_fingerprint: 3u64
+    };
+    let bad_ram_req: |ri|::CohortEntryRequest = |ri|::CohortEntryRequest {
+        has_containment: false,
+        has_explicit_entry: false,
+        has_provider_proposal: false,
+        has_private_entry_ram: true,
+        artifact_handle: 100u64,
+        entry_terminal_psi_handle: 200u64,
+        has_target: true,
+        target_code: |ri|::TARGET_MACOS_ARM64,
+        has_provisions: true,
+        provisions_handle: 300u64,
+        x86_flags_fingerprint: 1u64,
+        cpu_features_fingerprint: 2u64,
+        memory_ordering_fingerprint: 3u64
+    };
+    require_true(is_admitted(|ri|::validate_cohort_entry_request(@host, @good_req)));
+    require_true(is_invalid_provision(|ri|::validate_cohort_entry_request(@host, @bad_ram_req)));
+
+    // 5. Linked-image code region overflow & zero-length checks.
+    let good_regions: [|ri|::NativeCodeRegion; 2] = [
+        |ri|::NativeCodeRegion { base: 4096u64, length: 256u64 },
+        |ri|::NativeCodeRegion { base: 8192u64, length: 128u64 }
+    ];
+    let bad_regions: [|ri|::NativeCodeRegion; 1] = [|ri|::NativeCodeRegion { base: 18446744073709551600u64, length: 64u64 }];
+    let img_id: [u8; 32] = make_digest(42u8);
+    require_true(is_admitted(|ri|::validate_linked_image_regions(@img_id, @good_regions[..])));
+    require_true(is_inspection_error(|ri|::validate_linked_image_regions(@zero_digest, @good_regions[..])));
+    require_true(is_inspection_error(|ri|::validate_linked_image_regions(@img_id, @bad_regions[..])));
+}
