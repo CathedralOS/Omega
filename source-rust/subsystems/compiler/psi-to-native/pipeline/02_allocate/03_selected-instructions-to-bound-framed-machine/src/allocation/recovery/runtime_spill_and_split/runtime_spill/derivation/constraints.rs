@@ -86,14 +86,14 @@ impl SpillTransferKind {
             },
             Self::Packed256Indirect => SpillSlotDescriptor {
                 byte_size: 32,
-                alignment: 32,
+                alignment: 16,
                 direct_frame_load: false,
                 direct_frame_store: false,
                 direct_float_frame: false,
             },
             Self::Packed512Indirect => SpillSlotDescriptor {
                 byte_size: 64,
-                alignment: 64,
+                alignment: 16,
                 direct_frame_load: false,
                 direct_frame_store: false,
                 direct_float_frame: false,
@@ -367,11 +367,10 @@ pub(crate) fn verify_spill_constraints<'source>(
     } else {
         // On x86-64, frame-relative memory and address instructions (`FrameAddress`,
         // `Load64Frame`, `Store64`, `PackedLoad128Frame`, `PackedStore128Frame`)
-        // encode with `alignment_bytes == 1` (`lea` / `mov [rsp+disp]` / `movdqu [rsp+disp]`)
-        // whenever `slot.alignment <= 16` (all `Word` and `Packed128` spill slots,
-        // including reused 8-byte spill slots), and never modify `RFLAGS`. Only
-        // overaligned slots (`Packed256`, alignment 32) emit alignment arithmetic
-        // that clobbers `condition_flags`.
+        // encode with `alignment_bytes == 1` (`lea` / `mov [rsp+disp]` / `vmovups [rsp+disp]`)
+        // whenever `slot.alignment <= 16` (all `Word`, `Packed128`, `Packed256`, and
+        // `Packed512` spill slots, since x86-64 VEX/EVEX unaligned loads/stores accept
+        // 16-byte stack alignment directly), and never modify `RFLAGS`.
         let abi_stack_alignment_bytes = 16u16;
         let x86_alignment_is_one = match environment.target().architecture {
             target::Architecture::X86_64 => descriptor.alignment <= abi_stack_alignment_bytes,
