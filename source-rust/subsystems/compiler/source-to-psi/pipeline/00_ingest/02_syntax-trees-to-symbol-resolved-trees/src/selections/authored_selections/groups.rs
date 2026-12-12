@@ -510,46 +510,89 @@ pub(super) fn finalize_expression_groups(
     Ok(())
 }
 
-pub(super) fn attach_static_argument(
-    table: &mut crate::source_resolved::expression::ExpressionTable,
-    argument: &mut crate::source_resolved::expression::StaticMachineArgument,
+fn attach_static_argument_in_place(
+    mut argument: &mut crate::source_resolved::expression::StaticMachineArgument,
     path: &[StaticArgumentStep],
     occurrence: AuthoredDeclarationSelectionOccurrenceId,
 ) -> Result<(), Diagnostic> {
-    let Some((step, tail)) = path.split_first() else {
-        argument.authored_selection = Some(occurrence);
-        argument.authored_selection_target = argument.symbol.is_valid().then_some(argument.symbol);
-        return Ok(());
-    };
-    let application = argument.application.as_mut().ok_or_else(|| {
-        Diagnostic::error("static input address lost its application")
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
-    })?;
-    match step {
-        StaticArgumentStep::Argument(position) => {
-            let child = application.arguments.get_mut(*position).ok_or_else(|| {
-                Diagnostic::error("static input address lost its argument")
-                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
-            })?;
-            attach_static_argument(table, child, tail, occurrence)
-        }
-        StaticArgumentStep::Member => {
-            let mut child = table
-                .static_member(application.member)
-                .ok_or_else(|| {
-                    Diagnostic::error("static input address lost its member").with_refusal_kind(
+    for step in path {
+        let application = argument.application.as_mut().ok_or_else(|| {
+            Diagnostic::error("static input address lost its application")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+        })?;
+        match step {
+            StaticArgumentStep::Argument(position) => {
+                argument = application.arguments.get_mut(*position).ok_or_else(|| {
+                    Diagnostic::error("static input address lost its argument").with_refusal_kind(
                         diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
                     )
-                })?
-                .clone();
-            attach_static_argument(table, &mut child, tail, occurrence)?;
-            *table.static_member_mut(application.member).ok_or_else(|| {
-                Diagnostic::error("static input member changed during attachment")
-                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
-            })? = child;
-            Ok(())
+                })?;
+            }
+            StaticArgumentStep::Member => {
+                unreachable!("in-place static argument attachment only handles Argument steps");
+            }
         }
     }
+    argument.authored_selection = Some(occurrence);
+    argument.authored_selection_target = argument.symbol.is_valid().then_some(argument.symbol);
+    Ok(())
+}
+
+pub(super) fn attach_static_argument(
+    table: &mut crate::source_resolved::expression::ExpressionTable,
+    mut argument: &mut crate::source_resolved::expression::StaticMachineArgument,
+    mut path: &[StaticArgumentStep],
+    occurrence: AuthoredDeclarationSelectionOccurrenceId,
+) -> Result<(), Diagnostic> {
+    while let Some((step, tail)) = path.split_first() {
+        let application = argument.application.as_mut().ok_or_else(|| {
+            Diagnostic::error("static input address lost its application")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+        })?;
+        match step {
+            StaticArgumentStep::Argument(position) => {
+                argument = application.arguments.get_mut(*position).ok_or_else(|| {
+                    Diagnostic::error("static input address lost its argument").with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )
+                })?;
+                path = tail;
+            }
+            StaticArgumentStep::Member => {
+                let member = application.member;
+                if !tail
+                    .iter()
+                    .any(|step| matches!(step, StaticArgumentStep::Member))
+                {
+                    let child = table.static_member_mut(member).ok_or_else(|| {
+                        Diagnostic::error("static input address lost its member").with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
+                    })?;
+                    return attach_static_argument_in_place(child, tail, occurrence);
+                }
+                let mut child = table
+                    .static_member(member)
+                    .ok_or_else(|| {
+                        Diagnostic::error("static input address lost its member").with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
+                    })?
+                    .clone();
+                attach_static_argument(table, &mut child, tail, occurrence)?;
+                *table.static_member_mut(member).ok_or_else(|| {
+                    Diagnostic::error("static input member changed during attachment")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
+                })? = child;
+                return Ok(());
+            }
+        }
+    }
+    argument.authored_selection = Some(occurrence);
+    argument.authored_selection_target = argument.symbol.is_valid().then_some(argument.symbol);
+    Ok(())
 }
 
 fn attach_expression_static_argument(
@@ -564,19 +607,72 @@ fn attach_expression_static_argument(
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
         );
     };
+    let position = *position;
     let table = &mut program.tables.bodies.expressions;
-    match table.expression(expression).clone() {
-        ExpressionNode::Call(mut call) => {
-            let argument = call.machine_arguments.get_mut(*position).ok_or_else(|| {
-                Diagnostic::error("static call lost its addressed argument")
-                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
-            })?;
-            attach_static_argument(table, argument, tail, occurrence)?;
-            *table.expression_mut(expression) = ExpressionNode::Call(call);
+    let has_member_step = tail
+        .iter()
+        .any(|step| matches!(step, StaticArgumentStep::Member));
+    if !has_member_step {
+        let name_application = match table.expression_mut(expression) {
+            ExpressionNode::Call(call) => {
+                let argument = call.machine_arguments.get_mut(position).ok_or_else(|| {
+                    Diagnostic::error("static call lost its addressed argument").with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )
+                })?;
+                return attach_static_argument_in_place(argument, tail, occurrence);
+            }
+            ExpressionNode::Name(name) if position == 0 => name.static_application,
+            _ => {
+                return Err(Diagnostic::error(
+                    "static input address has no call or applied name owner",
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
+            }
+        };
+        let argument = table.static_member_mut(name_application).ok_or_else(|| {
+            Diagnostic::error("static name lost its exact application")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+        })?;
+        return attach_static_argument_in_place(argument, tail, occurrence);
+    }
+    enum MemberHopOwner<H> {
+        Call(crate::source_resolved::expression::StaticMachineArgument),
+        Name(H),
+    }
+    let owner = match table.expression(expression) {
+        ExpressionNode::Call(call) => {
+            let argument = call
+                .machine_arguments
+                .get(position)
+                .ok_or_else(|| {
+                    Diagnostic::error("static call lost its addressed argument").with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )
+                })?
+                .clone();
+            MemberHopOwner::Call(argument)
         }
-        ExpressionNode::Name(name) if *position == 0 => {
+        ExpressionNode::Name(name) if position == 0 => {
+            MemberHopOwner::Name(name.static_application)
+        }
+        _ => {
+            return Err(Diagnostic::error(
+                "static input address has no call or applied name owner",
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
+        }
+    };
+    match owner {
+        MemberHopOwner::Call(mut argument) => {
+            attach_static_argument(table, &mut argument, tail, occurrence)?;
+            if let ExpressionNode::Call(call) = table.expression_mut(expression) {
+                call.machine_arguments[position] = argument;
+            }
+        }
+        MemberHopOwner::Name(static_application) => {
             let mut argument = table
-                .static_member(name.static_application)
+                .static_member(static_application)
                 .ok_or_else(|| {
                     Diagnostic::error("static name lost its exact application").with_refusal_kind(
                         diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
@@ -584,20 +680,10 @@ fn attach_expression_static_argument(
                 })?
                 .clone();
             attach_static_argument(table, &mut argument, tail, occurrence)?;
-            *table
-                .static_member_mut(name.static_application)
-                .ok_or_else(|| {
-                    Diagnostic::error("static name application changed during attachment")
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                        )
-                })? = argument;
-        }
-        _ => {
-            return Err(Diagnostic::error(
-                "static input address has no call or applied name owner",
-            )
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
+            *table.static_member_mut(static_application).ok_or_else(|| {
+                Diagnostic::error("static name application changed during attachment")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })? = argument;
         }
     }
     Ok(())

@@ -1,5 +1,6 @@
 use body_expression_symbols.omg as bes;
 use expression_path_receivers.omg as epr;
+use expression_predicates_and_groups.omg as epg;
 use statement_scope_routing.omg as ssr;
 
 public trait Stage02BodyExpressionSymbolsTests {
@@ -350,4 +351,86 @@ public machine test_unique_pattern_field_selection()
 
     let missing: |epr|::UniqueFieldResult = |epr|::select_unique_pattern_field(@field_names[..], 999u32);
     assert_equal_bool(missing.found_unique, false);
+}
+
+// 10. Iterative type-predicate role classification peels borrow/slice wrappers and detects mixed-equality conflicts.
+public machine test_type_predicate_role_classification()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|epg|::TypeOperandNode; 4];
+    // Borrow(0) -> ArraySingle(1) -> NamedTypeParam(2, is_type_kind=true)
+    nodes[0u64] = |epg|::TypeOperandNode {
+        kind: |epg|::TYPE_NODE_BORROW,
+        child: 1u32,
+        is_type_kind_param: false
+    };
+    nodes[1u64] = |epg|::TypeOperandNode {
+        kind: |epg|::TYPE_NODE_ARRAY_SINGLE,
+        child: 2u32,
+        is_type_kind_param: false
+    };
+    nodes[2u64] = |epg|::TypeOperandNode {
+        kind: |epg|::TYPE_NODE_NAMED_TYPE_PARAM,
+        child: 0u32,
+        is_type_kind_param: true
+    };
+    nodes[3u64] = |epg|::TypeOperandNode {
+        kind: |epg|::TYPE_NODE_NAMED_TYPE_PARAM,
+        child: 0u32,
+        is_type_kind_param: false
+    };
+
+    let type_outcome: |epg|::TypeRoleOutcome = |epg|::classify_type_role_iterative(@nodes[..], 0u32);
+    assert_equal_bool(type_outcome.has_type_role, true);
+    assert_equal_u32(type_outcome.chain_depth, 3u32);
+
+    let const_param_outcome: |epg|::TypeRoleOutcome = |epg|::classify_type_role_iterative(@nodes[..], 3u32);
+    assert_equal_bool(const_param_outcome.has_type_role, false);
+
+    assert_equal_u8(|epg|::classify_equality_operand_roles(true, true), |epg|::EQ_VERDICT_TYPE);
+    assert_equal_u8(|epg|::classify_equality_operand_roles(false, false), |epg|::EQ_VERDICT_VALUE);
+    assert_equal_u8(|epg|::classify_equality_operand_roles(true, false), |epg|::EQ_VERDICT_MIXED_CONFLICT);
+    assert_equal_u8(|epg|::classify_equality_operand_roles(false, true), |epg|::EQ_VERDICT_MIXED_CONFLICT);
+}
+
+// 11. Struct-literal field routing defers qualified and trait-closure fields and guards no-op header writes.
+public machine test_struct_literal_field_routing_and_write_guard()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|epg|::classify_struct_literal_field_route(true, true, true, false), |epg|::FIELD_ROUTE_DEFER_QUALIFIED);
+    assert_equal_u8(|epg|::classify_struct_literal_field_route(false, true, true, false), |epg|::FIELD_ROUTE_CASE_FIELD);
+    assert_equal_u8(|epg|::classify_struct_literal_field_route(false, false, true, true), |epg|::FIELD_ROUTE_DEFER_TRAIT_CLOSURE);
+    assert_equal_u8(|epg|::classify_struct_literal_field_route(false, false, true, false), |epg|::FIELD_ROUTE_DATA_FIELD);
+    assert_equal_u8(|epg|::classify_struct_literal_field_route(false, false, false, false), |epg|::FIELD_ROUTE_UNRESOLVED);
+
+    assert_equal_bool(|epg|::struct_literal_header_needs_write(false, 10u32, 10u32, 20u32, 20u32), false);
+    assert_equal_bool(|epg|::struct_literal_header_needs_write(true, 10u32, 10u32, 20u32, 20u32), true);
+    assert_equal_bool(|epg|::struct_literal_header_needs_write(false, 10u32, 11u32, 20u32, 20u32), true);
+    assert_equal_bool(|epg|::struct_literal_header_needs_write(false, 10u32, 10u32, 20u32, 21u32), true);
+}
+
+// 12. Static-argument attachment planning distinguishes zero-clone in-place paths from Member hops.
+public machine test_static_argument_attachment_planning()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable direct_steps: [|epg|::StaticAttachmentStep; 2];
+    direct_steps[0u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_ARGUMENT, position: 1u32 };
+    direct_steps[1u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_ARGUMENT, position: 0u32 };
+
+    assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_CALL, @direct_steps[..], 2u32), |epg|::ATTACH_PLAN_IN_PLACE);
+    assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_CALL, @direct_steps[..], 1u32), |epg|::ATTACH_PLAN_REJECT);
+    assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_NAME, @direct_steps[..], 2u32), |epg|::ATTACH_PLAN_REJECT);
+
+    // Leading Argument(0) followed by Member hop requires Member-hop path for both Call and Name owners.
+    direct_steps[0u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_ARGUMENT, position: 0u32 };
+    direct_steps[1u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_MEMBER, position: 0u32 };
+    assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_CALL, @direct_steps[..], 1u32), |epg|::ATTACH_PLAN_MEMBER_HOP);
+    assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_NAME, @direct_steps[..], 0u32), |epg|::ATTACH_PLAN_MEMBER_HOP);
+    assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_OTHER, @direct_steps[..], 1u32), |epg|::ATTACH_PLAN_REJECT);
 }
