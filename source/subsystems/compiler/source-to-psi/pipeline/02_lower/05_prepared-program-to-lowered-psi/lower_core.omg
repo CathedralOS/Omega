@@ -4735,20 +4735,6 @@ public machine is_infix_op_tok(
     infix_bp(k) > 0 || k == |lex|::TOK_AS
 }
 
-public data PmFrame [copy] {
-    stage: u8;
-    res_ty: u16;
-    br_id: u64;
-    res_p: u64;
-    j1: u64;
-    pos: u64;
-}
-
-public data PmStack {
-    frames: [PmFrame; 8];
-    sp: u64;
-}
-
 // Standalone acyclic reducer for one popped ExprFrame.
 public machine patch_jump_list(
     jmps: @[u16; 256],
