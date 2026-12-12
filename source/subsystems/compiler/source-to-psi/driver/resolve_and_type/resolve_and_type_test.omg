@@ -1,0 +1,117 @@
+use resolve_and_type.omg as resolve_mod;
+
+public trait CompilerDriverResolveAndTypeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scope_finalization_and_completed_roots_dedup()
+    satisfies CompilerDriverResolveAndTypeTests::run
+    crashes? Trap
+{
+    require_true(|resolve_mod|::eager_body_scope(|resolve_mod|::PURPOSE_PRODUCT) == |resolve_mod|::BODY_SCOPE_ALL);
+    require_true(|resolve_mod|::eager_body_scope(|resolve_mod|::PURPOSE_BUILD) == |resolve_mod|::BODY_SCOPE_BUILD_AND_TOOLCHAIN);
+
+    require_true(|resolve_mod|::can_finalize_without_frontier(false, false, true, true));
+    require_true(|resolve_mod|::can_finalize_without_frontier(false, false, false, false));
+    require_true(!|resolve_mod|::can_finalize_without_frontier(true, false, true, false));
+    require_true(!|resolve_mod|::can_finalize_without_frontier(false, true, false, false));
+
+    require_true(|resolve_mod|::decide_loaded_core_transition(true, true, true) == |resolve_mod|::LOADED_CORE_RETURN_FINALIZED);
+    require_true(|resolve_mod|::decide_loaded_core_transition(false, false, false) == |resolve_mod|::LOADED_CORE_RETURN_FINALIZED);
+    require_true(|resolve_mod|::decide_loaded_core_transition(false, true, false) == |resolve_mod|::LOADED_CORE_RETAIN_AND_RETURN_SEEDED);
+    require_true(|resolve_mod|::decide_loaded_core_transition(false, false, true) == |resolve_mod|::LOADED_CORE_RETURN_SEEDED);
+
+    require_true(|resolve_mod|::compute_typed_node_delta(50u64, 92u64) == 42u64);
+    require_true(|resolve_mod|::compute_typed_node_delta(50u64, 40u64) == 0u64);
+
+    mutable roots: |resolve_mod|::CompletedRootTable;
+    |resolve_mod|::completed_roots_reset(@mutable roots);
+
+    let sym_a: |resolve_mod|::SymbolHandleRecord = |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 5u64, generation: 1u64 };
+    let sym_a_gen2: |resolve_mod|::SymbolHandleRecord = |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 5u64, generation: 2u64 };
+    let sym_invalid: |resolve_mod|::SymbolHandleRecord = |resolve_mod|::SymbolHandleRecord { valid: false, slot_index: 0u64, generation: 0u64 };
+
+    require_true(|resolve_mod|::completed_roots_insert(@mutable roots, sym_a));
+    require_true(!|resolve_mod|::completed_roots_insert(@mutable roots, sym_a));
+    // Slot collision with a distinct generation falls back to ordered roster comparison
+    require_true(|resolve_mod|::completed_roots_insert(@mutable roots, sym_a_gen2));
+    require_true(!|resolve_mod|::completed_roots_insert(@mutable roots, sym_a_gen2));
+    // Invalid handle still deduplicates in ordered roster
+    require_true(|resolve_mod|::completed_roots_insert(@mutable roots, sym_invalid));
+    require_true(!|resolve_mod|::completed_roots_insert(@mutable roots, sym_invalid));
+    require_true(roots.order_count == 3u64);
+}
+
+public machine test_base_partition_and_file_cohesive_batch()
+    satisfies CompilerDriverResolveAndTypeTests::run
+    crashes? Trap
+{
+    let entries: [|resolve_mod|::SourcePartitionEntry; 4] = [
+        |resolve_mod|::SourcePartitionEntry {
+            is_toolchain: true,
+            has_package_identity: false,
+            package_identity: 0u64,
+            is_root_source: false
+        },
+        |resolve_mod|::SourcePartitionEntry {
+            is_toolchain: false,
+            has_package_identity: true,
+            package_identity: 10u64,
+            is_root_source: true
+        },
+        |resolve_mod|::SourcePartitionEntry {
+            is_toolchain: false,
+            has_package_identity: true,
+            package_identity: 20u64,
+            is_root_source: false
+        },
+        |resolve_mod|::SourcePartitionEntry {
+            is_toolchain: false,
+            has_package_identity: true,
+            package_identity: 10u64,
+            is_root_source: false
+        }
+    ];
+    let summary: |resolve_mod|::BasePartitionSummary = |resolve_mod|::classify_base_partition(entries[0u64..4u64]);
+    require_true(summary.has_base && summary.has_user);
+    require_true(summary.base_file_count == 2u64 && summary.user_file_count == 2u64);
+
+    let initial_batch: [|resolve_mod|::PendingMachineRow; 1] = [|resolve_mod|::PendingMachineRow { handle: |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 2u64, generation: 1u64 }, source_id: 100u64 }];
+    let all_pending: [|resolve_mod|::PendingMachineRow; 3] = [
+        |resolve_mod|::PendingMachineRow {
+            handle: |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 2u64, generation: 1u64 },
+            source_id: 100u64
+        },
+        |resolve_mod|::PendingMachineRow {
+            handle: |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 3u64, generation: 1u64 },
+            source_id: 100u64
+        },
+        |resolve_mod|::PendingMachineRow {
+            handle: |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 4u64, generation: 1u64 },
+            source_id: 200u64
+        }
+    ];
+    mutable expanded: |resolve_mod|::CompletedRootTable;
+    |resolve_mod|::expand_file_cohesive_batch(initial_batch[0u64..1u64], all_pending[0u64..3u64], @mutable expanded);
+    require_true(expanded.order_count == 2u64);
+    require_true(expanded.order[0u64].slot_index == 2u64 && expanded.order[1u64].slot_index == 3u64);
+
+    |resolve_mod|::expand_file_cohesive_batch(initial_batch[0u64..0u64], all_pending[0u64..3u64], @mutable expanded);
+    require_true(expanded.order_count == 0u64);
+}

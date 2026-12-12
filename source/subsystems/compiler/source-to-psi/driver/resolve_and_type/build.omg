@@ -1,0 +1,8 @@
+use resolve_and_type_test.omg as resolve_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_resolve_and_type" };
+    _ = builder.tests.group::<|resolve_tests|::CompilerDriverResolveAndTypeTests::run>();
+}
