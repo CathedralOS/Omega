@@ -27,7 +27,7 @@ def kernel_frame_copy():
 machine copy(ta:@|tm|::TermArena,ws:@WhnfScratch,fp:u32,needed:u32,dst:@mutable [u32;32])
 requires fp<=256, needed<=32, fp>=needed terminates? {
     transition true {true->collect_rargs(ta,ws,fp,0,needed,dst)}
-    machine done() terminates? {}
+    machine done() {}
 """
     copy = (
         b"use term.omg as tm;\n"
@@ -9963,6 +9963,150 @@ machine main() -> u8 {
     )
 
 
+def helper_rank_inherit_match_trans_and_slice_eq_cases():
+    pos_src = b"""machine sum_with_helpers(limit: u64) -> u64
+    requires limit <= 20u64
+{
+    loop_head(0u64, limit, 0u64)
+
+    machine loop_head(i: u64, limit: u64, acc: u64) -> u64
+        requires i <= limit && limit <= 20u64 && acc <= 100u64
+        terminates by limit - i
+    {
+        transition i < limit && acc < 100u64 {
+            true -> step_one(i, limit, acc),
+            _ -> acc
+        }
+    }
+
+    machine step_one(i: u64, limit: u64, acc: u64) -> u64
+        requires i < limit && limit <= 20u64 && acc < 100u64
+    {
+        step_two(i, limit, acc + 1u64)
+    }
+
+    machine step_two(i: u64, limit: u64, acc: u64) -> u64
+        requires i < limit && limit <= 20u64 && acc <= 100u64
+    {
+        loop_head(i + 1u64, limit, acc)
+    }
+}
+
+machine bsearch_match_trans(pages: @[u64], low: u64, high: u64, slot: u64) -> u64
+    requires low <= high && high <= pages.length
+    terminates by high - low
+{
+    match low < high {
+        true -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            match pages[mid] <= slot {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    transition high - next_low < high - low {
+                        true -> bsearch_match_trans(pages, next_low, high, slot),
+                        _ -> next_low
+                    }
+                },
+                false -> {
+                    transition mid - low < high - low {
+                        true -> bsearch_match_trans(pages, low, mid, slot),
+                        _ -> mid
+                    }
+                }
+            }
+        },
+        false -> low
+    }
+}
+
+machine helper_scan(g: @[u32]) -> u8 { 0u8 }
+
+machine check_eq_after_call(n: u64, s: @[bool]) -> u64
+    requires n <= 64u64 && s.length == n
+{
+    n
+}
+
+machine validate_eq(n: u64, g: @[u32], s: @[bool], gen: u32) -> u64 {
+    match gen == 0u32 || n > 64u64 {
+        true -> 0u64,
+        false -> match g.length != n || s.length != n {
+            true -> 0u64,
+            false -> {
+                let scan: u8 = helper_scan(g);
+                match scan == 2u8 {
+                    true -> 0u64,
+                    false -> check_eq_after_call(n, s)
+                }
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let sh: u64 = sum_with_helpers(7u64);
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let idx: u64 = bsearch_match_trans(@arr[..], 0u64, 4u64, 25u64);
+    let g: [u32; 3] = [1u32, 1u32, 1u32];
+    let s: [bool; 3] = [true, false, true];
+    let eqv: u64 = validate_eq(3u64, @g[..], @s[..], 1u32);
+    transition (sh == 7u64) && (idx == 2u64) && (eqv == 3u64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "helper-rank-inherit-non-decreasing-cycle-refused",
+            b"machine outer(limit: u64) -> u64 {\n    head(0u64, limit)\n    machine head(i: u64, limit: u64) -> u64 requires i <= limit terminates by limit - i {\n        transition i < limit { true -> step(i, limit), _ -> i }\n    }\n    machine step(i: u64, limit: u64) -> u64 requires i < limit {\n        head(i, limit)\n    }\n}\nmachine main() -> u8 { transition outer(3u64) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(i, limit)",
+        ),
+        neg_case(
+            "helper-rank-inherit-unproved-entry-refused",
+            b"machine outer(limit: u64) -> u64 {\n    head(0u64, limit)\n    machine head(i: u64, limit: u64) -> u64 requires i <= limit terminates by limit - i {\n        transition i < limit { true -> step(i, limit), _ -> i }\n    }\n    machine step(i: u64, limit: u64) -> u64 {\n        transition i < limit { true -> head(i + 1u64, limit), _ -> i }\n    }\n}\nmachine main() -> u8 { transition outer(3u64) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(i, limit)",
+        ),
+        neg_case(
+            "helper-rank-inherit-diverging-helper-refused",
+            b"machine outer(limit: u64) -> u64 {\n    head(0u64, limit)\n    machine head(i: u64, limit: u64) -> u64 requires i <= limit terminates by limit - i {\n        transition i < limit { true -> step(i, limit), _ -> i }\n    }\n    machine step(i: u64, limit: u64) -> u64 requires i < limit terminates? {\n        head(i + 1u64, limit)\n    }\n}\nmachine main() -> u8 { transition outer(3u64) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(i, limit)",
+        ),
+        neg_case(
+            "match-arm-transition-non-tail-let-refused",
+            b"machine bad(flag: bool) -> u64 {\n    let x: u64 = match flag {\n        true -> {\n            transition flag { true -> 1u64, _ -> 2u64 }\n        },\n        _ -> 0u64\n    };\n    x\n}\nmachine main() -> u8 { transition bad(true) == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"-> 1u64",
+        ),
+        neg_case(
+            "match-arm-transition-non-exhaustive-refused",
+            b"machine bad(flag: bool, x: u64) -> u64 {\n    match flag {\n        true -> {\n            transition x < 10u64 { true -> 1u64 }\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { transition bad(true, 1u64) == 1u64 { true -> 42, _ -> 1 } }\n",
+            1,
+            b"-> 1u64",
+        ),
+        neg_case(
+            "slice-eq-enclosing-mutable-count-refused",
+            b"machine helper(s: @[bool]) -> u8 { 0u8 }\nmachine need_eq(n: u64, s: @[bool]) -> u64 requires s.length == n { n }\nmachine bad(k: u64, s: @[bool]) -> u64 {\n    mutable n: u64 = k;\n    match s.length != n {\n        true -> 0u64,\n        false -> {\n            n = 99u64;\n            let t: u8 = helper(s);\n            match t == 0u8 { true -> need_eq(n, s), _ -> 0u64 }\n        }\n    }\n}\nmachine main() -> u8 { let s: [bool; 2] = [true, false]; transition bad(2u64, @s[..]) == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need_eq(n, s)",
+        ),
+    ]
+
+    return (
+        [("helper-rank-inherit-match-trans-and-slice-eq", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -10164,6 +10308,9 @@ if __name__ == "__main__":
     sc_pr66_pos, sc_pr66_neg = signed_cast_diff_rank_composite_extent_and_sub_ceiling_cases()
     programs.extend(sc_pr66_pos)
     refusals.extend(sc_pr66_neg)
+    hr_pr67_pos, hr_pr67_neg = helper_rank_inherit_match_trans_and_slice_eq_cases()
+    programs.extend(hr_pr67_pos)
+    refusals.extend(hr_pr67_neg)
     run_cases(__doc__, programs, refusals)
 
 

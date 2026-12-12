@@ -5654,15 +5654,100 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // Transition. The block must close the state: a row after the run would
     // be unreachable, a coverage boundary this slice refuses as Incomplete.
     machine check_transition(index: i32, state_index: i32, statement_offset: i32) {
+        let statement: i32 =
+            self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+            statement_offset;
         let row: OmegaTransitionStatementSyntax =
-            self.parser.transition_statements[
-                self.parser.statements[
-                    self.parser.machine_states[self.local_state_row(state_index)].first_statement +
-                    statement_offset].item_index];
+            self.parser.transition_statements[self.parser.statements[statement].item_index];
         self.transition_anchor = row.start;
-        transition true {
-            true -> transition_run_end(index, state_index, statement_offset,
+        transition self.enclosing_match_edges[statement] != 0 {
+            true -> match_trans_start(index, state_index, statement_offset, statement,
+                row.has_subject, row.subject, row.start)
+            _ -> transition_run_end(index, state_index, statement_offset,
                 self.next_transition_offset(state_index, statement_offset), row.has_subject, row.subject)
+        }
+    }
+
+    machine match_trans_start(index: i32, state_index: i32, first_off: i32, statement: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition self.arm_returns_result(statement) == 1 {
+            true -> match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, first_off), has_subject, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_end(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition cursor < self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> match_trans_row(index, state_index, first_off, cursor, has_subject, subject, anchor,
+                self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor])
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_row(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32, next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> match_trans_same(index, state_index, first_off, cursor,
+                has_subject, subject, anchor, self.parser.transition_statements[next_stmt.item_index])
+            OmegaStatementKind::ArmResult -> match_trans_close(index, state_index, first_off, cursor,
+                has_subject, subject, anchor, next_stmt.item_index)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_same(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32, next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, cursor), has_subject, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_close(index: i32, state_index: i32, first_off: i32, run_end: i32,
+        has_subject: i32, subject: i32, anchor: i32, arm_result_expr: i32) {
+        transition arm_result_expr < 0 {
+            true -> match_trans_dispatch(index, state_index, first_off, run_end, has_subject, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_dispatch(index: i32, state_index: i32, first_off: i32, run_end: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition has_subject {
+            0 -> match_trans_subjectless(index, state_index, first_off, run_end, anchor)
+            1 -> match_trans_subjectful(index, state_index, first_off, run_end, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_subjectless(index: i32, state_index: i32, first_off: i32, run_end: i32, anchor: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let outer_first: i32 = self.first_operand_fact;
+        let outer_count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let covered: i32 = self.check_predicate_arms(source, index, state_index, first_off, run_end, outer_count);
+        self.restore_branch_scope(outer, outer_first, outer_count);
+        transition covered {
+            1 -> next_statement(index, state_index, run_end + 1)
+            0 -> incomplete(4, anchor)
+            _ -> return
+        }
+    }
+
+    machine match_trans_subjectful(index: i32, state_index: i32, first_off: i32, run_end: i32,
+        subject: i32, anchor: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let outer_first: i32 = self.first_operand_fact;
+        let outer_count: i32 = self.operand_fact_count;
+        let ok: i32 = self.check_nested_subject_transition(source, index, state_index,
+            first_off, run_end, subject, 1, anchor);
+        self.restore_branch_scope(outer, outer_first, outer_count);
+        transition ok {
+            1 -> next_statement(index, state_index, run_end + 1)
+            _ -> return
         }
     }
 
@@ -6398,13 +6483,57 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaStatementKind::ArmJoin -> emit_match_end(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Call ->
                 emit_call_statement(index, state_index, statement_offset)
-            OmegaStatementKind::Transition -> emit_terminal(index, state_index)
+            OmegaStatementKind::Transition -> emit_statement_transition(index, state_index, statement_offset, statement)
             OmegaStatementKind::LocalData ->
                 emit_local(index, state_index, statement_offset)
             OmegaStatementKind::Assembly -> emit_assembly_statement(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Assignment ->
                 emit_assignment_statement(index, state_index, statement_offset)
             _ -> internal()
+        }
+    }
+
+    machine emit_statement_transition(index: i32, state_index: i32, first_off: i32, statement: i32) {
+        transition self.enclosing_match_edges[statement] != 0 {
+            true -> emit_match_trans_start(index, state_index, first_off,
+                self.parser.transition_statements[self.parser.statements[statement].item_index])
+            _ -> emit_terminal(index, state_index)
+        }
+    }
+    machine emit_match_trans_start(index: i32, state_index: i32, first_off: i32, row: OmegaTransitionStatementSyntax) {
+        transition true {
+            true -> emit_match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, first_off), row.has_subject, row.subject)
+        }
+    }
+    machine emit_match_trans_end(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32) {
+        transition cursor < self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> emit_match_trans_kind(index, state_index, first_off, cursor, has_subject, subject,
+                self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor])
+            _ -> emit_match_trans_run(index, state_index, first_off, cursor)
+        }
+    }
+    machine emit_match_trans_kind(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> emit_match_trans_same(index, state_index, first_off, cursor,
+                has_subject, subject, self.parser.transition_statements[next_stmt.item_index])
+            _ -> emit_match_trans_run(index, state_index, first_off, cursor)
+        }
+    }
+    machine emit_match_trans_same(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> emit_match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, cursor), has_subject, subject)
+            _ -> emit_match_trans_run(index, state_index, first_off, cursor)
+        }
+    }
+    machine emit_match_trans_run(index: i32, state_index: i32, first_off: i32, run_end: i32) {
+        transition self.emit_dynamic_transition(state_index, first_off, run_end) {
+            1 -> emit_statements(index, state_index, run_end + 1)
+            _ -> emission_failure()
         }
     }
 

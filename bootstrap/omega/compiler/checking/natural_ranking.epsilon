@@ -697,16 +697,35 @@ machine OmegaScalarCompiler::terminal_rank_change(
     first: i32, count: i32, guard: i32, truth: i32
 ) -> OmegaRankChange {
     let current: i32 = self.rank_slots[caller];
-    let offset: i32 = self.rank_slots[target] - self.state_first_parameter(target);
-    transition (current >= 0) && (offset >= 0) && (offset < count) &&
-        (self.rank_kinds[caller] == self.rank_kinds[target]) &&
-        (self.rank_scales[caller] == self.rank_scales[target]) &&
+    transition (current >= 0) && (self.rank_slots[target] < 0) &&
         (self.preserve_entry_place(caller, before, current, 0) == 1) {
-        true -> combine(self.base_rank_change(source, caller, target, before, first, count, guard, truth,
-            self.immutable_value_source(self.parser.call_arguments[first + offset]), current,
-            self.rank_kinds[caller]),
-            self.rank_scales[caller], self.rank_offsets[caller], self.rank_offsets[target])
-        _ -> return OmegaRankChange::Unknown
+        true -> try_inherit(current)
+        _ -> ready(current)
+    }
+    machine try_inherit(current: i32) {
+        let inherited: i32 = self.try_inherit_helper_rank(source, caller, target, before, first, count);
+        transition inherited >= 0 {
+            true -> ready(current)
+            _ -> ready(current)
+        }
+    }
+    machine ready(current: i32) {
+        transition (current >= 0) && (self.rank_slots[target] >= 0) {
+            true -> check_ready(current, self.rank_slots[target] - self.state_first_parameter(target))
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine check_ready(current: i32, offset: i32) {
+        transition (offset >= 0) && (offset < count) &&
+            (self.rank_kinds[caller] == self.rank_kinds[target]) &&
+            (self.rank_scales[caller] == self.rank_scales[target]) &&
+            (self.preserve_entry_place(caller, before, current, 0) == 1) {
+            true -> combine(self.base_rank_change(source, caller, target, before, first, count, guard, truth,
+                self.immutable_value_source(self.parser.call_arguments[first + offset]), current,
+                self.rank_kinds[caller]),
+                self.rank_scales[caller], self.rank_offsets[caller], self.rank_offsets[target])
+            _ -> return OmegaRankChange::Unknown
+        }
     }
     machine combine(base: OmegaRankChange, scale: i32, caller_off: i32, target_off: i32) {
         transition base {
@@ -979,6 +998,127 @@ machine OmegaScalarCompiler::guard_diff_rank(
     let goal: OmegaGuardGoal = OmegaGuardGoal::DiffRankStrict(caller, next_limit_arg, raw_next, limit_kind, caller_limit, current);
     return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
         (self.statement_arm_stable_goal(caller, before, goal) == 1);
+}
+
+// A total nested helper state inside a ranked machine can inherit the caller's
+// natural rank when the call forwards the rank subject (and any limit/slice)
+// unchanged and the helper's own entry requirements establish well-foundedness.
+// Every edge inside the SCC is still checked independently against the rank.
+machine OmegaScalarCompiler::try_inherit_helper_rank(
+    @mutable self, source: @[u8], caller: i32, target: i32, before: i32, first: i32, count: i32
+) -> i32 {
+    let current: i32 = self.rank_slots[caller];
+    let kind: i32 = self.rank_kinds[caller];
+    let caller_limit: i32 = self.rank_limits[caller];
+    let t_first: i32 = self.state_first_parameter(target);
+    transition (current >= 0) && (self.rank_slots[target] < 0) &&
+        (self.state_owners[caller] == self.state_owners[target]) &&
+        (target != self.parser.machine_items[self.state_owners[target]].first_state) &&
+        (self.state_may_diverge(target) == 0) &&
+        (self.rank_scales[caller] == 1) && (self.rank_offsets[caller] == 0) &&
+        (self.preserve_entry_place(caller, before, current, 0) == 1) {
+        true -> find_subject(current, kind, caller_limit, t_first, 0)
+        _ -> return 0
+    }
+    machine find_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
+        transition off < count {
+            true -> check_subject(cur, rkind, clim, tf, off,
+                self.immutable_value_source(self.parser.call_arguments[first + off]))
+            _ -> return 0
+        }
+    }
+    machine check_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition (self.entry_rank_operand(arg, cur) == 1) &&
+            (self.parameter_types[tf + off] == self.parameter_types[cur]) {
+            true -> dispatch_kind(rkind, clim, tf, off)
+            _ -> find_subject(cur, rkind, clim, tf, off + 1)
+        }
+    }
+    machine dispatch_kind(rkind: i32, clim: i32, tf: i32, subj_off: i32) {
+        transition rkind {
+            0 -> commit(tf + subj_off, 0, -1)
+            1 -> commit(tf + subj_off, 1, clim)
+            3 -> check_const(tf + subj_off, clim)
+            2 -> check_param_limit_preserved(rkind, clim, tf, subj_off)
+            4 -> check_param_limit_preserved(rkind, clim, tf, subj_off)
+            5 -> check_slice_preserved(clim, tf, subj_off)
+            _ -> return 0
+        }
+    }
+    machine check_const(t_slot: i32, clim: i32) {
+        transition (clim >= 0) &&
+            (self.prove_place_bound(source, target, 0, t_slot, 0, -1,
+                self.parameter_types[t_slot], 0, clim, -1, 0) == 1) {
+            true -> commit(t_slot, 3, clim)
+            _ -> return 0
+        }
+    }
+    machine check_param_limit_preserved(rkind: i32, clim: i32, tf: i32, subj_off: i32) {
+        transition (clim >= 0) && (self.preserve_entry_place(caller, before, clim, 0) == 1) {
+            true -> find_param_limit(rkind, clim, tf, subj_off, 0)
+            _ -> return 0
+        }
+    }
+    machine find_param_limit(rkind: i32, clim: i32, tf: i32, subj_off: i32, off: i32) {
+        transition off < count {
+            true -> check_param_limit(rkind, clim, tf, subj_off, off,
+                self.immutable_value_source(self.parser.call_arguments[first + off]))
+            _ -> return 0
+        }
+    }
+    machine check_param_limit(rkind: i32, clim: i32, tf: i32, subj_off: i32, off: i32, arg: i32) {
+        transition (off != subj_off) && (self.entry_rank_operand(arg, clim) == 1) &&
+            (self.parameter_types[tf + off] == self.parameter_types[clim]) {
+            true -> verify_param_limit(rkind, tf + subj_off, tf + off)
+            _ -> find_param_limit(rkind, clim, tf, subj_off, off + 1)
+        }
+    }
+    machine verify_param_limit(rkind: i32, t_slot: i32, t_lim: i32) {
+        transition (rkind == 2) ||
+            (self.parameter_order(source, target, 0, t_slot, 0, t_lim, 0, -1, 0, 0) == 1) {
+            true -> commit(t_slot, rkind, t_lim)
+            _ -> return 0
+        }
+    }
+    machine check_slice_preserved(clim: i32, tf: i32, subj_off: i32) {
+        transition (clim >= 0) && (self.preserve_entry_place(caller, before, clim, 8) == 1) {
+            true -> find_slice_limit(clim, tf, subj_off, 0)
+            _ -> return 0
+        }
+    }
+    machine find_slice_limit(clim: i32, tf: i32, subj_off: i32, off: i32) {
+        transition off < count {
+            true -> check_slice_limit(clim, tf, subj_off, off, self.parser.call_arguments[first + off])
+            _ -> return 0
+        }
+    }
+    machine check_slice_limit(clim: i32, tf: i32, subj_off: i32, off: i32, arg: i32) {
+        transition (off != subj_off) {
+            true -> check_slice_kind(clim, tf, subj_off, off, arg)
+            _ -> find_slice_limit(clim, tf, subj_off, off + 1)
+        }
+    }
+    machine check_slice_kind(clim: i32, tf: i32, subj_off: i32, off: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> check_slice_match(clim, tf, subj_off, off, self.value_payloads[arg])
+            _ -> find_slice_limit(clim, tf, subj_off, off + 1)
+        }
+    }
+    machine check_slice_match(clim: i32, tf: i32, subj_off: i32, off: i32, forwarded: i32) {
+        transition (forwarded == clim) &&
+            (self.parameter_order(source, target, 0, tf + subj_off, 0, tf + off, 8, -1, 0, 0) == 1) {
+            true -> commit(tf + subj_off, 5, tf + off)
+            _ -> find_slice_limit(clim, tf, subj_off, off + 1)
+        }
+    }
+    machine commit(t_slot: i32, rkind: i32, t_lim: i32) {
+        self.rank_slots[target] = t_slot;
+        self.rank_kinds[target] = rkind;
+        self.rank_limits[target] = t_lim;
+        self.rank_scales[target] = 1;
+        self.rank_offsets[target] = 0;
+        return 1;
+    }
 }
 
 // Proves `expr >= current + strict` through chains of checked Exact unsigned
