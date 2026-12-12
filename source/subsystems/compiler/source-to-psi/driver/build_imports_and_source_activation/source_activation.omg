@@ -1,0 +1,144 @@
+/*
+source-to-psi/driver/build_imports_and_source_activation/source_activation.omg:
+1:1 Omega port of retained-source context compatibility checking and best-overlap
+snapshot ranking from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/activation.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const PURPOSE_BUILD: u8 = 0u8;
+public const PURPOSE_PRODUCT: u8 = 1u8;
+
+public const COMPAT_OK: u8 = 0u8;
+public const COMPAT_BUILD_HELPER_SELECTION: u8 = 1u8;
+public const COMPAT_STORAGE_NOT_RETAINED: u8 = 2u8;
+public const COMPAT_NO_OVERLAP: u8 = 3u8;
+public const COMPAT_LOOKUP_CONTRIBUTORS: u8 = 4u8;
+public const COMPAT_IMPORTS: u8 = 5u8;
+public const COMPAT_PRODUCT_ALIASES: u8 = 6u8;
+public const COMPAT_DECLARATION_AUTHORITY: u8 = 7u8;
+public const COMPAT_PRECHECK_AUTHORITY: u8 = 8u8;
+
+public data RetainedSnapshotCandidate [copy] {
+    snapshot_id: u64;
+    purpose: u8;
+    build_helper_identity_id: u64;
+    retains_source_storage: bool;
+    overlapping_non_root_count: u64;
+    added_file_shares_checked_instance: bool;
+    bindings_identical: bool;
+    per_file_bindings_match: bool;
+    product_aliases_match: bool;
+    declaration_authority_current: bool;
+    prechecks_rejoin_ok: bool;
+    has_deferred_body: bool;
+    has_unselected_reference: bool;
+}
+
+public data SourceActivationSelection [copy] {
+    found: bool;
+    selected_snapshot_id: u64;
+    selected_overlap_count: u64;
+}
+
+public machine check_snapshot_compatibility(
+    current_purpose: u8,
+    current_build_helper_identity_id: u64,
+    candidate: RetainedSnapshotCandidate
+) -> u8
+    reaches none
+{
+    match candidate.purpose != current_purpose || candidate.build_helper_identity_id != current_build_helper_identity_id {
+        true -> COMPAT_BUILD_HELPER_SELECTION,
+        false ->
+            match !candidate.retains_source_storage {
+                true -> COMPAT_STORAGE_NOT_RETAINED,
+                false ->
+                    match candidate.overlapping_non_root_count == 0u64 {
+                        true -> COMPAT_NO_OVERLAP,
+                        false ->
+                            match candidate.added_file_shares_checked_instance {
+                                true -> COMPAT_LOOKUP_CONTRIBUTORS,
+                                false ->
+                                    match !candidate.bindings_identical && !candidate.per_file_bindings_match {
+                                        true -> COMPAT_IMPORTS,
+                                        false ->
+                                            match !candidate.product_aliases_match {
+                                                true -> COMPAT_PRODUCT_ALIASES,
+                                                false ->
+                                                    match !candidate.declaration_authority_current {
+                                                        true -> COMPAT_DECLARATION_AUTHORITY,
+                                                        false ->
+                                                            match !candidate.prechecks_rejoin_ok {
+                                                                true -> COMPAT_PRECHECK_AUTHORITY,
+                                                                false -> COMPAT_OK
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine select_best_retained_snapshot(
+    current_purpose: u8,
+    current_build_helper_identity_id: u64,
+    candidates: @[RetainedSnapshotCandidate]
+) -> SourceActivationSelection
+    reaches none
+{
+    scan(current_purpose, current_build_helper_identity_id, candidates, 0u64, false, 0u64, 0u64)
+
+    machine scan(
+        current_purpose: u8,
+        current_build_helper_identity_id: u64,
+        candidates: @[RetainedSnapshotCandidate],
+        candidate_index: u64,
+        found_any: bool,
+        best_snapshot_id: u64,
+        best_overlap_count: u64
+    ) -> SourceActivationSelection
+        reaches none
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> SourceActivationSelection {
+                    found: found_any,
+                    selected_snapshot_id: best_snapshot_id,
+                    selected_overlap_count: best_overlap_count
+                },
+            false -> {
+                let candidate: RetainedSnapshotCandidate = candidates[candidate_index];
+                let compat: u8 = check_snapshot_compatibility(current_purpose, current_build_helper_identity_id, candidate);
+                let usable: bool = compat == COMPAT_OK && !candidate.has_deferred_body && !candidate.has_unselected_reference;
+                let improves: bool = usable && (!found_any || candidate.overlapping_non_root_count > best_overlap_count);
+                match improves {
+                    true ->
+                        scan(
+                            current_purpose,
+                            current_build_helper_identity_id,
+                            candidates,
+                            candidate_index + 1u64,
+                            true,
+                            candidate.snapshot_id,
+                            candidate.overlapping_non_root_count
+                        ),
+                    false ->
+                        scan(
+                            current_purpose,
+                            current_build_helper_identity_id,
+                            candidates,
+                            candidate_index + 1u64,
+                            found_any,
+                            best_snapshot_id,
+                            best_overlap_count
+                        )
+                }
+            }
+        }
+    }
+}

@@ -55,17 +55,20 @@ impl SourceContext {
                 return Err(SourceReuseMiss::LookupContributors);
             }
         }
+        let bindings_identical = self.bindings == current.bindings;
         for file in activation.selected_files() {
-            let old_bindings = self
-                .bindings
-                .iter()
-                .filter(|binding| binding.reference_source() == file.source_id);
-            let new_bindings = current
-                .bindings
-                .iter()
-                .filter(|binding| binding.reference_source() == file.source_id);
-            if !old_bindings.eq(new_bindings) {
-                return Err(SourceReuseMiss::Imports);
+            if !bindings_identical {
+                let old_bindings = self
+                    .bindings
+                    .iter()
+                    .filter(|binding| binding.reference_source() == file.source_id);
+                let new_bindings = current
+                    .bindings
+                    .iter()
+                    .filter(|binding| binding.reference_source() == file.source_id);
+                if !old_bindings.eq(new_bindings) {
+                    return Err(SourceReuseMiss::Imports);
+                }
             }
             let Some(requester) = file.package_identity else {
                 continue;
@@ -164,12 +167,28 @@ pub(super) fn select_retained_source(
 ) -> Result<Option<ActivatedSource>, Vec<Diagnostic>> {
     let mut candidates = Vec::new();
     for source in request.frontends.snapshots()? {
-        let typing = &source.typing;
         let source_context = &source.context;
+        if source_context.purpose != context.purpose
+            || source_context.build_helper_identity != context.build_helper_identity
+        {
+            continue;
+        }
+        let typing = &source.typing;
         let Some(previous) = typing.typed().symbols.source_map() else {
             continue;
         };
         if !request.sources.retains_source_storage(&previous) {
+            continue;
+        }
+        let count = request
+            .sources
+            .selected_files()
+            .filter(|file| {
+                previous.source_is_selected(file.source_id)
+                    && !request.root_sources.contains(&file.source_id)
+            })
+            .count();
+        if count == 0 {
             continue;
         }
         let mut activation = request.sources.as_ref().clone();
@@ -177,10 +196,6 @@ pub(super) fn select_retained_source(
             previous.source_is_selected(file.source_id)
                 && !request.root_sources.contains(&file.source_id)
         });
-        let count = activation.selected_files().count();
-        if count == 0 {
-            continue;
-        }
         if source_context
             .compatibility(context, &previous, &request.sources, &activation)
             .is_err()
