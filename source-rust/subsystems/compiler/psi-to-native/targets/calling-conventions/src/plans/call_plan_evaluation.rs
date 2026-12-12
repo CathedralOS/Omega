@@ -234,6 +234,59 @@ impl OccupiedRegisters {
     }
 }
 
+// A single by-value argument can occupy millions of consecutive eightbytes.
+// Keep the occupied union as sorted disjoint runs, so the next fragment
+// extends the last run in constant time. Copies and pointer slots can arrive
+// out of order, and an alignment gap is still available to another argument.
+#[derive(Default)]
+struct OccupiedStack {
+    ranges: Vec<(u32, u32)>,
+}
+
+impl OccupiedStack {
+    fn insert(&mut self, start: u32, end: u32) -> bool {
+        debug_assert!(start < end);
+        if let Some((_, last_end)) = self.ranges.last_mut() {
+            if start == *last_end {
+                *last_end = end;
+                return true;
+            }
+            if start > *last_end {
+                self.ranges.push((start, end));
+                return true;
+            }
+        }
+
+        // Skip runs ending at or before start. Only the first remaining
+        // run can begin inside the proposed range without an earlier clash.
+        let next = self
+            .ranges
+            .partition_point(|&(_, prior_end)| prior_end <= start);
+        if self
+            .ranges
+            .get(next)
+            .is_some_and(|&(next_start, _)| next_start < end)
+        {
+            return false;
+        }
+        let touches_left = next > 0 && self.ranges[next - 1].1 == start;
+        let touches_right = self
+            .ranges
+            .get(next)
+            .is_some_and(|&(next_start, _)| next_start == end);
+        match (touches_left, touches_right) {
+            (true, true) => {
+                let (_, right_end) = self.ranges.remove(next);
+                self.ranges[next - 1].1 = right_end;
+            }
+            (true, false) => self.ranges[next - 1].1 = end,
+            (false, true) => self.ranges[next].0 = start,
+            (false, false) => self.ranges.insert(next, (start, end)),
+        }
+        true
+    }
+}
+
 pub(crate) fn validate_call_plan_structure(
     plan: &CallPlan,
     signature: &CallSignature,
@@ -257,7 +310,7 @@ pub(crate) fn validate_call_plan_structure(
     }
     let architecture = plan.policy.architecture();
     let mut occupied_registers = OccupiedRegisters::new();
-    let mut occupied_stack_ranges = Vec::new();
+    let mut occupied_stack = OccupiedStack::default();
     for (index, (placement, shape)) in plan
         .parameters
         .iter()
@@ -285,15 +338,11 @@ pub(crate) fn validate_call_plan_structure(
                     ..
                 } => {
                     let end = stack_end(stack_byte_offset, byte_size)?;
-                    if occupied_stack_ranges
-                        .iter()
-                        .any(|(start, prior_end)| stack_byte_offset < *prior_end && *start < end)
-                    {
+                    if !occupied_stack.insert(stack_byte_offset, end) {
                         return Err(PlanDiagnostic(format!(
                             "parameter {index} overlaps another parameter's stack placement"
                         )));
                     }
-                    occupied_stack_ranges.push((stack_byte_offset, end));
                 }
                 ValueLocation::Indirect {
                     pointer,
@@ -313,14 +362,11 @@ pub(crate) fn validate_call_plan_structure(
                             stack_byte_offset, ..
                         } => {
                             let end = stack_end(stack_byte_offset, 8)?;
-                            if occupied_stack_ranges.iter().any(|(start, prior_end)| {
-                                stack_byte_offset < *prior_end && *start < end
-                            }) {
+                            if !occupied_stack.insert(stack_byte_offset, end) {
                                 return Err(PlanDiagnostic(format!(
                                     "parameter {index} indirect pointer overlaps another stack placement"
                                 )));
                             }
-                            occupied_stack_ranges.push((stack_byte_offset, end));
                         }
                     }
                     if let Some(copy_stack_byte_offset) = copy_stack_byte_offset {
@@ -330,14 +376,11 @@ pub(crate) fn validate_call_plan_structure(
                                 PlanDiagnostic("indirect copy reservation overflows".into())
                             })?;
                         let end = stack_end(copy_stack_byte_offset, reserved)?;
-                        if occupied_stack_ranges.iter().any(|(start, prior_end)| {
-                            copy_stack_byte_offset < *prior_end && *start < end
-                        }) {
+                        if !occupied_stack.insert(copy_stack_byte_offset, end) {
                             return Err(PlanDiagnostic(format!(
                                 "parameter {index} indirect copy overlaps another stack placement"
                             )));
                         }
-                        occupied_stack_ranges.push((copy_stack_byte_offset, end));
                     }
                 }
             }
@@ -1234,6 +1277,74 @@ fn stack_end(offset: u32, byte_size: u32) -> Result<u32, PlanDiagnostic> {
     offset
         .checked_add(byte_size)
         .ok_or_else(|| PlanDiagnostic("call-plan stack extent exceeds 32-bit storage".into()))
+}
+
+#[cfg(test)]
+mod stack_placement_tests {
+    use super::*;
+
+    #[test]
+    fn large_system_v_spill_rejects_a_late_alias_of_the_first_slot() {
+        let size = 1 << 20;
+        let signature = CallSignature {
+            parameters: vec![ValueShape::integer(size, 8)],
+            result: None,
+        };
+        let mut plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &signature).unwrap();
+        let fragments = &mut plan.parameters[0].locations;
+        assert_eq!(fragments.len(), size as usize / 8);
+        *fragments.last_mut().unwrap() = ValueLocation::stack(0, size - 8, 8, 8);
+        let error = validate_call_plan(&plan, &signature).unwrap_err();
+        assert!(
+            error
+                .0
+                .contains("overlaps another parameter's stack placement")
+        );
+    }
+
+    #[test]
+    fn disjoint_out_of_order_fragments_may_fill_but_not_cross_a_gap() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::integer(24, 8)],
+            result: None,
+        };
+        let mut plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &signature).unwrap();
+        plan.parameters[0].locations.swap(1, 2);
+        validate_call_plan(&plan, &signature).unwrap();
+
+        for offset in [4, 12] {
+            plan.parameters[0].locations[2] = ValueLocation::stack(offset, 8, 8, 4);
+            assert!(validate_call_plan(&plan, &signature).is_err());
+        }
+    }
+
+    #[test]
+    fn indirect_pointer_and_copy_share_the_stack_with_direct_arguments() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::integer(8, 8); 6],
+            result: None,
+        };
+        let mut plan = evaluate_call_plan(CallingPolicy::MicrosoftX64, &signature).unwrap();
+        // The fifth argument occupies [32, 40). Place the last pointer and
+        // copy immediately above it, then collide each with that argument.
+        for (pointer, copy, valid) in [
+            (48, 40, true),
+            (32, 40, false),
+            (48, 32, false),
+            (48, 48, false),
+        ] {
+            plan.parameters[5].locations[0] = ValueLocation::indirect(
+                IndirectPointerLocation::Stack {
+                    stack_byte_offset: pointer,
+                    alignment: 8,
+                },
+                Some(copy),
+                8,
+                8,
+            );
+            assert_eq!(validate_call_plan(&plan, &signature).is_ok(), valid);
+        }
+    }
 }
 
 #[cfg(test)]
