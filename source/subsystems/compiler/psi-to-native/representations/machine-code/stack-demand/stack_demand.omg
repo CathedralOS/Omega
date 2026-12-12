@@ -80,37 +80,47 @@ public data StackDemandSummary [copy] {
     has_compiler_import: bool;
 }
 
-machine binary_search_machine_loop(
+machine binary_search_machine_span(
     funcs: @[StackFunctionRow],
     target_id: u32,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= funcs.length
-    ensures result <= funcs.length
-    terminates by budget
+    requires lo <= funcs.length && span <= funcs.length - lo
+    terminates by span
 {
-    match lo < hi && budget > 0u64 {
-        false -> funcs.length,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
+    match span == 0u64 {
+        true -> funcs.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < funcs.length - lo {
                 false -> funcs.length,
                 true -> {
+                    let mid: u64 = lo + half;
                     let cur: u32 = funcs[mid].machine_id;
                     match cur == target_id {
                         true -> mid,
-                        false -> {
+                        false ->
                             match cur < target_id {
-                                true -> binary_search_machine_loop(funcs, target_id, mid + 1u64, hi, budget - 1u64),
-                                false -> binary_search_machine_loop(funcs, target_id, lo, mid, budget - 1u64)
+                                true -> binary_search_machine_span(funcs, target_id, mid + 1u64, span_m1 - half),
+                                false -> binary_search_machine_span(funcs, target_id, lo, half)
                             }
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+machine lookup_machine_index(
+    funcs: @[StackFunctionRow],
+    target_id: u32
+) -> u64 {
+    let direct: u64 = target_id as u64;
+    match direct < funcs.length && funcs[direct].machine_id == target_id {
+        true -> direct,
+        false -> binary_search_machine_span(funcs, target_id, 0u64, funcs.length)
     }
 }
 
@@ -132,37 +142,47 @@ machine has_duplicate_or_unsorted_machines_loop(
     }
 }
 
-machine lookup_private_demand_loop(
+machine lookup_private_demand_span(
     privates: @[PrivateDemandRow],
     cb_id: u32,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= privates.length
-    ensures result <= privates.length
-    terminates by budget
+    requires lo <= privates.length && span <= privates.length - lo
+    terminates by span
 {
-    match lo < hi && budget > 0u64 {
-        false -> privates.length,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
+    match span == 0u64 {
+        true -> privates.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < privates.length - lo {
                 false -> privates.length,
                 true -> {
+                    let mid: u64 = lo + half;
                     let cur: u32 = privates[mid].callback_id;
                     match cur == cb_id {
                         true -> mid,
-                        false -> {
+                        false ->
                             match cur < cb_id {
-                                true -> lookup_private_demand_loop(privates, cb_id, mid + 1u64, hi, budget - 1u64),
-                                false -> lookup_private_demand_loop(privates, cb_id, lo, mid, budget - 1u64)
+                                true -> lookup_private_demand_span(privates, cb_id, mid + 1u64, span_m1 - half),
+                                false -> lookup_private_demand_span(privates, cb_id, lo, half)
                             }
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+machine lookup_private_demand(
+    privates: @[PrivateDemandRow],
+    cb_id: u32
+) -> u64 {
+    let direct: u64 = cb_id as u64;
+    match direct < privates.length && privates[direct].callback_id == cb_id {
+        true -> direct,
+        false -> lookup_private_demand_span(privates, cb_id, 0u64, privates.length)
     }
 }
 
@@ -194,7 +214,7 @@ machine eval_callbacks_loop(
             },
         true -> {
             let cb_id: u32 = callback_ids[cb_idx];
-            let pos: u64 = lookup_private_demand_loop(privates, cb_id, 0u64, privates.length, privates.length);
+            let pos: u64 = lookup_private_demand(privates, cb_id);
             match pos < privates.length {
                 false -> CallbackAccum {
                         verdict: ERR_INVALID_PRIVATE,
@@ -317,7 +337,26 @@ machine eval_foreign_calls_loop(
                             },
                         false -> {
                             let cb_res: CallbackAccum = match fc.callback_start <= fc.callback_end && fc.callback_end <= callback_ids.length {
-                                true -> eval_callbacks_loop(callback_ids, privates, fc.callback_start, fc.callback_end, 0u64, has_hosted, has_compiler_import),
+                                true ->
+                                    match fc.callback_start == fc.callback_end {
+                                        true ->
+                                            CallbackAccum {
+                                                verdict: ERR_OK,
+                                                max_bytes: 0u64,
+                                                has_hosted: has_hosted,
+                                                has_compiler_import: has_compiler_import
+                                            },
+                                        false ->
+                                            eval_callbacks_loop(
+                                                callback_ids,
+                                                privates,
+                                                fc.callback_start,
+                                                fc.callback_end,
+                                                0u64,
+                                                has_hosted,
+                                                has_compiler_import
+                                            )
+                                    },
                                 false ->
                                     CallbackAccum {
                                         verdict: ERR_INVALID_PRIVATE,
@@ -435,7 +474,7 @@ machine dfs_stack_loop(
                             match frame.next_call < f.call_end && frame.next_call < internal_calls.length {
                                 true -> {
                                     let call: InternalCallRow = internal_calls[frame.next_call];
-                                    let callee: u64 = binary_search_machine_loop(funcs, call.target_machine_id, 0u64, funcs.length, funcs.length);
+                                    let callee: u64 = lookup_machine_index(funcs, call.target_machine_id);
                                     match callee < funcs.length {
                                         false ->
                                             DfsOutcome {
@@ -569,57 +608,81 @@ machine dfs_stack_loop(
                                 },
                                 false -> {
                                     // All internal calls finished; evaluate foreign calls and pop frame.
-                                    let f_res: ForeignAccum = match f.foreign_start <= f.foreign_end && f.foreign_end <= foreign_calls.length {
-                                        true ->
-                                            eval_foreign_calls_loop(
-                                                foreign_calls,
-                                                callback_ids,
-                                                privates,
-                                                f.foreign_start,
-                                                f.foreign_end,
-                                                frame.peak,
-                                                frame.peak_callee,
-                                                has_hosted,
-                                                has_compiler_import
-                                            ),
+                                    match f.foreign_start <= f.foreign_end && f.foreign_end <= foreign_calls.length {
                                         false ->
-                                            ForeignAccum {
+                                            DfsOutcome {
                                                 verdict: ERR_CONFLICTING,
-                                                peak: 0u64,
-                                                peak_callee: NO_CALLEE,
+                                                visited_count: visited,
                                                 has_hosted: has_hosted,
                                                 has_compiler_import: has_compiler_import
-                                            }
-                                    };
-                                    match f_res.verdict != ERR_OK {
-                                        true ->
-                                            DfsOutcome {
-                                                verdict: f_res.verdict,
-                                                visited_count: visited,
-                                                has_hosted: f_res.has_hosted,
-                                                has_compiler_import: f_res.has_compiler_import
                                             },
-                                        false -> {
-                                            states[frame.func_idx] = VISIT_DONE;
-                                            peaks[frame.func_idx] = f_res.peak;
-                                            peak_callees[frame.func_idx] = f_res.peak_callee;
-                                            dfs_stack_loop(
-                                                funcs,
-                                                internal_calls,
-                                                foreign_calls,
-                                                callback_ids,
-                                                privates,
-                                                states,
-                                                peaks,
-                                                peak_callees,
-                                                stack,
-                                                top_idx,
-                                                visited,
-                                                f_res.has_hosted,
-                                                f_res.has_compiler_import,
-                                                budget - 1u64
-                                            )
-                                        }
+                                        true ->
+                                            match f.foreign_start == f.foreign_end {
+                                                true -> {
+                                                    states[frame.func_idx] = VISIT_DONE;
+                                                    peaks[frame.func_idx] = frame.peak;
+                                                    peak_callees[frame.func_idx] = frame.peak_callee;
+                                                    dfs_stack_loop(
+                                                        funcs,
+                                                        internal_calls,
+                                                        foreign_calls,
+                                                        callback_ids,
+                                                        privates,
+                                                        states,
+                                                        peaks,
+                                                        peak_callees,
+                                                        stack,
+                                                        top_idx,
+                                                        visited,
+                                                        has_hosted,
+                                                        has_compiler_import,
+                                                        budget - 1u64
+                                                    )
+                                                },
+                                                false -> {
+                                                    let f_res: ForeignAccum = eval_foreign_calls_loop(
+                                                        foreign_calls,
+                                                        callback_ids,
+                                                        privates,
+                                                        f.foreign_start,
+                                                        f.foreign_end,
+                                                        frame.peak,
+                                                        frame.peak_callee,
+                                                        has_hosted,
+                                                        has_compiler_import
+                                                    );
+                                                    match f_res.verdict != ERR_OK {
+                                                        true ->
+                                                            DfsOutcome {
+                                                                verdict: f_res.verdict,
+                                                                visited_count: visited,
+                                                                has_hosted: f_res.has_hosted,
+                                                                has_compiler_import: f_res.has_compiler_import
+                                                            },
+                                                        false -> {
+                                                            states[frame.func_idx] = VISIT_DONE;
+                                                            peaks[frame.func_idx] = f_res.peak;
+                                                            peak_callees[frame.func_idx] = f_res.peak_callee;
+                                                            dfs_stack_loop(
+                                                                funcs,
+                                                                internal_calls,
+                                                                foreign_calls,
+                                                                callback_ids,
+                                                                privates,
+                                                                states,
+                                                                peaks,
+                                                                peak_callees,
+                                                                stack,
+                                                                top_idx,
+                                                                visited,
+                                                                f_res.has_hosted,
+                                                                f_res.has_compiler_import,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                     }
                                 }
                             }
@@ -637,19 +700,19 @@ machine trace_peak_path_loop(
     cur: u64,
     out_path: @mutable [u32],
     written: u64,
-    budget: u64
+    limit: u64
 ) -> u64
-    requires funcs.length == peak_callees.length && written <= out_path.length
+    requires funcs.length == peak_callees.length && limit <= out_path.length && written <= limit
     ensures result <= out_path.length
-    terminates by budget
+    terminates by limit - written
 {
-    match cur < funcs.length && written < out_path.length && budget > 0u64 {
+    match cur < funcs.length && written < limit {
         false -> written,
         true -> {
             out_path[written] = funcs[cur].machine_id;
             let next: u64 = peak_callees[cur];
             match next < funcs.length {
-                true -> trace_peak_path_loop(funcs, peak_callees, next, out_path, written + 1u64, budget - 1u64),
+                true -> trace_peak_path_loop(funcs, peak_callees, next, out_path, written + 1u64, limit),
                 false -> written + 1u64
             }
         }
@@ -697,7 +760,7 @@ public machine derive_physical_stack_demand(
                         has_compiler_import: false
                     },
                 false -> {
-                    let root: u64 = binary_search_machine_loop(funcs, requested_entry, 0u64, funcs.length, funcs.length);
+                    let root: u64 = lookup_machine_index(funcs, requested_entry);
                     match root < funcs.length {
                         false ->
                             StackDemandSummary {
@@ -782,14 +845,12 @@ public machine derive_physical_stack_demand(
                                                                 has_compiler_import: out.has_compiler_import
                                                             },
                                                         false -> {
-                                                            let path_len: u64 = trace_peak_path_loop(
-                                                                funcs,
-                                                                peak_callees,
-                                                                root,
-                                                                out_peak_path,
-                                                                0u64,
-                                                                funcs.length
-                                                            );
+                                                            let out_len: u64 = out_peak_path.length;
+                                                            let path_limit: u64 = match out_len < funcs.length {
+                                                                true -> out_len,
+                                                                false -> funcs.length
+                                                            };
+                                                            let path_len: u64 = trace_peak_path_loop(funcs, peak_callees, root, out_peak_path, 0u64, path_limit);
                                                             StackDemandSummary {
                                                                 verdict: ERR_OK,
                                                                 ceiling_bytes: peaks[root],
