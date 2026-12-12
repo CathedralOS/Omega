@@ -463,6 +463,20 @@ impl ScopedValueRanges {
                         &order_decisions,
                     );
                 }
+                // Widening invalidates every outgoing fact that depended on a
+                // narrower header parameter. Publish the refreshed bindings
+                // before later blocks in reverse postorder consume them.
+                update_outgoing_edges(
+                    &block_outgoing[b_idx],
+                    &block_refinements[b_idx],
+                    &guards,
+                    &value_slots,
+                    &def_slots,
+                    &mut edge_refinements[b_idx],
+                    &mut edge_param_ranges[b_idx],
+                    &mut refined_scratch,
+                    &mut param_vals_scratch,
+                );
             }
         } else if any_loop_header {
             // Phase 2: Bounded narrowing pass (only tightens within the
@@ -669,7 +683,7 @@ fn update_outgoing_edges(
     for (edge_idx, (_target, bindings, guard)) in outgoing.iter().enumerate() {
         refined_scratch.clear();
         refined_scratch.extend_from_slice(block_refinements);
-        apply_edge_guard(guards.get(guard), value_slots, def_slots, refined_scratch);
+        apply_edge_guard(guards, guard, value_slots, def_slots, refined_scratch);
         // Drop any refinement that is no longer strictly narrower than `def_slots`.
         if !refined_scratch.is_empty() {
             refined_scratch.retain(|(val, r)| {
@@ -1122,18 +1136,41 @@ fn transfer_instruction(
 }
 
 fn apply_edge_guard(
-    comparisons: &[GuardComparison],
+    guards: &GuardComparisons,
+    edge: &EdgeGuard,
     value_slots: &ValueSlotTable,
     def_slots: &[Option<ValueRange>],
     refined: &mut Vec<(ValueId, ValueRange)>,
 ) {
+    // These decisions belong to this edge only. Bind arguments from the
+    // refined predecessor before joining them with any other arrival.
+    for &(value, expected) in guards.outcomes(edge) {
+        let Some(slot) = value_slots.slot_of(value) else {
+            continue;
+        };
+        if value_slots.carrier(slot) != (ValueRange { min: 0, max: 1 }) {
+            continue;
+        }
+        let Some(previous) = lookup_effective(value, refined, value_slots, def_slots) else {
+            continue;
+        };
+        let bit = i128::from(expected);
+        let decided = ValueRange { min: bit, max: bit };
+        if previous != decided && previous.intersect(decided).is_some() {
+            upsert_refinement(refined, value, decided);
+        }
+    }
     for &GuardComparison {
         predicate,
         left,
         right,
         expected,
-    } in comparisons
+        refine_operands,
+    } in guards.get(edge)
     {
+        if !refine_operands {
+            continue;
+        }
         let Some(left_range) = lookup_effective(left, refined, value_slots, def_slots) else {
             continue;
         };
