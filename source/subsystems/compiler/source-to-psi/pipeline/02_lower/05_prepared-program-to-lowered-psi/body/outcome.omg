@@ -1,6 +1,5 @@
-// Port of Stage 05 `body/outcome.rs` callee-first SCC fixed-point solver and
-// whole-program round-by-round oracle, replacing per-machine `BTreeSet<CrashCause>`
-// and temporary `Vec` allocations with 2-bit crash-cause masks and `u64` service masks.
+// Stage 05 body outcomes. Both solvers use the same call contributions,
+// with two crash bits and one service mask per axis.
 
 use signatures.omg as sig;
 
@@ -93,15 +92,8 @@ public data SettleSummary [copy] {
     visit_count: u64;
 }
 
-data WalkAcc [copy] {
-    suspends: bool;
-    blocks: bool;
-    causes: u8;
-    reach: u64;
-    reach_open: bool;
-    entries: u64;
-    entries_open: bool;
-    path_alive: bool;
+data CallWalk [copy] {
+    effects: ReachedRow;
     error_code: u8;
 }
 
@@ -200,194 +192,127 @@ machine published_entries_unjudged(
     }
 }
 
-machine walk_calls_step(
-    node_count: u64,
-    specs: @[MachineOutcomeSpec],
-    calls: @[CallSiteSpec],
-    reached: @[ReachedRow],
-    idx: u64,
-    end_idx: u64,
-    acc: WalkAcc
-) -> WalkAcc
-    requires node_count <= specs.length
-    requires node_count <= reached.length
-    requires end_idx <= calls.length
-    requires idx <= end_idx
-    terminates by end_idx - idx
-{
-    transition idx == end_idx || acc.error_code != 0u8 {
-        true -> acc,
-        false ->
-            match acc.path_alive {
-                false -> acc,
-                true -> {
-                    let cs: CallSiteSpec = calls[idx];
-                    match cs.kind {
-                        2u8 -> {
-                            let open_err: bool = cs.contract_crash_mode == 0u8 || cs.contract_reach_mode == 0u8 || cs.contract_entries_mode == 0u8;
-                            match open_err {
-                                true ->
-                                    WalkAcc {
-                                        suspends: acc.suspends,
-                                        blocks: acc.blocks,
-                                        causes: acc.causes,
-                                        reach: acc.reach,
-                                        reach_open: acc.reach_open,
-                                        entries: acc.entries,
-                                        entries_open: acc.entries_open,
-                                        path_alive: false,
-                                        error_code: 3u8
-                                    },
-                                false -> {
-                                    let next_alive: bool = cs.is_branch_call || cs.contract_completes;
-                                    walk_calls_step(
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        reached,
-                                        idx + 1u64,
-                                        end_idx,
-                                        WalkAcc {
-                                            suspends: acc.suspends || cs.contract_suspends,
-                                            blocks: acc.blocks || cs.contract_blocks,
-                                            causes: acc.causes | cs.contract_crash_mask,
-                                            reach: acc.reach | cs.contract_reach_mask,
-                                            reach_open: acc.reach_open,
-                                            entries: acc.entries | cs.contract_entries_mask,
-                                            entries_open: acc.entries_open,
-                                            path_alive: next_alive,
-                                            error_code: 0u8
-                                        }
-                                    )
-                                }
-                            }
-                        },
-                        3u8 -> {
-                            let open_err: bool = cs.contract_crash_mode == 0u8 || cs.contract_reach_mode == 0u8 || cs.contract_entries_mode == 0u8;
-                            match open_err {
-                                true ->
-                                    WalkAcc {
-                                        suspends: acc.suspends,
-                                        blocks: acc.blocks,
-                                        causes: acc.causes,
-                                        reach: acc.reach,
-                                        reach_open: acc.reach_open,
-                                        entries: acc.entries,
-                                        entries_open: acc.entries_open,
-                                        path_alive: false,
-                                        error_code: 3u8
-                                    },
-                                false -> {
-                                    let next_alive: bool = cs.is_branch_call || cs.contract_completes;
-                                    walk_calls_step(
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        reached,
-                                        idx + 1u64,
-                                        end_idx,
-                                        WalkAcc {
-                                            suspends: acc.suspends || cs.contract_suspends,
-                                            blocks: acc.blocks || cs.contract_blocks,
-                                            causes: acc.causes | cs.contract_crash_mask,
-                                            reach: acc.reach | cs.contract_reach_mask,
-                                            reach_open: acc.reach_open,
-                                            entries: acc.entries | cs.contract_entries_mask,
-                                            entries_open: acc.entries_open,
-                                            path_alive: next_alive,
-                                            error_code: 0u8
-                                        }
-                                    )
-                                }
-                            }
-                        },
-                        _ -> {
-                            let callee: u64 = cs.callee_index as u64;
-                            match callee < node_count {
-                                false ->
-                                    WalkAcc {
-                                        suspends: acc.suspends,
-                                        blocks: acc.blocks,
-                                        causes: acc.causes,
-                                        reach: acc.reach,
-                                        reach_open: acc.reach_open,
-                                        entries: acc.entries,
-                                        entries_open: acc.entries_open,
-                                        path_alive: false,
-                                        error_code: 2u8
-                                    },
-                                true -> {
-                                    let c_spec: MachineOutcomeSpec = specs[callee];
-                                    let c_row: ReachedRow = reached[callee];
-                                    let routed: bool = cs.kind == 1u8;
-                                    let c_susp: bool = match routed {
-                                        true -> cs.contract_suspends,
-                                        false -> resolve_operational_flag(c_spec.suspends_ceiling, c_row.suspends)
-                                    };
-                                    let c_blk: bool = match routed {
-                                        true -> cs.contract_blocks,
-                                        false -> resolve_operational_flag(c_spec.blocks_ceiling, c_row.blocks)
-                                    };
-                                    let c_causes: u8 = match routed && cs.contract_crash_mode != 0u8 {
-                                        true ->
-                                            match cs.contract_crash_mode == 1u8 {
-                                                true -> 0u8,
-                                                false -> cs.contract_crash_mask
-                                            },
-                                        false -> published_causes(c_spec, c_row.causes_mask)
-                                    };
-                                    let c_reach: u64 = match routed && cs.contract_reach_mode == 1u8 {
-                                        true -> cs.contract_reach_mask,
-                                        false -> published_reach(c_spec, c_row)
-                                    };
-                                    let c_reach_open: bool = match routed && cs.contract_reach_mode == 1u8 {
-                                        true -> false,
-                                        false -> (c_spec.reach_mode == 0u8) && (c_row.reach_open || c_spec.is_requirement)
-                                    };
-                                    let c_entries: u64 = match routed && cs.contract_entries_mode == 1u8 {
-                                        true -> cs.contract_entries_mask,
-                                        false -> published_entries_unjudged(c_spec, c_row)
-                                    };
-                                    let c_entries_open: bool = match routed && cs.contract_entries_mode == 1u8 {
-                                        true -> false,
-                                        false -> (c_spec.entries_mode == 0u8) && (c_row.entries_open || c_spec.is_requirement)
-                                    };
-                                    let c_completes: bool = match routed {
-                                        true -> !cs.contract_must_crash && cs.contract_completes,
-                                        false -> !c_spec.must_crash && !c_spec.result_is_empty && !c_spec.ensures_is_false
-                                    };
-                                    let next_alive: bool = cs.is_branch_call || c_completes;
-                                    walk_calls_step(
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        reached,
-                                        idx + 1u64,
-                                        end_idx,
-                                        WalkAcc {
-                                            suspends: acc.suspends || c_susp,
-                                            blocks: acc.blocks || c_blk,
-                                            causes: acc.causes | c_causes,
-                                            reach: acc.reach | c_reach,
-                                            reach_open: acc.reach_open || c_reach_open,
-                                            entries: acc.entries | c_entries,
-                                            entries_open: acc.entries_open || c_entries_open,
-                                            path_alive: next_alive,
-                                            error_code: 0u8
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+// A closed empty ceiling ignores storage left over from an authored mask.
+machine contract_causes(
+    site: CallSiteSpec
+) -> u8 {
+    match site.contract_crash_mode == CRASH_AUTHORED {
+        true -> site.contract_crash_mask,
+        false -> 0u8
     }
 }
 
-// Walks one machine's body against the current `reached` table.
+// Boundary and selected calls read their complete public contracts.
+machine contract_effects(
+    site: CallSiteSpec
+) -> ReachedRow {
+    ReachedRow {
+        suspends: site.contract_suspends,
+        blocks: site.contract_blocks,
+        completes_normally: site.contract_completes,
+        causes_mask: contract_causes(site),
+        reach_mask: site.contract_reach_mask,
+        reach_open: false,
+        entries_mask: site.contract_entries_mask,
+        entries_open: false
+    }
+}
+
+// A routed call overrides only the written axes. Each omitted ceiling
+// reads the corresponding published facts of the selected machine.
+machine machine_effects(
+    site: CallSiteSpec,
+    spec: MachineOutcomeSpec,
+    row: ReachedRow
+) -> ReachedRow {
+    let routed: bool = site.kind == CALL_ROUTED_MACHINE;
+    let use_reach: bool = routed && site.contract_reach_mode == AXIS_AUTHORED;
+    let use_entries: bool = routed && site.contract_entries_mode == AXIS_AUTHORED;
+    ReachedRow {
+        suspends: match routed {
+            true -> site.contract_suspends,
+            false -> resolve_operational_flag(spec.suspends_ceiling, row.suspends)
+        },
+        blocks: match routed {
+            true -> site.contract_blocks,
+            false -> resolve_operational_flag(spec.blocks_ceiling, row.blocks)
+        },
+        completes_normally: match routed {
+            true -> !site.contract_must_crash && site.contract_completes,
+            false -> !spec.must_crash && !spec.result_is_empty && !spec.ensures_is_false
+        },
+        causes_mask: match routed && site.contract_crash_mode != CRASH_INFERRED {
+            true -> contract_causes(site),
+            false -> published_causes(spec, row.causes_mask)
+        },
+        reach_mask: match use_reach {
+            true -> site.contract_reach_mask,
+            false -> published_reach(spec, row)
+        },
+        reach_open: !use_reach && spec.reach_mode == AXIS_INFERRED && (row.reach_open || spec.is_requirement),
+        entries_mask: match use_entries {
+            true -> site.contract_entries_mask,
+            false -> published_entries_unjudged(spec, row)
+        },
+        entries_open: !use_entries && spec.entries_mode == AXIS_INFERRED && (row.entries_open || spec.is_requirement)
+    }
+}
+
+machine walk_calls(
+    specs: @[MachineOutcomeSpec],
+    calls: @[CallSiteSpec],
+    reached: @[ReachedRow],
+    index: u64,
+    effects: ReachedRow
+) -> CallWalk
+    requires specs.length <= reached.length
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    transition index == calls.length || !effects.completes_normally {
+        true -> CallWalk { effects: effects, error_code: SETTLE_OK },
+        false -> {
+            let site: CallSiteSpec = calls[index];
+            let callee: u64 = site.callee_index as u64;
+            let contract_only: bool = site.kind == CALL_BOUNDARY || site.kind == CALL_SELECTED;
+            let open_contract: bool = site.contract_crash_mode == CRASH_INFERRED || site.contract_reach_mode == AXIS_INFERRED || site.contract_entries_mode == AXIS_INFERRED;
+            let invalid_mode: bool = site.contract_crash_mode > CRASH_AUTHORED || site.contract_reach_mode > AXIS_AUTHORED || site.contract_entries_mode > AXIS_AUTHORED;
+            transition {
+                site.kind > CALL_SELECTED || (site.kind != CALL_DIRECT_MACHINE && invalid_mode) ->
+                    CallWalk { effects: effects, error_code: SETTLE_ERR_INCOMPLETE },
+                contract_only && open_contract -> CallWalk { effects: effects, error_code: SETTLE_ERR_OPEN_CONTRACT },
+                !contract_only && callee >= specs.length -> CallWalk { effects: effects, error_code: SETTLE_ERR_FOREIGN_CALLEE },
+                _ -> {
+                    let contribution: ReachedRow = match contract_only {
+                        true -> contract_effects(site),
+                        false -> machine_effects(site, specs[callee], reached[callee])
+                    };
+                    walk_calls(
+                        specs,
+                        calls,
+                        reached,
+                        index + 1u64,
+                        ReachedRow {
+                            suspends: effects.suspends || contribution.suspends,
+                            blocks: effects.blocks || contribution.blocks,
+                            completes_normally: site.is_branch_call || contribution.completes_normally,
+                            causes_mask: effects.causes_mask | contribution.causes_mask,
+                            reach_mask: effects.reach_mask | contribution.reach_mask,
+                            reach_open: effects.reach_open || contribution.reach_open,
+                            entries_mask: effects.entries_mask | contribution.entries_mask,
+                            entries_open: effects.entries_open || contribution.entries_open
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Walk one machine against the current table. Commit the row only after
+// the entire reachable call span has been checked.
 machine visit_machine(
-    node_idx: u64,
+    member: u64,
     node_count: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
@@ -396,84 +321,47 @@ machine visit_machine(
 ) -> VisitResult
     requires node_count <= specs.length
     requires node_count <= reached.length
-    requires node_idx < node_count
+    requires member < node_count
     requires call_count <= calls.length
 {
-    let spec: MachineOutcomeSpec = specs[node_idx];
-    match spec.is_requirement {
-        true -> {
-            let found: ReachedRow = ReachedRow {
-                suspends: false,
-                blocks: false,
-                completes_normally: !spec.result_is_empty && !spec.is_non_returning_requirement,
-                causes_mask: 0u8,
-                reach_mask: 0u64,
-                reach_open: false,
-                entries_mask: 0u64,
-                entries_open: false
-            };
-            let prev: ReachedRow = reached[node_idx];
-            match reached_equal(prev, found) {
-                true -> VisitResult { changed: false, error_code: 0u8 },
-                false -> {
-                    reached[node_idx] = found;
-                    VisitResult { changed: true, error_code: 0u8 }
-                }
-            }
-        },
-        false -> {
-            let c_start: u64 = spec.call_start as u64;
-            let c_end: u64 = spec.call_end as u64;
-            let safe_start: u64 = match c_start <= c_end && c_end <= call_count {
-                true -> c_start,
-                false -> 0u64
-            };
-            let safe_end: u64 = match c_start <= c_end && c_end <= call_count {
-                true -> c_end,
-                false -> 0u64
-            };
-            let acc: WalkAcc = walk_calls_step(
-                node_count,
-                specs,
-                calls,
+    let spec: MachineOutcomeSpec = specs[member];
+    let start: u64 = spec.call_start as u64;
+    let end: u64 = spec.call_end as u64;
+    let walked: CallWalk = match {
+        spec.is_requirement -> CallWalk { effects: empty_reached(), error_code: SETTLE_OK },
+        start > end || end > call_count -> CallWalk { effects: empty_reached(), error_code: SETTLE_ERR_INCOMPLETE },
+        _ ->
+            walk_calls(
+                @specs[0u64..node_count],
+                @calls[start..end],
                 reached,
-                safe_start,
-                safe_end,
-                WalkAcc {
+                0u64,
+                ReachedRow {
                     suspends: spec.body_suspends,
                     blocks: spec.body_blocks,
-                    causes: spec.body_causes_mask,
-                    reach: 0u64,
+                    completes_normally: true,
+                    causes_mask: spec.body_causes_mask,
+                    reach_mask: 0u64,
                     reach_open: false,
-                    entries: 0u64,
-                    entries_open: false,
-                    path_alive: true,
-                    error_code: 0u8
+                    entries_mask: 0u64,
+                    entries_open: false
                 }
-            );
-            match acc.error_code != 0u8 {
-                true -> VisitResult { changed: false, error_code: acc.error_code },
+            )
+    };
+    transition walked.error_code == SETTLE_OK {
+        false -> VisitResult { changed: false, error_code: walked.error_code },
+        true -> {
+            mutable found: ReachedRow = walked.effects;
+            let completes: bool = match spec.is_requirement {
+                true -> !spec.is_non_returning_requirement,
+                false -> !spec.is_local_body || (found.completes_normally && spec.body_falls_through)
+            };
+            found.completes_normally = !spec.result_is_empty && completes;
+            transition reached_equal(reached[member], found) {
+                true -> VisitResult { changed: false, error_code: SETTLE_OK },
                 false -> {
-                    let body_completes: bool = acc.path_alive && spec.body_falls_through;
-                    let completes: bool = !spec.result_is_empty && (body_completes || !spec.is_local_body);
-                    let found: ReachedRow = ReachedRow {
-                        suspends: acc.suspends,
-                        blocks: acc.blocks,
-                        completes_normally: completes,
-                        causes_mask: acc.causes,
-                        reach_mask: acc.reach,
-                        reach_open: acc.reach_open,
-                        entries_mask: acc.entries,
-                        entries_open: acc.entries_open
-                    };
-                    let prev: ReachedRow = reached[node_idx];
-                    match reached_equal(prev, found) {
-                        true -> VisitResult { changed: false, error_code: 0u8 },
-                        false -> {
-                            reached[node_idx] = found;
-                            VisitResult { changed: true, error_code: 0u8 }
-                        }
-                    }
+                    reached[member] = found;
+                    VisitResult { changed: true, error_code: SETTLE_OK }
                 }
             }
         }
