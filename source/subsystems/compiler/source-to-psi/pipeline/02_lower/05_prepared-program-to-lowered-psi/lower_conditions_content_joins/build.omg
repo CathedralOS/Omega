@@ -1,0 +1,8 @@
+use lower_conditions_content_joins_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_lower_conditions_content_joins" };
+    _ = builder.tests.group::<|tests|::Stage05LowerConditionsContentJoinsTests::run>();
+}
