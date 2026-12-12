@@ -60,13 +60,29 @@ pub fn assign_fixed_precolored_segment_homes(
 
 validated_plan_carrier!(ValidatedFixedPrecoloredSegmentHomes: FixedPrecoloredSegmentHomePlan);
 
+#[derive(Default)]
+pub(super) struct AffinityAdjacency {
+    offsets: Vec<usize>,
+    edges: Vec<(usize, usize)>,
+}
+
+impl AffinityAdjacency {
+    #[inline]
+    pub(super) fn incident(&self, domain_index: usize) -> &[(usize, usize)] {
+        if domain_index + 1 >= self.offsets.len() {
+            return &[];
+        }
+        &self.edges[self.offsets[domain_index]..self.offsets[domain_index + 1]]
+    }
+}
+
 fn affinity_edges(
     domains: &[Domain],
     ranges: &FunctionLiveRanges,
     work: &mut Work,
-) -> Result<Vec<Vec<(usize, usize)>>, FixedPrecoloredSegmentHomeError> {
+) -> Result<AffinityAdjacency, FixedPrecoloredSegmentHomeError> {
     if ranges.copy_affinities.is_empty() {
-        return Ok(Vec::new());
+        return Ok(AffinityAdjacency::default());
     }
     let mut members: Vec<(VirtualRegisterId, usize)> = domains
         .iter()
@@ -137,15 +153,38 @@ fn affinity_edges(
         }
     }
     if edges.is_empty() {
-        return Ok(Vec::new());
+        return Ok(AffinityAdjacency::default());
     }
-    edges.sort_unstable();
-    let mut incident = vec![Vec::new(); domains.len()];
+    if edges.len() > 1 && !edges.is_sorted() {
+        edges.sort_unstable();
+    }
+    let domain_count = domains.len();
+    let mut degree_counts = vec![0usize; domain_count];
+    for &(lower, upper) in &edges {
+        degree_counts[lower] += 1;
+        degree_counts[upper] += 1;
+    }
+    let mut offsets = Vec::with_capacity(domain_count + 1);
+    let mut total_incident = 0usize;
+    offsets.push(0);
+    for &count in &degree_counts {
+        total_incident += count;
+        offsets.push(total_incident);
+    }
+    let mut flat_edges = vec![(0usize, 0usize); total_incident];
+    degree_counts.copy_from_slice(&offsets[..domain_count]);
     for &edge in &edges {
-        incident[edge.0].push(edge);
-        incident[edge.1].push(edge);
+        let lower_cursor = degree_counts[edge.0];
+        flat_edges[lower_cursor] = edge;
+        degree_counts[edge.0] = lower_cursor + 1;
+        let upper_cursor = degree_counts[edge.1];
+        flat_edges[upper_cursor] = edge;
+        degree_counts[edge.1] = upper_cursor + 1;
     }
-    Ok(incident)
+    Ok(AffinityAdjacency {
+        offsets,
+        edges: flat_edges,
+    })
 }
 
 fn occurrence_point(
