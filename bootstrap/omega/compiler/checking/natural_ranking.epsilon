@@ -824,8 +824,15 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine increasing_const(value: i32, current: i32, limit: i32) {
         transition (limit >= 0) && (self.rank_limits[target] == limit) {
-            true -> increasing_const_actual(value, current, limit)
+            true -> increasing_const_guard(value, current, limit)
             _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_const_guard(value: i32, current: i32, limit: i32) {
+        transition (rank_kind == 3) &&
+            (self.guard_diff_rank(caller, target, before, first, guard, truth, 3, -1, limit, current) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> increasing_const_actual(value, current, limit)
         }
     }
     machine increasing_const_actual(value: i32, current: i32, limit: i32) {
@@ -861,9 +868,15 @@ machine OmegaScalarCompiler::base_rank_change(
     machine difference_param(value: i32, current: i32, caller_limit: i32, target_limit_offset: i32) {
         transition (caller_limit >= 0) && (target_limit_offset >= 0) && (target_limit_offset < count) &&
             (self.preserve_entry_place(caller, before, caller_limit, 0) == 1) {
-            true -> difference_param_limit(value, current, caller_limit,
-                self.immutable_value_source(self.parser.call_arguments[first + target_limit_offset]))
+            true -> difference_param_guard(value, current, caller_limit,
+                self.parser.call_arguments[first + target_limit_offset])
             _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine difference_param_guard(value: i32, current: i32, caller_limit: i32, raw_limit: i32) {
+        transition self.guard_diff_rank(caller, target, before, first, guard, truth, 4, raw_limit, caller_limit, current) {
+            1 -> return OmegaRankChange::Strict
+            _ -> difference_param_limit(value, current, caller_limit, self.immutable_value_source(raw_limit))
         }
     }
     machine difference_param_limit(value: i32, current: i32, caller_limit: i32, limit_value: i32) {
@@ -924,8 +937,14 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine increasing_slice_same(value: i32, current: i32, caller_slice: i32, forwarded_slot: i32) {
         transition forwarded_slot == caller_slice {
-            true -> increasing_slice_actual(value, current, caller_slice)
+            true -> increasing_slice_guard(value, current, caller_slice)
             _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_slice_guard(value: i32, current: i32, caller_slice: i32) {
+        transition self.guard_diff_rank(caller, target, before, first, guard, truth, 5, -1, caller_slice, current) {
+            1 -> return OmegaRankChange::Strict
+            _ -> increasing_slice_actual(value, current, caller_slice)
         }
     }
     machine increasing_slice_actual(value: i32, current: i32, caller_slice: i32) {
@@ -950,6 +969,16 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> return OmegaRankChange::Unknown
         }
     }
+}
+
+machine OmegaScalarCompiler::guard_diff_rank(
+    @mutable self, caller: i32, target: i32, before: i32, first: i32, guard: i32, truth: i32,
+    limit_kind: i32, next_limit_arg: i32, caller_limit: i32, current: i32
+) -> i32 {
+    let raw_next: i32 = self.parser.call_arguments[first + (self.rank_slots[target] - self.state_first_parameter(target))];
+    let goal: OmegaGuardGoal = OmegaGuardGoal::DiffRankStrict(caller, next_limit_arg, raw_next, limit_kind, caller_limit, current);
+    return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+        (self.statement_arm_stable_goal(caller, before, goal) == 1);
 }
 
 // Proves `expr >= current + strict` through chains of checked Exact unsigned

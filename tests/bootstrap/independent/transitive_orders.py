@@ -9747,6 +9747,222 @@ machine main() -> u8 {
     )
 
 
+def signed_cast_diff_rank_composite_extent_and_sub_ceiling_cases():
+    pos_src = b"""machine u32_from_i32_bits(v: i32) -> u32 {
+    match v >= 0i32 {
+        true -> v as u32,
+        _ -> ((v + 2147483647i32 + 1i32) as u32) + 2147483648u32
+    }
+}
+
+machine i32_from_u32_bits(raw: u32) -> i32 {
+    match raw < 2147483648u32 {
+        true -> raw as i32,
+        _ -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
+    }
+}
+
+machine narrow_signed_casts(a: i16, b: i8, c: i32) -> u64 {
+    let x: u16 = match a >= 0i16 { true -> a as u16, _ -> 0u16 };
+    let y: u8 = match b >= 0i8 { true -> b as u8, _ -> 0u8 };
+    let z: u64 = match c >= 0i32 { true -> c as u64, _ -> 0u64 };
+    let w: u16 = match c >= 0i32 && c <= 65535i32 { true -> c as u16, _ -> 0u16 };
+    (x as u64) + (y as u64) + z + (w as u64)
+}
+
+machine next_step(idx: u64, end: u64) -> u64
+    requires idx <= end
+{
+    match end - idx >= 2u64 {
+        true -> idx + 2u64,
+        _ -> end
+    }
+}
+
+machine scan_param_diff(idx: u64, end: u64, acc: u64) -> u64
+    requires idx <= end && acc <= 100u64
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let nxt: u64 = next_step(idx, end);
+            transition nxt <= end && acc < 100u64 {
+                true -> {
+                    transition end - nxt < end - idx {
+                        true -> scan_param_diff(nxt, end, acc + 1u64),
+                        _ -> acc
+                    }
+                },
+                _ -> acc
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine scan_const_diff(idx: u64, acc: u64) -> u64
+    requires idx <= 10u64 && acc <= 100u64
+    terminates by 10u64 - idx
+{
+    transition idx < 10u64 {
+        true -> {
+            let nxt: u64 = next_step(idx, 10u64);
+            transition nxt <= 10u64 && acc < 100u64 {
+                true -> {
+                    transition 10u64 - nxt < 10u64 - idx {
+                        true -> scan_const_diff(nxt, acc + 1u64),
+                        _ -> acc
+                    }
+                },
+                _ -> acc
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine scan_slice_diff(s: @[u8], idx: u64, acc: u64) -> u64
+    requires idx <= s.length && acc <= 100u64
+    terminates by s.length - idx
+{
+    transition idx < s.length {
+        true -> {
+            let nxt: u64 = next_step(idx, s.length);
+            transition nxt <= s.length && acc < 100u64 {
+                true -> {
+                    transition s.length - nxt < s.length - idx {
+                        true -> scan_slice_diff(s, nxt, acc + 1u64),
+                        _ -> acc
+                    }
+                },
+                _ -> acc
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine copy_range(src: @[u8], sb: u64, cnt: u64, dst: @mutable [u8], db: u64, i: u64)
+    requires i <= cnt
+    requires sb <= src.length && cnt <= src.length - sb
+    requires db <= dst.length && cnt <= dst.length - db
+    terminates by cnt - i
+{
+    transition i < cnt {
+        true -> {
+            dst[db + i] = src[sb + i];
+            copy_range(src, sb, cnt, dst, db, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine write_subrange(src: @[u8], start: u64, end: u64, dst: @mutable [u8], wo: u64) -> u64 {
+    match start <= end && end <= src.length && wo <= dst.length && (end - start) <= dst.length - wo {
+        true -> {
+            let count: u64 = end - start;
+            copy_range(src, start, count, dst, wo, 0u64);
+            wo + count
+        },
+        _ -> wo
+    }
+}
+
+machine sub_ceiling_check(start_len: u64, span_count: u64, wide_x: u64, wide_y: u64) -> u64 {
+    let a: u64 = match start_len <= 64u64 && span_count <= 64u64 - start_len {
+        true -> 64u64 - span_count,
+        _ -> 0u64
+    };
+    let b: u32 = match wide_y <= 4294967295u64 && wide_x <= 4294967295u64 - wide_y {
+        true -> wide_x as u32,
+        _ -> 0u32
+    };
+    a + (b as u64)
+}
+
+machine main() -> u8 {
+    let r1: i32 = i32_from_u32_bits(u32_from_i32_bits(-1i32));
+    let r2: i32 = i32_from_u32_bits(u32_from_i32_bits(123456789i32));
+    let r3: i32 = i32_from_u32_bits(u32_from_i32_bits(-2147483647i32 - 1i32));
+    let nc: u64 = narrow_signed_casts(3i16, 4i8, 5i32);
+    let p_steps: u64 = scan_param_diff(0u64, 5u64, 0u64);
+    let c_steps: u64 = scan_const_diff(0u64, 0u64);
+    let src: [u8; 4] = [10u8, 20u8, 30u8, 40u8];
+    let s_steps: u64 = scan_slice_diff(@src[..], 0u64, 0u64);
+    mutable dst: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let nw: u64 = write_subrange(@src[..], 1u64, 3u64, @mutable dst[..], 1u64);
+    let sc: u64 = sub_ceiling_check(10u64, 24u64, 7u64, 100u64);
+    transition (r1 == -1i32) && (r2 == 123456789i32) && (r3 == -2147483647i32 - 1i32) &&
+        (nc == 17u64) && (p_steps == 3u64) && (c_steps == 5u64) && (s_steps == 2u64) &&
+        (nw == 3u64) && (dst[1] == 20u8) && (dst[2] == 30u8) && (sc == 47u64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "i32-to-u32-unguarded-negative-refused",
+            b"machine bad(v: i32) -> u32 { v as u32 }\nmachine main() -> u8 { transition bad(1i32) == 1u32 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"v as u32",
+        ),
+        neg_case(
+            "i32-to-u16-overflow-refused",
+            b"machine bad(v: i32) -> u16 { match v >= 0i32 { true -> v as u16, _ -> 0u16 } }\nmachine main() -> u8 { transition bad(1i32) == 1u16 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"v as u16",
+        ),
+        neg_case(
+            "i32-add-wide-unproved-ceiling-refused",
+            b"machine bad(v: i32) -> i32 { match v <= 0i32 { true -> (v + 2147483647i32) + 1i32, _ -> 0i32 } }\nmachine main() -> u8 { transition bad(-1i32) == 2147483647i32 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ 1i32",
+        ),
+        neg_case(
+            "diff-rank-non-strict-le-refused",
+            b"machine bad(idx: u64, end: u64) -> u64 requires idx <= end terminates by end - idx {\n    transition idx < end {\n        true -> {\n            transition end - idx <= end - idx { true -> bad(idx, end), _ -> 0u64 }\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { transition bad(0u64, 2u64) == 0u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"bad(idx, end)",
+        ),
+        neg_case(
+            "diff-rank-mutable-next-refused",
+            b"machine bad(idx: u64, end: u64) -> u64 requires idx <= end terminates by end - idx {\n    transition idx < end {\n        true -> {\n            mutable nxt: u64 = end;\n            transition nxt <= end {\n                true -> {\n                    transition end - nxt < end - idx {\n                        true -> { nxt = idx; transition nxt <= end { true -> bad(nxt, end), _ -> 0u64 } },\n                        _ -> 0u64\n                    }\n                },\n                _ -> 0u64\n            }\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { transition bad(0u64, 2u64) == 0u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"bad(nxt, end)",
+        ),
+        neg_case(
+            "diff-rank-wrong-arg-refused",
+            b"machine bad(idx: u64, end: u64) -> u64 requires idx <= end terminates by end - idx {\n    transition idx < end {\n        true -> {\n            let nxt: u64 = end;\n            transition nxt <= end {\n                true -> {\n                    transition end - nxt < end - idx { true -> bad(idx, end), _ -> 0u64 }\n                },\n                _ -> 0u64\n            }\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { transition bad(0u64, 2u64) == 0u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"bad(idx, end)",
+        ),
+        neg_case(
+            "composite-extent-mutable-end-refused",
+            b"machine need(dst: @mutable [u8], wo: u64, cnt: u64) -> u64 requires wo <= dst.length && cnt <= dst.length - wo { cnt }\nmachine bad(start: u64, e: u64, dst: @mutable [u8], wo: u64) -> u64 requires start <= 1000u64 {\n    mutable end: u64 = e;\n    match start <= end && wo <= dst.length && (end - start) <= dst.length - wo {\n        true -> {\n            end = start + 100u64;\n            match start <= end {\n                true -> { let count: u64 = end - start; need(dst, wo, count) },\n                _ -> 0u64\n            }\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { mutable b: [u8; 2] = [0u8, 0u8]; transition bad(0u64, 1u64, @mutable b[..], 0u64) == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need(dst, wo, count)",
+        ),
+        neg_case(
+            "sub-ceiling-from-addition-refused",
+            b"machine bad(x: u64, y: u64) -> u64 requires y <= 10u64 {\n    match x <= 64u64 + y { true -> 64u64 - x, _ -> 0u64 }\n}\nmachine main() -> u8 { transition bad(10u64, 5u64) == 54u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"- x",
+        ),
+    ]
+
+    return (
+        [("signed-cast-diff-rank-composite-extent-and-sub-ceiling", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -9945,6 +10161,9 @@ if __name__ == "__main__":
     df_pr65_pos, df_pr65_neg = diff_floor_stmt_arm_upper_lower_exit_alias_and_incl_ne_cases()
     programs.extend(df_pr65_pos)
     refusals.extend(df_pr65_neg)
+    sc_pr66_pos, sc_pr66_neg = signed_cast_diff_rank_composite_extent_and_sub_ceiling_cases()
+    programs.extend(sc_pr66_pos)
+    refusals.extend(sc_pr66_neg)
     run_cases(__doc__, programs, refusals)
 
 
