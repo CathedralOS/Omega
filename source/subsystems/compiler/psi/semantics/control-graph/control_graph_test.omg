@@ -208,3 +208,47 @@ public machine test_csr_transpose_reachability_and_postorder()
     require_true(finished_count == 4u64);
     require_true(finished_out[0u64] == 3u64 && finished_out[1u64] == 1u64 && finished_out[2u64] == 2u64 && finished_out[3u64] == 0u64);
 }
+
+public machine test_single_dfs_postorder_reachability_and_acyclic_fast_exit()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // Acyclic diamond: 0 -> [1, 2], 1 -> [3], 2 -> [3], 3 -> [].
+    let dag_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let dag_slots: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable visit_state: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable stack_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack_edge_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable finished_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let dag_result: |cg|::PostorderCycleResult = |cg|::csr_postorder_and_cycle_check(
+        @dag_offsets[..],
+        @dag_slots[..],
+        4u64,
+        4u64,
+        0u64,
+        @mutable visit_state[..],
+        @mutable stack_blocks[..],
+        @mutable stack_edge_cursors[..],
+        @mutable finished_out[..]
+    );
+    require_true(dag_result.finished_count == 4u64 && !dag_result.has_back_edge);
+    require_true(finished_out[0u64] == 3u64 && finished_out[3u64] == 0u64);
+
+    // Cyclic graph with unreachable island 4: 0 -> [1], 1 -> [2], 2 -> [1], 3 -> [], 4 -> [].
+    let cyc_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 3u64, 3u64];
+    let cyc_slots: [u64; 3] = [1u64, 2u64, 1u64];
+    let cyc_result: |cg|::PostorderCycleResult = |cg|::csr_postorder_and_cycle_check(
+        @cyc_offsets[..],
+        @cyc_slots[..],
+        5u64,
+        3u64,
+        0u64,
+        @mutable visit_state[..],
+        @mutable stack_blocks[..],
+        @mutable stack_edge_cursors[..],
+        @mutable finished_out[..]
+    );
+    require_true(cyc_result.finished_count == 3u64 && cyc_result.has_back_edge);
+    require_true(visit_state[3u64] == 0u8 && visit_state[4u64] == 0u8);
+}

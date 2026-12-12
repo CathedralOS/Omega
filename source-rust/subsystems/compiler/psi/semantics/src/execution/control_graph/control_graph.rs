@@ -346,40 +346,47 @@ fn validate_indexed_control_graph(
     Ok(indexed)
 }
 
-fn finished_indices(
+fn finished_indices_with_cycle_flag(
     entry_index: usize,
     target_offsets: &[usize],
     target_slots: &[usize],
-) -> Vec<usize> {
+) -> (Vec<usize>, Vec<u8>, bool) {
     let block_count = target_offsets.len().saturating_sub(1);
-    let mut entered = vec![false; block_count];
+    // 0 = unseen, 1 = active on DFS stack, 2 = finished.
+    let mut visit_state = vec![0u8; block_count];
     let mut finished = Vec::with_capacity(block_count);
-    entered[entry_index] = true;
+    let mut has_back_edge = false;
+    visit_state[entry_index] = 1;
     let mut pending = vec![(entry_index, 0usize)];
     while let Some((block_index, position)) = pending.last_mut() {
         let current = *block_index;
         let edges = &target_slots[target_offsets[current]..target_offsets[current + 1]];
         let Some(&target_index) = edges.get(*position) else {
+            visit_state[current] = 2;
             finished.push(current);
             pending.pop();
             continue;
         };
         *position += 1;
-        if !entered[target_index] {
-            entered[target_index] = true;
-            pending.push((target_index, 0));
+        match visit_state[target_index] {
+            0 => {
+                visit_state[target_index] = 1;
+                pending.push((target_index, 0));
+            }
+            1 => {
+                has_back_edge = true;
+            }
+            _ => {}
         }
     }
-    finished
+    (finished, visit_state, has_back_edge)
 }
 
-fn cyclic_components_from(indexed: &IndexedSuccessors) -> Vec<Vec<BlockId>> {
+fn cyclic_components_from_finished(
+    indexed: &IndexedSuccessors,
+    finished: Vec<usize>,
+) -> Vec<Vec<BlockId>> {
     let count = indexed.outgoing.len();
-    let finished = finished_indices(
-        indexed.entry_index,
-        &indexed.target_offsets,
-        &indexed.target_slots,
-    );
     let mut incoming_offsets = vec![0usize; count + 1];
     for &target_index in &indexed.target_slots {
         incoming_offsets[target_index + 1] += 1;
@@ -404,24 +411,35 @@ fn cyclic_components_from(indexed: &IndexedSuccessors) -> Vec<Vec<BlockId>> {
             continue;
         }
         assigned[root_index] = true;
-        let mut component = vec![indexed.outgoing[root_index].0];
-        pending.push(root_index);
-        while let Some(block_index) = pending.pop() {
-            let preds =
-                &incoming_slots[incoming_offsets[block_index]..incoming_offsets[block_index + 1]];
-            for &pred_index in preds {
-                if !assigned[pred_index] {
-                    assigned[pred_index] = true;
-                    component.push(indexed.outgoing[pred_index].0);
-                    pending.push(pred_index);
-                }
+        let root_preds =
+            &incoming_slots[incoming_offsets[root_index]..incoming_offsets[root_index + 1]];
+        let mut component: Option<Vec<BlockId>> = None;
+        for &pred_index in root_preds {
+            if !assigned[pred_index] {
+                assigned[pred_index] = true;
+                let members = component.get_or_insert_with(|| vec![indexed.outgoing[root_index].0]);
+                members.push(indexed.outgoing[pred_index].0);
+                pending.push(pred_index);
             }
         }
-        if component.len() > 1 && !component.is_sorted() {
-            component.sort_unstable();
-        }
-        if component.len() > 1 || indexed.targets_of(root_index).contains(&root_index) {
-            components.push(component);
+        if let Some(mut members) = component {
+            while let Some(block_index) = pending.pop() {
+                let preds = &incoming_slots
+                    [incoming_offsets[block_index]..incoming_offsets[block_index + 1]];
+                for &pred_index in preds {
+                    if !assigned[pred_index] {
+                        assigned[pred_index] = true;
+                        members.push(indexed.outgoing[pred_index].0);
+                        pending.push(pred_index);
+                    }
+                }
+            }
+            if !members.is_sorted() {
+                members.sort_unstable();
+            }
+            components.push(members);
+        } else if indexed.targets_of(root_index).contains(&root_index) {
+            components.push(vec![indexed.outgoing[root_index].0]);
         }
     }
     if components.len() > 1 && !components.is_sorted() {
@@ -433,8 +451,26 @@ fn cyclic_components_from(indexed: &IndexedSuccessors) -> Vec<Vec<BlockId>> {
 pub fn control_cycle_members(
     machine: &TerminalMachine,
 ) -> Result<Vec<Vec<BlockId>>, ControlGraphError> {
-    let indexed = validate_indexed_control_graph(machine)?;
-    Ok(cyclic_components_from(&indexed))
+    let indexed = index_successors_from(machine.entry, successors(machine))?;
+    let (finished, visit_state, has_back_edge) = finished_indices_with_cycle_flag(
+        indexed.entry_index,
+        &indexed.target_offsets,
+        &indexed.target_slots,
+    );
+    if finished.len() < indexed.outgoing.len()
+        && let Some((index, _)) = visit_state
+            .iter()
+            .enumerate()
+            .find(|(_, state)| **state == 0)
+    {
+        return Err(ControlGraphError::UnreachableBlock(
+            indexed.outgoing[index].0,
+        ));
+    }
+    if !has_back_edge {
+        return Ok(Vec::new());
+    }
+    Ok(cyclic_components_from_finished(&indexed, finished))
 }
 
 pub(crate) fn validate_control_graph(machine: &TerminalMachine) -> Result<(), ControlGraphError> {
@@ -444,7 +480,7 @@ pub(crate) fn validate_control_graph(machine: &TerminalMachine) -> Result<(), Co
 pub fn reverse_postorder(machine: &TerminalMachine) -> Vec<BlockId> {
     let indexed =
         index_successors_from(machine.entry, successors(machine)).expect("validated control graph");
-    let mut finished = finished_indices(
+    let (mut finished, _, _) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,
         &indexed.target_slots,
@@ -484,12 +520,10 @@ impl DominatorTree {
     }
 }
 
-fn dominators_from(indexed: &IndexedSuccessors) -> DominatorTree {
-    let mut ordered_indices = finished_indices(
-        indexed.entry_index,
-        &indexed.target_offsets,
-        &indexed.target_slots,
-    );
+fn dominators_from_finished(
+    indexed: &IndexedSuccessors,
+    mut ordered_indices: Vec<usize>,
+) -> DominatorTree {
     ordered_indices.reverse();
     let count = ordered_indices.len();
     let mut rpo_of_slot = vec![usize::MAX; indexed.outgoing.len()];
@@ -527,14 +561,34 @@ fn dominators_from(indexed: &IndexedSuccessors) -> DominatorTree {
 }
 
 pub fn checked_dominators(machine: &TerminalMachine) -> Result<DominatorTree, ControlGraphError> {
-    let indexed = validate_indexed_control_graph(machine)?;
-    Ok(dominators_from(&indexed))
+    let indexed = index_successors_from(machine.entry, successors(machine))?;
+    let (finished, visit_state, _) = finished_indices_with_cycle_flag(
+        indexed.entry_index,
+        &indexed.target_offsets,
+        &indexed.target_slots,
+    );
+    if finished.len() < indexed.outgoing.len()
+        && let Some((index, _)) = visit_state
+            .iter()
+            .enumerate()
+            .find(|(_, state)| **state == 0)
+    {
+        return Err(ControlGraphError::UnreachableBlock(
+            indexed.outgoing[index].0,
+        ));
+    }
+    Ok(dominators_from_finished(&indexed, finished))
 }
 
 pub fn dominators(machine: &TerminalMachine) -> DominatorTree {
     let indexed =
         index_successors_from(machine.entry, successors(machine)).expect("validated control graph");
-    dominators_from(&indexed)
+    let (finished, _, _) = finished_indices_with_cycle_flag(
+        indexed.entry_index,
+        &indexed.target_offsets,
+        &indexed.target_slots,
+    );
+    dominators_from_finished(&indexed, finished)
 }
 
 pub fn control_cycle_identity(
