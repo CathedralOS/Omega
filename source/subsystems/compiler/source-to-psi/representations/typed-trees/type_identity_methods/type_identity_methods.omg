@@ -76,21 +76,22 @@ public machine unwrap_closed_field_owner(
     machine walk(
         table: @[TypeWrapperNode],
         idx: u64,
-        fuel: u64
+        rem_hops: u64
     ) -> FieldOwnerResult
         requires idx < table.length
+        requires rem_hops <= table.length
         reaches none
-        terminates by fuel
+        terminates by rem_hops
     {
         let node: TypeWrapperNode = table[idx];
         match node.kind == WRAP_CONSTRAINED || node.kind == WRAP_LAYOUT_STORAGE {
             true ->
-                match fuel == 0u64 {
+                match rem_hops == 0u64 {
                     true -> FieldOwnerResult { ok: false, type_index: 0u64, data_symbol: INVALID_ID },
                     false ->
                         match node.has_inner && node.inner_index < table.length {
                             false -> FieldOwnerResult { ok: false, type_index: 0u64, data_symbol: INVALID_ID },
-                            true -> walk(table, node.inner_index, fuel - 1u64)
+                            true -> walk(table, node.inner_index, rem_hops - 1u64)
                         }
                 },
             false ->
@@ -185,21 +186,22 @@ public machine formal_type_restates_domain(
         idx: u64,
         dom_sym: u32,
         sem_id: u32,
-        fuel: u64
+        rem_hops: u64
     ) -> bool
         requires idx < table.length
+        requires rem_hops <= table.length
         reaches none
-        terminates by fuel
+        terminates by rem_hops
     {
         let node: TypeWrapperNode = table[idx];
         match node.kind == WRAP_REFERENCE {
             true ->
-                match fuel == 0u64 {
+                match rem_hops == 0u64 {
                     true -> false,
                     false ->
                         match node.has_inner && node.inner_index < table.length {
                             false -> false,
-                            true -> walk(table, node.inner_index, dom_sym, sem_id, fuel - 1u64)
+                            true -> walk(table, node.inner_index, dom_sym, sem_id, rem_hops - 1u64)
                         }
                 },
             false ->
@@ -209,12 +211,12 @@ public machine formal_type_restates_domain(
                         match node.constraint_is_declared && node.constraint_domain_symbol == dom_sym && node.constraint_semantic_id == sem_id {
                             true -> true,
                             false ->
-                                match fuel == 0u64 {
+                                match rem_hops == 0u64 {
                                     true -> false,
                                     false ->
                                         match node.has_inner && node.inner_index < table.length {
                                             false -> false,
-                                            true -> walk(table, node.inner_index, dom_sym, sem_id, fuel - 1u64)
+                                            true -> walk(table, node.inner_index, dom_sym, sem_id, rem_hops - 1u64)
                                         }
                                 }
                         }

@@ -320,7 +320,7 @@ machine expand_alias_step(
     sp: u64,
     leaves: @mutable [u64],
     leaf_len: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> AliasExpandOutcome
     requires visited.length == nodes.length
     requires stack_nodes.length == stack_is_finish.length
@@ -328,10 +328,11 @@ machine expand_alias_step(
     requires stack_nodes.length <= 1000000u64
     requires leaf_len <= leaves.length
     requires leaves.length <= 1000000u64
+    requires rem_unvisited <= 1000000u64
     reaches none
-    terminates by fuel
+    terminates by 1000001u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> AliasExpandOutcome { status: EXPAND_OK, leaf_count: leaf_len },
         false -> {
             let next_sp: u64 = sp - 1u64;
@@ -343,7 +344,7 @@ machine expand_alias_step(
                     match is_finish == 1u8 {
                         true -> {
                             visited[node_id] = VISIT_COMPLETE;
-                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, fuel - 1u64)
+                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, rem_unvisited)
                         },
                         false -> {
                             let node: AliasNode = nodes[node_id];
@@ -351,7 +352,7 @@ machine expand_alias_step(
                                 false ->
                                     match contains_u64(leaves, leaf_len, node_id, 0u64) {
                                         true ->
-                                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, fuel - 1u64),
+                                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, rem_unvisited),
                                         false ->
                                             match leaf_len == leaves.length {
                                                 true -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: leaf_len },
@@ -366,7 +367,7 @@ machine expand_alias_step(
                                                         next_sp,
                                                         leaves,
                                                         leaf_len + 1u64,
-                                                        fuel - 1u64
+                                                        rem_unvisited
                                                     )
                                                 }
                                             }
@@ -375,42 +376,46 @@ machine expand_alias_step(
                                     let state: u8 = visited[node_id];
                                     match state == VISIT_COMPLETE {
                                         true ->
-                                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, fuel - 1u64),
+                                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, rem_unvisited),
                                         false ->
                                             match state == VISIT_ACTIVE {
                                                 true -> AliasExpandOutcome { status: EXPAND_CYCLE, leaf_count: leaf_len },
                                                 false ->
                                                     match node.child_start >= node.child_end || node.child_end > children.length {
                                                         true -> AliasExpandOutcome { status: EXPAND_EMPTY_ALIAS, leaf_count: leaf_len },
-                                                        false -> {
-                                                            visited[node_id] = VISIT_ACTIVE;
-                                                            let stack_cap: u64 = stack_nodes.length;
-                                                            stack_nodes[next_sp] = node_id;
-                                                            stack_is_finish[next_sp] = 1u8;
-                                                            let pushed_sp: u64 = push_children_rev(
-                                                                children,
-                                                                node.child_start,
-                                                                node.child_end,
-                                                                stack_nodes,
-                                                                stack_is_finish,
-                                                                next_sp + 1u64
-                                                            );
-                                                            match pushed_sp > stack_cap {
+                                                        false ->
+                                                            match rem_unvisited == 0u64 {
                                                                 true -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: leaf_len },
-                                                                false ->
-                                                                    expand_alias_step(
-                                                                        nodes,
+                                                                false -> {
+                                                                    visited[node_id] = VISIT_ACTIVE;
+                                                                    let stack_cap: u64 = stack_nodes.length;
+                                                                    stack_nodes[next_sp] = node_id;
+                                                                    stack_is_finish[next_sp] = 1u8;
+                                                                    let pushed_sp: u64 = push_children_rev(
                                                                         children,
-                                                                        visited,
+                                                                        node.child_start,
+                                                                        node.child_end,
                                                                         stack_nodes,
                                                                         stack_is_finish,
-                                                                        pushed_sp,
-                                                                        leaves,
-                                                                        leaf_len,
-                                                                        fuel - 1u64
-                                                                    )
+                                                                        next_sp + 1u64
+                                                                    );
+                                                                    match pushed_sp <= stack_cap && 1000001u64 * (rem_unvisited - 1u64) + pushed_sp < 1000001u64 * rem_unvisited + sp {
+                                                                        false -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: leaf_len },
+                                                                        true ->
+                                                                            expand_alias_step(
+                                                                                nodes,
+                                                                                children,
+                                                                                visited,
+                                                                                stack_nodes,
+                                                                                stack_is_finish,
+                                                                                pushed_sp,
+                                                                                leaves,
+                                                                                leaf_len,
+                                                                                rem_unvisited - 1u64
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                             }
                                     }
@@ -441,7 +446,12 @@ public machine expand_alias_members(
     requires leaves.length <= 1000000u64
     reaches none
 {
-    stack_nodes[0u64] = root;
-    stack_is_finish[0u64] = 0u8;
-    expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, 1u64, leaves, 0u64, 256u64)
+    match nodes.length > 1000000u64 {
+        true -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: 0u64 },
+        false -> {
+            stack_nodes[0u64] = root;
+            stack_is_finish[0u64] = 0u8;
+            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, 1u64, leaves, 0u64, nodes.length)
+        }
+    }
 }

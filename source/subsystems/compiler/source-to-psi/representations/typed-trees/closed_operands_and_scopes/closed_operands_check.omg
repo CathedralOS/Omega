@@ -53,12 +53,13 @@ public machine is_declared_in_owner_chain_loop(
     node_count: u64,
     param_parent: u64,
     curr_owner: u64,
-    fuel: u64
+    rem_hops: u64
 ) -> bool
     requires node_count <= nodes.length
-    terminates by fuel
+    requires rem_hops <= node_count
+    terminates by rem_hops
 {
-    match fuel == 0u64 || curr_owner == 0u64 {
+    match rem_hops == 0u64 || curr_owner == 0u64 {
         true -> false,
         false ->
             match param_parent == curr_owner {
@@ -71,7 +72,7 @@ public machine is_declared_in_owner_chain_loop(
                             let node: SymbolNode = nodes[pos];
                             match node.realization_owner != 0u64 && node.realization_owner == param_parent {
                                 true -> true,
-                                false -> is_declared_in_owner_chain_loop(nodes, node_count, param_parent, node.parent, fuel - 1u64)
+                                false -> is_declared_in_owner_chain_loop(nodes, node_count, param_parent, node.parent, rem_hops - 1u64)
                             }
                         }
                     }

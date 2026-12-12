@@ -166,27 +166,26 @@ machine bsearch_decl_loop(
     sym_idx: u64,
     sym_gen: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> BoundaryLookupResult
     requires count <= entries.length
     requires lo <= hi
     requires hi <= count
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> BoundaryLookupResult { found: false, handle: 0u64 },
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < count {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 true -> {
                     let entry: BoundaryDeclEntry = entries[mid];
                     match entry.sym_idx == sym_idx && entry.sym_gen == sym_gen {
                         true -> BoundaryLookupResult { found: true, handle: entry.handle },
                         false ->
                             match sym_key_lt(entry.sym_idx, entry.sym_gen, sym_idx, sym_gen) {
-                                true -> bsearch_decl_loop(entries, count, sym_idx, sym_gen, mid + 1u64, hi, fuel - 1u64),
-                                false -> bsearch_decl_loop(entries, count, sym_idx, sym_gen, lo, mid, fuel - 1u64)
+                                true -> bsearch_decl_loop(entries, count, sym_idx, sym_gen, mid + 1u64, hi),
+                                false -> bsearch_decl_loop(entries, count, sym_idx, sym_gen, lo, mid)
                             }
                     }
                 },
@@ -204,7 +203,7 @@ public machine lookup_boundary_declaration(
 ) -> BoundaryLookupResult
     requires count <= entries.length
 {
-    bsearch_decl_loop(entries, count, sym_idx, sym_gen, 0u64, count, count)
+    bsearch_decl_loop(entries, count, sym_idx, sym_gen, 0u64, count)
 }
 
 machine insert_wanted_sorted(
@@ -280,27 +279,26 @@ machine bsearch_wanted_loop(
     count: u64,
     target: WantedServiceKey,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires count <= wanted.length
     requires lo <= hi
     requires hi <= count
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> count,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < count {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 true -> {
                     let cur: WantedServiceKey = wanted[mid];
                     match wanted_key_eq(cur, target) {
                         true -> mid,
                         false ->
                             match wanted_key_lt(cur, target) {
-                                true -> bsearch_wanted_loop(wanted, count, target, mid + 1u64, hi, fuel - 1u64),
-                                false -> bsearch_wanted_loop(wanted, count, target, lo, mid, fuel - 1u64)
+                                true -> bsearch_wanted_loop(wanted, count, target, mid + 1u64, hi),
+                                false -> bsearch_wanted_loop(wanted, count, target, lo, mid)
                             }
                     }
                 },
@@ -337,7 +335,7 @@ machine scan_catalog_loop(
                         app_id: rec.app_id,
                         position: 0u64
                     };
-                    let hit: u64 = bsearch_wanted_loop(wanted, wanted_count, probe, 0u64, wanted_count, wanted_count);
+                    let hit: u64 = bsearch_wanted_loop(wanted, wanted_count, probe, 0u64, wanted_count);
                     match hit < wanted_count {
                         false -> scan_catalog_loop(wanted, wanted_count, records, record_count, retained, idx + 1u64),
                         true -> {
