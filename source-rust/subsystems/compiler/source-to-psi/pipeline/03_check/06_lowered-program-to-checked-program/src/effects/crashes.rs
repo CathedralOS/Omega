@@ -209,12 +209,29 @@ fn operation_site<'a>(
                     "instruction requires a disabled CPU feature",
                 ));
             }
-            // Each missing extension is independently sufficient to fault.
-            // Keep this predicate independent of the published crash routes.
-            requirements.push(Proposition::Implication {
-                premise: Box::new(Proposition::CpuSupports(feature)),
-                conclusion: Box::new(Proposition::Falsehood),
-            });
+            // Each missing extension is independently sufficient to fault on its ISA.
+            // Guarding with the ISA baseline lets portable cross-arch wrappers write
+            // `(sse2 && !x86_ext) || (neon && !arm_ext)` while remaining implied by
+            // single-arch `!cpu_supports(feature)` routes.
+            let baseline = match feature {
+                language_core::cpu_features::CpuFeature::X86_64(_) => {
+                    language_core::cpu_features::CpuFeature::X86_64(
+                        language_core::cpu_features::X86TargetFeature::Sse2,
+                    )
+                }
+                language_core::cpu_features::CpuFeature::Aarch64(_) => {
+                    language_core::cpu_features::CpuFeature::Aarch64(
+                        language_core::cpu_features::Aarch64TargetFeature::Neon,
+                    )
+                }
+            };
+            requirements.push(Proposition::Conjunction(vec![
+                Proposition::CpuSupports(baseline),
+                Proposition::Implication {
+                    premise: Box::new(Proposition::CpuSupports(feature)),
+                    conclusion: Box::new(Proposition::Falsehood),
+                },
+            ]));
         }
         if !requirements.is_empty() {
             return Ok(Guard::Route(if requirements.len() == 1 {

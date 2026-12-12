@@ -1588,7 +1588,8 @@ public machine mm_clmul_fold_si128(
     acc: @M128i,
     k: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq) || !|arm|::cpu_supports(|arm|::Feature::Pmull)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
 {
     mutable out: [u8; 16];
     asm { vclmul_step out, acc.bytes, k.bytes }
