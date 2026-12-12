@@ -1,0 +1,1688 @@
+// Native geometry closed-module ownership, obligation fact lookup, runtime
+// index resolution, callable binding/invocation sealing, boundary call-origin
+// verification, installed-interrupt authorization, and normalized foreign
+// callback roster checks.
+//
+// Mirrors:
+// - `preparation/native_geometry.rs`
+// - `preparation/callable_bindings.rs`
+// - `preparation/callable_invocations.rs`
+// - `preparation/installed_interrupts.rs`
+// - `preparation/interrupt_installation.rs`
+// - `preparation/legalization/obligations.rs`
+// - `preparation/legalization/runtime_indices.rs`
+// - `preparation/legalization/scalar_graph/call_origin.rs`
+// - `preparation/legalization/scalar_graph/normalized_foreign.rs`
+// - `preparation/legalization/source/custody.rs`
+
+public const SCALAR_KIND_BOOL: u8 = 0u8;
+public const SCALAR_KIND_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_FLOAT32: u8 = 2u8;
+public const SCALAR_KIND_FLOAT64: u8 = 3u8;
+public const SCALAR_KIND_CALLABLE: u8 = 4u8;
+
+public const INTEGER_SIGN_UNSIGNED: u8 = 0u8;
+public const INTEGER_SIGN_SIGNED: u8 = 1u8;
+
+public const OWNER_KIND_OPERATION: u8 = 0u8;
+public const OWNER_KIND_EDGE: u8 = 1u8;
+public const OWNER_KIND_BLOCK: u8 = 2u8;
+public const OWNER_KIND_TERMINATOR: u8 = 3u8;
+
+public const CALL_ORIGIN_AUTHORED: u8 = 0u8;
+public const CALL_ORIGIN_PROGRAM_ENTRY: u8 = 1u8;
+public const CALL_ORIGIN_INSTALLED_PROVIDER: u8 = 2u8;
+
+public const INVOCATION_SITE_OPERATION: u8 = 0u8;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+
+public const INTERRUPT_ROLE_VALIDATE: u8 = 0u8;
+public const INTERRUPT_ROLE_WORK: u8 = 1u8;
+
+public const AUDIT_OK: u8 = 0u8;
+public const AUDIT_PROFILE_OR_PSI_MISMATCH: u8 = 1u8;
+public const AUDIT_DUPLICATE_OR_UNSORTED_PROVIDER: u8 = 2u8;
+public const AUDIT_QUALIFIED_NUMERIC_MISMATCH: u8 = 3u8;
+public const AUDIT_INVALID_CALL_ORIGIN: u8 = 4u8;
+public const AUDIT_AUTHORED_EXTERNAL_COMPLETION: u8 = 5u8;
+public const AUDIT_INTERRUPT_COHORT_MISMATCH: u8 = 6u8;
+public const AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE: u8 = 7u8;
+public const AUDIT_INTERRUPT_OPERAND_OR_HELPER_MISMATCH: u8 = 8u8;
+public const AUDIT_INTERRUPT_DECLARATION_MISMATCH: u8 = 9u8;
+public const AUDIT_INTERRUPT_SOURCE_REPLAY_MISMATCH: u8 = 10u8;
+public const AUDIT_CALLBACK_DUPLICATE_ROSTER: u8 = 11u8;
+public const AUDIT_CALLBACK_MISSING_REGISTRAR_OR_CALL: u8 = 12u8;
+public const AUDIT_CALLBACK_COUNT_MISMATCH: u8 = 13u8;
+public const AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID: u8 = 14u8;
+public const AUDIT_CALLBACK_DESTINATION_INVALID: u8 = 15u8;
+public const AUDIT_CALLBACK_MULTIPLE_WHOLE_PARAMETERS: u8 = 16u8;
+public const AUDIT_CALLABLE_BINDING_MISMATCH: u8 = 17u8;
+
+public data ClosedModuleHandle [copy] {
+    psi_hash: u64;
+    owner_token: u64;
+}
+
+public data ClosedScalarEntry [copy] {
+    kind: u8;
+    sign: u8;
+    bits: u16;
+}
+
+public data ObligationFactRow [copy] {
+    machine_identifier: u32;
+    owner_kind: u8;
+    owner_identifier: u32;
+    obligation_identifier: u32;
+    fact_identity: u64;
+}
+
+public data ObligationLookup [copy] {
+    found: bool;
+    fact_identity: u64;
+}
+
+public data RuntimeIndexRow [copy] {
+    operand_value: u32;
+    scalar_kind: u8;
+    stride: u32;
+    has_extent: bool;
+    extent: u64;
+    obligation_identifier: u32;
+}
+
+public data LegalizedIndexRow [copy] {
+    operand_value: u32;
+    scalar_kind: u8;
+    stride: u32;
+    has_extent: bool;
+    extent: u64;
+    obligation_identifier: u32;
+    accepted_fact: u64;
+}
+
+public data IndexResolutionResult [copy] {
+    ok: bool;
+    resolved_count: u64;
+}
+
+public data PlanHeaderIdentity [copy] {
+    psi_hash: u64;
+    unit_hash: u64;
+    schedule_hash: u64;
+    entry_machine: u32;
+    function_count: u64;
+}
+
+public data ProgramEntryBinding [copy] {
+    present: bool;
+    boundary_identifier: u32;
+    entry_machine: u32;
+    source_signature_hash: u64;
+}
+
+public data BoundaryCallRow [copy] {
+    caller_machine: u32;
+    psi_operation: u32;
+    origin_kind: u8;
+    boundary_identifier: u32;
+    origin_boundary_identifier: u32;
+    expected_callee: u32;
+    actual_callee: u32;
+    callee_is_machine: bool;
+    source_signature_hash: u64;
+    claim_sources_hash: u64;
+    receipts_hash: u64;
+    is_external_completion: bool;
+}
+
+public data InstalledProviderRow [copy] {
+    caller_machine: u32;
+    site_kind: u8;
+    site_identifier: u32;
+    boundary_identifier: u32;
+    candidate_machine: u32;
+    provider_boundary_identifier: u32;
+    claim_sources_hash: u64;
+    receipts_hash: u64;
+}
+
+public data QualifiedNumericDeclarationRow [copy] {
+    boundary_identifier: u32;
+    is_qualified: bool;
+    declaration_hash: u64;
+    builtin_operation_code: u16;
+    builtin_format_code: u8;
+    admission_valid: bool;
+}
+
+public data QualifiedNumericOperationRow [copy] {
+    boundary_identifier: u32;
+    realization_operation_code: u16;
+    realization_format_code: u8;
+    execution_is_builtin: bool;
+    execution_operation_code: u16;
+    execution_format_code: u8;
+}
+
+public data SourceBoundaryCallRow [copy] {
+    machine_identifier: u32;
+    psi_operation: u32;
+    boundary_identifier: u32;
+    scalar_argument_count: u32;
+    structural_arguments_hash: u64;
+    single_token_place: u32;
+    structural_argument_count: u32;
+}
+
+public data InterruptOperationRow [copy] {
+    machine_identifier: u32;
+    psi_operation: u32;
+    is_install: bool;
+    boundary_identifier: u32;
+    arguments_hash: u64;
+    token_place: u32;
+    helper_verified: bool;
+    validator_role: u8;
+    validator_callee: u32;
+    work_role: u8;
+    work_callee: u32;
+    declaration_is_install: bool;
+}
+
+public data AdmittedInterruptScopeRow [copy] {
+    machine_identifier: u32;
+    psi_operation: u32;
+    boundary_identifier: u32;
+    arguments_hash: u64;
+    validator_callee: u32;
+    work_callee: u32;
+}
+
+public data CallbackRosterRow [copy] {
+    registrar_machine: u32;
+    terminal_operation: u32;
+    placement_index: u32;
+    thunk_placement_index: u32;
+    plan_hash: u64;
+    callback_valid: bool;
+    shape_bytes: u32;
+    shape_alignment: u16;
+    placement_bytes: u32;
+    placement_alignment: u16;
+    destination_is_field: bool;
+    has_field_placements: bool;
+    destination_parameter: u32;
+    application_parameter: u32;
+    access_root_matches: bool;
+    destination_identifier: u32;
+}
+
+public data ForeignCallSiteRow [copy] {
+    machine_identifier: u32;
+    psi_operation: u32;
+    plan_hash: u64;
+}
+
+public data CheckedBoundaryBodyRow [copy] {
+    boundary_identifier: u32;
+    machine_identifier: u32;
+}
+
+public data CheckedBoundaryBodiesResult [copy] {
+    status: u8;
+    body_count: u64;
+}
+
+machine scalar_entry_less_than(
+    left_entry: ClosedScalarEntry,
+    right_entry: ClosedScalarEntry
+) -> bool {
+    left_entry.kind < right_entry.kind || (left_entry.kind == right_entry.kind && left_entry.sign < right_entry.sign) || (left_entry.kind == right_entry.kind
+        && left_entry.sign == right_entry.sign && left_entry.bits < right_entry.bits)
+}
+
+machine scalar_entry_equal(
+    left_entry: ClosedScalarEntry,
+    right_entry: ClosedScalarEntry
+) -> bool {
+    left_entry.kind == right_entry.kind && left_entry.sign == right_entry.sign && left_entry.bits == right_entry.bits
+}
+
+machine search_closed_scalar_loop(
+    catalog: @[ClosedScalarEntry],
+    low_index: u64,
+    high_index: u64,
+    query: ClosedScalarEntry,
+    remaining_steps: u64
+) -> bool
+    requires low_index <= high_index && high_index <= catalog.length
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && low_index < high_index {
+        false -> false,
+        _ -> {
+            let span: u64 = high_index - low_index;
+            let midpoint: u64 = low_index + (span / 2u64);
+            match midpoint < high_index {
+                false -> false,
+                _ -> {
+                    let current_entry: ClosedScalarEntry = catalog[midpoint];
+                    match scalar_entry_equal(current_entry, query) {
+                        true -> true,
+                        _ ->
+                            match scalar_entry_less_than(current_entry, query) {
+                                true -> search_closed_scalar_loop(catalog, midpoint + 1u64, high_index, query, remaining_steps - 1u64),
+                                _ -> search_closed_scalar_loop(catalog, low_index, midpoint, query, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact port of `native_geometry.rs::accepted_types` + `ModuleTypes::retains`.
+// Enforces BOTH matching PSI hash AND exact owner token (refusing another owner
+// with identical bytes), rejects symbolic integer widths (`bits == 0`), and
+// binary-searches the sorted closed-scalar catalog.
+public machine accepted_closed_type(
+    closed_module: ClosedModuleHandle,
+    expected_psi_hash: u64,
+    expected_owner_token: u64,
+    catalog: @[ClosedScalarEntry],
+    catalog_count: u64,
+    query: ClosedScalarEntry
+) -> bool
+    requires catalog_count <= catalog.length
+{
+    match closed_module.psi_hash == expected_psi_hash && closed_module.owner_token == expected_owner_token {
+        false -> false,
+        _ ->
+            match query.kind == SCALAR_KIND_INTEGER && query.bits == 0u16 {
+                true -> false,
+                _ -> search_closed_scalar_loop(catalog, 0u64, catalog_count, query, 65u64)
+            }
+    }
+}
+
+machine obligation_key_equal(
+    row: ObligationFactRow,
+    machine_identifier: u32,
+    owner_kind: u8,
+    owner_identifier: u32,
+    obligation_identifier: u32
+) -> bool {
+    row.machine_identifier == machine_identifier && row.owner_kind == owner_kind && row.owner_identifier == owner_identifier && row.obligation_identifier == obligation_identifier
+}
+
+machine obligation_key_less_than(
+    row: ObligationFactRow,
+    machine_identifier: u32,
+    owner_kind: u8,
+    owner_identifier: u32,
+    obligation_identifier: u32
+) -> bool {
+    row.machine_identifier < machine_identifier || (row.machine_identifier == machine_identifier && row.owner_kind < owner_kind) || (row.machine_identifier == machine_identifier
+        && row.owner_kind == owner_kind && row.owner_identifier < owner_identifier) || (row.machine_identifier == machine_identifier && row.owner_kind == owner_kind
+        && row.owner_identifier == owner_identifier && row.obligation_identifier < obligation_identifier)
+}
+
+machine search_obligation_fact_loop(
+    facts: @[ObligationFactRow],
+    low_index: u64,
+    high_index: u64,
+    machine_identifier: u32,
+    owner_kind: u8,
+    owner_identifier: u32,
+    obligation_identifier: u32,
+    remaining_steps: u64
+) -> ObligationLookup
+    requires low_index <= high_index && high_index <= facts.length
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && low_index < high_index {
+        false -> ObligationLookup { found: false, fact_identity: 0u64 },
+        _ -> {
+            let span: u64 = high_index - low_index;
+            let midpoint: u64 = low_index + (span / 2u64);
+            match midpoint < high_index {
+                false -> ObligationLookup { found: false, fact_identity: 0u64 },
+                _ -> {
+                    let current_fact: ObligationFactRow = facts[midpoint];
+                    match obligation_key_equal(current_fact, machine_identifier, owner_kind, owner_identifier, obligation_identifier) {
+                        true -> ObligationLookup { found: true, fact_identity: current_fact.fact_identity },
+                        _ ->
+                            match obligation_key_less_than(current_fact, machine_identifier, owner_kind, owner_identifier, obligation_identifier) {
+                                true ->
+                                    search_obligation_fact_loop(
+                                        facts,
+                                        midpoint + 1u64,
+                                        high_index,
+                                        machine_identifier,
+                                        owner_kind,
+                                        owner_identifier,
+                                        obligation_identifier,
+                                        remaining_steps - 1u64
+                                    ),
+                                _ ->
+                                    search_obligation_fact_loop(
+                                        facts,
+                                        low_index,
+                                        midpoint,
+                                        machine_identifier,
+                                        owner_kind,
+                                        owner_identifier,
+                                        obligation_identifier,
+                                        remaining_steps - 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact O(log N) port of `legalization/obligations.rs::retained_fact`.
+public machine lookup_retained_obligation_fact(
+    facts: @[ObligationFactRow],
+    fact_count: u64,
+    machine_identifier: u32,
+    owner_kind: u8,
+    owner_identifier: u32,
+    obligation_identifier: u32
+) -> ObligationLookup
+    requires fact_count <= facts.length
+{
+    search_obligation_fact_loop(facts, 0u64, fact_count, machine_identifier, owner_kind, owner_identifier, obligation_identifier, 65u64)
+}
+
+machine resolve_runtime_indices_loop(
+    facts: @[ObligationFactRow],
+    fact_count: u64,
+    machine_identifier: u32,
+    owner_kind: u8,
+    owner_identifier: u32,
+    indices: @[RuntimeIndexRow],
+    index_count: u64,
+    output: @mutable [LegalizedIndexRow],
+    cursor: u64
+) -> IndexResolutionResult
+    requires fact_count <= facts.length && index_count <= indices.length
+    requires index_count <= output.length && cursor <= index_count
+    ensures result.resolved_count <= index_count
+    terminates by index_count - cursor
+{
+    transition cursor < index_count {
+        false -> IndexResolutionResult { ok: true, resolved_count: cursor },
+        _ -> {
+            let current_index: RuntimeIndexRow = indices[cursor];
+            let lookup: ObligationLookup = lookup_retained_obligation_fact(
+                facts,
+                fact_count,
+                machine_identifier,
+                owner_kind,
+                owner_identifier,
+                current_index.obligation_identifier
+            );
+            match lookup.found {
+                false -> IndexResolutionResult { ok: false, resolved_count: 0u64 },
+                _ -> {
+                    output[cursor] = LegalizedIndexRow {
+                        operand_value: current_index.operand_value,
+                        scalar_kind: current_index.scalar_kind,
+                        stride: current_index.stride,
+                        has_extent: current_index.has_extent,
+                        extent: current_index.extent,
+                        obligation_identifier: current_index.obligation_identifier,
+                        accepted_fact: lookup.fact_identity
+                    };
+                    resolve_runtime_indices_loop(
+                        facts,
+                        fact_count,
+                        machine_identifier,
+                        owner_kind,
+                        owner_identifier,
+                        indices,
+                        index_count,
+                        output,
+                        cursor + 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Exact port of `legalization/runtime_indices.rs::retained_operands`.
+public machine resolve_retained_runtime_indices(
+    facts: @[ObligationFactRow],
+    fact_count: u64,
+    machine_identifier: u32,
+    owner_kind: u8,
+    owner_identifier: u32,
+    indices: @[RuntimeIndexRow],
+    index_count: u64,
+    output: @mutable [LegalizedIndexRow]
+) -> IndexResolutionResult
+    requires fact_count <= facts.length && index_count <= indices.length
+    ensures result.resolved_count <= index_count
+{
+    match index_count <= output.length {
+        false -> IndexResolutionResult { ok: false, resolved_count: 0u64 },
+        _ -> resolve_runtime_indices_loop(facts, fact_count, machine_identifier, owner_kind, owner_identifier, indices, index_count, output, 0u64)
+    }
+}
+
+// Exact port of `legalization/source/custody.rs::validate_source_custody`.
+public machine validate_source_custody_headers(
+    target_header: PlanHeaderIdentity,
+    abstract_header: PlanHeaderIdentity,
+    unit_header: PlanHeaderIdentity
+) -> bool {
+    target_header.psi_hash == abstract_header.psi_hash && target_header.psi_hash == unit_header.psi_hash && target_header.entry_machine == abstract_header.entry_machine
+        && target_header.entry_machine == unit_header.entry_machine && target_header.function_count == abstract_header.function_count && target_header.function_count == unit_header.function_count
+}
+
+// Exact 4-tuple sealing check from `callable_invocations.rs::for_target`.
+public machine validate_callable_invocation_sealing(
+    prepared_header: PlanHeaderIdentity,
+    target_header: PlanHeaderIdentity
+) -> bool {
+    prepared_header.psi_hash == target_header.psi_hash && prepared_header.unit_hash == target_header.unit_hash && prepared_header.schedule_hash == target_header.schedule_hash
+        && prepared_header.entry_machine == target_header.entry_machine
+}
+
+machine machine_exists_loop(
+    module_machines: @[u32],
+    machine_count: u64,
+    target_machine: u32,
+    cursor: u64
+) -> bool
+    requires machine_count <= module_machines.length && cursor <= machine_count
+    terminates by machine_count - cursor
+{
+    transition cursor < machine_count {
+        false -> false,
+        _ ->
+            match module_machines[cursor] == target_machine {
+                true -> true,
+                _ -> machine_exists_loop(module_machines, machine_count, target_machine, cursor + 1u64)
+            }
+    }
+}
+
+machine count_matching_source_boundary_calls_loop(
+    source_calls: @[SourceBoundaryCallRow],
+    source_count: u64,
+    machine_identifier: u32,
+    psi_operation: u32,
+    cursor: u64,
+    matched_count: u64,
+    matched_boundary: u32
+) -> u64
+    requires source_count <= source_calls.length && cursor <= source_count && matched_count <= cursor
+    terminates by source_count - cursor
+{
+    transition cursor < source_count {
+        false -> matched_count,
+        _ -> {
+            let source_row: SourceBoundaryCallRow = source_calls[cursor];
+            match source_row.machine_identifier == machine_identifier && source_row.psi_operation == psi_operation {
+                true ->
+                    match source_row.boundary_identifier == matched_boundary {
+                        true ->
+                            count_matching_source_boundary_calls_loop(
+                                source_calls,
+                                source_count,
+                                machine_identifier,
+                                psi_operation,
+                                cursor + 1u64,
+                                matched_count + 1u64,
+                                matched_boundary
+                            ),
+                        _ -> 2u64
+                    },
+                _ ->
+                    count_matching_source_boundary_calls_loop(
+                        source_calls,
+                        source_count,
+                        machine_identifier,
+                        psi_operation,
+                        cursor + 1u64,
+                        matched_count,
+                        matched_boundary
+                    )
+            }
+        }
+    }
+}
+
+machine checked_body_less_than(
+    left_body: CheckedBoundaryBodyRow,
+    right_body: CheckedBoundaryBodyRow
+) -> bool {
+    left_body.boundary_identifier < right_body.boundary_identifier || (left_body.boundary_identifier == right_body.boundary_identifier && left_body.machine_identifier < right_body.machine_identifier)
+}
+
+machine checked_body_equal(
+    left_body: CheckedBoundaryBodyRow,
+    right_body: CheckedBoundaryBodyRow
+) -> bool {
+    left_body.boundary_identifier == right_body.boundary_identifier && left_body.machine_identifier == right_body.machine_identifier
+}
+
+machine insert_sorted_unique_body_shift(
+    output: @mutable [CheckedBoundaryBodyRow],
+    position: u64,
+    candidate: CheckedBoundaryBodyRow
+)
+    requires position < output.length
+    terminates by position
+{
+    transition position > 0u64 {
+        false -> {
+            output[0u64] = candidate;
+        },
+        _ -> {
+            let prior_body: CheckedBoundaryBodyRow = output[position - 1u64];
+            match checked_body_less_than(candidate, prior_body) {
+                true -> {
+                    output[position] = prior_body;
+                    insert_sorted_unique_body_shift(output, position - 1u64, candidate)
+                },
+                _ -> {
+                    output[position] = candidate;
+                }
+            }
+        }
+    }
+}
+
+machine checked_body_present_loop(
+    output: @[CheckedBoundaryBodyRow],
+    written_count: u64,
+    candidate: CheckedBoundaryBodyRow,
+    cursor: u64
+) -> bool
+    requires written_count <= output.length && cursor <= written_count
+    terminates by written_count - cursor
+{
+    transition cursor < written_count {
+        false -> false,
+        _ ->
+            match checked_body_equal(output[cursor], candidate) {
+                true -> true,
+                _ -> checked_body_present_loop(output, written_count, candidate, cursor + 1u64)
+            }
+    }
+}
+
+machine collect_checked_boundary_bodies_loop(
+    calls: @[BoundaryCallRow],
+    call_count: u64,
+    module_machines: @[u32],
+    machine_count: u64,
+    source_calls: @[SourceBoundaryCallRow],
+    source_count: u64,
+    output: @mutable [CheckedBoundaryBodyRow],
+    cursor: u64,
+    written_count: u64
+) -> CheckedBoundaryBodiesResult
+    requires call_count <= calls.length && machine_count <= module_machines.length
+    requires source_count <= source_calls.length && cursor <= call_count && written_count <= output.length
+    ensures result.body_count <= output.length
+    terminates by call_count - cursor
+{
+    transition cursor < call_count {
+        false -> CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count },
+        _ -> {
+            let call_row: BoundaryCallRow = calls[cursor];
+            let valid_origin_kind: bool = call_row.origin_kind == CALL_ORIGIN_AUTHORED || call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY || call_row.origin_kind == CALL_ORIGIN_INSTALLED_PROVIDER;
+            match valid_origin_kind {
+                false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
+                _ ->
+                    match call_row.is_external_completion || call_row.origin_kind == CALL_ORIGIN_AUTHORED {
+                        true ->
+                            collect_checked_boundary_bodies_loop(
+                                calls,
+                                call_count,
+                                module_machines,
+                                machine_count,
+                                source_calls,
+                                source_count,
+                                output,
+                                cursor + 1u64,
+                                written_count
+                            ),
+                        _ -> {
+                            let callee_matches: bool = call_row.callee_is_machine && call_row.actual_callee == call_row.expected_callee;
+                            let caller_present: bool = machine_exists_loop(module_machines, machine_count, call_row.caller_machine, 0u64);
+                            let selected_present: bool = machine_exists_loop(module_machines, machine_count, call_row.expected_callee, 0u64);
+                            let exact_source_count: u64 = count_matching_source_boundary_calls_loop(
+                                source_calls,
+                                source_count,
+                                call_row.caller_machine,
+                                call_row.psi_operation,
+                                0u64,
+                                0u64,
+                                call_row.boundary_identifier
+                            );
+                            match callee_matches && caller_present && selected_present && exact_source_count == 1u64 {
+                                false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
+                                _ -> {
+                                    let candidate: CheckedBoundaryBodyRow = CheckedBoundaryBodyRow {
+                                        boundary_identifier: call_row.boundary_identifier,
+                                        machine_identifier: call_row.expected_callee
+                                    };
+                                    match checked_body_present_loop(@output[..], written_count, candidate, 0u64) {
+                                        true ->
+                                            collect_checked_boundary_bodies_loop(
+                                                calls,
+                                                call_count,
+                                                module_machines,
+                                                machine_count,
+                                                source_calls,
+                                                source_count,
+                                                output,
+                                                cursor + 1u64,
+                                                written_count
+                                            ),
+                                        _ ->
+                                            match written_count < output.length {
+                                                false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
+                                                _ -> {
+                                                    insert_sorted_unique_body_shift(output, written_count, candidate);
+                                                    collect_checked_boundary_bodies_loop(
+                                                        calls,
+                                                        call_count,
+                                                        module_machines,
+                                                        machine_count,
+                                                        source_calls,
+                                                        source_count,
+                                                        output,
+                                                        cursor + 1u64,
+                                                        written_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `callable_bindings.rs::from_target_plan` + `checked_boundary_bodies`.
+public machine collect_checked_boundary_bodies(
+    lowering_psi_hash: u64,
+    lowering_entry_machine: u32,
+    target_psi_hash: u64,
+    target_entry_machine: u32,
+    calls: @[BoundaryCallRow],
+    call_count: u64,
+    module_machines: @[u32],
+    machine_count: u64,
+    source_calls: @[SourceBoundaryCallRow],
+    source_count: u64,
+    output: @mutable [CheckedBoundaryBodyRow]
+) -> CheckedBoundaryBodiesResult
+    requires call_count <= calls.length && machine_count <= module_machines.length
+    requires source_count <= source_calls.length
+    ensures result.body_count <= output.length
+{
+    match lowering_psi_hash == target_psi_hash && lowering_entry_machine == target_entry_machine {
+        false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
+        _ -> collect_checked_boundary_bodies_loop(calls, call_count, module_machines, machine_count, source_calls, source_count, output, 0u64, 0u64)
+    }
+}
+
+machine provider_key_less_than(
+    left_provider: InstalledProviderRow,
+    right_provider: InstalledProviderRow
+) -> bool {
+    left_provider.caller_machine < right_provider.caller_machine || (left_provider.caller_machine == right_provider.caller_machine && left_provider.site_kind < right_provider.site_kind)
+        || (left_provider.caller_machine == right_provider.caller_machine && left_provider.site_kind == right_provider.site_kind && left_provider.site_identifier < right_provider.site_identifier)
+        || (left_provider.caller_machine == right_provider.caller_machine && left_provider.site_kind == right_provider.site_kind && left_provider.site_identifier == right_provider.site_identifier
+        && left_provider.boundary_identifier < right_provider.boundary_identifier)
+}
+
+machine verify_strictly_sorted_providers_loop(
+    installed_providers: @[InstalledProviderRow],
+    installed_count: u64,
+    cursor: u64
+) -> bool
+    requires installed_count <= installed_providers.length && cursor <= installed_count
+    terminates by installed_count - cursor
+{
+    transition cursor < installed_count {
+        false -> true,
+        _ ->
+            match cursor == 0u64 {
+                true -> verify_strictly_sorted_providers_loop(installed_providers, installed_count, cursor + 1u64),
+                _ ->
+                    match provider_key_less_than(installed_providers[cursor - 1u64], installed_providers[cursor]) {
+                        false -> false,
+                        _ -> verify_strictly_sorted_providers_loop(installed_providers, installed_count, cursor + 1u64)
+                    }
+            }
+    }
+}
+
+machine provider_row_matches_key(
+    row: InstalledProviderRow,
+    caller_machine: u32,
+    site_kind: u8,
+    site_identifier: u32,
+    boundary_identifier: u32
+) -> bool {
+    row.caller_machine == caller_machine && row.site_kind == site_kind && row.site_identifier == site_identifier && row.boundary_identifier == boundary_identifier
+}
+
+machine provider_row_less_than_key(
+    row: InstalledProviderRow,
+    caller_machine: u32,
+    site_kind: u8,
+    site_identifier: u32,
+    boundary_identifier: u32
+) -> bool {
+    row.caller_machine < caller_machine || (row.caller_machine == caller_machine && row.site_kind < site_kind) || (row.caller_machine == caller_machine
+        && row.site_kind == site_kind && row.site_identifier < site_identifier) || (row.caller_machine == caller_machine && row.site_kind == site_kind
+        && row.site_identifier == site_identifier && row.boundary_identifier < boundary_identifier)
+}
+
+machine find_installed_provider_loop(
+    installed_providers: @[InstalledProviderRow],
+    low_index: u64,
+    high_index: u64,
+    caller_machine: u32,
+    site_kind: u8,
+    site_identifier: u32,
+    boundary_identifier: u32,
+    not_found_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= installed_providers.length
+    requires not_found_index <= installed_providers.length
+    ensures result <= installed_providers.length
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && low_index < high_index {
+        false -> not_found_index,
+        _ -> {
+            let span: u64 = high_index - low_index;
+            let midpoint: u64 = low_index + (span / 2u64);
+            match midpoint < high_index {
+                false -> not_found_index,
+                _ -> {
+                    let current_provider: InstalledProviderRow = installed_providers[midpoint];
+                    match provider_row_matches_key(current_provider, caller_machine, site_kind, site_identifier, boundary_identifier) {
+                        true -> midpoint,
+                        _ ->
+                            match provider_row_less_than_key(current_provider, caller_machine, site_kind, site_identifier, boundary_identifier) {
+                                true ->
+                                    find_installed_provider_loop(
+                                        installed_providers,
+                                        midpoint + 1u64,
+                                        high_index,
+                                        caller_machine,
+                                        site_kind,
+                                        site_identifier,
+                                        boundary_identifier,
+                                        not_found_index,
+                                        remaining_steps - 1u64
+                                    ),
+                                _ ->
+                                    find_installed_provider_loop(
+                                        installed_providers,
+                                        low_index,
+                                        midpoint,
+                                        caller_machine,
+                                        site_kind,
+                                        site_identifier,
+                                        boundary_identifier,
+                                        not_found_index,
+                                        remaining_steps - 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_numeric_declaration_matches(
+    declarations: @[QualifiedNumericDeclarationRow],
+    declaration_count: u64,
+    boundary_identifier: u32,
+    cursor: u64,
+    matched_count: u64
+) -> u64
+    requires declaration_count <= declarations.length && cursor <= declaration_count && matched_count <= cursor
+    terminates by declaration_count - cursor
+{
+    transition cursor < declaration_count {
+        false -> matched_count,
+        _ ->
+            match declarations[cursor].boundary_identifier == boundary_identifier {
+                true -> count_numeric_declaration_matches(declarations, declaration_count, boundary_identifier, cursor + 1u64, matched_count + 1u64),
+                _ -> count_numeric_declaration_matches(declarations, declaration_count, boundary_identifier, cursor + 1u64, matched_count)
+            }
+    }
+}
+
+machine find_numeric_declaration_index(
+    declarations: @[QualifiedNumericDeclarationRow],
+    declaration_count: u64,
+    boundary_identifier: u32,
+    cursor: u64
+) -> u64
+    requires declaration_count <= declarations.length && cursor <= declaration_count
+    ensures result <= declaration_count
+    terminates by declaration_count - cursor
+{
+    transition cursor < declaration_count {
+        false -> declaration_count,
+        _ ->
+            match declarations[cursor].boundary_identifier == boundary_identifier {
+                true -> cursor,
+                _ -> find_numeric_declaration_index(declarations, declaration_count, boundary_identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine validate_qualified_numeric_loop(
+    operations: @[QualifiedNumericOperationRow],
+    operation_count: u64,
+    retained_declarations: @[QualifiedNumericDeclarationRow],
+    retained_count: u64,
+    has_canonical_module: bool,
+    canonical_declarations: @[QualifiedNumericDeclarationRow],
+    canonical_count: u64,
+    cursor: u64
+) -> u8
+    requires operation_count <= operations.length
+    requires retained_count <= retained_declarations.length
+    requires canonical_count <= canonical_declarations.length
+    requires cursor <= operation_count
+    terminates by operation_count - cursor
+{
+    transition cursor < operation_count {
+        false -> AUDIT_OK,
+        _ -> {
+            let numeric_operation: QualifiedNumericOperationRow = operations[cursor];
+            let retained_matches: u64 = count_numeric_declaration_matches(
+                retained_declarations,
+                retained_count,
+                numeric_operation.boundary_identifier,
+                0u64,
+                0u64
+            );
+            match retained_matches == 1u64 {
+                false -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
+                _ -> {
+                    let retained_index: u64 = find_numeric_declaration_index(retained_declarations, retained_count, numeric_operation.boundary_identifier, 0u64);
+                    match retained_index < retained_count {
+                        false -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
+                        _ -> {
+                            let retained_declaration: QualifiedNumericDeclarationRow = retained_declarations[retained_index];
+                            match has_canonical_module {
+                                false ->
+                                    match retained_declaration.is_qualified {
+                                        true -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
+                                        _ ->
+                                            validate_qualified_numeric_loop(
+                                                operations,
+                                                operation_count,
+                                                retained_declarations,
+                                                retained_count,
+                                                has_canonical_module,
+                                                canonical_declarations,
+                                                canonical_count,
+                                                cursor + 1u64
+                                            )
+                                    },
+                                _ -> {
+                                    let canonical_matches: u64 = count_numeric_declaration_matches(
+                                        canonical_declarations,
+                                        canonical_count,
+                                        numeric_operation.boundary_identifier,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match canonical_matches == 1u64 {
+                                        false -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
+                                        _ -> {
+                                            let canonical_index: u64 = find_numeric_declaration_index(
+                                                canonical_declarations,
+                                                canonical_count,
+                                                numeric_operation.boundary_identifier,
+                                                0u64
+                                            );
+                                            match canonical_index < canonical_count {
+                                                false -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
+                                                _ -> {
+                                                    let canonical_declaration: QualifiedNumericDeclarationRow = canonical_declarations[canonical_index];
+                                                    let either_qualified: bool = retained_declaration.is_qualified || canonical_declaration.is_qualified;
+                                                    match either_qualified {
+                                                        false ->
+                                                            validate_qualified_numeric_loop(
+                                                                operations,
+                                                                operation_count,
+                                                                retained_declarations,
+                                                                retained_count,
+                                                                has_canonical_module,
+                                                                canonical_declarations,
+                                                                canonical_count,
+                                                                cursor + 1u64
+                                                            ),
+                                                        _ -> {
+                                                            let declarations_agree: bool = retained_declaration.is_qualified == canonical_declaration.is_qualified
+                                                                && retained_declaration.declaration_hash == canonical_declaration.declaration_hash
+                                                                && canonical_declaration.admission_valid;
+                                                            let execution_matches: bool = numeric_operation.execution_is_builtin && numeric_operation.realization_operation_code == canonical_declaration.builtin_operation_code
+                                                                && numeric_operation.realization_format_code == canonical_declaration.builtin_format_code
+                                                                && numeric_operation.execution_operation_code == canonical_declaration.builtin_operation_code
+                                                                && numeric_operation.execution_format_code == canonical_declaration.builtin_format_code;
+                                                            match declarations_agree && execution_matches {
+                                                                false -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
+                                                                _ ->
+                                                                    validate_qualified_numeric_loop(
+                                                                        operations,
+                                                                        operation_count,
+                                                                        retained_declarations,
+                                                                        retained_count,
+                                                                        has_canonical_module,
+                                                                        canonical_declarations,
+                                                                        canonical_count,
+                                                                        cursor + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact port of `call_origin.rs::validate_qualified_numeric_executions`.
+public machine validate_qualified_numeric_executions(
+    operations: @[QualifiedNumericOperationRow],
+    operation_count: u64,
+    retained_declarations: @[QualifiedNumericDeclarationRow],
+    retained_count: u64,
+    has_canonical_module: bool,
+    canonical_declarations: @[QualifiedNumericDeclarationRow],
+    canonical_count: u64
+) -> u8
+    requires operation_count <= operations.length
+    requires retained_count <= retained_declarations.length
+    requires canonical_count <= canonical_declarations.length
+{
+    validate_qualified_numeric_loop(
+        operations,
+        operation_count,
+        retained_declarations,
+        retained_count,
+        has_canonical_module,
+        canonical_declarations,
+        canonical_count,
+        0u64
+    )
+}
+
+machine validate_boundary_calls_loop(
+    program_entry: ProgramEntryBinding,
+    installed_providers: @[InstalledProviderRow],
+    installed_count: u64,
+    calls: @[BoundaryCallRow],
+    call_count: u64,
+    cursor: u64
+) -> u8
+    requires installed_count <= installed_providers.length
+    requires call_count <= calls.length && cursor <= call_count
+    terminates by call_count - cursor
+{
+    transition cursor < call_count {
+        false -> AUDIT_OK,
+        _ -> {
+            let call_row: BoundaryCallRow = calls[cursor];
+            match call_row.origin_kind == CALL_ORIGIN_AUTHORED {
+                true ->
+                    match call_row.is_external_completion {
+                        true -> AUDIT_AUTHORED_EXTERNAL_COMPLETION,
+                        _ -> validate_boundary_calls_loop(program_entry, installed_providers, installed_count, calls, call_count, cursor + 1u64)
+                    },
+                _ ->
+                    match call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY {
+                        true -> {
+                            let boundaries_agree: bool = match call_row.is_external_completion {
+                                true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
+                                _ -> true
+                            };
+                            let entry_matches: bool = program_entry.present && boundaries_agree && program_entry.boundary_identifier == call_row.boundary_identifier
+                                && program_entry.entry_machine == call_row.expected_callee && program_entry.source_signature_hash == call_row.source_signature_hash
+                                && call_row.callee_is_machine && call_row.actual_callee == call_row.expected_callee;
+                            match entry_matches {
+                                false -> AUDIT_INVALID_CALL_ORIGIN,
+                                _ -> validate_boundary_calls_loop(program_entry, installed_providers, installed_count, calls, call_count, cursor + 1u64)
+                            }
+                        },
+                        _ ->
+                            match call_row.origin_kind == CALL_ORIGIN_INSTALLED_PROVIDER {
+                                true -> {
+                                    let boundaries_agree: bool = match call_row.is_external_completion {
+                                        true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
+                                        _ -> true
+                                    };
+                                    let site_kind: u8 = match call_row.is_external_completion {
+                                        true -> INVOCATION_SITE_EXTERNAL_COMPLETION,
+                                        _ -> INVOCATION_SITE_OPERATION
+                                    };
+                                    let provider_index: u64 = find_installed_provider_loop(
+                                        installed_providers,
+                                        0u64,
+                                        installed_count,
+                                        call_row.caller_machine,
+                                        site_kind,
+                                        call_row.psi_operation,
+                                        call_row.boundary_identifier,
+                                        installed_count,
+                                        65u64
+                                    );
+                                    match boundaries_agree && provider_index < installed_count {
+                                        false -> AUDIT_INVALID_CALL_ORIGIN,
+                                        _ -> {
+                                            let expected_provider: InstalledProviderRow = installed_providers[provider_index];
+                                            let provider_matches: bool = expected_provider.provider_boundary_identifier == call_row.boundary_identifier
+                                                && expected_provider.candidate_machine == call_row.expected_callee && call_row.callee_is_machine
+                                                && call_row.actual_callee == expected_provider.candidate_machine && expected_provider.claim_sources_hash == call_row.claim_sources_hash
+                                                && expected_provider.receipts_hash == call_row.receipts_hash;
+                                            match provider_matches {
+                                                false -> AUDIT_INVALID_CALL_ORIGIN,
+                                                _ ->
+                                                    validate_boundary_calls_loop(
+                                                        program_entry,
+                                                        installed_providers,
+                                                        installed_count,
+                                                        calls,
+                                                        call_count,
+                                                        cursor + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> AUDIT_INVALID_CALL_ORIGIN
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `call_origin.rs::validate_boundary_origins`.
+public machine validate_boundary_origins(
+    target_psi_hash: u64,
+    has_target_context: bool,
+    context_psi_hash: u64,
+    profile_matches_native: bool,
+    profile_realizes_target: bool,
+    has_installation: bool,
+    installation_psi_hash: u64,
+    program_entry: ProgramEntryBinding,
+    installed_providers: @[InstalledProviderRow],
+    installed_count: u64,
+    calls: @[BoundaryCallRow],
+    call_count: u64
+) -> u8
+    requires installed_count <= installed_providers.length && call_count <= calls.length
+{
+    let context_valid: bool = profile_matches_native && profile_realizes_target && (!has_target_context || context_psi_hash == target_psi_hash)
+        && (!has_installation || installation_psi_hash == target_psi_hash);
+    match context_valid {
+        false -> AUDIT_PROFILE_OR_PSI_MISMATCH,
+        _ -> {
+            let effective_installed_count: u64 = match has_installation {
+                true -> installed_count,
+                _ -> 0u64
+            };
+            match verify_strictly_sorted_providers_loop(installed_providers, effective_installed_count, 0u64) {
+                false -> AUDIT_DUPLICATE_OR_UNSORTED_PROVIDER,
+                _ -> validate_boundary_calls_loop(program_entry, installed_providers, effective_installed_count, calls, call_count, 0u64)
+            }
+        }
+    }
+}
+
+machine count_admitted_scopes_loop(
+    scopes: @[AdmittedInterruptScopeRow],
+    scope_count: u64,
+    machine_identifier: u32,
+    psi_operation: u32,
+    cursor: u64,
+    matched_count: u64
+) -> u64
+    requires scope_count <= scopes.length && cursor <= scope_count && matched_count <= cursor
+    terminates by scope_count - cursor
+{
+    transition cursor < scope_count {
+        false -> matched_count,
+        _ -> {
+            let scope_row: AdmittedInterruptScopeRow = scopes[cursor];
+            match scope_row.machine_identifier == machine_identifier && scope_row.psi_operation == psi_operation {
+                true -> count_admitted_scopes_loop(scopes, scope_count, machine_identifier, psi_operation, cursor + 1u64, matched_count + 1u64),
+                _ -> count_admitted_scopes_loop(scopes, scope_count, machine_identifier, psi_operation, cursor + 1u64, matched_count)
+            }
+        }
+    }
+}
+
+machine find_admitted_scope_loop(
+    scopes: @[AdmittedInterruptScopeRow],
+    scope_count: u64,
+    machine_identifier: u32,
+    psi_operation: u32,
+    cursor: u64
+) -> u64
+    requires scope_count <= scopes.length && cursor <= scope_count
+    ensures result <= scope_count
+    terminates by scope_count - cursor
+{
+    transition cursor < scope_count {
+        false -> scope_count,
+        _ -> {
+            let scope_row: AdmittedInterruptScopeRow = scopes[cursor];
+            match scope_row.machine_identifier == machine_identifier && scope_row.psi_operation == psi_operation {
+                true -> cursor,
+                _ -> find_admitted_scope_loop(scopes, scope_count, machine_identifier, psi_operation, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine source_matches_interrupt_helper_loop(
+    source_calls: @[SourceBoundaryCallRow],
+    source_count: u64,
+    interrupt_operation: InterruptOperationRow,
+    cursor: u64
+) -> bool
+    requires source_count <= source_calls.length && cursor <= source_count
+    terminates by source_count - cursor
+{
+    transition cursor < source_count {
+        false -> false,
+        _ -> {
+            let source_row: SourceBoundaryCallRow = source_calls[cursor];
+            let matched: bool = match interrupt_operation.is_install {
+                true ->
+                    source_row.machine_identifier == interrupt_operation.machine_identifier && source_row.psi_operation == interrupt_operation.psi_operation
+                        && source_row.boundary_identifier == interrupt_operation.boundary_identifier && source_row.scalar_argument_count == 0u32
+                        && source_row.structural_arguments_hash == interrupt_operation.arguments_hash,
+                _ ->
+                    source_row.machine_identifier == interrupt_operation.machine_identifier && source_row.psi_operation == interrupt_operation.psi_operation
+                        && source_row.boundary_identifier == interrupt_operation.boundary_identifier && source_row.scalar_argument_count == 0u32
+                        && source_row.structural_argument_count == 1u32 && source_row.single_token_place == interrupt_operation.token_place
+            };
+            match matched {
+                true -> true,
+                _ -> source_matches_interrupt_helper_loop(source_calls, source_count, interrupt_operation, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine authorize_installed_interrupts_loop(
+    operations: @[InterruptOperationRow],
+    operation_count: u64,
+    scopes: @[AdmittedInterruptScopeRow],
+    scope_count: u64,
+    source_calls: @[SourceBoundaryCallRow],
+    source_count: u64,
+    check_source_replay: bool,
+    cursor: u64
+) -> u8
+    requires operation_count <= operations.length && scope_count <= scopes.length
+    requires source_count <= source_calls.length && cursor <= operation_count
+    terminates by operation_count - cursor
+{
+    transition cursor < operation_count {
+        false -> AUDIT_OK,
+        _ -> {
+            let interrupt_operation: InterruptOperationRow = operations[cursor];
+            let operation_status: u8 = match interrupt_operation.is_install {
+                false ->
+                    match interrupt_operation.helper_verified {
+                        false -> AUDIT_INTERRUPT_OPERAND_OR_HELPER_MISMATCH,
+                        _ -> AUDIT_OK
+                    },
+                _ -> {
+                    let matched_scope_count: u64 = count_admitted_scopes_loop(
+                        scopes,
+                        scope_count,
+                        interrupt_operation.machine_identifier,
+                        interrupt_operation.psi_operation,
+                        0u64,
+                        0u64
+                    );
+                    match matched_scope_count == 1u64 {
+                        false -> AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE,
+                        _ -> {
+                            let scope_index: u64 = find_admitted_scope_loop(
+                                scopes,
+                                scope_count,
+                                interrupt_operation.machine_identifier,
+                                interrupt_operation.psi_operation,
+                                0u64
+                            );
+                            match scope_index < scope_count {
+                                false -> AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE,
+                                _ -> {
+                                    let scope_row: AdmittedInterruptScopeRow = scopes[scope_index];
+                                    let operands_and_helpers_ok: bool = scope_row.boundary_identifier == interrupt_operation.boundary_identifier
+                                        && scope_row.arguments_hash == interrupt_operation.arguments_hash && interrupt_operation.validator_role == INTERRUPT_ROLE_VALIDATE
+                                        && interrupt_operation.validator_callee == scope_row.validator_callee && interrupt_operation.work_role == INTERRUPT_ROLE_WORK
+                                        && interrupt_operation.work_callee == scope_row.work_callee;
+                                    match operands_and_helpers_ok {
+                                        false -> AUDIT_INTERRUPT_OPERAND_OR_HELPER_MISMATCH,
+                                        _ ->
+                                            match interrupt_operation.declaration_is_install {
+                                                false -> AUDIT_INTERRUPT_DECLARATION_MISMATCH,
+                                                _ -> AUDIT_OK
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match operation_status == AUDIT_OK {
+                false -> operation_status,
+                _ ->
+                    match check_source_replay {
+                        false ->
+                            authorize_installed_interrupts_loop(
+                                operations,
+                                operation_count,
+                                scopes,
+                                scope_count,
+                                source_calls,
+                                source_count,
+                                check_source_replay,
+                                cursor + 1u64
+                            ),
+                        _ ->
+                            match source_matches_interrupt_helper_loop(source_calls, source_count, interrupt_operation, 0u64) {
+                                false -> AUDIT_INTERRUPT_SOURCE_REPLAY_MISMATCH,
+                                _ ->
+                                    authorize_installed_interrupts_loop(
+                                        operations,
+                                        operation_count,
+                                        scopes,
+                                        scope_count,
+                                        source_calls,
+                                        source_count,
+                                        check_source_replay,
+                                        cursor + 1u64
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `installed_interrupts.rs::{authorize_target, validate_target}`
+// and `interrupt_installation.rs::validate_target`.
+public machine authorize_installed_interrupts(
+    target_psi_hash: u64,
+    cohort_psi_hash: u64,
+    operations: @[InterruptOperationRow],
+    operation_count: u64,
+    scopes: @[AdmittedInterruptScopeRow],
+    scope_count: u64,
+    source_calls: @[SourceBoundaryCallRow],
+    source_count: u64,
+    check_source_replay: bool
+) -> u8
+    requires operation_count <= operations.length && scope_count <= scopes.length
+    requires source_count <= source_calls.length
+{
+    match cohort_psi_hash == target_psi_hash {
+        false -> AUDIT_INTERRUPT_COHORT_MISMATCH,
+        _ -> authorize_installed_interrupts_loop(operations, operation_count, scopes, scope_count, source_calls, source_count, check_source_replay, 0u64)
+    }
+}
+
+machine prior_callback_duplicates_roster_loop(
+    callbacks: @[CallbackRosterRow],
+    current_index: u64,
+    terminal_operation: u32,
+    placement_index: u32,
+    cursor: u64
+) -> bool
+    requires current_index <= callbacks.length && cursor <= current_index
+    terminates by current_index - cursor
+{
+    transition cursor < current_index {
+        false -> false,
+        _ -> {
+            let prior_row: CallbackRosterRow = callbacks[cursor];
+            match prior_row.terminal_operation == terminal_operation && prior_row.placement_index == placement_index {
+                true -> true,
+                _ -> prior_callback_duplicates_roster_loop(callbacks, current_index, terminal_operation, placement_index, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine count_matching_foreign_calls_loop(
+    foreign_calls: @[ForeignCallSiteRow],
+    foreign_count: u64,
+    machine_identifier: u32,
+    psi_operation: u32,
+    cursor: u64,
+    matched_count: u64
+) -> u64
+    requires foreign_count <= foreign_calls.length && cursor <= foreign_count && matched_count <= cursor
+    terminates by foreign_count - cursor
+{
+    transition cursor < foreign_count {
+        false -> matched_count,
+        _ -> {
+            let site: ForeignCallSiteRow = foreign_calls[cursor];
+            match site.machine_identifier == machine_identifier && site.psi_operation == psi_operation {
+                true -> count_matching_foreign_calls_loop(foreign_calls, foreign_count, machine_identifier, psi_operation, cursor + 1u64, matched_count + 1u64),
+                _ -> count_matching_foreign_calls_loop(foreign_calls, foreign_count, machine_identifier, psi_operation, cursor + 1u64, matched_count)
+            }
+        }
+    }
+}
+
+machine find_matching_foreign_call_loop(
+    foreign_calls: @[ForeignCallSiteRow],
+    foreign_count: u64,
+    machine_identifier: u32,
+    psi_operation: u32,
+    cursor: u64
+) -> u64
+    requires foreign_count <= foreign_calls.length && cursor <= foreign_count
+    ensures result <= foreign_count
+    terminates by foreign_count - cursor
+{
+    transition cursor < foreign_count {
+        false -> foreign_count,
+        _ -> {
+            let site: ForeignCallSiteRow = foreign_calls[cursor];
+            match site.machine_identifier == machine_identifier && site.psi_operation == psi_operation {
+                true -> cursor,
+                _ -> find_matching_foreign_call_loop(foreign_calls, foreign_count, machine_identifier, psi_operation, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_callback_roster_loop(
+    callbacks: @[CallbackRosterRow],
+    callback_count: u64,
+    foreign_calls: @[ForeignCallSiteRow],
+    foreign_count: u64,
+    cursor: u64
+) -> u8
+    requires callback_count <= callbacks.length && foreign_count <= foreign_calls.length
+    requires cursor <= callback_count
+    terminates by callback_count - cursor
+{
+    transition cursor < callback_count {
+        false -> AUDIT_OK,
+        _ -> {
+            let callback_row: CallbackRosterRow = callbacks[cursor];
+            match prior_callback_duplicates_roster_loop(callbacks, cursor, callback_row.terminal_operation, callback_row.placement_index, 0u64) {
+                true -> AUDIT_CALLBACK_DUPLICATE_ROSTER,
+                _ -> {
+                    let matching_calls: u64 = count_matching_foreign_calls_loop(
+                        foreign_calls,
+                        foreign_count,
+                        callback_row.registrar_machine,
+                        callback_row.terminal_operation,
+                        0u64,
+                        0u64
+                    );
+                    match matching_calls == 1u64 {
+                        false -> AUDIT_CALLBACK_MISSING_REGISTRAR_OR_CALL,
+                        _ -> {
+                            let call_index: u64 = find_matching_foreign_call_loop(
+                                foreign_calls,
+                                foreign_count,
+                                callback_row.registrar_machine,
+                                callback_row.terminal_operation,
+                                0u64
+                            );
+                            match call_index < foreign_count && foreign_calls[call_index].plan_hash == callback_row.plan_hash {
+                                false -> AUDIT_CALLBACK_MISSING_REGISTRAR_OR_CALL,
+                                _ -> validate_callback_roster_loop(callbacks, callback_count, foreign_calls, foreign_count, cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine destination_in_materializations_loop(
+    materialization_destinations: @[u32],
+    materialization_count: u64,
+    destination_identifier: u32,
+    cursor: u64
+) -> bool
+    requires materialization_count <= materialization_destinations.length && cursor <= materialization_count
+    terminates by materialization_count - cursor
+{
+    transition cursor < materialization_count {
+        false -> false,
+        _ ->
+            match materialization_destinations[cursor] == destination_identifier {
+                true -> true,
+                _ -> destination_in_materializations_loop(materialization_destinations, materialization_count, destination_identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine prior_site_callback_conflicts_loop(
+    callbacks: @[CallbackRosterRow],
+    current_index: u64,
+    registrar_machine: u32,
+    terminal_operation: u32,
+    placement_index: u32,
+    destination_identifier: u32,
+    cursor: u64
+) -> bool
+    requires current_index <= callbacks.length && cursor <= current_index
+    terminates by current_index - cursor
+{
+    transition cursor < current_index {
+        false -> false,
+        _ -> {
+            let prior_row: CallbackRosterRow = callbacks[cursor];
+            let same_site: bool = prior_row.registrar_machine == registrar_machine && prior_row.terminal_operation == terminal_operation;
+            let conflicts: bool = same_site && (prior_row.placement_index == placement_index || prior_row.destination_identifier == destination_identifier);
+            match conflicts {
+                true -> true,
+                _ ->
+                    prior_site_callback_conflicts_loop(
+                        callbacks,
+                        current_index,
+                        registrar_machine,
+                        terminal_operation,
+                        placement_index,
+                        destination_identifier,
+                        cursor + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine validate_site_callbacks_loop(
+    callbacks: @[CallbackRosterRow],
+    callback_count: u64,
+    registrar_machine: u32,
+    terminal_operation: u32,
+    expected_plan_hash: u64,
+    materialization_destinations: @[u32],
+    materialization_count: u64,
+    pointer_bytes: u32,
+    pointer_alignment: u16,
+    cursor: u64,
+    matched_count: u64,
+    whole_parameter_count: u64
+) -> u8
+    requires callback_count <= callbacks.length
+    requires materialization_count <= materialization_destinations.length
+    requires cursor <= callback_count && matched_count <= cursor && whole_parameter_count <= matched_count
+    terminates by callback_count - cursor
+{
+    transition cursor < callback_count {
+        false ->
+            match matched_count == materialization_count {
+                false -> AUDIT_CALLBACK_COUNT_MISMATCH,
+                _ ->
+                    match whole_parameter_count > 1u64 {
+                        true -> AUDIT_CALLBACK_MULTIPLE_WHOLE_PARAMETERS,
+                        _ -> AUDIT_OK
+                    }
+            },
+        _ -> {
+            let callback_row: CallbackRosterRow = callbacks[cursor];
+            let same_site: bool = callback_row.registrar_machine == registrar_machine && callback_row.terminal_operation == terminal_operation;
+            match same_site {
+                false ->
+                    validate_site_callbacks_loop(
+                        callbacks,
+                        callback_count,
+                        registrar_machine,
+                        terminal_operation,
+                        expected_plan_hash,
+                        materialization_destinations,
+                        materialization_count,
+                        pointer_bytes,
+                        pointer_alignment,
+                        cursor + 1u64,
+                        matched_count,
+                        whole_parameter_count
+                    ),
+                _ -> {
+                    let shape_and_thunk_ok: bool = callback_row.plan_hash == expected_plan_hash && callback_row.callback_valid && callback_row.thunk_placement_index == callback_row.placement_index
+                        && callback_row.shape_bytes == callback_row.placement_bytes && callback_row.shape_alignment == callback_row.placement_alignment
+                        && callback_row.shape_bytes == pointer_bytes && callback_row.shape_alignment == pointer_alignment;
+                    match shape_and_thunk_ok {
+                        false -> AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID,
+                        _ -> {
+                            let destination_flag_matches: bool = callback_row.destination_is_field == callback_row.has_field_placements;
+                            let destination_admitted: bool = callback_row.destination_parameter == callback_row.application_parameter && destination_flag_matches
+                                && callback_row.access_root_matches;
+                            let destination_materialized: bool = destination_in_materializations_loop(
+                                materialization_destinations,
+                                materialization_count,
+                                callback_row.destination_identifier,
+                                0u64
+                            );
+                            let duplicate_in_site: bool = prior_site_callback_conflicts_loop(
+                                callbacks,
+                                cursor,
+                                registrar_machine,
+                                terminal_operation,
+                                callback_row.placement_index,
+                                callback_row.destination_identifier,
+                                0u64
+                            );
+                            match destination_admitted && destination_materialized && !duplicate_in_site {
+                                false -> AUDIT_CALLBACK_DESTINATION_INVALID,
+                                _ -> {
+                                    let next_whole_count: u64 = match callback_row.destination_is_field {
+                                        true -> whole_parameter_count,
+                                        _ -> whole_parameter_count + 1u64
+                                    };
+                                    validate_site_callbacks_loop(
+                                        callbacks,
+                                        callback_count,
+                                        registrar_machine,
+                                        terminal_operation,
+                                        expected_plan_hash,
+                                        materialization_destinations,
+                                        materialization_count,
+                                        pointer_bytes,
+                                        pointer_alignment,
+                                        cursor + 1u64,
+                                        matched_count + 1u64,
+                                        next_whole_count
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact port of `normalized_foreign.rs::{validate_native_callback_roster, native_callbacks_at}`.
+public machine validate_normalized_foreign_callbacks(
+    callbacks: @[CallbackRosterRow],
+    callback_count: u64,
+    foreign_calls: @[ForeignCallSiteRow],
+    foreign_count: u64,
+    site_machine: u32,
+    site_operation: u32,
+    site_plan_hash: u64,
+    materialization_destinations: @[u32],
+    materialization_count: u64,
+    pointer_bytes: u32,
+    pointer_alignment: u16
+) -> u8
+    requires callback_count <= callbacks.length
+    requires foreign_count <= foreign_calls.length
+    requires materialization_count <= materialization_destinations.length
+{
+    match pointer_bytes > 65535u32 {
+        true -> AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID,
+        _ -> {
+            let roster_status: u8 = validate_callback_roster_loop(callbacks, callback_count, foreign_calls, foreign_count, 0u64);
+            match roster_status == AUDIT_OK {
+                false -> roster_status,
+                _ ->
+                    validate_site_callbacks_loop(
+                        callbacks,
+                        callback_count,
+                        site_machine,
+                        site_operation,
+                        site_plan_hash,
+                        materialization_destinations,
+                        materialization_count,
+                        pointer_bytes,
+                        pointer_alignment,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+            }
+        }
+    }
+}
