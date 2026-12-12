@@ -1,5 +1,6 @@
 use work_algebra.omg as wa;
 use lengths_and_summaries.omg as ls;
+use inputs_and_estimate.omg as ie;
 
 public trait SourceComplexityTests {
     machine run()
@@ -143,4 +144,194 @@ public machine test_lengths_fuel_and_summary_table()
     require_true(!|ls|::summary_get(@table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64).hit);
     let hit_b: |ls|::SummaryLookup = |ls|::summary_get(@table[..], ctx_collide, @arg_ok[..], 1u64, @lens[..], 1u64);
     require_true(hit_b.hit && !hit_b.traversed && hit_b.channels.normal.bound.offset == 7u64);
+}
+
+public machine test_inputs_traversals_and_triangular_estimate()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. Conjunctive requires maximum extraction: `v <= 100 && v < 65 && v == 80` -> min(100, 64, 80) = 64.
+    let clauses: [|ie|::RequiresClause; 3] = [
+        |ie|::RequiresClause {
+            kind: |ie|::CLAUSE_LE,
+            subject_id: 2u64,
+            has_literal: true,
+            upper_literal: 100u64
+        },
+        |ie|::RequiresClause {
+            kind: |ie|::CLAUSE_LT,
+            subject_id: 2u64,
+            has_literal: true,
+            upper_literal: 65u64
+        },
+        |ie|::RequiresClause {
+            kind: |ie|::CLAUSE_EQ_LEFT,
+            subject_id: 2u64,
+            has_literal: true,
+            upper_literal: 80u64
+        }
+    ];
+    let m_out: |ie|::MaximumOutcome = |ie|::maximum_from_clauses(@clauses[..], 3u64, 2u64, |wa|::FuelState { remaining: 10u64 });
+    require_true(m_out.status == |wa|::STATUS_OK && m_out.has_maximum && m_out.maximum == 64u64 && m_out.fuel.remaining == 7u64);
+
+    // 2. Countdown traversal recognition (`0 < n`), decrement transfer (`n - 1`), successor marking, and transfer check.
+    mutable facts: [|ie|::NumberFact; 16];
+    let lengths: [|ls|::SlotLengthEntry; 1] = [|ls|::SlotLengthEntry { slot_id: 1u64, length: 16u64 }];
+    // v1 = const 0, v2 = header param (bound 64), v3 = const 1, v4 = (0 < v2), v5 = v2 - v3.
+    let f0: |wa|::FuelState = |wa|::FuelState { remaining: 100u64 };
+    let op_zero: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 1u64,
+        kind: |ie|::OP_INT_CONST,
+        has_unsigned_result: true,
+        result_id: 1u64,
+        left_id: 0u64,
+        right_id: 0u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_one: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 2u64,
+        kind: |ie|::OP_INT_CONST,
+        has_unsigned_result: true,
+        result_id: 3u64,
+        left_id: 0u64,
+        right_id: 0u64,
+        const_value: 1u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_guard: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 3u64,
+        kind: |ie|::OP_INT_LT,
+        has_unsigned_result: false,
+        result_id: 4u64,
+        left_id: 1u64,
+        right_id: 2u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let f_zero: |ie|::NumberFact = |ie|::facts_observe_op(@facts[..], op_zero, @lengths[..], 1u64, |ie|::traversal_none());
+    let f_one: |ie|::NumberFact = |ie|::facts_observe_op(@facts[..], op_one, @lengths[..], 1u64, |ie|::traversal_none());
+    let s1: |ie|::FactSetOutcome = |ie|::facts_set(@mutable facts[..], 1u64, f_zero, f0);
+    let s2: |ie|::FactSetOutcome = |ie|::facts_set(
+        @mutable facts[..],
+        2u64,
+        |ie|::number_mark_header(|ie|::number_new(|wa|::bound_units(64u64)), 2u64),
+        s1.fuel
+    );
+    let s3: |ie|::FactSetOutcome = |ie|::facts_set(@mutable facts[..], 3u64, f_one, s2.fuel);
+    require_true(s3.status == |wa|::STATUS_OK);
+
+    let hdr_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 2u64, is_unsigned: true }];
+    let hdr_ops: [|ie|::BlockOp; 2] = [op_zero, op_guard];
+    let trav: |ie|::TraversalSpec = |ie|::recognize_traversal(@hdr_params[..], 1u64, @hdr_ops[..], 2u64, 4u64, @facts[..], 11u64);
+    require_true(trav.found && trav.counter == 2u64 && trav.step == -1i8 && trav.repeat_on_true && trav.count.maximum == 64u64);
+
+    // Observe `v5 = v2 - 1`: gets transfer `(2, -1)` and `successor_serial == 11`.
+    let op_dec: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 4u64,
+        kind: |ie|::OP_EXACT_SUB,
+        has_unsigned_result: true,
+        result_id: 5u64,
+        left_id: 2u64,
+        right_id: 3u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let f_dec: |ie|::NumberFact = |ie|::facts_observe_op(@facts[..], op_dec, @lengths[..], 1u64, trav);
+    require_true(f_dec.present && f_dec.has_transfer && f_dec.transfer_origin == 2u64 && f_dec.transfer_step == -1i8 && f_dec.has_successor && f_dec.successor_serial == 11u64);
+
+    // Before updating header slot 2 to `f_dec`, backedge transfer check fails (step is 0, expected -1); after updating, passes!
+    require_true(|ie|::check_traversal_transfer(trav, @hdr_params[..], 1u64, @facts[..]) == |wa|::STATUS_UNSUPPORTED);
+    let s4: |ie|::FactSetOutcome = |ie|::facts_set(@mutable facts[..], 2u64, f_dec, s3.fuel);
+    require_true(s4.status == |wa|::STATUS_OK);
+    require_true(|ie|::check_traversal_transfer(trav, @hdr_params[..], 1u64, @facts[..]) == |wa|::STATUS_OK);
+
+    // 3. Nested triangular scan estimate (`j = i + 1`, both `i < 20` and `j < 20` -> 190 pairs).
+    let op_add: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 5u64,
+        kind: |ie|::OP_EXACT_ADD,
+        has_unsigned_result: true,
+        result_id: 7u64,
+        left_id: 6u64,
+        right_id: 3u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_lim20: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 6u64,
+        kind: |ie|::OP_INT_CONST,
+        has_unsigned_result: true,
+        result_id: 9u64,
+        left_id: 0u64,
+        right_id: 0u64,
+        const_value: 20u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_lt_i: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 7u64,
+        kind: |ie|::OP_INT_LT,
+        has_unsigned_result: false,
+        result_id: 10u64,
+        left_id: 6u64,
+        right_id: 9u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_lt_j: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 8u64,
+        kind: |ie|::OP_INT_LT,
+        has_unsigned_result: false,
+        result_id: 11u64,
+        left_id: 8u64,
+        right_id: 9u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let jump_ops: [|ie|::BlockOp; 2] = [op_one, op_add];
+    let jump_args: [u64; 2] = [6u64, 7u64];
+    let dest_params: [u64; 2] = [6u64, 8u64];
+    let guard_ops: [|ie|::BlockOp; 3] = [op_lim20, op_lt_i, op_lt_j];
+    let est: |ie|::NestedEstimateOutcome = |ie|::estimate_nested_triangular(
+        @jump_ops[..],
+        2u64,
+        @jump_args[..],
+        @dest_params[..],
+        2u64,
+        @guard_ops[..],
+        3u64,
+        |wa|::FuelState { remaining: 50u64 }
+    );
+    require_true(est.status == |wa|::STATUS_OK && est.found && est.limit == 20u64 && est.pairs == 190u64);
 }
