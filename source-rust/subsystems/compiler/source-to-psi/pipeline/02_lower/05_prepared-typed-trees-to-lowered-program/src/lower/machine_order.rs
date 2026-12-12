@@ -401,8 +401,12 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
             })
             .filter(|&callee_slot| callee_slot != slot)
             .collect();
-        deps.sort_unstable();
-        deps.dedup();
+        if deps.len() > 1 {
+            if !deps.is_sorted() {
+                deps.sort_unstable();
+            }
+            deps.dedup();
+        }
         callees[slot] = deps;
     }
 
@@ -458,7 +462,9 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                             break;
                         }
                     }
-                    members.sort_unstable();
+                    if members.len() > 1 && !members.is_sorted() {
+                        members.sort_unstable();
+                    }
                     sccs.push(members);
                 }
             }
@@ -468,8 +474,9 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     let scc_count = sccs.len();
     let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
     let mut remaining_callees = vec![0usize; scc_count];
+    let mut deps = Vec::new();
     for (scc_id, members) in sccs.iter().enumerate() {
-        let mut deps = Vec::new();
+        deps.clear();
         for &slot in members {
             for &callee_slot in &callees[slot] {
                 let dep_scc = scc_of[callee_slot];
@@ -478,19 +485,24 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                 }
             }
         }
-        deps.sort_unstable();
-        deps.dedup();
+        if deps.len() > 1 {
+            if !deps.is_sorted() {
+                deps.sort_unstable();
+            }
+            deps.dedup();
+        }
         remaining_callees[scc_id] = deps.len();
-        for dep_scc in deps {
+        for &dep_scc in &deps {
             scc_callers[dep_scc].push(scc_id);
         }
     }
     let mut frontier: Vec<usize> = (0..scc_count)
         .filter(|&scc_id| remaining_callees[scc_id] == 0)
         .collect();
+    let mut next = Vec::new();
     let mut waves: Vec<Vec<usize>> = Vec::new();
     while !frontier.is_empty() {
-        let mut next = Vec::new();
+        next.clear();
         let mut wave_slots = Vec::new();
         for &scc_id in &frontier {
             wave_slots.extend_from_slice(&sccs[scc_id]);
@@ -503,10 +515,12 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
         }
         wave_slots.retain(|&slot| is_active[slot]);
         if !wave_slots.is_empty() {
-            wave_slots.sort_unstable();
+            if wave_slots.len() > 1 && !wave_slots.is_sorted() {
+                wave_slots.sort_unstable();
+            }
             waves.push(wave_slots);
         }
-        frontier = next;
+        std::mem::swap(&mut frontier, &mut next);
     }
 
     let mut unapplied = arena::IdSet::new();
@@ -537,7 +551,9 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                     .with_max_len(1)
                     .map(|(ord, index)| (ord, index, plan(&walks, &module.machines[index])))
                     .collect();
-                done.sort_unstable_by_key(|(ord, ..)| *ord);
+                if !done.is_sorted_by_key(|(ord, ..)| *ord) {
+                    done.sort_unstable_by_key(|(ord, ..)| *ord);
+                }
                 done.into_iter()
                     .map(|(_, index, planned)| (index, planned))
                     .collect()
@@ -859,9 +875,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     dirty_slots.push(slot);
                 }
                 ApplyOutcome::AffectsCallers => {
-                    if let Err(position) = changed.binary_search(&id) {
-                        changed.insert(position, id);
-                    }
+                    insert_sorted_machine_id(&mut changed, id);
                     dirty_slots.push(slot);
                 }
             }
@@ -921,13 +935,24 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         if let Some((slot, applied)) = edit {
             let id = applied.id;
             module.machines[slot] = applied;
-            if let Err(position) = changed.binary_search(&id) {
-                changed.insert(position, id);
-            }
+            insert_sorted_machine_id(&mut changed, id);
             dirty_slots.push(slot);
         }
     }
     Ok((carried, dirty_slots))
+}
+
+fn insert_sorted_machine_id(changed: &mut Vec<MachineId>, id: MachineId) {
+    match changed.last() {
+        None => changed.push(id),
+        Some(&last) if id > last => changed.push(id),
+        Some(&last) if id == last => {}
+        Some(_) => {
+            if let Err(position) = changed.binary_search(&id) {
+                changed.insert(position, id);
+            }
+        }
+    }
 }
 
 /// How every caller reports an ownership walk that refused: the construct the
@@ -1109,5 +1134,23 @@ mod outcome_tests {
                 "AnalysisInvariant edit must leave carried analyses warm (parallel={parallel}): {dirty:?}"
             );
         }
+    }
+
+    #[test]
+    fn insert_sorted_machine_id_handles_monotonic_duplicates_and_out_of_order() {
+        let mut changed = Vec::new();
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let m3 = MachineId::new(3).unwrap();
+        let m5 = MachineId::new(5).unwrap();
+
+        insert_sorted_machine_id(&mut changed, m2);
+        insert_sorted_machine_id(&mut changed, m5);
+        insert_sorted_machine_id(&mut changed, m5);
+        insert_sorted_machine_id(&mut changed, m1);
+        insert_sorted_machine_id(&mut changed, m3);
+        insert_sorted_machine_id(&mut changed, m2);
+
+        assert_eq!(changed, vec![m1, m2, m3, m5]);
     }
 }
