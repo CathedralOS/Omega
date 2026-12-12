@@ -12,6 +12,14 @@ use crate::engine::custody::{literal_fixed_array, project_structural_value};
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 
+#[derive(PartialEq, Eq)]
+enum FieldAccess {
+    Read,
+    Write,
+    Length,
+    Release,
+}
+
 impl TerminalExecution<'_> {
     pub(crate) fn byte_field_length_home(
         &self,
@@ -19,7 +27,8 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
         field: StructuralFieldId,
     ) -> Result<(StructuralByteSequenceRuntimeField, Option<u64>), TerminalInterpretError> {
-        let (cell, carrier) = self.resolve_byte_field_carrier(root, path, field, false, true)?;
+        let (cell, carrier) =
+            self.resolve_byte_field_carrier(root, path, field, FieldAccess::Length)?;
         let capacity = match carrier {
             ByteSequenceCarrier::BorrowedView { .. } => None,
             ByteSequenceCarrier::BoundedView { capacity, .. }
@@ -96,8 +105,26 @@ impl TerminalExecution<'_> {
         path: &[terminal_psi::StructuralPathSegment],
         field: semantic_vocabulary::StructuralFieldId,
     ) -> Result<(StructuralByteSequenceRuntimeField, Option<u64>), TerminalInterpretError> {
-        let (cell, carrier) =
-            self.resolve_structural_byte_field_carrier(root, path, field, false)?;
+        self.read_byte_field(root, path, field, FieldAccess::Read)
+    }
+
+    pub(super) fn released_byte_field(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: StructuralFieldId,
+    ) -> Result<(StructuralByteSequenceRuntimeField, Option<u64>), TerminalInterpretError> {
+        self.read_byte_field(root, path, field, FieldAccess::Release)
+    }
+
+    fn read_byte_field(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: StructuralFieldId,
+        purpose: FieldAccess,
+    ) -> Result<(StructuralByteSequenceRuntimeField, Option<u64>), TerminalInterpretError> {
+        let (cell, carrier) = self.resolve_byte_field_carrier(root, path, field, purpose)?;
         match carrier {
             ByteSequenceCarrier::BoundedOwned { capacity } => Ok((cell, Some(capacity))),
             ByteSequenceCarrier::BorrowedView {
@@ -226,7 +253,12 @@ impl TerminalExecution<'_> {
         requires_mutation: bool,
     ) -> Result<(StructuralByteSequenceRuntimeField, ByteSequenceCarrier), TerminalInterpretError>
     {
-        self.resolve_byte_field_carrier(root, path, field, requires_mutation, false)
+        let purpose = if requires_mutation {
+            FieldAccess::Write
+        } else {
+            FieldAccess::Read
+        };
+        self.resolve_byte_field_carrier(root, path, field, purpose)
     }
 
     fn resolve_byte_field_carrier(
@@ -234,12 +266,14 @@ impl TerminalExecution<'_> {
         root: PlaceId,
         path: &[StructuralPathSegment],
         field: StructuralFieldId,
-        requires_mutation: bool,
-        length_metadata: bool,
+        purpose: FieldAccess,
     ) -> Result<(StructuralByteSequenceRuntimeField, ByteSequenceCarrier), TerminalInterpretError>
     {
         let machine = self.program.machine(self.current_machine)?;
-        if crate::engine::custody::place_is_claimed(&self.live_claims, root) {
+        let requires_mutation = purpose == FieldAccess::Write;
+        let length_metadata = purpose == FieldAccess::Length;
+        let claimed = crate::engine::custody::place_is_claimed(&self.live_claims, root);
+        if claimed && (purpose != FieldAccess::Release || !path.is_empty()) {
             return Err(malformed());
         }
         let (access, parameter_root) = if let Some(parameter) = machine.structural_parameter(root) {
@@ -306,6 +340,31 @@ impl TerminalExecution<'_> {
         let (fields, namespace) =
             self.active_field_declarations(parent.structural_type, &parent_place, selected_case)?;
         let field_declaration = live_field_by_id(fields, field).ok_or(malformed())?;
+        if claimed {
+            // Release checks the stored descriptor, without accessing the
+            // referent. Prove every live claim starts in a different field
+            // of the same inline record. A whole or unknown claim overlaps.
+            if parameter_root
+                || !matches!(
+                    self.structural_declaration(parent.structural_type)?.shape,
+                    StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::Packed,
+                        ..
+                    }
+                )
+                || !self
+                    .live_claims
+                    .values()
+                    .filter(|claim| claim.place == Some(root))
+                    .all(|claim| {
+                        matches!(claim.path.first(), Some(StructuralPathSegment::Field(other))
+                        if *other != field_declaration.identity
+                        && terminal_psi::live_field_by_identity(fields, *other).is_some())
+                    })
+            {
+                return Err(malformed());
+            }
+        }
         let carrier = field_declaration
             .field_type
             .byte_sequence_carrier()
