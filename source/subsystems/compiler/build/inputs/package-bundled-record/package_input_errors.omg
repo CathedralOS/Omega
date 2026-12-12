@@ -1,0 +1,98 @@
+// Structured error catalog and domain classification for `PackageCompilationInputs`
+// construction, build handoffs, semantic bindings, dependency acquisitions,
+// and independent component descriptions.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/errors.rs`.
+
+public const ERR_INVALID_DEPENDENCY_ACQUISITION: u8 = 0u8;
+public const ERR_INVALID_ROOT_ROLE: u8 = 1u8;
+public const ERR_INVALID_PACKAGE_NAME: u8 = 2u8;
+public const ERR_INVALID_SOURCE_ROOT: u8 = 3u8;
+public const ERR_DUPLICATE_PACKAGE_IDENTITY: u8 = 4u8;
+public const ERR_DUPLICATE_SOURCE_ROOT: u8 = 5u8;
+// Mirrors `PackageCompilationInputError::OverlappingSourceRoots`.
+public const ERR_NESTED_SOURCE_ROOTS: u8 = 6u8;
+public const ERR_MISSING_ROOT_PACKAGE: u8 = 7u8;
+public const ERR_INVALID_ALIAS: u8 = 8u8;
+public const ERR_MISSING_REQUESTER: u8 = 9u8;
+public const ERR_MISSING_TARGET: u8 = 10u8;
+public const ERR_DUPLICATE_ALIAS: u8 = 11u8;
+public const ERR_NON_ROOT_BUILD_DEPENDENCY: u8 = 12u8;
+public const ERR_UNREACHABLE_PACKAGE: u8 = 13u8;
+public const ERR_DEPENDENCY_CYCLE: u8 = 14u8;
+public const ERR_ROOT_BUILD_HANDOFF: u8 = 15u8;
+public const ERR_FOREIGN_BUILD_HANDOFF: u8 = 16u8;
+public const ERR_DUPLICATE_BUILD_HANDOFF: u8 = 17u8;
+public const ERR_MISSING_BUILD_HANDOFF: u8 = 18u8;
+public const ERR_ROOT_INDEPENDENT_COMPONENT: u8 = 19u8;
+public const ERR_FOREIGN_INDEPENDENT_COMPONENT: u8 = 20u8;
+public const ERR_FOREIGN_COMPONENT_SUPPLIER: u8 = 21u8;
+public const ERR_DUPLICATE_INDEPENDENT_COMPONENT: u8 = 22u8;
+public const ERR_BUILD_HANDOFF_CLOSURE_MISMATCH: u8 = 23u8;
+public const ERR_BUILD_HANDOFF_PURPOSE_MISMATCH: u8 = 24u8;
+public const ERR_BUILD_HANDOFF_CUSTODY_MISMATCH: u8 = 25u8;
+public const ERR_BUILD_HANDOFF_TARGET_MISMATCH: u8 = 26u8;
+public const ERR_BUILD_HANDOFF_EXEC_PROFILE_MISMATCH: u8 = 27u8;
+public const ERR_FOREIGN_SEMANTIC_BINDING_PACKAGE: u8 = 28u8;
+public const ERR_DUPLICATE_SEMANTIC_BINDING_ROLE: u8 = 29u8;
+
+public const PACKAGE_INPUT_ERROR_COUNT: u8 = 30u8;
+
+public const CATEGORY_SOURCE_ROOT: u8 = 0u8;
+public const CATEGORY_GRAPH_STRUCTURE: u8 = 1u8;
+public const CATEGORY_BUILD_HANDOFF: u8 = 2u8;
+public const CATEGORY_COMPONENT_DESCRIPTION: u8 = 3u8;
+public const CATEGORY_SEMANTIC_BINDING: u8 = 4u8;
+public const CATEGORY_UNKNOWN: u8 = 255u8;
+
+public data PackageInputErrorRecord [copy] {
+    code: u8;
+    primary_package: u64;
+    secondary_package: u64;
+    purpose: u8;
+    role: u8;
+    target_profile: u64;
+    selected_profile: u64;
+}
+
+public machine error_code_is_valid(
+    code: u8
+) -> bool {
+    code < PACKAGE_INPUT_ERROR_COUNT
+}
+
+public machine error_category(
+    code: u8
+) -> u8 {
+    transition code <= ERR_MISSING_ROOT_PACKAGE {
+        true -> CATEGORY_SOURCE_ROOT,
+        _ -> {
+            transition code <= ERR_DEPENDENCY_CYCLE {
+                true -> CATEGORY_GRAPH_STRUCTURE,
+                _ -> {
+                    transition (code >= ERR_ROOT_BUILD_HANDOFF && code <= ERR_MISSING_BUILD_HANDOFF) || (code >= ERR_BUILD_HANDOFF_CLOSURE_MISMATCH
+                            && code <= ERR_BUILD_HANDOFF_EXEC_PROFILE_MISMATCH) {
+                        true -> CATEGORY_BUILD_HANDOFF,
+                        _ -> {
+                            transition code >= ERR_ROOT_INDEPENDENT_COMPONENT && code <= ERR_DUPLICATE_INDEPENDENT_COMPONENT {
+                                true -> CATEGORY_COMPONENT_DESCRIPTION,
+                                _ -> {
+                                    transition code == ERR_FOREIGN_SEMANTIC_BINDING_PACKAGE || code == ERR_DUPLICATE_SEMANTIC_BINDING_ROLE {
+                                        true -> CATEGORY_SEMANTIC_BINDING,
+                                        _ -> CATEGORY_UNKNOWN
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine error_involves_secondary_package(
+    code: u8
+) -> bool {
+    code == ERR_DUPLICATE_SOURCE_ROOT || code == ERR_NESTED_SOURCE_ROOTS || code == ERR_MISSING_TARGET || code == ERR_FOREIGN_COMPONENT_SUPPLIER
+}
