@@ -2998,6 +2998,82 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
 }
 
 #[test]
+fn flow_location_checks_every_projected_origin() {
+    let types = [scalar_type(1)];
+    let variable = location(2);
+    let source = location(1).root;
+    let local = |place| DescriptorPlace {
+        producer: None,
+        place,
+        definition: DescriptorDefinition::Local,
+    };
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![local(source), local(variable.root)],
+        BTreeMap::from([(source, types[0].id), (variable.root, types[0].id)]),
+        BTreeSet::new(),
+    );
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::BorrowedStorage,
+    );
+    let state = State::default();
+    let flow = |resolution| dataflow.flow_location(&machine, &state, &variable, Some(resolution));
+    let argument = |source| DescriptorCallOrigin::Argument {
+        source,
+        projection: Projection::new(&[]),
+    };
+    let stale = location(3).root;
+    assert_eq!(
+        flow(StorageResolution::Projected(argument(source))),
+        Ok(variable.clone())
+    );
+    assert_eq!(
+        flow(StorageResolution::Alternatives(vec![
+            argument(source),
+            argument(variable.root)
+        ])),
+        Ok(variable.clone())
+    );
+    let refused = Err("captured storage source is absent or stale");
+    assert_eq!(flow(StorageResolution::Projected(argument(stale))), refused);
+    assert_eq!(
+        flow(StorageResolution::Alternatives(vec![
+            argument(source),
+            argument(stale)
+        ])),
+        refused
+    );
+    assert_eq!(
+        flow(StorageResolution::Alternatives(Vec::new())),
+        Err("captured storage family is empty")
+    );
+    assert_eq!(
+        dataflow.checked_storage_family_if_active(
+            &machine,
+            &state,
+            StorageResolution::Alternatives(Vec::new())
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        flow(StorageResolution::OpaqueAlternatives(
+            vec![argument(source), argument(stale)],
+            "opaque"
+        )),
+        Err("opaque")
+    );
+    assert_eq!(
+        flow(StorageResolution::OpaqueProjection(
+            argument(stale),
+            "opaque"
+        )),
+        Ok(variable)
+    );
+}
+
+#[test]
 fn projected_reference_families_keep_the_declared_referee_type() {
     let scalar = StructuralTypeId::new(1).unwrap();
     let reference = StructuralTypeId::new(2).unwrap();

@@ -2,6 +2,8 @@
 
 use super::*;
 
+const EMPTY_STORAGE_FAMILY: &str = "captured storage family is empty";
+
 pub(crate) struct StorageExpansion {
     equation: DescriptorLocation,
     remaining: usize,
@@ -80,7 +82,7 @@ impl<'a> DescriptorDataflow<'a> {
         resolution: StorageResolution,
     ) -> Result<Vec<DescriptorCallOrigin>, &'static str> {
         self.checked_storage_family_if_active(machine, state, resolution)?
-            .ok_or("captured storage family is empty")
+            .ok_or(EMPTY_STORAGE_FAMILY)
     }
 
     pub(crate) fn checked_storage_family_if_active(
@@ -109,7 +111,16 @@ impl<'a> DescriptorDataflow<'a> {
         if origins.is_empty() {
             return Ok(None);
         }
-        for origin in &origins {
+        self.validate_storage_origins(machine, &origins)?;
+        Ok(Some(origins))
+    }
+
+    fn validate_storage_origins(
+        &self,
+        machine: &DescriptorMachine,
+        origins: &[DescriptorCallOrigin],
+    ) -> Result<(), &'static str> {
+        for origin in origins {
             if let DescriptorCallOrigin::NativeAddress {
                 machine: owner,
                 place,
@@ -283,7 +294,7 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        Ok(Some(origins))
+        Ok(())
     }
 
     pub(crate) fn flow_location(
@@ -300,23 +311,25 @@ impl<'a> DescriptorDataflow<'a> {
                 .canonical_contents_packet(machine, state, location)
                 .ok_or(INEXACT_REFERENCE_BACKING);
         }
-        match resolution.ok_or(INEXACT_REFERENCE_BACKING)? {
+        let resolution = resolution.ok_or(INEXACT_REFERENCE_BACKING)?;
+        let origins = match resolution {
             StorageResolution::Unique(location)
             | StorageResolution::CapturedEntry { location, .. }
-            | StorageResolution::OpaqueLocation(location, _) => Ok(location),
-            resolution @ (StorageResolution::Projected(_) | StorageResolution::Alternatives(_)) => {
-                self.checked_storage_family(machine, state, resolution)?;
-                // A reference variable keeps its own lifetime when different
-                // paths give it different captured addresses. Track that
-                // variable here; the address family cannot establish that
-                // another variable holds the same reference.
-                Ok(location.clone())
-            }
+            | StorageResolution::OpaqueLocation(location, _) => return Ok(location),
             // Unknown contents still have a local variable whose uses keep
             // its possible input loans live. This grants no address authority.
-            StorageResolution::OpaqueProjection(..) => Ok(location.clone()),
-            StorageResolution::OpaqueAlternatives(_, reason) => Err(reason),
+            StorageResolution::OpaqueProjection(..) => return Ok(location.clone()),
+            StorageResolution::OpaqueAlternatives(_, reason) => return Err(reason),
+            StorageResolution::Projected(ref origin) => std::slice::from_ref(origin),
+            StorageResolution::Alternatives(ref origins) => origins.as_slice(),
+        };
+        if origins.is_empty() {
+            return Err(EMPTY_STORAGE_FAMILY);
         }
+        self.validate_storage_origins(machine, origins)?;
+        // Track the variable's own lifetime. A valid address family cannot
+        // establish that another variable holds the same reference.
+        Ok(location.clone())
     }
 
     pub(crate) fn canonical_storage(

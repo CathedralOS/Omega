@@ -79,76 +79,83 @@ public machine expand_storage(
     }
 }
 
-// Mirrors `DescriptorDataflow::storage_alternatives` result variant:
-// 0 = None, 1 = Projected, 2 = OpaqueProjection, 3 = Alternatives, 4 = OpaqueAlternatives.
+// Collapse and flow classification share one set of resolution kinds.
+// Unique, captured entry and opaque location all retain a local coordinate.
+public data StorageResolutionKind [copy] {
+    case Missing;
+    case Local;
+    case Projected;
+    case OpaqueProjection;
+    case Alternatives;
+    case OpaqueAlternatives;
+}
+
 public machine collapse_storage_alternatives(
     distinct_origin_count: u64,
     has_unavailable_reason: bool
-) -> u64 {
-    transition (distinct_origin_count == 0u64) {
-        true -> 0u64,
-        false -> {
-            transition (distinct_origin_count == 1u64) {
-                true -> {
-                    transition (has_unavailable_reason) {
-                        true -> 2u64,
-                        false -> 1u64
+) -> StorageResolutionKind
+    reaches none
+{
+    transition distinct_origin_count == 0u64 {
+        true -> StorageResolutionKind::Missing,
+        false ->
+            match distinct_origin_count == 1u64 {
+                true ->
+                    match has_unavailable_reason {
+                        true -> StorageResolutionKind::OpaqueProjection,
+                        false -> StorageResolutionKind::Projected
+                    },
+                false ->
+                    match has_unavailable_reason {
+                        true -> StorageResolutionKind::OpaqueAlternatives,
+                        false -> StorageResolutionKind::Alternatives
                     }
-                },
-                false -> {
-                    transition (has_unavailable_reason) {
-                        true -> 4u64,
-                        false -> 3u64
-                    }
-                }
             }
-        }
     }
 }
 
-// Mirrors `DescriptorDataflow::flow_location` outcome:
-// resolution_kind: 0 = Missing, 1 = Unique/CapturedEntry/OpaqueLocation,
-//                  2 = Projected/Alternatives, 3 = OpaqueProjection, 4 = OpaqueAlternatives.
-// outcome: 0 = Error, 1 = UsePacketCanonical, 2 = UseResolvedLocation, 3 = UseOriginalLocation.
+public data FlowLocation [copy] {
+    case Unavailable;
+    case CanonicalPacket;
+    case Resolved;
+    case Original;
+}
+
+// A checked family keeps the original variable's lifetime. A single opaque
+// projection also keeps that variable without granting address authority.
 public machine classify_flow_location(
     ends_with_unknown_contents: bool,
     packet_resolved: bool,
-    resolution_kind: u64,
-    family_checked_ok: bool
-) -> u64 {
-    transition (ends_with_unknown_contents) {
-        true -> {
-            transition (packet_resolved) {
-                true -> 1u64,
-                false -> 0u64
-            }
-        },
+    resolution: StorageResolutionKind,
+    family_valid: bool
+) -> FlowLocation
+    reaches none
+{
+    transition ends_with_unknown_contents {
+        true ->
+            match packet_resolved {
+                true -> FlowLocation::CanonicalPacket,
+                false -> FlowLocation::Unavailable
+            },
         false -> {
-            transition (resolution_kind == 1u64) {
-                true -> 2u64,
-                false -> {
-                    transition (resolution_kind == 2u64) {
-                        true -> {
-                            transition (family_checked_ok) {
-                                true -> 3u64,
-                                false -> 0u64
-                            }
-                        },
-                        false -> {
-                            transition (resolution_kind == 3u64) {
-                                true -> 3u64,
-                                false -> 0u64
-                            }
-                        }
-                    }
-                }
+            let family_location: FlowLocation = match family_valid {
+                true -> FlowLocation::Original,
+                false -> FlowLocation::Unavailable
+            };
+            match resolution {
+                StorageResolutionKind::Missing -> FlowLocation::Unavailable,
+                StorageResolutionKind::Local -> FlowLocation::Resolved,
+                StorageResolutionKind::Projected -> family_location,
+                StorageResolutionKind::Alternatives -> family_location,
+                StorageResolutionKind::OpaqueProjection -> FlowLocation::Original,
+                StorageResolutionKind::OpaqueAlternatives -> FlowLocation::Unavailable
             }
         }
     }
 }
 
 public data StorageAlternativesSummary [copy] {
-    kind: u64;
+    kind: StorageResolutionKind;
     unique_count: u64;
     first_origin: u64;
 }
@@ -162,7 +169,7 @@ public machine dedup_storage_alternatives(
     ensures result.unique_count <= origins.length
 {
     let count: u64 = compact_origins(origins, 0u64, 0u64);
-    let kind: u64 = collapse_storage_alternatives(count, has_unavailable_reason);
+    let kind: StorageResolutionKind = collapse_storage_alternatives(count, has_unavailable_reason);
     let first: u64 = match count > 0u64 {
         true -> origins[0u64],
         false -> 0u64
