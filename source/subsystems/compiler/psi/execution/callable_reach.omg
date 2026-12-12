@@ -336,7 +336,33 @@ public machine reachable_site_lookup(
 ) -> LookupResult
     requires len <= invocations.length
 {
-    site_bsearch_step(invocations, 0u64, len, caller, site)
+    match len == 0u64 {
+        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+        false -> {
+            let first_caller: u32 = invocations[0u64].caller;
+            let first_site: u64 = invocations[0u64].site;
+            match caller < first_caller || (caller == first_caller && site < first_site) {
+                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                false ->
+                    match caller == first_caller && site == first_site {
+                        true -> LookupResult { status: LOOKUP_FOUND, index: 0u64 },
+                        false -> {
+                            let last_pos: u64 = len - 1u64;
+                            let last_caller: u32 = invocations[last_pos].caller;
+                            let last_site: u64 = invocations[last_pos].site;
+                            match caller > last_caller || (caller == last_caller && site > last_site) {
+                                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                                false ->
+                                    match caller == last_caller && site == last_site {
+                                        true -> LookupResult { status: LOOKUP_FOUND, index: last_pos },
+                                        false -> site_bsearch_step(invocations, 0u64, len, caller, site)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 // Partition point: first index in [low_index, low_index + remaining_span) with caller >= target_caller.
@@ -435,9 +461,24 @@ public machine reachable_operation_lookup(
 ) -> LookupResult
     requires len <= invocations.length
 {
-    let start_index: u64 = caller_partition_point(invocations, 0u64, len, caller);
-    transition start_index <= len {
-        true -> scan_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),
-        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+    match len == 0u64 {
+        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+        false -> {
+            let first_caller: u32 = invocations[0u64].caller;
+            let last_caller: u32 = invocations[len - 1u64].caller;
+            match caller < first_caller || caller > last_caller {
+                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                false -> {
+                    let start_index: u64 = match caller == first_caller {
+                        true -> 0u64,
+                        false -> caller_partition_point(invocations, 0u64, len, caller)
+                    };
+                    transition start_index <= len {
+                        true -> scan_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),
+                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
+                    }
+                }
+            }
+        }
     }
 }

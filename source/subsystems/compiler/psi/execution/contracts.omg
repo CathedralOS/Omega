@@ -93,7 +93,41 @@ public machine find_declaration_contract(
 ) -> u64
     requires len <= contracts.length
 {
-    bsearch_decl_contract_step(contracts, 0u64, len, target_id, len)
+    match len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_id: u64 = contracts[0u64].id;
+            match target_id < first_id {
+                true -> len,
+                false ->
+                    match target_id == first_id {
+                        true -> 0u64,
+                        false -> {
+                            let last_pos: u64 = len - 1u64;
+                            let last_id: u64 = contracts[last_pos].id;
+                            match target_id > last_id {
+                                true -> len,
+                                false ->
+                                    match target_id == last_id {
+                                        true -> last_pos,
+                                        false -> {
+                                            let probe: u64 = target_id - 1u64;
+                                            transition probe < len {
+                                                true ->
+                                                    match contracts[probe].id == target_id {
+                                                        true -> probe,
+                                                        false -> bsearch_decl_contract_step(contracts, 0u64, len, target_id, len)
+                                                    },
+                                                false -> bsearch_decl_contract_step(contracts, 0u64, len, target_id, len)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine find_machine_summary_step(

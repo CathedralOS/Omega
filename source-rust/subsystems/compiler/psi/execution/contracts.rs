@@ -6,11 +6,43 @@ impl Psi {
         &self,
         id: semantic_vocabulary::ContractId,
     ) -> Option<&crate::MachineContract> {
-        self.execution
-            .declaration_contracts
+        let contracts = &self.execution.declaration_contracts;
+        let first = contracts.first()?;
+        if id < first.id {
+            return None;
+        }
+        if id == first.id {
+            return Some(first);
+        }
+        let last = &contracts[contracts.len() - 1];
+        if id > last.id {
+            return None;
+        }
+        if id == last.id {
+            return Some(last);
+        }
+        if let Some(slot) = id
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(row) = contracts.get(slot)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        if let Some(offset) = id
+            .get()
+            .checked_sub(first.id.get())
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(row) = contracts.get(offset)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        contracts
             .binary_search_by_key(&id, |contract| contract.id)
             .ok()
-            .map(|position| &self.execution.declaration_contracts[position])
+            .map(|position| &contracts[position])
     }
 
     /// Read the public contract of this call without changing the body being

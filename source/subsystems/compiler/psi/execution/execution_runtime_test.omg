@@ -120,6 +120,12 @@ machine execution_contracts_and_packages_test()
         0u64
     );
     expect(!b_bad.found && b_ok.found && b_ok.start == 40u64 && b_ok.len == 5u64);
+    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 50u64) == 2u64);
+    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 100u64) == 0u64);
+    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 150u64) == 2u64);
+    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 200u64) == 1u64);
+    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 300u64) == 2u64);
+    expect(|ct|::find_declaration_contract(@decl_contracts[..], 0u64, 100u64) == 0u64);
 
     // Structural parameters for invocation vs callable
     let inv_p: |ct|::SpanLookup = |ct|::invocation_structural_params_span(
