@@ -1,0 +1,291 @@
+use inhabitation.omg as inh;
+use places.omg as plc;
+use byte_observations.omg as bobs;
+use calls.omg as cal;
+
+public trait Stage05InhabitationPlacesAndObservationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_inhabitation_propagation_and_descriptor_barrier()
+    satisfies Stage05InhabitationPlacesAndObservationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable tbl: |inh|::ContractTable = |inh|::empty_contract_table();
+    // Type 1: Empty sum (0 cases) -> ProvedEmpty
+    mutable t1: |inh|::ContractType = |inh|::empty_contract_type();
+    t1.shape_kind = 1u64;
+    t1.case_count = 0u64;
+    tbl.types[0u64] = t1;
+
+    // Type 2: Record holding Type 1 -> ProvedEmpty
+    mutable t2: |inh|::ContractType = |inh|::empty_contract_type();
+    t2.shape_kind = 0u64;
+    t2.child_count = 1u64;
+    t2.child_record[0u64] = 1u64;
+    tbl.types[1u64] = t2;
+
+    // Type 3: FixedArray [Type 2; 4] (positive length) -> ProvedEmpty
+    mutable t3: |inh|::ContractType = |inh|::empty_contract_type();
+    t3.shape_kind = 2u64;
+    t3.array_element = 2u64;
+    t3.array_length = 4u64;
+    tbl.types[2u64] = t3;
+
+    // Type 4: FixedArray [Type 2; 0] (zero length) -> NOT empty
+    mutable t4: |inh|::ContractType = |inh|::empty_contract_type();
+    t4.shape_kind = 2u64;
+    t4.array_element = 2u64;
+    t4.array_length = 0u64;
+    tbl.types[3u64] = t4;
+
+    // Type 5: Sum with 2 cases: case 0 holds Type 3 (empty), case 1 holds scalar (0) -> NOT empty
+    mutable t5: |inh|::ContractType = |inh|::empty_contract_type();
+    t5.shape_kind = 1u64;
+    t5.case_count = 2u64;
+    t5.child_count = 2u64;
+    t5.child_case[0u64] = 0u64;
+    t5.child_record[0u64] = 3u64;
+    t5.child_case[1u64] = 1u64;
+    t5.child_record[1u64] = 0u64;
+    tbl.types[4u64] = t5;
+
+    // Type 6: Sum with 2 cases where BOTH cases hold empty records (Type 1 and Type 3) -> ProvedEmpty
+    mutable t6: |inh|::ContractType = |inh|::empty_contract_type();
+    t6.shape_kind = 1u64;
+    t6.case_count = 2u64;
+    t6.child_count = 2u64;
+    t6.child_case[0u64] = 0u64;
+    t6.child_record[0u64] = 1u64;
+    t6.child_case[1u64] = 1u64;
+    t6.child_record[1u64] = 3u64;
+    tbl.types[5u64] = t6;
+
+    // Type 7: Descriptor (Reference/View) -> NOT empty
+    tbl.types[6u64] = |inh|::empty_contract_type();
+    tbl.len = 7u64;
+
+    let res: |inh|::InhabitationResult = |inh|::compute_inhabitation(@tbl);
+    assert_true(|inh|::excludes_result(@res, true, 1u64));
+    assert_true(|inh|::excludes_result(@res, true, 2u64));
+    assert_true(|inh|::excludes_result(@res, true, 3u64));
+    assert_true(!|inh|::excludes_result(@res, true, 4u64));
+    assert_true(!|inh|::excludes_result(@res, true, 5u64));
+    assert_true(|inh|::excludes_result(@res, true, 6u64));
+    assert_true(!|inh|::excludes_result(@res, true, 7u64));
+    assert_true(!|inh|::excludes_result(@res, false, 1u64));
+}
+
+public machine test_record_members_fast_path_and_chosen_helpers()
+    satisfies Stage05InhabitationPlacesAndObservationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let plain_src: |plc|::RecordSourceSpec = |plc|::RecordSourceSpec {
+        fields: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64],
+        field_count: 2u64,
+        erased_symbols: [0u64, 0u64, 0u64, 0u64],
+        erased_is_value_index: [false, false, false, false],
+        erased_count: 0u64
+    };
+    let r_plain: |plc|::RecordMembersResult = |plc|::record_members(@plain_src);
+    assert_true(r_plain.used_fast_path && (r_plain.len == 2u64) && (r_plain.members[0u64] == 10u64) && (r_plain.members[1u64] == 20u64));
+
+    let erased_src: |plc|::RecordSourceSpec = |plc|::RecordSourceSpec {
+        fields: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64],
+        field_count: 2u64,
+        erased_symbols: [30u64, 40u64, 50u64, 0u64],
+        erased_is_value_index: [true, false, true, false],
+        erased_count: 3u64
+    };
+    let r_erased: |plc|::RecordMembersResult = |plc|::record_members(@erased_src);
+    assert_true(!r_erased.used_fast_path && (r_erased.len == 3u64) && (r_erased.members[2u64] == 40u64));
+
+    mutable ch: |plc|::ChosenState = |plc|::ChosenState {
+        has_capture: true,
+        capture_fresh: true,
+        capture_root: 99u64,
+        place: 5u64,
+        has_case: true,
+        case_id: 2u64,
+        param_count: 3u64
+    };
+    assert_true(|plc|::chosen_temporary(ch) == 99u64);
+    let fallthrough: |plc|::ChosenState = |plc|::chosen_without_case(ch);
+    assert_true(!fallthrough.has_case && (fallthrough.param_count == 0u64) && (|plc|::chosen_temporary(fallthrough) == 99u64));
+    assert_true(|plc|::chosen_retain_invalidation(@mutable ch, fallthrough));
+    assert_true(ch.param_count == 0u64);
+
+    let obs: |plc|::ObservedLocation = |plc|::ObservedLocation { is_record: false, root: 77u64, place: 88u64, path_len: 2u64 };
+    assert_true(|plc|::observed_root(obs) == 77u64);
+}
+
+public machine test_byte_observations_runtime_and_clause_calls()
+    satisfies Stage05InhabitationPlacesAndObservationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Arity != 1 fails fast as ForeignIdentity (2) without loading signature.
+    let bad_arity: |bobs|::ByteObsOutcome = |bobs|::byte_observation(|bobs|::ByteObservationCall {
+        is_byte_observation: true,
+        predicate_id: 1u64,
+        signature_ok: true,
+        arg_count: 2u64,
+        lent_ok: true,
+        is_borrow_expr: true,
+        unify_regions_ok: true,
+        unify_type_ok: true,
+        arg_agrees: true,
+        has_fixed_array_slice_rejection: false
+    });
+    assert_true((bad_arity.status == 2u64) && !bad_arity.loaded_signature);
+
+    // Fixed-array slice mismatch reports specialized rejection (3).
+    let fixed_rej: |bobs|::ByteObsOutcome = |bobs|::byte_observation(|bobs|::ByteObservationCall {
+        is_byte_observation: true,
+        predicate_id: 1u64,
+        signature_ok: true,
+        arg_count: 1u64,
+        lent_ok: true,
+        is_borrow_expr: true,
+        unify_regions_ok: true,
+        unify_type_ok: true,
+        arg_agrees: false,
+        has_fixed_array_slice_rejection: true
+    });
+    assert_true((fixed_rej.status == 3u64) && fixed_rej.loaded_signature);
+
+    // Valid runtime observation succeeds with predicate_id.
+    let ok_rt: |bobs|::ByteObsOutcome = |bobs|::byte_observation(|bobs|::ByteObservationCall {
+        is_byte_observation: true,
+        predicate_id: 7u64,
+        signature_ok: true,
+        arg_count: 1u64,
+        lent_ok: true,
+        is_borrow_expr: true,
+        unify_regions_ok: true,
+        unify_type_ok: true,
+        arg_agrees: true,
+        has_fixed_array_slice_rejection: false
+    });
+    assert_true((ok_rt.status == 1u64) && (ok_rt.predicate_id == 7u64));
+
+    // Clause call rejects forbidden metadata bitmask as ForeignIdentity (2).
+    let bad_meta: |bobs|::ByteObsOutcome = |bobs|::byte_observation_clause_call(|bobs|::ByteObservationClauseCall {
+        is_byte_observation: true,
+        predicate_id: 7u64,
+        visible_ok: true,
+        direct_selection_ok: true,
+        applies_nothing_ok: true,
+        forbidden_metadata_mask: 8u64,
+        signature_ok: true,
+        arg_count: 1u64,
+        arg_handle: 55u64
+    });
+    assert_true((bad_meta.status == 2u64) && !bad_meta.loaded_signature);
+
+    // Valid clause call returns predicate + arg_handle.
+    let ok_cl: |bobs|::ByteObsOutcome = |bobs|::byte_observation_clause_call(|bobs|::ByteObservationClauseCall {
+        is_byte_observation: true,
+        predicate_id: 7u64,
+        visible_ok: true,
+        direct_selection_ok: true,
+        applies_nothing_ok: true,
+        forbidden_metadata_mask: 0u64,
+        signature_ok: true,
+        arg_count: 1u64,
+        arg_handle: 55u64
+    });
+    assert_true((ok_cl.status == 1u64) && (ok_cl.predicate_id == 7u64) && (ok_cl.arg_handle == 55u64));
+}
+
+public machine test_call_dispatch_priority_and_argument_source()
+    satisfies Stage05InhabitationPlacesAndObservationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cal|::argument_source(true, 0u64, 42u64) == 42u64);
+    assert_true(|cal|::argument_source(true, 15u64, 42u64) == 15u64);
+    assert_true(|cal|::argument_source(false, 0u64, 42u64) == 0u64);
+
+    // Selection mismatch -> ForeignIdentity (0).
+    let sel_mis: |cal|::CallDispatchResult = |cal|::call_from_in_slot(|cal|::CallDispatchInput {
+        has_selection: true,
+        selection_target: 10u64,
+        selection_occurrence_valid: true,
+        selection_is_boundary_param: false,
+        selection_trait: 0u64,
+        selection_req: 0u64,
+        target: 11u64,
+        is_machine_or_state: false,
+        resolved_machine_target: 0u64,
+        visible_ok: true,
+        is_atomic_fence: false,
+        is_byte_observation: false,
+        is_slot_boundary: false,
+        has_inherited_application: false,
+        target_conforms_trait: 0u64,
+        target_conforms_req_matches: false
+    });
+    assert_true(sel_mis.kind == 0u64);
+
+    // Boundary provider match routes to kind 6 with resolved machine target.
+    let prov: |cal|::CallDispatchResult = |cal|::call_from_in_slot(|cal|::CallDispatchInput {
+        has_selection: true,
+        selection_target: 20u64,
+        selection_occurrence_valid: true,
+        selection_is_boundary_param: true,
+        selection_trait: 100u64,
+        selection_req: 200u64,
+        target: 20u64,
+        is_machine_or_state: true,
+        resolved_machine_target: 21u64,
+        visible_ok: true,
+        is_atomic_fence: false,
+        is_byte_observation: false,
+        is_slot_boundary: false,
+        has_inherited_application: false,
+        target_conforms_trait: 100u64,
+        target_conforms_req_matches: true
+    });
+    assert_true((prov.kind == 6u64) && (prov.resolved_target == 21u64));
+
+    // Atomic fence takes precedence over byte observation and slot boundary.
+    let fence: |cal|::CallDispatchResult = |cal|::call_from_in_slot(|cal|::CallDispatchInput {
+        has_selection: false,
+        selection_target: 0u64,
+        selection_occurrence_valid: false,
+        selection_is_boundary_param: false,
+        selection_trait: 0u64,
+        selection_req: 0u64,
+        target: 30u64,
+        is_machine_or_state: false,
+        resolved_machine_target: 0u64,
+        visible_ok: true,
+        is_atomic_fence: true,
+        is_byte_observation: true,
+        is_slot_boundary: true,
+        has_inherited_application: true,
+        target_conforms_trait: 0u64,
+        target_conforms_req_matches: false
+    });
+    assert_true((fence.kind == 2u64) && (fence.resolved_target == 30u64));
+}

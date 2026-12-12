@@ -1,0 +1,8 @@
+use inhabitation_places_and_observations_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_inhabitation_places_and_observations" };
+    _ = builder.tests.group::<|tests|::Stage05InhabitationPlacesAndObservationsTests::run>();
+}

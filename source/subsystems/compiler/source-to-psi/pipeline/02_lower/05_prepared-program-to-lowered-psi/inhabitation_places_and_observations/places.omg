@@ -1,0 +1,149 @@
+// Port of Stage 05 `read/storage/places.rs` and `lower/places.rs` core types:
+// `RecordSource::record_members` (with zero-erased fast path), `Chosen` case
+// invalidation / fallthrough / temporary helpers, and `Observed` accessors.
+
+public data RecordSourceSpec [copy] {
+    fields: [u64; 6];
+    field_count: u64;
+    erased_symbols: [u64; 4];
+    erased_is_value_index: [bool; 4];
+    erased_count: u64;
+}
+
+public data RecordMembersResult [copy] {
+    members: [u64; 10];
+    len: u64;
+    used_fast_path: bool;
+}
+
+public data ChosenState [copy] {
+    has_capture: bool;
+    capture_fresh: bool;
+    capture_root: u64;
+    place: u64;
+    has_case: bool;
+    case_id: u64;
+    param_count: u64;
+}
+
+public data ObservedLocation [copy] {
+    is_record: bool;
+    root: u64;
+    place: u64;
+    path_len: u64;
+}
+
+machine copy_fields_loop(
+    src: @RecordSourceSpec,
+    out: @mutable [u64; 10],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < src.field_count) && (idx < 6u64) {
+        false -> true,
+        true -> {
+            out[idx] = src.fields[idx];
+            match idx < 5u64 {
+                true -> copy_fields_loop(src, out, idx + 1u64),
+                false -> true
+            }
+        }
+    }
+}
+
+machine append_erased_loop(
+    src: @RecordSourceSpec,
+    out: @mutable [u64; 10],
+    erased_idx: u64,
+    write_idx: u64
+) -> u64
+    terminates?
+{
+    match (erased_idx < src.erased_count) && (erased_idx < 4u64) {
+        false -> write_idx,
+        true -> {
+            let next_w: u64 = match !src.erased_is_value_index[erased_idx] && (write_idx < 10u64) {
+                true -> {
+                    out[write_idx] = src.erased_symbols[erased_idx];
+                    write_idx + 1u64
+                },
+                false -> write_idx
+            };
+            match erased_idx < 3u64 {
+                true -> append_erased_loop(src, out, erased_idx + 1u64, next_w),
+                false -> next_w
+            }
+        }
+    }
+}
+
+public machine record_members(
+    src: @RecordSourceSpec
+) -> RecordMembersResult
+    terminates?
+{
+    mutable out: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    _ = copy_fields_loop(src, @mutable out, 0u64);
+    let f_len: u64 = match src.field_count <= 6u64 {
+        true -> src.field_count,
+        false -> 6u64
+    };
+    match src.erased_count == 0u64 {
+        true -> RecordMembersResult { members: out, len: f_len, used_fast_path: true },
+        false -> {
+            let total: u64 = append_erased_loop(src, @mutable out, 0u64, f_len);
+            RecordMembersResult { members: out, len: total, used_fast_path: false }
+        }
+    }
+}
+
+public machine chosen_retain_invalidation(
+    cur: @mutable ChosenState,
+    incoming: ChosenState
+) -> bool
+    terminates?
+{
+    match incoming.param_count == 0u64 {
+        true -> {
+            cur.param_count = 0u64;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine chosen_without_case(
+    cur: ChosenState
+) -> ChosenState
+    terminates?
+{
+    ChosenState {
+        has_capture: cur.has_capture,
+        capture_fresh: cur.capture_fresh,
+        capture_root: cur.capture_root,
+        place: cur.place,
+        has_case: false,
+        case_id: 0u64,
+        param_count: 0u64
+    }
+}
+
+public machine chosen_temporary(
+    cur: ChosenState
+) -> u64
+    terminates?
+{
+    match cur.has_capture && cur.capture_fresh {
+        true -> cur.capture_root,
+        false -> 0u64
+    }
+}
+
+public machine observed_root(
+    obs: ObservedLocation
+) -> u64
+    terminates?
+{
+    obs.root
+}

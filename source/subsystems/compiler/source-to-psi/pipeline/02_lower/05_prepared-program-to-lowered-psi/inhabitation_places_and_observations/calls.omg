@@ -1,0 +1,101 @@
+// Port of Stage 05 `read/invocations/calls/calls.rs`:
+// Direct/selected call target dispatch (`call_from_in_slot`) and `argument_source`
+// span fallback for explicit borrows.
+//
+// Dispatch kind:
+//   0 = Error (ForeignIdentity)
+//   1 = Error (Visibility)
+//   2 = AtomicFence
+//   3 = ByteObservation
+//   4 = SlotBoundary
+//   5 = InheritedApplication
+//   6 = BoundaryProvider
+//   7 = PlainMachine
+
+public data CallDispatchInput [copy] {
+    has_selection: bool;
+    selection_target: u64;
+    selection_occurrence_valid: bool;
+    selection_is_boundary_param: bool;
+    selection_trait: u64;
+    selection_req: u64;
+    target: u64;
+    is_machine_or_state: bool;
+    resolved_machine_target: u64;
+    visible_ok: bool;
+    is_atomic_fence: bool;
+    is_byte_observation: bool;
+    is_slot_boundary: bool;
+    has_inherited_application: bool;
+    target_conforms_trait: u64;
+    target_conforms_req_matches: bool;
+}
+
+public data CallDispatchResult [copy] {
+    kind: u64;
+    resolved_target: u64;
+}
+
+public machine argument_source(
+    arg_is_borrow: bool,
+    arg_span: u64,
+    place_span: u64
+) -> u64
+    terminates?
+{
+    match arg_is_borrow && (arg_span == 0u64) {
+        true -> place_span,
+        false -> arg_span
+    }
+}
+
+public machine call_from_in_slot(
+    input: CallDispatchInput
+) -> CallDispatchResult
+    terminates?
+{
+    match input.has_selection && (input.selection_target != input.target) {
+        true -> CallDispatchResult { kind: 0u64, resolved_target: 0u64 },
+        false ->
+            match input.target == 0u64 {
+                true -> CallDispatchResult { kind: 0u64, resolved_target: 0u64 },
+                false -> {
+                    let target: u64 = match input.is_machine_or_state {
+                        true -> input.resolved_machine_target,
+                        false -> input.target
+                    };
+                    match input.has_selection && !input.selection_occurrence_valid {
+                        true -> CallDispatchResult { kind: 0u64, resolved_target: 0u64 },
+                        false ->
+                            match input.visible_ok {
+                                false -> CallDispatchResult { kind: 1u64, resolved_target: 0u64 },
+                                true ->
+                                    match input.is_atomic_fence {
+                                        true -> CallDispatchResult { kind: 2u64, resolved_target: target },
+                                        false ->
+                                            match input.is_byte_observation {
+                                                true -> CallDispatchResult { kind: 3u64, resolved_target: target },
+                                                false ->
+                                                    match input.is_slot_boundary {
+                                                        true -> CallDispatchResult { kind: 4u64, resolved_target: target },
+                                                        false ->
+                                                            match input.has_inherited_application {
+                                                                true -> CallDispatchResult { kind: 5u64, resolved_target: target },
+                                                                false -> {
+                                                                    let is_provider: bool = input.has_selection && input.selection_is_boundary_param
+                                                                        && (input.target_conforms_trait == input.selection_trait) && input.target_conforms_req_matches;
+                                                                    match is_provider {
+                                                                        true -> CallDispatchResult { kind: 6u64, resolved_target: target },
+                                                                        false -> CallDispatchResult { kind: 7u64, resolved_target: target }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
