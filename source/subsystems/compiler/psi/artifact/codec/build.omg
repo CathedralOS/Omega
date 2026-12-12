@@ -6,8 +6,12 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_artifact_codec" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../callable-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
     _ = builder.tests.group::<|ctest|::CodecTests::run, |ctest|::with_codec_bufs>();
+    _ = builder.tests.group::<|ctest|::PublishTests::run, |ctest|::with_publish_bufs>();
 }
