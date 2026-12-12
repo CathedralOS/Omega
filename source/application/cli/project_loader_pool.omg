@@ -3197,24 +3197,6 @@ public machine compute_parent_hash(
     }
 }
 
-public machine is_entry_decl_link(
-    pool: @ProjectPool,
-    src: @[u8],
-    d: |ptab|::Decl
-) -> bool
-    terminates?
-{
-    let es: u64 = pool.entry_name_start;
-    let el: u64 = pool.entry_name_len;
-    transition {
-        el > 0 && es <= POOL_CAP && el <= POOL_CAP - es && d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
-            slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], @pool.buf[es..es + el]),
-        d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
-            (slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "entry_start") || slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "main")),
-        _ -> false
-    }
-}
-
 public const MAX_SCAN_FAIL_LOG: u64 = 512;
 public const SCAN_FAIL_NAME_STRIDE: u64 = 32;
 
@@ -3249,15 +3231,6 @@ public data StreamPassStats {
     fail_log_name_len: [u8; 512];
     fail_log_name_buf: [u8; 16384];
     plan: |ra|::RegAllocPlan;
-}
-
-public data BatchRetryState {
-    pending: [u8; 4096];
-    err_kind: [u8; 4096];
-    err_carrier: [u16; 4096];
-    err_pos: [u64; 4096];
-    pending_count: u64;
-    round_passed: u64;
 }
 
 public machine retain_first_check_carrier(

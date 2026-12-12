@@ -2,9 +2,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
@@ -3334,29 +3332,6 @@ public const STREAM_MAX_SYMS: u64 = |pl_pool|::STREAM_MAX_SYMS;
 public const STREAM_MODE_BUILD: u8 = |pl_pool|::STREAM_MODE_BUILD;
 public const STREAM_MODE_CHECK: u8 = |pl_pool|::STREAM_MODE_CHECK;
 public const STREAM_MODE_SCAN: u8 = |pl_pool|::STREAM_MODE_SCAN;
-public machine stream_project_passes(
-    pool: @mutable |pl_pool|::ProjectPool,
-    sidx: @mutable |pops|::StreamDeclIndex,
-    mode: u8,
-    target: u8,
-    disable_opt: bool,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    stats: @mutable |pl_pool|::StreamPassStats,
-    link: @mutable |pl_pool|::StreamLinkView,
-    fix_kind: @mutable [u8],
-    fix_pos: @mutable [u32],
-    fix_target: @mutable [u32]
-) -> bool
-    blocks?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    terminates?
-{
-    blocks? |pl_stm|::stream_project_passes(pool, sidx, mode, target, disable_opt, ts, prog, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
-}
 
 public const STREAM_SYM_BUCKETS: u64 = |pl_pool|::STREAM_SYM_BUCKETS;
 
