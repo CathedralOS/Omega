@@ -545,24 +545,24 @@ machine clr_u16_slice(
 public machine opt_pass_cfg_cleanup_buf(
     ir: @mutable |psi|::TerminalMachine,
     stats: @mutable PsiOptStats,
-    dead_branch_edges: @[u8],
+    foldable_branch_edges: @[u8],
     reached: @mutable [u8]
 ) {
-    transition ir.block_count <= 1 || reached.length <= 1 || reached.length <= ir.block_count || dead_branch_edges.length <= ir.block_count {
+    transition ir.block_count <= 1 || reached.length <= 1 || reached.length <= ir.block_count || foldable_branch_edges.length <= ir.block_count {
         true -> {
         },
-        _ -> run_cfg(ir, stats, dead_branch_edges, reached)
+        _ -> run_cfg(ir, stats, foldable_branch_edges, reached)
     }
     machine run_cfg(
         ir: @mutable |psi|::TerminalMachine,
         stats: @mutable PsiOptStats,
-        dead_branch_edges: @[u8],
+        foldable_branch_edges: @[u8],
         reached: @mutable [u8]
     )
         requires reached.length > 1
     {
         clr_u8_slice(reached, 1, ir.block_count);
-        fold_branches(ir, dead_branch_edges, stats, 1);
+        fold_branches(ir, foldable_branch_edges, stats, 1);
         thread_trampolines(ir, stats, 1);
         reached[1] = 1;
         mark_reach_rounds(ir, reached, 0);
@@ -570,22 +570,22 @@ public machine opt_pass_cfg_cleanup_buf(
     }
     machine fold_branches(
         ir: @mutable |psi|::TerminalMachine,
-        dead_branch_edges: @[u8],
+        foldable_branch_edges: @[u8],
         stats: @mutable PsiOptStats,
         block_id: u64
     )
         requires block_id <= |psi|::MAX_BLOCKS
         terminates by |psi|::MAX_BLOCKS - block_id
     {
-        transition block_id <= ir.block_count && block_id < |psi|::MAX_BLOCKS && block_id < dead_branch_edges.length {
+        transition block_id <= ir.block_count && block_id < |psi|::MAX_BLOCKS && block_id < foldable_branch_edges.length {
             true -> {
                 let terminator: u64 = ir.blocks[block_id].term_inst;
                 match terminator > 0 && terminator <= ir.inst_count && terminator < |psi|::MAX_INSTS {
-                    true -> fold_checked_branch(ir, stats, terminator, dead_branch_edges[block_id]),
+                    true -> fold_checked_branch(ir, stats, terminator, foldable_branch_edges[block_id]),
                     _ -> {
                     }
                 };
-                fold_branches(ir, dead_branch_edges, stats, block_id + 1)
+                fold_branches(ir, foldable_branch_edges, stats, block_id + 1)
             },
             _ -> {
             }
@@ -602,14 +602,10 @@ public machine opt_pass_cfg_cleanup_buf(
         let branch: |psi|::Inst = ir.insts[index];
         transition branch.op == |psi|::OP_BRANCH {
             true -> {
-                // Assembly backedges do not participate in the forward meet.
-                // Restrict those bodies to invariant literal conditions.
-                let condition: u64 = branch.arg0;
-                let stable: bool = ir.has_m18_ops == 0 || (condition > 0 && condition <= ir.val_count && condition < |psi|::MAX_VALS && ir.vals[condition].kind == |psi|::VAL_CONST_INT);
                 let target: u64 = match {
                     branch.arg1 == branch.imm -> branch.arg1,
-                    stable && dead_edges == 1 -> branch.imm,
-                    stable && dead_edges == 2 -> branch.arg1,
+                    dead_edges == 1 -> branch.imm,
+                    dead_edges == 2 -> branch.arg1,
                     _ -> 0
                 };
                 match target > 0 && target <= ir.block_count {
@@ -3544,7 +3540,7 @@ public machine optimize_checked_ir(
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
             true -> {
                 match ir.block_count > 1 {
-                    true -> opt_pass_cfg_cleanup_buf(ir, st, @cs.cfg.dead_branch_edges[..], @mutable cs.work_scratch.reached[..]),
+                    true -> opt_pass_cfg_cleanup_buf(ir, st, @cs.cfg.foldable_branch_edges[..], @mutable cs.work_scratch.reached[..]),
                     _ -> {
                     }
                 };

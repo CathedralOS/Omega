@@ -1302,6 +1302,7 @@ machine run_cfg_blocks(
             true -> {
                 cs.cfg.block_slot[b] = 0;
                 cs.cfg.dead_branch_edges[b] = 0;
+                cs.cfg.foldable_branch_edges[b] = 0;
                 clear_block_slots(cs, b + 1, lim)
             },
             _ -> {
@@ -1326,6 +1327,88 @@ machine run_cfg_blocks(
         }
     }
 
+    // A contradictory path in the checker can depend on transient place
+    // facts. For executable rewrites require a literal or the very same
+    // immutable Boolean on every incoming edge. Visit even skipped blocks
+    // so a diagnostic refusal of one path cannot hide a conflicting edge.
+    machine publish_branch_outcome(
+        ir: @|psi|::TerminalMachine,
+        block_id: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires block_id < |psi|::MAX_BLOCKS
+    {
+        let index: u64 = ir.blocks[block_id].term_inst;
+        let incoming: u8 = cs.cfg.foldable_branch_edges[block_id];
+        cs.cfg.foldable_branch_edges[block_id] = 0;
+        match index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS {
+            true -> {
+                let terminator: |psi|::Inst = ir.insts[index];
+                match terminator.op {
+                    |psi|::OP_BRANCH -> {
+                        let condition: u64 = terminator.arg0;
+                        let excluded: u8 = cs.cfg.dead_branch_edges[block_id];
+                        let witnessed: bool = ir.has_m18_ops == 0 && incoming == excluded;
+                        match condition > 0 && condition <= ir.val_count && condition < |psi|::MAX_VALS && (excluded == 1 || excluded == 2) {
+                            true -> {
+                                let definition: u64 = ir.vals[condition].def_inst;
+                                let literal: bool = definition > 0 && definition < index && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT
+                                    && ir.insts[definition].dst == condition && ((ir.insts[definition].imm == 0 && excluded == 1) || (ir.insts[definition].imm != 0
+                                    && excluded == 2));
+                                match witnessed || literal {
+                                    true -> {
+                                        cs.cfg.foldable_branch_edges[block_id] = excluded;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                        record_incoming(ir, block_id, terminator.arg1, condition, 2, cs);
+                        record_incoming(ir, block_id, terminator.imm, condition, 1, cs);
+                    },
+                    |psi|::OP_JUMP -> record_incoming(ir, block_id, terminator.arg0, 0, 3, cs),
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine record_incoming(
+        ir: @|psi|::TerminalMachine,
+        block_id: u64,
+        target: u64,
+        condition: u64,
+        excluded: u8,
+        cs: @mutable |cst|::CheckState
+    ) {
+        match target > block_id && target <= ir.block_count && target < |psi|::MAX_BLOCKS {
+            true -> {
+                let index: u64 = ir.blocks[target].term_inst;
+                match index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS && ir.insts[index].op == |psi|::OP_BRANCH {
+                    true -> {
+                        // 3 is absorbing for a jump, a different condition,
+                        // or two incoming edges with opposite outcomes.
+                        let evidence: u8 = match condition == ir.insts[index].arg0 {
+                            true -> excluded,
+                            _ -> 3
+                        };
+                        cs.cfg.foldable_branch_edges[target] = cs.cfg.foldable_branch_edges[target] | evidence;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+    }
+
     machine walk_blocks(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -1338,7 +1421,10 @@ machine run_cfg_blocks(
         transition blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
             true -> {
                 transition check_one_cfg_block(prog, ir, blk_id, cs) {
-                    true -> walk_blocks(prog, ir, blk_id + 1, cs),
+                    true -> {
+                        publish_branch_outcome(ir, blk_id, cs);
+                        walk_blocks(prog, ir, blk_id + 1, cs)
+                    },
                     _ -> false
                 }
             },
