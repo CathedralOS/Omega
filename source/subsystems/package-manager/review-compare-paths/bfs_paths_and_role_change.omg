@@ -144,6 +144,73 @@ machine partition_edges_by_requester(
     }
 }
 
+machine lookup_pkg_key(
+    pkg_keys: @[u64; 16],
+    pkg_count: u64,
+    needle: u64
+) -> u64
+    requires pkg_count <= 16u64
+{
+    match pkg_count == 0u64 {
+        true -> NONE_IDX,
+        false -> {
+            let first: u64 = pkg_keys[0u64];
+            match first == needle {
+                true -> 0u64,
+                false ->
+                    match first > needle {
+                        true -> NONE_IDX,
+                        false -> {
+                            let last_index: u64 = pkg_count - 1u64;
+                            match last_index == 0u64 {
+                                true -> NONE_IDX,
+                                false -> {
+                                    let last: u64 = pkg_keys[last_index];
+                                    match last == needle {
+                                        true -> last_index,
+                                        false ->
+                                            match last < needle || last_index <= 1u64 {
+                                                true -> NONE_IDX,
+                                                false -> bsearch_key(pkg_keys, 1u64, last_index, needle)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine first_requester_edge(
+    edges: @[EdgeRow; 32],
+    edge_count: u64,
+    requester_key: u64
+) -> u64
+    requires edge_count <= 32u64
+    ensures result <= 32u64
+{
+    match edge_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match edges[0u64].requester_key >= requester_key {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = edge_count - 1u64;
+                    match edges[last_index].requester_key < requester_key {
+                        true -> edge_count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> partition_edges_by_requester(edges, 1u64, last_index, requester_key)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 data RelaxOutcome [copy] {
     status: u64;
     q_tail: u64;
@@ -171,7 +238,7 @@ machine relax_requester_edges_loop(
             let e: EdgeRow = edges[edge_idx];
             transition (e.requester_key == req_key) {
                 true -> {
-                    let sel: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, e.selected_key);
+                    let sel: u64 = lookup_pkg_key(pkg_keys, pkg_count, e.selected_key);
                     transition (sel >= pkg_count || sel >= 16u64) {
                         true -> {
                             RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail }
@@ -252,7 +319,7 @@ machine bfs_loop(
             transition (req_idx < pkg_count && req_idx < 16u64) {
                 true -> {
                     let req_key: u64 = pkg_keys[req_idx];
-                    let first: u64 = partition_edges_by_requester(edges, 0u64, edge_count, req_key);
+                    let first: u64 = first_requester_edge(edges, edge_count, req_key);
                     let rx: RelaxOutcome = relax_requester_edges_loop(
                         pkg_keys,
                         pkg_count,
@@ -362,7 +429,7 @@ public machine build_bfs_parents(
             }
         },
         false -> {
-            let root: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, root_key);
+            let root: u64 = lookup_pkg_key(pkg_keys, pkg_count, root_key);
             transition (root >= pkg_count || root >= 16u64) {
                 true -> {
                     BfsTable {
@@ -576,7 +643,7 @@ public machine reconstruct_shortest_path(
 ) -> ReconstructedPath {
     mutable steps: [PathStep; 16] = empty_steps();
     let idx: u64 = match table.pkg_count <= 16u64 {
-        true -> bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key),
+        true -> lookup_pkg_key(pkg_keys, table.pkg_count, target_key),
         false -> NONE_IDX
     };
     transition (idx >= table.pkg_count || idx >= 16u64) {
@@ -695,7 +762,7 @@ public machine reconstruct_shortest_path_precomputed(
 ) -> ReconstructedPath {
     mutable steps: [PathStep; 16] = empty_steps();
     let package_index: u64 = match table.pkg_count <= 16u64 {
-        true -> bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key),
+        true -> lookup_pkg_key(pkg_keys, table.pkg_count, target_key),
         false -> NONE_IDX
     };
     transition (package_index >= table.pkg_count || package_index >= 16u64) {

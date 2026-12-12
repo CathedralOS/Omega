@@ -28,6 +28,56 @@ impl ParentLink {
     }
 }
 
+fn lookup_package_index<T>(
+    packages: &[T],
+    target: &PackageKey,
+    key_of: impl Fn(&T) -> &PackageKey,
+) -> Option<usize> {
+    let first = packages.first()?;
+    match key_of(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = packages.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match key_of(&packages[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    packages[1..last_index]
+        .binary_search_by(|package| key_of(package).cmp(target))
+        .ok()
+        .map(|offset| offset + 1)
+}
+
+fn first_requester_edge<T>(
+    edges: &[T],
+    requester: &PackageKey,
+    requester_of: impl Fn(&T) -> &PackageKey,
+) -> usize {
+    let Some(first) = edges.first() else {
+        return 0;
+    };
+    if requester_of(first) >= requester {
+        return 0;
+    }
+    let last_index = edges.len() - 1;
+    if requester_of(&edges[last_index]) < requester {
+        return edges.len();
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + edges[1..last_index].partition_point(|edge| requester_of(edge) < requester)
+}
+
 pub(super) struct Paths<'a> {
     subject: &'a CanonicalSourceClosureSubject,
     root: usize,
@@ -46,10 +96,11 @@ impl<'a> Paths<'a> {
             return Err(Error::AllocationFailed);
         }
         let root_key = subject.root().selected().key();
-        let root = packages
-            .binary_search_by(|package| package.key().cmp(root_key))
-            .map_err(|_| Error::InvalidSourcePath {
-                package: Box::new(root_key.clone()),
+        let root =
+            lookup_package_index(packages, root_key, |package| package.key()).ok_or_else(|| {
+                Error::InvalidSourcePath {
+                    package: Box::new(root_key.clone()),
+                }
             })?;
         budget.slots::<PackageKeyIdentity>(packages.len())?;
         let mut identities = Vec::new();
@@ -72,15 +123,17 @@ impl<'a> Paths<'a> {
                 let requester_index = queue[position];
                 let requester = packages[requester_index as usize].key();
                 position += 1;
-                let first = edges.partition_point(|edge| edge.requester() < requester);
+                let first = first_requester_edge(edges, requester, |edge| edge.requester());
                 for (offset, edge) in edges[first..]
                     .iter()
                     .enumerate()
                     .take_while(|(_, edge)| edge.requester() == requester)
                 {
-                    let selected = packages
-                        .binary_search_by(|package| package.key().cmp(edge.selected().key()))
-                        .map_err(|_| Error::InvalidSourcePath {
+                    let selected =
+                        lookup_package_index(packages, edge.selected().key(), |package| {
+                            package.key()
+                        })
+                        .ok_or_else(|| Error::InvalidSourcePath {
                             package: Box::new(edge.selected().key().clone()),
                         })?;
                     if selected != root && parents[selected].is_none() {
@@ -119,11 +172,11 @@ impl<'a> Paths<'a> {
         {
             start
         } else {
-            packages
-                .binary_search_by(|package| package.key().cmp(key))
-                .map_err(|_| Error::InvalidSourcePath {
+            lookup_package_index(packages, key, |package| package.key()).ok_or_else(|| {
+                Error::InvalidSourcePath {
                     package: Box::new(key.clone()),
-                })?
+                }
+            })?
         };
         if current == self.root {
             return Ok(PackagePolicyDependencyPath {

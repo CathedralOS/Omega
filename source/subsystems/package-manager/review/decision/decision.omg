@@ -167,6 +167,34 @@ machine subject_lb(
     }
 }
 
+machine lookup_subject_lb(
+    arr: @[PackagePolicyChangeSubjectSpec],
+    count: u64,
+    target: PackagePolicyDecisionSubject
+) -> u64
+    requires count <= arr.length
+    reaches none
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match subject_cmp(arr[0u64].subject, target) >= 0i8 {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match subject_cmp(arr[last_index].subject, target) < 0i8 {
+                        true -> count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> subject_lb(arr, 1u64, last_index - 1u64, target)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine subject_shift(
     arr: @mutable [PackagePolicyChangeSubjectSpec],
     pos: u64,
@@ -228,7 +256,7 @@ machine collect_sorted_subjects(
                                             MAX_DECISION_SUBJECTS + 1u64
                                         },
                                         _ -> {
-                                            let pos: u64 = subject_lb(@out[..], 0u64, written, item.subject);
+                                            let pos: u64 = lookup_subject_lb(@out[..], written, item.subject);
                                             transition pos < written {
                                                 true -> {
                                                     transition subject_eq(out[pos].subject, item.subject) {
@@ -328,6 +356,34 @@ machine decision_lb(
     }
 }
 
+machine lookup_decision_lb(
+    arr: @[PackagePolicyDecision],
+    count: u64,
+    target: PackagePolicyDecisionSubject
+) -> u64
+    requires count <= arr.length
+    reaches none
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match subject_cmp(arr[0u64].subject, target) >= 0i8 {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match subject_cmp(arr[last_index].subject, target) < 0i8 {
+                        true -> count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> decision_lb(arr, 1u64, last_index - 1u64, target)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine decision_shift(
     arr: @mutable [PackagePolicyDecision],
     pos: u64,
@@ -365,7 +421,7 @@ machine validate_and_sort_decisions(
     transition i < decisions.length {
         true -> {
             let d: PackagePolicyDecision = decisions[i];
-            let s_pos: u64 = subject_lb(subjects, 0u64, subject_count, d.subject);
+            let s_pos: u64 = lookup_subject_lb(subjects, subject_count, d.subject);
             transition s_pos < subject_count {
                 false -> {
                     err_subject.value = d.subject;
@@ -414,7 +470,7 @@ machine validate_and_sort_decisions(
                                                                     DECISION_ERR_DUPLICATE_DECISION
                                                                 },
                                                                 _ -> {
-                                                                    let d_pos: u64 = decision_lb(@out[..], 0u64, written, d.subject);
+                                                                    let d_pos: u64 = lookup_decision_lb(@out[..], written, d.subject);
                                                                     transition d_pos < written {
                                                                         true -> {
                                                                             transition subject_eq(out[d_pos].subject, d.subject) {

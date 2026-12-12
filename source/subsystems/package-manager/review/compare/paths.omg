@@ -76,7 +76,24 @@ machine lower_bound_requester(
 ) -> u64
     ensures result <= edges.length
 {
-    search(edges, target, 0u64, edges.length)
+    match edges.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match edges[0u64].requester_idx >= target {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = edges.length - 1u64;
+                    match edges[last_index].requester_idx < target {
+                        true -> edges.length,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> search(edges, target, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+    }
 
     machine search(
         edges: @[DependencyEdgeRecord],
