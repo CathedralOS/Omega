@@ -2013,23 +2013,25 @@ machine same_val_3(
 
 // Identical ordered selections preserve the actual input bits. This is
 // a representation proof, never a rewrite of an IEEE equality operator.
-machine same_float_bits(
+machine same_float_value(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     left: u64,
-    right: u64
+    right: u64,
+    project_nan: bool
 ) -> bool {
     mutable pending_left: [u64; 16];
     mutable pending_right: [u64; 16];
     pending_left[0] = left;
     pending_right[0] = right;
-    walk(ir, cs, @mutable pending_left, @mutable pending_right, 1, 32)
+    walk(ir, cs, @mutable pending_left, @mutable pending_right, project_nan, 1, 32)
 
     machine walk(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         pending_left: @mutable [u64; 16],
         pending_right: @mutable [u64; 16],
+        project_nan: bool,
         count: u64,
         remaining: u64
     ) -> bool
@@ -2048,13 +2050,20 @@ machine same_float_bits(
                         let first: u64 = ir.vals[left].def_inst;
                         let second: u64 = ir.vals[right].def_inst;
                         transition {
-                            left == right -> walk(ir, cs, pending_left, pending_right, frame, remaining - 1),
+                            left == right -> walk(ir, cs, pending_left, pending_right, project_nan, frame, remaining - 1),
                             first > 0 && first < |psi|::MAX_INSTS && second > 0 && second < |psi|::MAX_INSTS -> {
                                 let lhs: |psi|::Inst = ir.insts[first];
                                 let rhs: |psi|::Inst = ir.insts[second];
                                 transition {
                                     lhs.op == |psi|::OP_READ && rhs.op == |psi|::OP_READ && same_leaf_source(ir, cs, left, right) ->
-                                        walk(ir, cs, pending_left, pending_right, frame, remaining - 1),
+                                        walk(ir, cs, pending_left, pending_right, project_nan, frame, remaining - 1),
+                                    lhs.op == |psi|::OP_CONST_FLOAT && rhs.op == lhs.op && lhs.imm == rhs.imm ->
+                                        walk(ir, cs, pending_left, pending_right, project_nan, frame, remaining - 1),
+                                    (lhs.op == |psi|::OP_FNEG || (project_nan && lhs.op == |psi|::OP_FSQRT)) && lhs.op == rhs.op && lhs.imm == 0 && rhs.imm == 0 -> {
+                                        pending_left[frame] = lhs.arg0;
+                                        pending_right[frame] = rhs.arg0;
+                                        walk(ir, cs, pending_left, pending_right, project_nan, count, remaining - 1)
+                                    },
                                     count < 16 && lhs.op == |psi|::OP_SELECT && rhs.op == |psi|::OP_SELECT -> {
                                         let choice: u64 = ordered_float_choice(ir, lhs, first);
                                         pending_left[frame] = lhs.arg1;
@@ -2062,7 +2071,7 @@ machine same_float_bits(
                                         pending_left[count] = lhs.imm;
                                         pending_right[count] = rhs.imm;
                                         transition choice != 0 && choice == ordered_float_choice(ir, rhs, second) {
-                                            true -> walk(ir, cs, pending_left, pending_right, count + 1, remaining - 1),
+                                            true -> walk(ir, cs, pending_left, pending_right, project_nan, count + 1, remaining - 1),
                                             _ -> false
                                         }
                                     },
@@ -2076,6 +2085,114 @@ machine same_float_bits(
                 }
             },
             _ -> false
+        }
+    }
+}
+
+// Computed NaNs may have different runtime payloads. Permit square-root
+// congruence only for a complete bits-equal OR both-NaN identity, with
+// both predicates referring to the exact same pair of input values.
+public machine float_meanings_equal(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    equality: u64,
+    both_nan: u64,
+    before: u64
+) -> bool {
+    let equal_index: u64 = |psi|::defining_inst(ir, equality, before);
+    let both_index: u64 = |psi|::defining_inst(ir, both_nan, before);
+    transition equal_index > 0 && equal_index < |psi|::MAX_INSTS && both_index > 0 && both_index < |psi|::MAX_INSTS && ir.insts[equal_index].op == |psi|::OP_CMP_EQ
+            && ir.insts[both_index].op == |psi|::OP_LOG_AND {
+        true -> {
+            let left: u64 = projected_value(ir, ir.insts[equal_index].arg0, ir.insts[both_index].arg0, equal_index, both_index);
+            let right: u64 = projected_value(ir, ir.insts[equal_index].arg1, ir.insts[both_index].arg1, equal_index, both_index);
+            left != 0 && right != 0 && same_float_value(ir, cs, left, right, true)
+        },
+        _ -> false
+    }
+    machine projected_value(
+        ir: @|psi|::TerminalMachine,
+        bits: u64,
+        nan: u64,
+        equal_index: u64,
+        both_index: u64
+    ) -> u64 {
+        let conversion: u64 = |psi|::defining_inst(ir, bits, equal_index);
+        let classification: u64 = |psi|::defining_inst(ir, nan, both_index);
+        transition conversion > 0 && conversion < |psi|::MAX_INSTS && classification > 0 && classification < |psi|::MAX_INSTS {
+            true -> {
+                let cast: |psi|::Inst = ir.insts[conversion];
+                let test: |psi|::Inst = ir.insts[classification];
+                match cast.op == |psi|::OP_FCVT && cast.imm == (|psi|::FCVT_TO_BITS << 4) && test.op == |psi|::OP_FCLASS && test.imm == |psi|::FCLASS_IS_NAN
+                        && cast.arg0 == test.arg0 {
+                    true -> cast.arg0,
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+// A branch already narrowed its Boolean to a singleton. At a join the
+// normal CFG merge widens it again. Consume only still-live decisions on
+// identical value versions. IEEE < and >= are not complements on NaNs.
+public machine known_float_guard(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    comparison: |psi|::Inst,
+    before: u64,
+    block: u64
+) -> u64
+    terminates by block
+{
+    transition block > 0 && block < |psi|::MAX_BLOCKS {
+        true -> {
+            let terminal: u64 = ir.blocks[block].term_inst;
+            let guard: u64 = match terminal > 0 && terminal < before && terminal < |psi|::MAX_INSTS && ir.insts[terminal].op == |psi|::OP_BRANCH {
+                true -> ir.insts[terminal].arg0,
+                _ -> 0
+            };
+            let result: u64 = match guard > 0 && guard < |psi|::MAX_VALS && cs.val_known[guard] == 1 && cs.val_lo[guard] == cs.val_hi[guard] && cs.val_hi[guard] <= 1
+                    && cs.val_lo_neg[guard] == 0 && cs.val_hi_neg[guard] == 0 {
+                true -> match_guard(ir, cs, comparison, |psi|::defining_inst(ir, guard, terminal), cs.val_lo[guard]),
+                _ -> 2
+            };
+            transition result < 2 {
+                true -> result,
+                _ -> known_float_guard(ir, cs, comparison, before, block - 1)
+            }
+        },
+        _ -> 2
+    }
+    machine match_guard(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        comparison: |psi|::Inst,
+        definition: u64,
+        decision: u64
+    ) -> u64 {
+        transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_FCMP {
+            true -> {
+                let previous: |psi|::Inst = ir.insts[definition];
+                let complement: bool = (previous.imm == |psi|::FCMP_EQ && comparison.imm == |psi|::FCMP_NEQ) || (previous.imm == |psi|::FCMP_NEQ
+                    && comparison.imm == |psi|::FCMP_EQ);
+                match (complement || previous.imm == comparison.imm) && same_float_value(ir, cs, previous.arg0, comparison.arg0, false) && same_float_value(
+                        ir,
+                        cs,
+                        previous.arg1,
+                        comparison.arg1,
+                        false
+                    ) {
+                    true ->
+                        match complement {
+                            true -> decision ^ 1,
+                            _ -> decision
+                        },
+                    _ -> 2
+                }
+            },
+            _ -> 2
         }
     }
 }
@@ -2143,7 +2260,7 @@ public machine same_val_source(
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
             i1.op == |psi|::OP_FCVT && i2.op == |psi|::OP_FCVT && i1.type_id == i2.type_id && i1.imm == (|psi|::FCVT_TO_BITS << 4) && i1.imm == i2.imm ->
-                same_float_bits(ir, cs, i1.arg0, i2.arg0),
+                same_float_value(ir, cs, i1.arg0, i2.arg0, false),
             i1.op == |psi|::OP_CAST && i2.op == |psi|::OP_CAST && i1.type_id == i2.type_id -> same_val_3(ir, cs, i1.arg0, i2.arg0),
             i1.op == |psi|::OP_ADD_TRAP && i2.op == |psi|::OP_ADD_TRAP ->
                 ((same_val_3(ir, cs, i1.arg0, i2.arg0) && same_val_3(ir, cs, i1.arg1, i2.arg1)) || (same_val_3(ir, cs, i1.arg0, i2.arg1) && same_val_3(

@@ -1354,6 +1354,17 @@ public machine enc_fdiv_d(
     let base: u32 in |numeric_policy|::Wrapping = 509614080u32 as + |numeric_policy|::Wrapping; // 0x1E601800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
+public machine enc_fsqrt(
+    destination: u32,
+    source: u32,
+    binary64: bool
+) -> u32 {
+    let encoding: u32 = match binary64 {
+        true -> 0x1E61C000u32,
+        _ -> 0x1E21C000u32
+    };
+    encoding | ((source & 31) << 5) | (destination & 31)
+}
 public machine enc_fneg_s(
     rd: u32,
     rn: u32

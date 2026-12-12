@@ -4824,6 +4824,7 @@ public machine emit_x64_with_ready_plan(
                         _ -> |xpln|::emit_float_binop(out, plan, vb, ins, bty)
                     }, // OP_FDIV
                 93 -> |xpln|::emit_fneg_plan(plan, out, vb, ins, bty), // OP_FNEG
+                180 -> |xpln|::emit_fsqrt_plan(plan, out, vb, ins, bty), // OP_FSQRT
                 94 -> emit_ffma_plan(ir, plan, out, vb, ins, bty), // OP_FFMA
                 95 -> emit_fcmp_plan(prog, ir, plan, out, vb, ins), // OP_FCMP
                 96 -> emit_fcvt_plan(prog, ir, plan, out, vb, ins, bty), // OP_FCVT

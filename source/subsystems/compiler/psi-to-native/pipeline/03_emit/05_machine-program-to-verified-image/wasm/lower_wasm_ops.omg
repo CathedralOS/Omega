@@ -1465,16 +1465,19 @@ public machine emit_float_binop(
     }
 }
 
-public machine emit_float_neg(
+public machine emit_float_unary(
     ctx: WasmValCtx,
+    operation: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
 ) -> bool {
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
         ov,
         ob,
-        match ctx.dst_sty == |psi|::TY_F64 {
-            true -> |codec|::OP_F64_NEG,
+        match {
+            operation == |psi|::OP_FSQRT && ctx.dst_sty == |psi|::TY_F64 -> |codec|::OP_F64_SQRT,
+            operation == |psi|::OP_FSQRT -> |codec|::OP_F32_SQRT,
+            ctx.dst_sty == |psi|::TY_F64 -> |codec|::OP_F64_NEG,
             _ -> |codec|::OP_F32_NEG
         }
     ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)

@@ -150,6 +150,7 @@ public const P_OP_TASK_CONTROL: u8 = 183;
 public const P_OP_INT_BIT_OP: u8 = 184; // IntegerBitOp (imm: 0=ctz, 1=clz, 2=bswap on u64/u32)
 public const P_OP_IO_CALL: u8 = 185; // Host stream/IO call (OP_IO_CALL)
 public const P_OP_SIMD_PACKED: u8 = 186; // 128-bit checked packed SIMD (OP_SIMD_PACKED)
+public const P_OP_FSQRT: u8 = 188; // scalar square root in the self-hosted interpreter
 public const P_OP_SIMD_PACKED_MEM: u8 = 187; // Memory-backed packed SIMD kernel (OP_SIMD_PACKED_MEM)
 public const P_OP_BYTE_SEQ_PRED: u8 = 104;
 
@@ -696,6 +697,7 @@ public machine is_valid_psi_op_tag(
         185 -> true, // IoCall (console/host stream)
         186 -> true, // SimdPacked (checked packed SIMD)
         187 -> true, // SimdPackedMem
+        188 -> true, // FloatSquareRoot
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87, 109, 110 and all unknown tags:
         _ -> false
     }
@@ -1117,6 +1119,7 @@ public machine map_fir_op_to_psi(
         91 -> P_OP_FLOAT_POLICY, // OP_FMUL
         92 -> P_OP_FLOAT_POLICY, // OP_FDIV
         93 -> P_OP_FLOAT_POLICY, // OP_FNEG
+        180 -> P_OP_FSQRT, // OP_FSQRT
         94 -> P_OP_FLOAT_FMA, // OP_FFMA
         95 -> P_OP_FLOAT_CMP, // OP_FCMP
         96 -> P_OP_SCALAR_REPR_VIEW, // OP_FCVT

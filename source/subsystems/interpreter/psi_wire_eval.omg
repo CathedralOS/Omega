@@ -2204,6 +2204,8 @@ public machine decode_op_row(
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
             bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),
+            tag == |pw_cod|::P_OP_FSQRT && (!|psi|::is_float_type(rty) || dst == 0 || dst >= |psi|::MAX_VALS || a0.val == 0 || a0.val >= |psi|::MAX_VALS || a1.val != 0 || imm.val != 0) ->
+                fail_tag(buf),
             _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }
     }

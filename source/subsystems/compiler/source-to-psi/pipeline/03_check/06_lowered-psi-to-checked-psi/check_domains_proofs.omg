@@ -7053,6 +7053,7 @@ public machine propagate_val_erased(
             70 -> is_val_er(cs, ins.arg0),
             177 -> is_val_er(cs, ins.arg0),
             179 -> is_val_er(cs, ins.arg0),
+            180 -> is_val_er(cs, ins.arg0),
             16 -> erased_place(ir, ins.arg0) || is_val_er(cs, ins.arg1),
             36 -> erased_place(ir, ins.arg0) || is_val_er(cs, ins.arg1),
             18 -> erased_place(ir, ins.arg0),
