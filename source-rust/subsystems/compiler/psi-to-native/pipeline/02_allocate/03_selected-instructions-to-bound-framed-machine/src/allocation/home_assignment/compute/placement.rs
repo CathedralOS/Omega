@@ -2197,6 +2197,130 @@ mod tests {
     }
 
     #[test]
+    fn x86_select_i64_coalesces_dst_with_when_false_or_when_true() {
+        use selected_instructions::{SelectI64Condition, SelectedInstructionKind};
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let gpr_class = env.physical().model().views[0].class;
+        let gpr_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .class(gpr_class)
+            .unwrap()
+            .views
+            .iter()
+            .take(4)
+            .copied()
+            .collect();
+        let (r1, r2) = (gpr_views[1], gpr_views[2]);
+        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+
+        // v0 (when_true), v1 (when_false) -> SelectI64 -> v2 (dst): v1 = r2 -> v2 picks r2.
+        // v3 (when_true), v4 (when_false) -> SelectI64 -> v5 (dst): v3 = r1 (v4 unassigned) -> v5 picks r1.
+        let leg: Vec<_> = (0..6)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: gpr_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [all_mask; 6];
+        let domains = setup_domains(&leg, &masks);
+        let domain_of = [0u32, 1, 2, 3, 4, 5];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let selected = synthetic_selected_function(vec![
+            synthetic_inst(
+                0,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::NotEqual,
+                },
+                gpr_class,
+                &[0, 1],
+                2,
+            ),
+            synthetic_inst(
+                1,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64LessThan,
+                },
+                gpr_class,
+                &[3, 4],
+                5,
+            ),
+        ]);
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let two_address = PreparedTwoAddressPreferences::new(
+            env.physical().model().architecture,
+            domains.len(),
+            &domain_of,
+            Some(&selected),
+            &conflicts,
+        );
+        let assigned_partner_mask = [0u128; 6];
+        let homes = [None, Some(r2), None, Some(r1), None, None];
+        let active = [true, false, false, false, true, false];
+        assert_eq!(
+            preferred_view_mask(
+                2,
+                &domains,
+                &masks,
+                &active,
+                &homes,
+                &assigned_partner_mask,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+                ViewChoice::neutral(),
+            ),
+            Some(r2)
+        );
+        assert_eq!(
+            preferred_view_mask(
+                5,
+                &domains,
+                &masks,
+                &active,
+                &homes,
+                &assigned_partner_mask,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+                ViewChoice::neutral(),
+            ),
+            Some(r1)
+        );
+    }
+
+    #[test]
     fn x86_two_address_integer_ops_match_commutative_avoid_sub_rhs_and_skip_interfering() {
         use selected_instructions::SelectedInstructionKind;
 

@@ -1487,6 +1487,26 @@ fn rematerializable_kind(
                 Some(RematerializableKind::FrameAddress)
             }
         }
+        selected_instructions::SelectedInstructionKind::Load8Frame {
+            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
+            ..
+        }
+        | selected_instructions::SelectedInstructionKind::Load16Frame {
+            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
+            ..
+        }
+        | selected_instructions::SelectedInstructionKind::Load32Frame {
+            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
+            ..
+        }
+        | selected_instructions::SelectedInstructionKind::Load64Frame {
+            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
+            ..
+        }
+        | selected_instructions::SelectedInstructionKind::LoadFloat64Frame {
+            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
+            ..
+        } => Some(RematerializableKind::FrameAddress),
         _ => None,
     }
 }

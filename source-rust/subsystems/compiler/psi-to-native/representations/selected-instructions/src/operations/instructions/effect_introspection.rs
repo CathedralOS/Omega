@@ -40,6 +40,8 @@ pub enum RematerializationClass {
     PackedMaterializeZero256,
     /// Constant local frame-slot address (`FrameAddress` of a non-spill local slot).
     LocalFrameAddress,
+    /// Immutable load from an incoming stack-argument slot (`Load*Frame` of `Incoming`).
+    IncomingFrameLoad,
 }
 
 /// Complete static effect summary for a `SelectedInstructionKind`.
@@ -603,6 +605,38 @@ impl SelectedInstructionKind {
                 call_or_barrier: false,
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
+            },
+            Self::Load8Frame {
+                slot: crate::FrameStorageSlotId::Incoming { .. },
+                ..
+            }
+            | Self::Load16Frame {
+                slot: crate::FrameStorageSlotId::Incoming { .. },
+                ..
+            }
+            | Self::Load32Frame {
+                slot: crate::FrameStorageSlotId::Incoming { .. },
+                ..
+            }
+            | Self::Load64Frame {
+                slot: crate::FrameStorageSlotId::Incoming { .. },
+                ..
+            }
+            | Self::LoadFloat64Frame {
+                slot: crate::FrameStorageSlotId::Incoming { .. },
+                ..
+            } => InstructionEffect {
+                memory: MemoryEffect::Read,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::IncomingFrameLoad,
             },
             Self::PackedLoadI16x4ZeroExtend
             | Self::PackedLoad128 { .. }

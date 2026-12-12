@@ -109,6 +109,14 @@ impl PreparedTwoAddressPreferences {
                                 }
                             }
                         }
+                        SelectedInstructionKind::SelectI64 { .. } => {
+                            if let [when_true, when_false, dst] = instruction.operands.as_slice() {
+                                push_edge(when_false.virtual_register, dst.virtual_register, 2);
+                                if when_true.virtual_register != when_false.virtual_register {
+                                    push_edge(when_true.virtual_register, dst.virtual_register, 2);
+                                }
+                            }
+                        }
                         SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
                             if let [lhs, rhs, dst] = instruction.operands.as_slice() {
                                 push_edge(lhs.virtual_register, dst.virtual_register, 1);

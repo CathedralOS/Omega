@@ -435,6 +435,56 @@ fn admit_inner<'source>(
             keys.frame_address
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::IncomingFrameLoad => {
+            if local_batch || !valid_pure_lineage() || has_memory_access() {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            frame_address_alignment_is_one = true;
+            let incoming_key = if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Incoming { .. },
+                    ..
+                }
+            ) {
+                keys.load64_frame
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::Load32Frame {
+                    slot: FrameStorageSlotId::Incoming { .. },
+                    ..
+                }
+            ) {
+                keys.load32_frame
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::Load16Frame {
+                    slot: FrameStorageSlotId::Incoming { .. },
+                    ..
+                }
+            ) {
+                keys.load16_frame
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::Load8Frame {
+                    slot: FrameStorageSlotId::Incoming { .. },
+                    ..
+                }
+            ) {
+                keys.load8_frame
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::LoadFloat64Frame {
+                    slot: FrameStorageSlotId::Incoming { .. },
+                    ..
+                }
+            ) {
+                keys.load_float64_frame
+            } else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            incoming_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
         RematerializationClass::None => {
             return Err(RuntimeRematerializationError::UnsupportedValue);
         }
