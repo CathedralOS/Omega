@@ -1,6 +1,7 @@
-// Tests for Stage 05 (`05_prepared-program-to-lowered-psi`) publication reach and claims passes.
+// Tests for Stage 05 (`05_prepared-program-to-lowered-psi`) publication reach, claims, and proof_scope passes.
 use reach.omg as rch;
 use claims.omg as clm;
+use proof_scope.omg as psc;
 
 public data Trap {}
 
@@ -291,4 +292,78 @@ public machine test_static_claim_read_sets_with_generation_stamps()
     fail_if(!out_headers[2u64].complete || out_headers[2u64].count != 0u64);
     // m4 is incomplete due to dynamic call.
     fail_if(out_headers[3u64].complete);
+}
+
+public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 1. Dense O(1) probe and sparse binary-search fallback for machine & boundary declarations.
+    let dense_machines: [|psc|::MachineDeclEntry; 3] = [
+        |psc|::MachineDeclEntry { machine_id: 1u64, proof_decl_id: 10u32 },
+        |psc|::MachineDeclEntry { machine_id: 2u64, proof_decl_id: 20u32 },
+        |psc|::MachineDeclEntry { machine_id: 5u64, proof_decl_id: 50u32 }
+    ];
+    let hit_dense: |psc|::MachineDeclLookup = |psc|::declaration_for_machine(@dense_machines[..], 3u64, 2u64);
+    let hit_sparse: |psc|::MachineDeclLookup = |psc|::declaration_for_machine(@dense_machines[..], 3u64, 5u64);
+    let miss_m: |psc|::MachineDeclLookup = |psc|::declaration_for_machine(@dense_machines[..], 3u64, 3u64);
+    fail_if(!hit_dense.found || hit_dense.proof_decl_id != 20u32);
+    fail_if(!hit_sparse.found || hit_sparse.proof_decl_id != 50u32);
+    fail_if(miss_m.found);
+
+    let bounds: [|psc|::BoundaryDeclEntry; 2] = [
+        |psc|::BoundaryDeclEntry { boundary_id: 1u64, proof_decl_id: 100u32, executable: true },
+        |psc|::BoundaryDeclEntry { boundary_id: 4u64, proof_decl_id: 400u32, executable: false }
+    ];
+    let hit_b1: |psc|::BoundaryDeclLookup = |psc|::declaration_for_boundary(@bounds[..], 2u64, 1u64);
+    let hit_b4: |psc|::BoundaryDeclLookup = |psc|::declaration_for_boundary(@bounds[..], 2u64, 4u64);
+    fail_if(!hit_b1.found || hit_b1.proof_decl_id != 100u32 || !hit_b1.executable);
+    fail_if(!hit_b4.found || hit_b4.proof_decl_id != 400u32 || hit_b4.executable);
+
+    // 2. non_callable_source classification.
+    let log_reqs: [u64; 2] = [2u64, 7u64];
+    fail_if(|psc|::classify_proof_scope_machine(2u64, true, @log_reqs[..], 2u64, false) != |psc|::SCOPE_UNAVAILABLE_LOGICAL_REQ);
+    fail_if(|psc|::classify_proof_scope_machine(3u64, false, @log_reqs[..], 2u64, true) != |psc|::SCOPE_UNAVAILABLE_SYNTHETIC_FRAME);
+    fail_if(|psc|::classify_proof_scope_machine(3u64, true, @log_reqs[..], 2u64, true) != |psc|::SCOPE_CALLABLE);
+
+    // 3. Stack-guarded authored_ceiling_owner walks template chain and rejects cycles.
+    let nodes: [|psc|::ProvenanceNode; 5] = [
+        |psc|::ProvenanceNode {
+            valid: true,
+            has_authored_row: false,
+            has_template: true,
+            template_index: 1u32
+        },
+        |psc|::ProvenanceNode {
+            valid: true,
+            has_authored_row: true,
+            has_template: false,
+            template_index: 0u32
+        },
+        |psc|::ProvenanceNode {
+            valid: true,
+            has_authored_row: false,
+            has_template: false,
+            template_index: 0u32
+        },
+        // Cycle: 3 -> 4 -> 3
+        |psc|::ProvenanceNode {
+            valid: true,
+            has_authored_row: false,
+            has_template: true,
+            template_index: 4u32
+        },
+        |psc|::ProvenanceNode {
+            valid: true,
+            has_authored_row: false,
+            has_template: true,
+            template_index: 3u32
+        }
+    ];
+    let c_hit: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner(@nodes[..], 0u32);
+    let c_none: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner(@nodes[..], 2u32);
+    let c_cyc: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner(@nodes[..], 3u32);
+    fail_if(c_hit.status != |psc|::CEILING_FOUND || c_hit.owner_index != 1u32);
+    fail_if(c_none.status != |psc|::CEILING_NONE);
+    fail_if(c_cyc.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
 }

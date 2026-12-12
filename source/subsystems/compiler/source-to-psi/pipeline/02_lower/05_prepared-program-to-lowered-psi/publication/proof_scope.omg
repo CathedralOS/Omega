@@ -1,0 +1,300 @@
+// 1:1 port of Stage 05 `publication/proof_scope.rs` declaration indexing,
+// dense-probe + binary-search lookup (`declaration_for`,
+// `boundary_declaration_for`), `non_callable_source` classification, and
+// `reach.rs::authored_ceiling_owner` stack-guarded provenance walking.
+
+public const SCOPE_CALLABLE: u8 = 0u8;
+public const SCOPE_UNAVAILABLE_LOGICAL_REQ: u8 = 1u8;
+public const SCOPE_UNAVAILABLE_SYNTHETIC_FRAME: u8 = 2u8;
+
+public const CEILING_FOUND: u8 = 0u8;
+public const CEILING_NONE: u8 = 1u8;
+public const CEILING_ERR_CYCLE_OR_STALE: u8 = 2u8;
+
+public data MachineDeclEntry [copy] {
+    machine_id: u64;
+    proof_decl_id: u32;
+}
+
+public data BoundaryDeclEntry [copy] {
+    boundary_id: u64;
+    proof_decl_id: u32;
+    executable: bool;
+}
+
+public data MachineDeclLookup [copy] {
+    found: bool;
+    proof_decl_id: u32;
+}
+
+public data BoundaryDeclLookup [copy] {
+    found: bool;
+    proof_decl_id: u32;
+    executable: bool;
+}
+
+public data ProvenanceNode [copy] {
+    valid: bool;
+    has_authored_row: bool;
+    has_template: bool;
+    template_index: u32;
+}
+
+public data CeilingOwnerResult [copy] {
+    status: u8;
+    owner_index: u32;
+}
+
+machine bsearch_machine_decl(
+    entries: @[MachineDeclEntry],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    rem: u64
+) -> MachineDeclLookup
+    requires lo <= hi, hi <= entries.length
+    terminates by rem
+{
+    transition rem == 0u64 || lo == hi {
+        true -> MachineDeclLookup { found: false, proof_decl_id: 0u32 },
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let cur: MachineDeclEntry = entries[mid];
+                    transition {
+                        cur.machine_id == target -> MachineDeclLookup { found: true, proof_decl_id: cur.proof_decl_id },
+                        cur.machine_id < target -> bsearch_machine_decl(entries, mid + 1u64, hi, target, rem - 1u64),
+                        _ -> bsearch_machine_decl(entries, lo, mid, target, rem - 1u64)
+                    }
+                },
+                _ -> MachineDeclLookup { found: false, proof_decl_id: 0u32 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `proof_scope.rs::declaration_for`: O(1) dense probe `machine_id - 1`
+// before falling back to binary search over sorted entries.
+public machine declaration_for_machine(
+    entries: @[MachineDeclEntry],
+    count: u64,
+    machine_id: u64
+) -> MachineDeclLookup {
+    let lim: u64 = match count <= entries.length {
+        true -> count,
+        _ -> entries.length
+    };
+    transition machine_id > 0u64 {
+        true -> {
+            let probe: u64 = machine_id - 1u64;
+            transition probe < lim {
+                true -> {
+                    let cand: MachineDeclEntry = entries[probe];
+                    transition cand.machine_id == machine_id {
+                        true -> MachineDeclLookup { found: true, proof_decl_id: cand.proof_decl_id },
+                        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id, 64u64)
+                    }
+                },
+                _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id, 64u64)
+            }
+        },
+        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id, 64u64)
+    }
+}
+
+machine bsearch_boundary_decl(
+    entries: @[BoundaryDeclEntry],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    rem: u64
+) -> BoundaryDeclLookup
+    requires lo <= hi, hi <= entries.length
+    terminates by rem
+{
+    transition rem == 0u64 || lo == hi {
+        true -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false },
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let cur: BoundaryDeclEntry = entries[mid];
+                    transition {
+                        cur.boundary_id == target -> BoundaryDeclLookup {
+                                found: true,
+                                proof_decl_id: cur.proof_decl_id,
+                                executable: cur.executable
+                            },
+                        cur.boundary_id < target -> bsearch_boundary_decl(entries, mid + 1u64, hi, target, rem - 1u64),
+                        _ -> bsearch_boundary_decl(entries, lo, mid, target, rem - 1u64)
+                    }
+                },
+                _ -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false }
+            }
+        }
+    }
+}
+
+// 1:1 port of `proof_scope.rs::boundary_declaration_for`: O(1) dense probe
+// `boundary_id - 1` before binary search.
+public machine declaration_for_boundary(
+    entries: @[BoundaryDeclEntry],
+    count: u64,
+    boundary_id: u64
+) -> BoundaryDeclLookup {
+    let lim: u64 = match count <= entries.length {
+        true -> count,
+        _ -> entries.length
+    };
+    transition boundary_id > 0u64 {
+        true -> {
+            let probe: u64 = boundary_id - 1u64;
+            transition probe < lim {
+                true -> {
+                    let cand: BoundaryDeclEntry = entries[probe];
+                    transition cand.boundary_id == boundary_id {
+                        true -> BoundaryDeclLookup {
+                                found: true,
+                                proof_decl_id: cand.proof_decl_id,
+                                executable: cand.executable
+                            },
+                        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id, 64u64)
+                    }
+                },
+                _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id, 64u64)
+            }
+        },
+        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id, 64u64)
+    }
+}
+
+machine bsearch_u64(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    rem: u64
+) -> bool
+    requires lo <= hi, hi <= sorted.length
+    terminates by rem
+{
+    transition rem == 0u64 || lo == hi {
+        true -> false,
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let v: u64 = sorted[mid];
+                    transition {
+                        v == target -> true,
+                        v < target -> bsearch_u64(sorted, mid + 1u64, hi, target, rem - 1u64),
+                        _ -> bsearch_u64(sorted, lo, mid, target, rem - 1u64)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// 1:1 port of `proof_scope.rs::non_callable_source` classification.
+public machine classify_proof_scope_machine(
+    machine_id: u64,
+    has_declaration: bool,
+    logical_requirements_sorted: @[u64],
+    logical_req_count: u64,
+    has_check_form_envelope: bool
+) -> u8 {
+    let lim: u64 = match logical_req_count <= logical_requirements_sorted.length {
+        true -> logical_req_count,
+        _ -> logical_requirements_sorted.length
+    };
+    transition bsearch_u64(logical_requirements_sorted, 0u64, lim, machine_id, 64u64) {
+        true -> SCOPE_UNAVAILABLE_LOGICAL_REQ,
+        _ -> {
+            transition !has_declaration && has_check_form_envelope {
+                true -> SCOPE_UNAVAILABLE_SYNTHETIC_FRAME,
+                _ -> SCOPE_CALLABLE
+            }
+        }
+    }
+}
+
+machine seen_u32_contains(
+    seen: @[u32],
+    seen_len: u64,
+    target: u32,
+    i: u64
+) -> bool
+    requires i <= seen_len, seen_len <= seen.length
+    terminates by seen_len - i
+{
+    transition i < seen_len {
+        true -> {
+            transition seen[i] == target {
+                true -> true,
+                _ -> seen_u32_contains(seen, seen_len, target, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine walk_ceiling_owner(
+    nodes: @[ProvenanceNode],
+    seen: @mutable [u32],
+    seen_len: u64,
+    current: u32,
+    rem: u64
+) -> CeilingOwnerResult
+    requires seen_len <= seen.length
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+        _ -> {
+            let idx: u64 = current as u64;
+            transition idx >= nodes.length {
+                true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+                _ -> {
+                    let node: ProvenanceNode = nodes[idx];
+                    transition !node.valid || seen_u32_contains(@seen[..], seen_len, current, 0u64) {
+                        true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+                        _ -> {
+                            let next_len: u64 = match seen_len < seen.length {
+                                true -> {
+                                    seen[seen_len] = current;
+                                    seen_len + 1u64
+                                },
+                                _ -> seen_len
+                            };
+                            transition node.has_authored_row {
+                                true -> CeilingOwnerResult { status: CEILING_FOUND, owner_index: current },
+                                _ -> {
+                                    transition node.has_template {
+                                        true -> walk_ceiling_owner(nodes, seen, next_len, node.template_index, rem - 1u64),
+                                        _ -> CeilingOwnerResult { status: CEILING_NONE, owner_index: 0u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `reach.rs::authored_ceiling_owner` with stack-guarded cycle detection.
+public machine authored_ceiling_owner(
+    nodes: @[ProvenanceNode],
+    start: u32
+) -> CeilingOwnerResult {
+    mutable seen: [u32; 16];
+    let limit: u64 = match nodes.length < 16u64 {
+        true -> nodes.length + 1u64,
+        _ -> 16u64
+    };
+    walk_ceiling_owner(nodes, @mutable seen[..], 0u64, start, limit)
+}
