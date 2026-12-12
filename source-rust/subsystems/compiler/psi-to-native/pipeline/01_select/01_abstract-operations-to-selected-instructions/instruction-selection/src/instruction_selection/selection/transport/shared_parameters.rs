@@ -77,7 +77,7 @@ pub(crate) fn share(
     }
 
     let roots = solve_roots(&analysis);
-    let dominators = compute_dominators(function);
+    let mut dominators: Option<Dominators> = None;
 
     // 1. Promote function-invariant `Address` block parameters directly to registers.
     let mut promote_groups: Vec<(InvariantSource, Vec<usize>)> = Vec::new();
@@ -161,7 +161,9 @@ pub(crate) fn share(
                     && anchor.alignment == slot.alignment
                     && anchor.structural_type == slot.structural_type
                     && anchor.access == slot.access
-                    && dominators.dominates(anchor.block_idx, slot.block_idx)
+                    && dominators
+                        .get_or_insert_with(|| compute_dominators(function))
+                        .dominates(anchor.block_idx, slot.block_idx)
                 {
                     shared.push((slot.slot_id, anchor.slot_id));
                 }
@@ -304,6 +306,18 @@ fn analyze_slots(
     edge_work: &[EdgeWork],
     dissolved: &[OperationId],
 ) -> SlotAnalysis {
+    let has_structural_block_param_slot = function
+        .local_storage_slots
+        .iter()
+        .any(|slot| matches!(slot.id, LocalStorageSlotId::StructuralBlockParameter { .. }));
+    if !has_structural_block_param_slot {
+        return SlotAnalysis {
+            entry_idx: 0,
+            entry_has_preds: false,
+            slots: Vec::new(),
+        };
+    }
+
     let entry_idx = function
         .blocks
         .iter()
@@ -318,6 +332,7 @@ fn analyze_slots(
     let addresses = WholeSlotAddresses::new(function);
     let reg_stats = RegisterUsageStats::new(function, entry_idx);
     let entry_local_written_outside = local_slots_written_outside_entry(function, entry_idx);
+    let write_summary = SlotWriteSummary::new(function, dissolved);
     let max_block_id = function
         .blocks
         .iter()
@@ -465,7 +480,7 @@ fn analyze_slots(
             }
         }
 
-        let is_unwritten = unwritten(function, local_slot.id, place, decl.access, dissolved);
+        let is_unwritten = write_summary.is_unwritten(local_slot.id, place, decl.access);
         let idx = slots.len();
         slot_to_idx.push((local_slot.id, idx));
         if let SlotKind::Address { referent_reg, .. } = kind
@@ -1035,23 +1050,53 @@ fn apply_address_promotions(
 /// Clears self-copy `WholeValue` and self-store `Address` bindings onto a shared
 /// slot when no other binding on the same edge writes a different source to it.
 fn clear_noop_edge_bindings(function: &mut SelectedFunction, edge_work: &[EdgeWork]) {
+    let has_candidate_binding = function.blocks.iter().any(|block| {
+        terminator_successors(&block.terminator)
+            .iter()
+            .any(|successor| {
+                !successor.structural_bindings.is_empty()
+                    && successor.structural_bindings.iter().any(|binding| {
+                        matches!(
+                            binding.transport,
+                            SelectedStructuralTransport::WholeValue {
+                                source_byte_offset: 0,
+                                ..
+                            } | SelectedStructuralTransport::Address {
+                                base: SelectedAddressBase::Register(_),
+                                byte_offset: 0,
+                                ..
+                            }
+                        )
+                    })
+            })
+    });
+    if !has_candidate_binding {
+        return;
+    }
+
     let addresses = WholeSlotAddresses::new(function);
     let loaded_ptrs = LoadedPointerSlots::new(function, &addresses);
     let registers = &function.contracts.virtual_registers;
+    let mut overwritten_slots: Vec<LocalStorageSlotId> = Vec::new();
+    let mut is_noop: Vec<bool> = Vec::new();
 
     for block in function.blocks.iter_mut() {
         for successor in terminator_successors_mut(&mut block.terminator) {
+            if successor.structural_bindings.is_empty() {
+                continue;
+            }
             let edge_has_work = successor.psi_edge.is_none_or(|edge| {
                 edge_work
                     .iter()
                     .any(|w| w.edge == edge && (!w.preparation.is_empty() || !w.cleanup.is_empty()))
             });
-            if edge_has_work || successor.structural_bindings.is_empty() {
+            if edge_has_work {
                 continue;
             }
             // Collect slots that any non-noop binding on this edge writes.
-            let mut overwritten_slots: Vec<LocalStorageSlotId> = Vec::new();
-            let mut is_noop = vec![false; successor.structural_bindings.len()];
+            overwritten_slots.clear();
+            is_noop.clear();
+            is_noop.resize(successor.structural_bindings.len(), false);
             for (idx, binding) in successor.structural_bindings.iter().enumerate() {
                 match binding.transport {
                     SelectedStructuralTransport::WholeValue {
@@ -1480,6 +1525,9 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
 /// written: the result moves into the parameter's slot, and its loads and
 /// stores are left for `drop_copies`.
 fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved {
+    if copies.is_empty() {
+        return Dissolved::default();
+    }
     let mut renames: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
     let mut dissolved = Dissolved::default();
     // Nothing renames a slot until the loop ends, so one table serves it.
@@ -1611,15 +1659,36 @@ fn rename(function: &mut SelectedFunction, shared: &[(LocalStorageSlotId, LocalS
     if shared.is_empty() {
         return;
     }
+    let sorted_shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = if shared.len() > 8 {
+        let mut sorted = shared.to_vec();
+        sorted.sort_by_key(|(from, _)| *from);
+        sorted.dedup_by_key(|(from, _)| *from);
+        sorted
+    } else {
+        Vec::new()
+    };
+    let lookup_target = |slot: LocalStorageSlotId| -> Option<LocalStorageSlotId> {
+        if !sorted_shared.is_empty() {
+            sorted_shared
+                .binary_search_by_key(&slot, |(from, _)| *from)
+                .ok()
+                .map(|pos| sorted_shared[pos].1)
+        } else {
+            shared
+                .iter()
+                .find(|(from, _)| *from == slot)
+                .map(|&(_, to)| to)
+        }
+    };
     let map = |slot: &mut LocalStorageSlotId| {
-        if let Some((_, to)) = shared.iter().find(|(from, _)| from == slot) {
-            *slot = *to;
+        if let Some(to) = lookup_target(*slot) {
+            *slot = to;
         }
     };
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     contracts
         .local_storage_slots
-        .retain(|slot| !shared.iter().any(|(from, _)| *from == slot.id));
+        .retain(|slot| lookup_target(slot.id).is_none());
     for access in &mut contracts.memory_accesses {
         if let SelectedMemoryAccessRole::ReadLocal { slot }
         | SelectedMemoryAccessRole::WriteLocal { slot }
@@ -1764,6 +1833,88 @@ impl LoadedPointerSlots {
             return None;
         };
         self.0.get(instruction.0 as usize).copied().flatten()
+    }
+}
+
+struct SlotWriteSummary {
+    disallowed_slots: Vec<LocalStorageSlotId>,
+    written_places: Vec<PlaceId>,
+}
+
+impl SlotWriteSummary {
+    fn new(function: &SelectedFunction, dissolved: &[OperationId]) -> Self {
+        let mut disallowed_slots: Vec<LocalStorageSlotId> = Vec::new();
+        let mut written_places: Vec<PlaceId> = Vec::new();
+        for row in function.instructions_and_terminators() {
+            if let SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(local),
+                ..
+            } = row.kind
+            {
+                disallowed_slots.push(local);
+            }
+        }
+        for access in &function.memory_accesses {
+            match access.role {
+                SelectedMemoryAccessRole::AddressLocal { slot: local }
+                | SelectedMemoryAccessRole::ReadLocal { slot: local } => {
+                    if let LocalStorageSlotId::StructuralBlockParameter { block, .. } = local {
+                        let allowed = access.origin == SelectedMemoryAccessOrigin::Block(block)
+                            || matches!(
+                                access.origin,
+                                SelectedMemoryAccessOrigin::Operation(operation)
+                                    if dissolved.contains(&operation)
+                            );
+                        if !allowed {
+                            disallowed_slots.push(local);
+                        }
+                    }
+                }
+                SelectedMemoryAccessRole::WriteLocal { slot: local } => {
+                    disallowed_slots.push(local);
+                }
+                SelectedMemoryAccessRole::WritePlace
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. }
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::WriteBackingSpan => {
+                    written_places.push(access.place);
+                }
+                _ => {}
+            }
+        }
+        disallowed_slots.sort_unstable();
+        disallowed_slots.dedup();
+        written_places.sort_unstable();
+        written_places.dedup();
+        Self {
+            disallowed_slots,
+            written_places,
+        }
+    }
+
+    fn is_unwritten(
+        &self,
+        slot: LocalStorageSlotId,
+        place: PlaceId,
+        access: StructuralAccess,
+    ) -> bool {
+        if !matches!(slot, LocalStorageSlotId::StructuralBlockParameter { .. }) {
+            return false;
+        }
+        if self.disallowed_slots.binary_search(&slot).is_ok() {
+            return false;
+        }
+        let descriptor = matches!(
+            access,
+            StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow
+        );
+        descriptor || self.written_places.binary_search(&place).is_err()
     }
 }
 

@@ -1,0 +1,971 @@
+/*
+shared_parameters.omg:
+1:1 Omega port of the core two-tier structural block-parameter sharing,
+dominance, invariant-source, and noop-edge-clearing algorithms in
+`instruction-selection/src/instruction_selection/selection/transport/shared_parameters.rs`:
+- `solve_two_tier_roots` (Pass 1 function-invariant single-root lattice + Pass 2
+  `AnchorSlot` equivalence lattice with self-edge ignoring)
+- `compute_dominators_64` and `dominator_bitset_contains` (BFS reachability +
+  64-block bitset dominator fixpoint matching `compute_dominators`)
+- `filter_noop_edge_bindings` (two-pass conflict check mirroring `clear_noop_edge_bindings`)
+- `is_entry_invariant_register` and `is_whole_value_invariant_source`
+
+Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
+*/
+
+public const LATTICE_TOP: u8 = 0u8;
+public const LATTICE_INVARIANT: u8 = 1u8;
+public const LATTICE_ANCHOR: u8 = 2u8;
+public const LATTICE_BOTTOM: u8 = 3u8;
+
+public const EDGE_BLOCK_SLOT: u8 = 0u8;
+public const EDGE_INVARIANT: u8 = 1u8;
+public const EDGE_OPAQUE: u8 = 2u8;
+
+public data RootLatticeValue [copy] {
+    tag: u8;
+    root_id: u32;
+}
+
+public data SlotEdge [copy] {
+    kind: u8;
+    target_id: u32;
+}
+
+public data SlotDescriptor [copy] {
+    unwritten: bool;
+    has_case_dispatch: bool;
+    has_opaque_edge: bool;
+    edge_start: u32;
+    edge_count: u32;
+}
+
+public data CfgEdgeSpan [copy] {
+    start_index: u32;
+    edge_count: u32;
+}
+
+public data EdgeBindingCandidate [copy] {
+    destination_slot_id: u32;
+    is_unused: bool;
+    is_self_noop: bool;
+}
+
+public data RegisterOriginKind [copy] {
+    case StructuralParameter;
+    case EntryParameter;
+    case AbiTransport;
+    case Other;
+}
+
+public data StructuralAccessKind [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public machine lattice_top(
+) -> RootLatticeValue {
+    RootLatticeValue { tag: LATTICE_TOP, root_id: 0u32 }
+}
+
+public machine lattice_bottom(
+) -> RootLatticeValue {
+    RootLatticeValue { tag: LATTICE_BOTTOM, root_id: 0u32 }
+}
+
+public machine lattice_invariant(
+    invariant_id: u32
+) -> RootLatticeValue {
+    RootLatticeValue { tag: LATTICE_INVARIANT, root_id: invariant_id }
+}
+
+public machine lattice_anchor(
+    anchor_slot_index: u32
+) -> RootLatticeValue {
+    RootLatticeValue { tag: LATTICE_ANCHOR, root_id: anchor_slot_index }
+}
+
+public machine lattice_meet(
+    left: RootLatticeValue,
+    right: RootLatticeValue
+) -> RootLatticeValue {
+    match left.tag == LATTICE_TOP {
+        true -> right,
+        false ->
+            match right.tag == LATTICE_TOP {
+                true -> left,
+                false ->
+                    match left.tag != LATTICE_BOTTOM && left.tag == right.tag && left.root_id == right.root_id {
+                        true -> left,
+                        false -> lattice_bottom()
+                    }
+            }
+    }
+}
+
+// Mirrors `solve_roots`: Pass 1 solves function-invariant roots; Pass 2 promotes
+// eligible non-invariant slots with an external/opaque incoming edge to `AnchorSlot`
+// and propagates `AnchorSlot` across pure `BlockSlot` edges (ignoring self-edges `j == i`).
+public machine solve_two_tier_roots(
+    slots: @[SlotDescriptor],
+    edge_pool: @[SlotEdge],
+    pass1_out: @mutable [RootLatticeValue],
+    pass2_out: @mutable [RootLatticeValue],
+    is_anchor: @mutable [bool]
+)
+    requires slots.length <= 1024u64
+    requires pass1_out.length == slots.length
+    requires pass2_out.length == slots.length
+    requires is_anchor.length == slots.length
+{
+    let slot_count: u64 = slots.length;
+    init_pass1(slots, pass1_out, 0u64);
+    run_pass1(slots, edge_pool, pass1_out, slot_count + 1u64);
+    init_pass2(slots, edge_pool, @pass1_out[..], pass2_out, is_anchor, 0u64);
+    run_pass2(slots, edge_pool, @is_anchor[..], pass2_out, slot_count + 1u64);
+
+    machine init_pass1(
+        slots: @[SlotDescriptor],
+        pass1_out: @mutable [RootLatticeValue],
+        slot_index: u64
+    )
+        requires pass1_out.length == slots.length
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            false -> {
+            },
+            true -> {
+                let slot_info: SlotDescriptor = slots[slot_index];
+                let disqualified: bool = !slot_info.unwritten || slot_info.has_case_dispatch || slot_info.edge_count == 0u32 || slot_info.has_opaque_edge;
+                pass1_out[slot_index] = match disqualified {
+                    true -> lattice_bottom(),
+                    false -> lattice_top()
+                };
+                init_pass1(slots, pass1_out, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine eval_pass1_edges(
+        edge_pool: @[SlotEdge],
+        pass1_state: @[RootLatticeValue],
+        owner_slot_index: u64,
+        edge_index: u64,
+        edge_end: u64,
+        acc: RootLatticeValue
+    ) -> RootLatticeValue
+        requires edge_index <= edge_end && edge_end <= edge_pool.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc,
+            true -> {
+                match acc.tag == LATTICE_BOTTOM {
+                    true -> acc,
+                    false -> {
+                        let edge: SlotEdge = edge_pool[edge_index];
+                        let contrib: RootLatticeValue = match edge.kind == EDGE_INVARIANT {
+                            true -> lattice_invariant(edge.target_id),
+                            false ->
+                                match edge.kind == EDGE_BLOCK_SLOT {
+                                    false -> lattice_bottom(),
+                                    true -> {
+                                        let src_slot: u64 = edge.target_id as u64;
+                                        match src_slot == owner_slot_index {
+                                            true -> lattice_top(),
+                                            false -> {
+                                                transition src_slot < pass1_state.length {
+                                                    false -> lattice_bottom(),
+                                                    true -> pass1_state[src_slot]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        };
+                        eval_pass1_edges(edge_pool, pass1_state, owner_slot_index, edge_index + 1u64, edge_end, lattice_meet(acc, contrib))
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_pass1_slot(
+        edge_pool: @[SlotEdge],
+        pass1_state: @[RootLatticeValue],
+        owner_slot_index: u64,
+        start_pos: u64,
+        count_len: u64
+    ) -> RootLatticeValue {
+        transition start_pos <= edge_pool.length {
+            false -> lattice_bottom(),
+            true -> {
+                transition count_len <= edge_pool.length - start_pos {
+                    false -> lattice_bottom(),
+                    true -> eval_pass1_edges(edge_pool, pass1_state, owner_slot_index, start_pos, start_pos + count_len, lattice_top())
+                }
+            }
+        }
+    }
+
+    machine sweep_pass1(
+        slots: @[SlotDescriptor],
+        edge_pool: @[SlotEdge],
+        pass1_out: @mutable [RootLatticeValue],
+        slot_index: u64,
+        any_changed: bool
+    ) -> bool
+        requires pass1_out.length == slots.length
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            false -> any_changed,
+            true -> {
+                let current_val: RootLatticeValue = pass1_out[slot_index];
+                match current_val.tag == LATTICE_BOTTOM {
+                    true -> sweep_pass1(slots, edge_pool, pass1_out, slot_index + 1u64, any_changed),
+                    false -> {
+                        let slot_info: SlotDescriptor = slots[slot_index];
+                        let start_pos: u64 = slot_info.edge_start as u64;
+                        let count_len: u64 = slot_info.edge_count as u64;
+                        let next_val: RootLatticeValue = eval_pass1_slot(edge_pool, @pass1_out[..], slot_index, start_pos, count_len);
+                        let slot_changed: bool = next_val.tag != current_val.tag || next_val.root_id != current_val.root_id;
+                        pass1_out[slot_index] = next_val;
+                        sweep_pass1(slots, edge_pool, pass1_out, slot_index + 1u64, any_changed || slot_changed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_pass1(
+        slots: @[SlotDescriptor],
+        edge_pool: @[SlotEdge],
+        pass1_out: @mutable [RootLatticeValue],
+        remaining_rounds: u64
+    )
+        requires pass1_out.length == slots.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> {
+            },
+            true -> {
+                let changed: bool = sweep_pass1(slots, edge_pool, pass1_out, 0u64, false);
+                match changed {
+                    false -> {
+                    },
+                    true -> run_pass1(slots, edge_pool, pass1_out, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_non_slot_edge(
+        edge_pool: @[SlotEdge],
+        edge_index: u64,
+        edge_end: u64
+    ) -> bool
+        requires edge_index <= edge_end && edge_end <= edge_pool.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> false,
+            true -> {
+                let edge: SlotEdge = edge_pool[edge_index];
+                match edge.kind != EDGE_BLOCK_SLOT {
+                    true -> true,
+                    false -> has_non_slot_edge(edge_pool, edge_index + 1u64, edge_end)
+                }
+            }
+        }
+    }
+
+    machine slot_has_non_slot_edge(
+        edge_pool: @[SlotEdge],
+        start_pos: u64,
+        count_len: u64
+    ) -> bool {
+        transition start_pos <= edge_pool.length {
+            false -> false,
+            true -> {
+                transition count_len <= edge_pool.length - start_pos {
+                    false -> false,
+                    true -> has_non_slot_edge(edge_pool, start_pos, start_pos + count_len)
+                }
+            }
+        }
+    }
+
+    machine init_pass2(
+        slots: @[SlotDescriptor],
+        edge_pool: @[SlotEdge],
+        pass1_in: @[RootLatticeValue],
+        pass2_out: @mutable [RootLatticeValue],
+        is_anchor: @mutable [bool],
+        slot_index: u64
+    )
+        requires slots.length <= 1024u64
+        requires pass1_in.length == slots.length
+        requires pass2_out.length == slots.length
+        requires is_anchor.length == slots.length
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            false -> {
+            },
+            true -> {
+                is_anchor[slot_index] = false;
+                let p1_val: RootLatticeValue = pass1_in[slot_index];
+                match p1_val.tag == LATTICE_INVARIANT {
+                    true -> {
+                        pass2_out[slot_index] = p1_val;
+                        init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64)
+                    },
+                    false -> {
+                        let slot_info: SlotDescriptor = slots[slot_index];
+                        match !slot_info.unwritten || slot_info.has_case_dispatch || slot_info.edge_count == 0u32 {
+                            true -> {
+                                pass2_out[slot_index] = lattice_bottom();
+                                init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64)
+                            },
+                            false -> {
+                                let start_pos: u64 = slot_info.edge_start as u64;
+                                let count_len: u64 = slot_info.edge_count as u64;
+                                let becomes_anchor: bool = slot_has_non_slot_edge(edge_pool, start_pos, count_len);
+                                match becomes_anchor {
+                                    true -> {
+                                        pass2_out[slot_index] = lattice_anchor(slot_index as u32);
+                                        is_anchor[slot_index] = true;
+                                    },
+                                    false -> {
+                                        pass2_out[slot_index] = lattice_top();
+                                    }
+                                };
+                                init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_pass2_edges(
+        edge_pool: @[SlotEdge],
+        pass2_state: @[RootLatticeValue],
+        owner_slot_index: u64,
+        edge_index: u64,
+        edge_end: u64,
+        acc: RootLatticeValue
+    ) -> RootLatticeValue
+        requires edge_index <= edge_end && edge_end <= edge_pool.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc,
+            true -> {
+                match acc.tag == LATTICE_BOTTOM {
+                    true -> acc,
+                    false -> {
+                        let edge: SlotEdge = edge_pool[edge_index];
+                        let contrib: RootLatticeValue = match edge.kind == EDGE_BLOCK_SLOT {
+                            false -> lattice_bottom(),
+                            true -> {
+                                let src_slot: u64 = edge.target_id as u64;
+                                match src_slot == owner_slot_index {
+                                    true -> lattice_top(),
+                                    false -> {
+                                        transition src_slot < pass2_state.length {
+                                            false -> lattice_bottom(),
+                                            true -> pass2_state[src_slot]
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        eval_pass2_edges(edge_pool, pass2_state, owner_slot_index, edge_index + 1u64, edge_end, lattice_meet(acc, contrib))
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_pass2_slot(
+        edge_pool: @[SlotEdge],
+        pass2_state: @[RootLatticeValue],
+        owner_slot_index: u64,
+        start_pos: u64,
+        count_len: u64
+    ) -> RootLatticeValue {
+        transition start_pos <= edge_pool.length {
+            false -> lattice_bottom(),
+            true -> {
+                transition count_len <= edge_pool.length - start_pos {
+                    false -> lattice_bottom(),
+                    true -> eval_pass2_edges(edge_pool, pass2_state, owner_slot_index, start_pos, start_pos + count_len, lattice_top())
+                }
+            }
+        }
+    }
+
+    machine sweep_pass2(
+        slots: @[SlotDescriptor],
+        edge_pool: @[SlotEdge],
+        is_anchor: @[bool],
+        pass2_out: @mutable [RootLatticeValue],
+        slot_index: u64,
+        any_changed: bool
+    ) -> bool
+        requires is_anchor.length == slots.length
+        requires pass2_out.length == slots.length
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            false -> any_changed,
+            true -> {
+                let current_val: RootLatticeValue = pass2_out[slot_index];
+                let anchored: bool = is_anchor[slot_index];
+                match anchored || current_val.tag == LATTICE_BOTTOM || current_val.tag == LATTICE_INVARIANT {
+                    true -> sweep_pass2(slots, edge_pool, is_anchor, pass2_out, slot_index + 1u64, any_changed),
+                    false -> {
+                        let slot_info: SlotDescriptor = slots[slot_index];
+                        let start_pos: u64 = slot_info.edge_start as u64;
+                        let count_len: u64 = slot_info.edge_count as u64;
+                        let next_val: RootLatticeValue = eval_pass2_slot(edge_pool, @pass2_out[..], slot_index, start_pos, count_len);
+                        let slot_changed: bool = next_val.tag != current_val.tag || next_val.root_id != current_val.root_id;
+                        pass2_out[slot_index] = next_val;
+                        sweep_pass2(slots, edge_pool, is_anchor, pass2_out, slot_index + 1u64, any_changed || slot_changed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_pass2(
+        slots: @[SlotDescriptor],
+        edge_pool: @[SlotEdge],
+        is_anchor: @[bool],
+        pass2_out: @mutable [RootLatticeValue],
+        remaining_rounds: u64
+    )
+        requires is_anchor.length == slots.length
+        requires pass2_out.length == slots.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> {
+            },
+            true -> {
+                let changed: bool = sweep_pass2(slots, edge_pool, is_anchor, pass2_out, 0u64, false);
+                match changed {
+                    false -> {
+                    },
+                    true -> run_pass2(slots, edge_pool, is_anchor, pass2_out, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine bit_mask_u64(
+    bit_index: u64
+) -> u64 {
+    transition bit_index < 64u64 {
+        false -> 0u64,
+        true -> 1u64 << bit_index
+    }
+}
+
+// Mirrors `compute_dominators` bitset solver for CFGs up to 64 blocks:
+// marks `reachable[block_index]` via BFS from `entry_block_index`, then runs
+// the bitset intersection fixpoint over `pred_spans`/`pred_pool`.
+public machine compute_dominators_64(
+    succ_spans: @[CfgEdgeSpan],
+    succ_pool: @[u32],
+    pred_spans: @[CfgEdgeSpan],
+    pred_pool: @[u32],
+    entry_block_index: u64,
+    reachable: @mutable [bool],
+    bfs_queue: @mutable [u32],
+    dom_bits: @mutable [u64]
+) -> u64
+    requires succ_spans.length <= 64u64
+    requires pred_spans.length == succ_spans.length
+    requires reachable.length == succ_spans.length
+    requires bfs_queue.length == succ_spans.length
+    requires dom_bits.length == succ_spans.length
+{
+    let block_count: u64 = succ_spans.length;
+    init_dom_state(reachable, dom_bits, 0u64);
+    transition entry_block_index < block_count {
+        false -> 0u64,
+        true -> {
+            reachable[entry_block_index] = true;
+            bfs_queue[0u64] = entry_block_index as u32;
+            let queue_len: u64 = run_bfs(succ_spans, succ_pool, reachable, bfs_queue, 0u64, 1u64, block_count);
+            dom_bits[entry_block_index] = bit_mask_u64(entry_block_index);
+            transition queue_len <= block_count {
+                false -> queue_len,
+                true -> {
+                    run_dom_fixpoint(pred_spans, pred_pool, @reachable[..], @bfs_queue[..], queue_len, entry_block_index, dom_bits, block_count + 1u64);
+                    queue_len
+                }
+            }
+        }
+    }
+
+    machine init_dom_state(
+        reachable: @mutable [bool],
+        dom_bits: @mutable [u64],
+        block_index: u64
+    )
+        requires dom_bits.length == reachable.length
+        requires block_index <= reachable.length
+        terminates by reachable.length - block_index
+    {
+        transition block_index < reachable.length {
+            false -> {
+            },
+            true -> {
+                reachable[block_index] = false;
+                dom_bits[block_index] = 18446744073709551615u64;
+                init_dom_state(reachable, dom_bits, block_index + 1u64)
+            }
+        }
+    }
+
+    machine enqueue_succs(
+        succ_pool: @[u32],
+        reachable: @mutable [bool],
+        bfs_queue: @mutable [u32],
+        pool_index: u64,
+        pool_end: u64,
+        queue_len: u64
+    ) -> u64
+        requires reachable.length <= 64u64
+        requires bfs_queue.length == reachable.length
+        requires pool_index <= pool_end && pool_end <= succ_pool.length
+        requires queue_len <= bfs_queue.length
+        terminates by pool_end - pool_index
+    {
+        transition pool_index < pool_end {
+            false -> queue_len,
+            true -> {
+                let target_pos: u64 = succ_pool[pool_index] as u64;
+                transition target_pos < reachable.length {
+                    false -> enqueue_succs(succ_pool, reachable, bfs_queue, pool_index + 1u64, pool_end, queue_len),
+                    true -> {
+                        let seen: bool = reachable[target_pos];
+                        match seen {
+                            true -> enqueue_succs(succ_pool, reachable, bfs_queue, pool_index + 1u64, pool_end, queue_len),
+                            false -> {
+                                transition queue_len < bfs_queue.length {
+                                    false -> enqueue_succs(succ_pool, reachable, bfs_queue, pool_index + 1u64, pool_end, queue_len),
+                                    true -> {
+                                        reachable[target_pos] = true;
+                                        bfs_queue[queue_len] = target_pos as u32;
+                                        enqueue_succs(succ_pool, reachable, bfs_queue, pool_index + 1u64, pool_end, queue_len + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_bfs(
+        succ_spans: @[CfgEdgeSpan],
+        succ_pool: @[u32],
+        reachable: @mutable [bool],
+        bfs_queue: @mutable [u32],
+        head_index: u64,
+        queue_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires succ_spans.length <= 64u64
+        requires reachable.length == succ_spans.length
+        requires bfs_queue.length == succ_spans.length
+        requires head_index <= queue_len && queue_len <= bfs_queue.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> queue_len,
+            true -> {
+                transition head_index < queue_len {
+                    false -> queue_len,
+                    true -> {
+                        let node_pos: u64 = bfs_queue[head_index] as u64;
+                        transition node_pos < succ_spans.length {
+                            false -> run_bfs(succ_spans, succ_pool, reachable, bfs_queue, head_index + 1u64, queue_len, remaining_steps - 1u64),
+                            true -> {
+                                let span: CfgEdgeSpan = succ_spans[node_pos];
+                                let start_pos: u64 = span.start_index as u64;
+                                let count_len: u64 = span.edge_count as u64;
+                                transition start_pos <= succ_pool.length {
+                                    false -> run_bfs(succ_spans, succ_pool, reachable, bfs_queue, head_index + 1u64, queue_len, remaining_steps - 1u64),
+                                    true -> {
+                                        transition count_len <= succ_pool.length - start_pos {
+                                            false -> run_bfs(succ_spans, succ_pool, reachable, bfs_queue, head_index + 1u64, queue_len, remaining_steps - 1u64),
+                                            true -> {
+                                                let next_len: u64 = enqueue_succs(succ_pool, reachable, bfs_queue, start_pos, start_pos + count_len, queue_len);
+                                                let next_head: u64 = head_index + 1u64;
+                                                transition next_head <= next_len {
+                                                    false -> next_len,
+                                                    true -> {
+                                                        transition next_len <= bfs_queue.length {
+                                                            false -> next_len,
+                                                            true ->
+                                                                run_bfs(
+                                                                    succ_spans,
+                                                                    succ_pool,
+                                                                    reachable,
+                                                                    bfs_queue,
+                                                                    next_head,
+                                                                    next_len,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine intersect_preds(
+        pred_pool: @[u32],
+        reachable: @[bool],
+        dom_bits: @[u64],
+        pool_index: u64,
+        pool_end: u64,
+        has_any: bool,
+        acc_mask: u64
+    ) -> u64
+        requires dom_bits.length == reachable.length
+        requires pool_index <= pool_end && pool_end <= pred_pool.length
+        terminates by pool_end - pool_index
+    {
+        transition pool_index < pool_end {
+            false -> {
+                match has_any {
+                    true -> acc_mask,
+                    false -> 0u64
+                }
+            },
+            true -> {
+                let pred_pos: u64 = pred_pool[pool_index] as u64;
+                transition pred_pos < reachable.length {
+                    false -> intersect_preds(pred_pool, reachable, dom_bits, pool_index + 1u64, pool_end, has_any, acc_mask),
+                    true -> {
+                        let pred_live: bool = reachable[pred_pos];
+                        match pred_live {
+                            false -> intersect_preds(pred_pool, reachable, dom_bits, pool_index + 1u64, pool_end, has_any, acc_mask),
+                            true -> {
+                                let pred_mask: u64 = dom_bits[pred_pos];
+                                let next_mask: u64 = match has_any {
+                                    false -> pred_mask,
+                                    true -> acc_mask & pred_mask
+                                };
+                                intersect_preds(pred_pool, reachable, dom_bits, pool_index + 1u64, pool_end, true, next_mask)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sweep_dom_queue(
+        pred_spans: @[CfgEdgeSpan],
+        pred_pool: @[u32],
+        reachable: @[bool],
+        bfs_queue: @[u32],
+        queue_len: u64,
+        entry_block_index: u64,
+        dom_bits: @mutable [u64],
+        queue_index: u64,
+        any_changed: bool
+    ) -> bool
+        requires pred_spans.length <= 64u64
+        requires reachable.length == pred_spans.length
+        requires dom_bits.length == pred_spans.length
+        requires queue_len <= bfs_queue.length
+        requires queue_index <= queue_len
+        terminates by queue_len - queue_index
+    {
+        transition queue_index < queue_len {
+            false -> any_changed,
+            true -> {
+                let node_pos: u64 = bfs_queue[queue_index] as u64;
+                match node_pos == entry_block_index {
+                    true ->
+                        sweep_dom_queue(pred_spans, pred_pool, reachable, bfs_queue, queue_len, entry_block_index, dom_bits, queue_index + 1u64, any_changed),
+                    false -> {
+                        transition node_pos < pred_spans.length {
+                            false ->
+                                sweep_dom_queue(
+                                    pred_spans,
+                                    pred_pool,
+                                    reachable,
+                                    bfs_queue,
+                                    queue_len,
+                                    entry_block_index,
+                                    dom_bits,
+                                    queue_index + 1u64,
+                                    any_changed
+                                ),
+                            true -> {
+                                let span: CfgEdgeSpan = pred_spans[node_pos];
+                                let start_pos: u64 = span.start_index as u64;
+                                let count_len: u64 = span.edge_count as u64;
+                                transition start_pos <= pred_pool.length {
+                                    false ->
+                                        sweep_dom_queue(
+                                            pred_spans,
+                                            pred_pool,
+                                            reachable,
+                                            bfs_queue,
+                                            queue_len,
+                                            entry_block_index,
+                                            dom_bits,
+                                            queue_index + 1u64,
+                                            any_changed
+                                        ),
+                                    true -> {
+                                        transition count_len <= pred_pool.length - start_pos {
+                                            false ->
+                                                sweep_dom_queue(
+                                                    pred_spans,
+                                                    pred_pool,
+                                                    reachable,
+                                                    bfs_queue,
+                                                    queue_len,
+                                                    entry_block_index,
+                                                    dom_bits,
+                                                    queue_index + 1u64,
+                                                    any_changed
+                                                ),
+                                            true -> {
+                                                let pred_intersection: u64 = intersect_preds(
+                                                    pred_pool,
+                                                    reachable,
+                                                    @dom_bits[..],
+                                                    start_pos,
+                                                    start_pos + count_len,
+                                                    false,
+                                                    0u64
+                                                );
+                                                let new_mask: u64 = pred_intersection | bit_mask_u64(node_pos);
+                                                let old_mask: u64 = dom_bits[node_pos];
+                                                dom_bits[node_pos] = new_mask;
+                                                let changed_here: bool = new_mask != old_mask;
+                                                sweep_dom_queue(
+                                                    pred_spans,
+                                                    pred_pool,
+                                                    reachable,
+                                                    bfs_queue,
+                                                    queue_len,
+                                                    entry_block_index,
+                                                    dom_bits,
+                                                    queue_index + 1u64,
+                                                    any_changed || changed_here
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_dom_fixpoint(
+        pred_spans: @[CfgEdgeSpan],
+        pred_pool: @[u32],
+        reachable: @[bool],
+        bfs_queue: @[u32],
+        queue_len: u64,
+        entry_block_index: u64,
+        dom_bits: @mutable [u64],
+        remaining_rounds: u64
+    )
+        requires pred_spans.length <= 64u64
+        requires reachable.length == pred_spans.length
+        requires dom_bits.length == pred_spans.length
+        requires queue_len <= bfs_queue.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> {
+            },
+            true -> {
+                let changed: bool = sweep_dom_queue(pred_spans, pred_pool, reachable, bfs_queue, queue_len, entry_block_index, dom_bits, 0u64, false);
+                match changed {
+                    false -> {
+                    },
+                    true -> run_dom_fixpoint(pred_spans, pred_pool, reachable, bfs_queue, queue_len, entry_block_index, dom_bits, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine dominator_bitset_contains(
+    reachable: @[bool],
+    dom_bits: @[u64],
+    dominator_block: u64,
+    target_block: u64
+) -> bool
+    requires dom_bits.length == reachable.length
+{
+    transition target_block < reachable.length {
+        false -> false,
+        true -> {
+            transition dominator_block < 64u64 {
+                false -> false,
+                true -> {
+                    let is_live: bool = reachable[target_block];
+                    match is_live {
+                        false -> false,
+                        true -> {
+                            let bit: u64 = bit_mask_u64(dominator_block);
+                            (dom_bits[target_block] & bit) != 0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `clear_noop_edge_bindings`: clears each self-noop binding on an edge
+// iff no non-noop, non-unused binding on the same edge writes that same
+// destination slot. Returns the number of cleared bindings.
+public machine filter_noop_edge_bindings(
+    bindings: @[EdgeBindingCandidate],
+    cleared_out: @mutable [bool]
+) -> u64
+    requires cleared_out.length == bindings.length
+{
+    process_binding(bindings, cleared_out, 0u64, 0u64)
+
+    machine slot_is_overwritten(
+        bindings: @[EdgeBindingCandidate],
+        destination_slot_id: u32,
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= bindings.length
+        terminates by bindings.length - scan_index
+    {
+        transition scan_index < bindings.length {
+            false -> false,
+            true -> {
+                let entry: EdgeBindingCandidate = bindings[scan_index];
+                match !entry.is_unused && !entry.is_self_noop && entry.destination_slot_id == destination_slot_id {
+                    true -> true,
+                    false -> slot_is_overwritten(bindings, destination_slot_id, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine process_binding(
+        bindings: @[EdgeBindingCandidate],
+        cleared_out: @mutable [bool],
+        binding_index: u64,
+        cleared_count: u64
+    ) -> u64
+        requires cleared_out.length == bindings.length
+        requires binding_index <= bindings.length
+        requires cleared_count <= binding_index
+        terminates by bindings.length - binding_index
+    {
+        transition binding_index < bindings.length {
+            false -> cleared_count,
+            true -> {
+                let entry: EdgeBindingCandidate = bindings[binding_index];
+                let should_clear: bool = match !entry.is_unused && entry.is_self_noop {
+                    false -> false,
+                    true -> !slot_is_overwritten(bindings, entry.destination_slot_id, 0u64)
+                };
+                cleared_out[binding_index] = should_clear;
+                let next_cleared: u64 = match should_clear {
+                    true -> cleared_count + 1u64,
+                    false -> cleared_count
+                };
+                process_binding(bindings, cleared_out, binding_index + 1u64, next_cleared)
+            }
+        }
+    }
+}
+
+// Mirrors `RegisterUsageStats::is_entry_invariant`.
+public machine is_entry_invariant_register(
+    def_count: u32,
+    defined_in_entry: bool,
+    has_fixed_def: bool,
+    used_as_use_def: bool,
+    origin_kind: RegisterOriginKind
+) -> bool {
+    match def_count == 0u32 {
+        true ->
+            match origin_kind {
+                RegisterOriginKind::StructuralParameter -> true,
+                RegisterOriginKind::EntryParameter -> true,
+                RegisterOriginKind::AbiTransport -> false,
+                RegisterOriginKind::Other -> false
+            },
+        false -> def_count == 1u32 && defined_in_entry && !has_fixed_def && !used_as_use_def
+    }
+}
+
+// Mirrors `is_whole_value_invariant_source`.
+public machine is_whole_value_invariant_source(
+    access: StructuralAccessKind,
+    entry_invariant: bool,
+    points_to_local_slot: bool,
+    local_is_block_param_slot: bool,
+    local_written_outside_entry: bool,
+    origin_kind: RegisterOriginKind
+) -> bool {
+    let is_borrowed: bool = match access {
+        StructuralAccessKind::SharedBorrow -> true,
+        StructuralAccessKind::MutableBorrow -> true,
+        StructuralAccessKind::Owned -> false,
+        StructuralAccessKind::WriteOnlyBorrow -> false
+    };
+    match is_borrowed && entry_invariant {
+        false -> false,
+        true ->
+            match points_to_local_slot {
+                true -> !local_is_block_param_slot && !local_written_outside_entry,
+                false ->
+                    match origin_kind {
+                        RegisterOriginKind::StructuralParameter -> true,
+                        RegisterOriginKind::AbiTransport -> true,
+                        RegisterOriginKind::EntryParameter -> false,
+                        RegisterOriginKind::Other -> false
+                    }
+            }
+    }
+}
