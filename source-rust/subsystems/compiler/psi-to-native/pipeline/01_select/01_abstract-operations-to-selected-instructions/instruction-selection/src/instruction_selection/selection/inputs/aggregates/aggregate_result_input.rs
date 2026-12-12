@@ -42,31 +42,60 @@ pub(crate) fn parameter_homes(
         })
         .map(|(position, parameter)| (parameter.semantic.place, position))
         .collect();
-    let mut required = vec![false; signature.parameters.len()];
+    let required = vec![false; signature.parameters.len()];
     if eligible.is_empty() {
         return required;
     }
-    eligible.sort_unstable_by_key(|&(place, _)| place);
-    let mut record = |place, transport: Option<&target_vocabulary::TargetStructuralArgument>| {
-        if let Ok(index) = eligible.binary_search_by_key(&place, |&(place, _)| place) {
-            let slot = &mut required[eligible[index].1];
-            if !*slot && transport.is_none_or(argument_transport_requires_home) {
-                *slot = true;
+    if !eligible.is_sorted_by_key(|&(place, _)| place) {
+        eligible.sort_unstable_by_key(|&(place, _)| place);
+    }
+    struct HomeTracker<'a> {
+        eligible: &'a [(PlaceId, usize)],
+        required: Vec<bool>,
+        remaining_unmarked: usize,
+    }
+    impl HomeTracker<'_> {
+        #[inline]
+        fn record(
+            &mut self,
+            place: PlaceId,
+            transport: Option<&target_vocabulary::TargetStructuralArgument>,
+        ) {
+            if let Ok(index) = self
+                .eligible
+                .binary_search_by_key(&place, |&(candidate, _)| candidate)
+            {
+                let slot = &mut self.required[self.eligible[index].1];
+                if !*slot && transport.is_none_or(argument_transport_requires_home) {
+                    *slot = true;
+                    self.remaining_unmarked -= 1;
+                }
             }
         }
+    }
+    let remaining_unmarked = eligible.len();
+    let mut tracker = HomeTracker {
+        eligible: &eligible,
+        required,
+        remaining_unmarked,
     };
     for block in &source.blocks {
+        if tracker.remaining_unmarked == 0 {
+            return tracker.required;
+        }
         match &block.terminator {
             LegalizedScalarTerminator::StructuralCase {
                 source: LegalizedStructuralCaseSource::Parameter { declaration },
                 ..
-            } => record(declaration.place, None),
+            } => tracker.record(declaration.place, None),
             LegalizedScalarTerminator::PrivilegeExit {
                 restored_registers: Some(regs),
                 ..
-            } => record(regs.source, None),
+            } => tracker.record(regs.source, None),
             LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-                call_arguments_requiring_home(call, &mut record);
+                call_arguments_requiring_home(call, &mut |place, transport| {
+                    tracker.record(place, transport);
+                });
             }
             LegalizedScalarTerminator::Return(returned)
             | LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
@@ -90,14 +119,14 @@ pub(crate) fn parameter_homes(
                     if return_class != Some(parameter.target.placement.shape.class)
                         || needs_indirect_home
                     {
-                        record(*place, None);
+                        tracker.record(*place, None);
                     }
                 }
             }
             _ => {}
         }
         for place in super::super::established_view_input::transferred_places(&block.terminator) {
-            record(place, None);
+            tracker.record(place, None);
         }
         for (_, call) in block.terminator.cleanup_calls() {
             for argument in &call.arguments {
@@ -107,12 +136,18 @@ pub(crate) fn parameter_homes(
                     ..
                 } = argument
                 {
-                    record(semantic.place, Some(target));
+                    tracker.record(semantic.place, Some(target));
                 }
             }
         }
+        if tracker.remaining_unmarked == 0 {
+            return tracker.required;
+        }
         for row in &block.instructions {
-            let mut mark = |place| record(place, None);
+            if tracker.remaining_unmarked == 0 {
+                return tracker.required;
+            }
+            let mut mark = |place| tracker.record(place, None);
             match &row.kind {
                 LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                     source: arg, ..
@@ -336,18 +371,20 @@ pub(crate) fn parameter_homes(
                     mark(operand.source())
                 }
                 LegalizedScalarInstructionKind::Call(call) => {
-                    call_arguments_requiring_home(call, &mut record);
+                    call_arguments_requiring_home(call, &mut |place, transport| {
+                        tracker.record(place, transport);
+                    });
                 }
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
                     for argument in &call.structural_arguments {
-                        record(argument.place, Some(argument));
+                        tracker.record(argument.place, Some(argument));
                     }
                 }
                 _ => {}
             }
         }
     }
-    required
+    tracker.required
 }
 
 fn scalar_read_avoids_parameter_home(
@@ -878,7 +915,9 @@ pub(crate) fn owned_argument_placement(placement: &calling_conventions::ValuePla
     {
         return false;
     }
-    let mut ranges = Vec::with_capacity(placement.locations.len());
+    // Zero-allocation fast path when locations are already in contiguous offset order.
+    let mut in_order = true;
+    let mut fast_end = 0_u32;
     for location in &placement.locations {
         let (offset, byte_size) = match location {
             calling_conventions::ValueLocation::Register {
@@ -908,6 +947,35 @@ pub(crate) fn owned_argument_placement(placement: &calling_conventions::ValuePla
         if byte_size == 0 {
             return false;
         }
+        if in_order {
+            if offset == fast_end {
+                let Some(next) = fast_end.checked_add(byte_size) else {
+                    return false;
+                };
+                fast_end = next;
+            } else {
+                in_order = false;
+            }
+        }
+    }
+    if in_order {
+        return fast_end == placement.shape.byte_size;
+    }
+    let mut ranges = Vec::with_capacity(placement.locations.len());
+    for location in &placement.locations {
+        let (offset, byte_size) = match location {
+            calling_conventions::ValueLocation::Register {
+                value_byte_offset,
+                byte_size,
+                ..
+            }
+            | calling_conventions::ValueLocation::Stack {
+                value_byte_offset,
+                byte_size,
+                ..
+            } => (*value_byte_offset, *byte_size),
+            _ => return false,
+        };
         ranges.push((offset, byte_size));
     }
     ranges.sort_unstable_by_key(|(offset, _)| *offset);
@@ -1119,25 +1187,35 @@ pub(crate) fn fields(
         return None;
     }
     let (common, cases) = declaration.shape.sum_members()?;
-    let common = common
-        .iter()
-        .filter(|field| !field.relevance.is_erased())
-        .collect::<Vec<_>>();
     let ordinal = structural_case_position(cases, *result_case)?;
     if cases.iter().filter(|case| case.id == *result_case).count() != 1 {
         return None;
     }
-    let payload = cases[ordinal]
+    let common_count = common
+        .iter()
+        .filter(|field| !field.relevance.is_erased())
+        .count();
+    let payload_count = cases[ordinal]
         .fields
         .iter()
         .filter(|field| !field.relevance.is_erased())
-        .collect::<Vec<_>>();
-    if fields.len() != common.len() + payload.len() {
+        .count();
+    if fields.len() != common_count + payload_count {
         return None;
     }
     fields
         .iter()
-        .zip(common.iter().copied().chain(payload))
+        .zip(
+            common
+                .iter()
+                .filter(|field| !field.relevance.is_erased())
+                .chain(
+                    cases[ordinal]
+                        .fields
+                        .iter()
+                        .filter(|field| !field.relevance.is_erased()),
+                ),
+        )
         .zip(
             layout
                 .common_fields
