@@ -1,0 +1,362 @@
+/*
+1:1 structurally total Omega port of `provider-admission`'s isolated execution
+grant verification:
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/isolated_execution.rs`
+
+All loops and binary searches over sorted foreign-import tables are structurally
+total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_LEAVES: u64 = 16;
+public const MAX_SCOPED_IMPORTS: u64 = 16;
+
+// Target profile tags.
+public const TARGET_LINUX_X64: u64 = 1;
+public const TARGET_LINUX_ARM64: u64 = 2;
+public const TARGET_MACOS_ARM64: u64 = 3;
+public const TARGET_MACOS_X64: u64 = 4;
+public const TARGET_WINDOWS_X64: u64 = 5;
+public const TARGET_WASM32_WASI: u64 = 6;
+public const TARGET_WASM64_WASI: u64 = 7;
+public const TARGET_WASM32_WASI_P2: u64 = 8;
+
+// Terminal authority class bitmask flags.
+public const CLASS_NONE: u64 = 0;
+public const CLASS_PROCESS_OUTPUT: u64 = 1;
+public const CLASS_PROCESS_TERMINATION: u64 = 2;
+public const CLASS_PROCESS_INPUT: u64 = 4;
+public const CLASS_FS_CONTENT_READ: u64 = 8;
+public const CLASS_FS_CONTENT_WRITE: u64 = 16;
+public const CLASS_FS_METADATA_QUERY: u64 = 32;
+public const CLASS_FS_DIRECTORY_ENUM: u64 = 64;
+public const CLASS_FS_NAMESPACE_MUT: u64 = 128;
+public const CLASS_FS_METADATA_MUT: u64 = 256;
+public const CLASS_MACHINE_CONTROL: u64 = 512;
+
+public const CLASS_ALL_FS: u64 = 504; // 8 | 16 | 32 | 64 | 128 | 256
+public const CLASS_CAPTURED_BASE: u64 = 3; // ProcessOutput | ProcessTermination
+public const CLASS_CAPTURED_INPUT: u64 = 7; // ProcessOutput | ProcessTermination | ProcessInput
+public const CLASS_CAPTURED_PRIVATE_FS: u64 = 511; // ProcessOutput | ProcessTermination | ProcessInput | ALL_FS
+
+// Mechanism kinds.
+public const MECH_COMPILER_INTRINSIC: u64 = 1;
+public const MECH_CHECKED_PHYSICAL: u64 = 2;
+public const MECH_SYSCALL: u64 = 3;
+public const MECH_NORMALIZED_FOREIGN: u64 = 4;
+public const MECH_TABLE: u64 = 5;
+
+// Linux syscall numbers (x86_64 and arm64).
+public const SYS_X64_READ: u64 = 0;
+public const SYS_X64_WRITE: u64 = 1;
+public const SYS_X64_CLOSE: u64 = 3;
+public const SYS_X64_FSTAT: u64 = 5;
+public const SYS_X64_PREAD64: u64 = 17;
+public const SYS_X64_PWRITE64: u64 = 18;
+public const SYS_X64_OPENAT: u64 = 257;
+public const SYS_X64_MKDIRAT: u64 = 258;
+public const SYS_X64_GETDENTS64: u64 = 217;
+
+public const SYS_ARM64_READ: u64 = 63;
+public const SYS_ARM64_WRITE: u64 = 64;
+public const SYS_ARM64_CLOSE: u64 = 57;
+public const SYS_ARM64_FSTAT: u64 = 80;
+public const SYS_ARM64_PREAD64: u64 = 67;
+public const SYS_ARM64_PWRITE64: u64 = 68;
+public const SYS_ARM64_OPENAT: u64 = 56;
+public const SYS_ARM64_MKDIRAT: u64 = 34;
+public const SYS_ARM64_GETDENTS64: u64 = 61;
+
+// Status codes.
+public const IE_OK: u64 = 0;
+public const ERR_INTERRUPT_INSTALLATION_UNGRANTED: u64 = 1;
+public const ERR_UNCLASSIFIED_PHYSICAL: u64 = 2;
+public const ERR_MISSING_GRANT: u64 = 3;
+public const ERR_NO_SCOPED_ADAPTER: u64 = 4;
+
+public data IsolatedExecutionGrant [copy] {
+    classes_mask: u64;
+    target: u64;
+    private_filesystem: u64;
+}
+
+public data ScopedImportEntry [copy] {
+    target: u64;
+    locator_digest: u64;
+    requires_private_fs: u64;
+    disposition_mask: u64;
+}
+
+public data ClosureLeaf [copy] {
+    mech_kind: u64;
+    target: u64;
+    contract_nonzero: u64;
+    syscall_number: u64;
+    locator_digest: u64;
+    has_exercised: u64;
+    exercised_mask: u64;
+}
+
+public data ScopedAuthority [copy] {
+    found: u64;
+    classes_mask: u64;
+}
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+public machine captured_process_grant(
+    target: u64,
+    finite_input: u64,
+    private_filesystem: u64
+) -> IsolatedExecutionGrant {
+    let mask: u64 = match private_filesystem == 1 {
+        true -> CLASS_CAPTURED_PRIVATE_FS,
+        _ ->
+            match finite_input == 1 {
+                true -> CLASS_CAPTURED_INPUT,
+                _ -> CLASS_CAPTURED_BASE
+            }
+    };
+    IsolatedExecutionGrant {
+        classes_mask: mask,
+        target: target,
+        private_filesystem: match private_filesystem == 1 {
+            true -> 1,
+            _ -> 0
+        }
+    }
+}
+
+machine descriptor_syscall_authority(
+    target: u64,
+    number: u64,
+    private_fs: u64
+) -> ScopedAuthority {
+    let is_read: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_READ) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_READ);
+    let is_write: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_WRITE) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_WRITE);
+    match is_read {
+        true ->
+            ScopedAuthority {
+                found: 1,
+                classes_mask: match private_fs == 1 {
+                    true -> CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT,
+                    _ -> CLASS_PROCESS_INPUT
+                }
+            },
+        _ ->
+            match is_write {
+                true ->
+                    ScopedAuthority {
+                        found: 1,
+                        classes_mask: match private_fs == 1 {
+                            true -> CLASS_FS_CONTENT_WRITE | CLASS_PROCESS_OUTPUT,
+                            _ -> CLASS_PROCESS_OUTPUT
+                        }
+                    },
+                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+            }
+    }
+}
+
+machine private_linux_syscall_authority(
+    target: u64,
+    number: u64
+) -> ScopedAuthority {
+    let desc: ScopedAuthority = descriptor_syscall_authority(target, number, 1);
+    match desc.found == 1 {
+        true -> desc,
+        _ ->
+            match (target == TARGET_LINUX_X64 && number == SYS_X64_OPENAT) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_OPENAT) {
+                true ->
+                    ScopedAuthority {
+                        found: 1,
+                        classes_mask: CLASS_FS_CONTENT_READ | CLASS_FS_CONTENT_WRITE | CLASS_FS_NAMESPACE_MUT | CLASS_FS_METADATA_MUT
+                    },
+                _ ->
+                    match (target == TARGET_LINUX_X64 && number == SYS_X64_CLOSE) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_CLOSE) {
+                        true -> ScopedAuthority { found: 1, classes_mask: CLASS_NONE },
+                        _ ->
+                            match (target == TARGET_LINUX_X64 && number == SYS_X64_PREAD64) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_PREAD64) {
+                                true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_CONTENT_READ },
+                                _ ->
+                                    match (target == TARGET_LINUX_X64 && number == SYS_X64_PWRITE64) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_PWRITE64) {
+                                        true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_CONTENT_WRITE },
+                                        _ ->
+                                            match (target == TARGET_LINUX_X64 && number == SYS_X64_FSTAT) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_FSTAT) {
+                                                true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_METADATA_QUERY },
+                                                _ ->
+                                                    match (target == TARGET_LINUX_X64 && number == SYS_X64_MKDIRAT) || (target == TARGET_LINUX_ARM64
+                                                            && number == SYS_ARM64_MKDIRAT) {
+                                                        true -> ScopedAuthority {
+                                                                found: 1,
+                                                                classes_mask: CLASS_FS_NAMESPACE_MUT | CLASS_FS_METADATA_MUT
+                                                            },
+                                                        _ ->
+                                                            match (target == TARGET_LINUX_X64 && number == SYS_X64_GETDENTS64) || (target == TARGET_LINUX_ARM64
+                                                                    && number == SYS_ARM64_GETDENTS64) {
+                                                                true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_DIRECTORY_ENUM },
+                                                                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine tuple2_lt(
+    a0: u64,
+    a1: u64,
+    b0: u64,
+    b1: u64
+) -> bool {
+    match a0 < b0 {
+        true -> true,
+        _ ->
+            match a0 > b0 {
+                true -> false,
+                _ -> a1 < b1
+            }
+    }
+}
+
+// Binary search over a sorted `(locator_digest, target)` scoped foreign import table.
+machine binary_search_import(
+    table: @[ScopedImportEntry; 16],
+    lo: u64,
+    hi: u64,
+    locator_digest: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= MAX_SCOPED_IMPORTS
+    ensures result <= MAX_SCOPED_IMPORTS
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let cur: ScopedImportEntry = table[mid];
+                    match cur.locator_digest == locator_digest && cur.target == target {
+                        true -> mid,
+                        _ ->
+                            match tuple2_lt(cur.locator_digest, cur.target, locator_digest, target) {
+                                true -> binary_search_import(table, mid + 1, hi, locator_digest, target),
+                                _ -> binary_search_import(table, lo, mid, locator_digest, target)
+                            }
+                    }
+                },
+                _ -> MAX_SCOPED_IMPORTS
+            }
+        },
+        _ -> MAX_SCOPED_IMPORTS
+    }
+}
+
+public machine lookup_scoped_foreign(
+    table: @[ScopedImportEntry; 16],
+    table_count: u64,
+    target: u64,
+    locator_digest: u64,
+    private_filesystem: u64
+) -> ScopedAuthority {
+    let n: u64 = clamp_u64(table_count, MAX_SCOPED_IMPORTS);
+    let idx: u64 = binary_search_import(table, 0, n, locator_digest, target);
+    match idx < n {
+        true -> {
+            let e: ScopedImportEntry = table[idx];
+            match e.requires_private_fs == 1 && private_filesystem == 0 {
+                true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
+                _ -> ScopedAuthority { found: 1, classes_mask: e.disposition_mask }
+            }
+        },
+        _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+    }
+}
+
+public machine check_closure_leaf(
+    grant: IsolatedExecutionGrant,
+    leaf: ClosureLeaf,
+    import_table: @[ScopedImportEntry; 16],
+    import_count: u64
+) -> u64 {
+    let scoped: ScopedAuthority = match leaf.mech_kind == MECH_SYSCALL && leaf.target == grant.target && leaf.contract_nonzero == 1 {
+        true ->
+            match grant.private_filesystem == 1 {
+                true -> private_linux_syscall_authority(leaf.target, leaf.syscall_number),
+                _ -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
+            },
+        _ ->
+            match leaf.mech_kind == MECH_NORMALIZED_FOREIGN && leaf.target == grant.target && leaf.contract_nonzero == 1 {
+                true -> lookup_scoped_foreign(import_table, import_count, leaf.target, leaf.locator_digest, grant.private_filesystem),
+                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+            }
+    };
+    match leaf.has_exercised == 0 && scoped.found == 0 {
+        true -> ERR_UNCLASSIFIED_PHYSICAL,
+        _ -> {
+            let missing_exercised: bool = leaf.has_exercised == 1 && (leaf.exercised_mask & ~grant.classes_mask) != 0;
+            let missing_scoped: bool = scoped.found == 1 && (scoped.classes_mask & ~grant.classes_mask) != 0;
+            match missing_exercised || missing_scoped {
+                true -> ERR_MISSING_GRANT,
+                _ ->
+                    match scoped.found == 0 && leaf.mech_kind != MECH_COMPILER_INTRINSIC && leaf.mech_kind != MECH_CHECKED_PHYSICAL {
+                        true -> ERR_NO_SCOPED_ADAPTER,
+                        _ -> IE_OK
+                    }
+            }
+        }
+    }
+}
+
+machine check_leaves_loop(
+    grant: IsolatedExecutionGrant,
+    leaves: @[ClosureLeaf; 16],
+    leaf_count: u64,
+    import_table: @[ScopedImportEntry; 16],
+    import_count: u64,
+    idx: u64
+) -> u64
+    requires leaf_count <= MAX_LEAVES && idx <= leaf_count
+    terminates by leaf_count - idx
+{
+    transition idx < leaf_count {
+        true -> {
+            let rc: u64 = check_closure_leaf(grant, leaves[idx], import_table, import_count);
+            match rc != IE_OK {
+                true -> rc,
+                _ -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, idx + 1)
+            }
+        },
+        _ -> IE_OK
+    }
+}
+
+public machine check_isolated_execution_grant(
+    grant: IsolatedExecutionGrant,
+    installed_interrupt_scope_count: u64,
+    leaves: @[ClosureLeaf; 16],
+    leaf_count: u64,
+    import_table: @[ScopedImportEntry; 16],
+    import_count: u64
+) -> u64 {
+    match installed_interrupt_scope_count > 0 {
+        true -> ERR_INTERRUPT_INSTALLATION_UNGRANTED,
+        _ -> {
+            let n: u64 = clamp_u64(leaf_count, MAX_LEAVES);
+            check_leaves_loop(grant, leaves, n, import_table, import_count, 0)
+        }
+    }
+}

@@ -1,0 +1,167 @@
+use isolated_execution.omg as ie;
+
+public trait IsolatedExecutionTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_captured_process_grant_and_linux_syscalls()
+    satisfies IsolatedExecutionTests::run
+    crashes? Trap
+    reaches none
+{
+    let base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0, 0);
+    require_true(base.classes_mask == |ie|::CLASS_CAPTURED_BASE);
+
+    let with_in: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 1, 0);
+    require_true(with_in.classes_mask == |ie|::CLASS_CAPTURED_INPUT);
+
+    let with_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0, 1);
+    require_true(with_fs.classes_mask == |ie|::CLASS_CAPTURED_PRIVATE_FS);
+
+    mutable empty_imports: [|ie|::ScopedImportEntry; 16];
+    mutable leaves: [|ie|::ClosureLeaf; 16];
+
+    // Write syscall admitted under base grant; read syscall requires finite_input or private_fs.
+    leaves[0] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_X64,
+        contract_nonzero: 1,
+        syscall_number: |ie|::SYS_X64_WRITE,
+        locator_digest: 0,
+        has_exercised: 0,
+        exercised_mask: 0
+    };
+    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves, 1, @empty_imports, 0) == |ie|::IE_OK);
+
+    leaves[1] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_X64,
+        contract_nonzero: 1,
+        syscall_number: |ie|::SYS_X64_READ,
+        locator_digest: 0,
+        has_exercised: 0,
+        exercised_mask: 0
+    };
+    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves, 2, @empty_imports, 0) == |ie|::ERR_MISSING_GRANT);
+    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves, 2, @empty_imports, 0) == |ie|::IE_OK);
+
+    // openat requires private_filesystem.
+    leaves[2] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_X64,
+        contract_nonzero: 1,
+        syscall_number: |ie|::SYS_X64_OPENAT,
+        locator_digest: 0,
+        has_exercised: 0,
+        exercised_mask: 0
+    };
+    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves, 3, @empty_imports, 0) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
+    require_true(|ie|::check_isolated_execution_grant(with_fs, 0, @leaves, 3, @empty_imports, 0) == |ie|::IE_OK);
+
+    // Installed interrupt scopes are always rejected.
+    require_true(|ie|::check_isolated_execution_grant(with_fs, 1, @leaves, 1, @empty_imports, 0) == |ie|::ERR_INTERRUPT_INSTALLATION_UNGRANTED);
+}
+
+public machine test_scoped_foreign_imports_and_refusals()
+    satisfies IsolatedExecutionTests::run
+    crashes? Trap
+    reaches none
+{
+    // Sorted by (locator_digest, target): (100, WASM32_WASI), (200, WASM32_WASI), (300, WINDOWS_X64).
+    mutable table: [|ie|::ScopedImportEntry; 16];
+    table[0] = |ie|::ScopedImportEntry {
+        target: |ie|::TARGET_WASM32_WASI,
+        locator_digest: 100,
+        requires_private_fs: 0,
+        disposition_mask: |ie|::CLASS_PROCESS_OUTPUT
+    };
+    table[1] = |ie|::ScopedImportEntry {
+        target: |ie|::TARGET_WASM32_WASI,
+        locator_digest: 200,
+        requires_private_fs: 1,
+        disposition_mask: |ie|::CLASS_FS_CONTENT_READ
+    };
+    table[2] = |ie|::ScopedImportEntry {
+        target: |ie|::TARGET_WINDOWS_X64,
+        locator_digest: 300,
+        requires_private_fs: 1,
+        disposition_mask: |ie|::CLASS_FS_METADATA_QUERY
+    };
+
+    let wasm_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0, 0);
+    let wasm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0, 1);
+
+    mutable leaves: [|ie|::ClosureLeaf; 16];
+    // fd_write (locator 100) allowed on wasm_base.
+    leaves[0] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
+        target: |ie|::TARGET_WASM32_WASI,
+        contract_nonzero: 1,
+        syscall_number: 0,
+        locator_digest: 100,
+        has_exercised: 1,
+        exercised_mask: |ie|::CLASS_PROCESS_OUTPUT
+    };
+    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves, 1, @table, 3) == |ie|::IE_OK);
+
+    // fd_pread (locator 200) requires private_fs; rejected on wasm_base, admitted on wasm_fs.
+    leaves[1] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
+        target: |ie|::TARGET_WASM32_WASI,
+        contract_nonzero: 1,
+        syscall_number: 0,
+        locator_digest: 200,
+        has_exercised: 1,
+        exercised_mask: |ie|::CLASS_FS_CONTENT_READ
+    };
+    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves, 2, @table, 3) == |ie|::ERR_MISSING_GRANT);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 2, @table, 3) == |ie|::IE_OK);
+
+    // Unscoped foreign import with exercised=NONE still rejected due to missing scoped host adapter.
+    leaves[0] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
+        target: |ie|::TARGET_WASM32_WASI,
+        contract_nonzero: 1,
+        syscall_number: 0,
+        locator_digest: 999,
+        has_exercised: 1,
+        exercised_mask: |ie|::CLASS_NONE
+    };
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_NO_SCOPED_ADAPTER);
+
+    // Compiler intrinsic with MachineControl rejected due to missing grant.
+    leaves[0] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_COMPILER_INTRINSIC,
+        target: |ie|::TARGET_WASM32_WASI,
+        contract_nonzero: 0,
+        syscall_number: 0,
+        locator_digest: 0,
+        has_exercised: 1,
+        exercised_mask: |ie|::CLASS_MACHINE_CONTROL
+    };
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_MISSING_GRANT);
+}
