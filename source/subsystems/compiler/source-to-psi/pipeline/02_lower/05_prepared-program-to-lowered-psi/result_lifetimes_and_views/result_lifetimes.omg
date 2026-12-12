@@ -1274,3 +1274,101 @@ public machine declared_reference_outputs(
         }
     }
 }
+
+// Mirrors Rust `references/results.rs::publish_results`: skip allocating and
+// sorting `selected_calls` when `selections` is empty.
+public machine should_validate_selected_results(
+    selection_count: u64
+) -> bool {
+    selection_count > 0u64
+}
+
+public data IndexedLoanPointRow [copy] {
+    point_key: u64;
+    obligation_id: u64;
+    lender_kind: u8;
+    root_place: u64;
+}
+
+public data LoanPointRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Mirrors Rust `MachineLoanIndex::at`: O(log N) lower/upper bound range lookup
+// over point-sorted indexed loan rows carrying `lender_kind` to avoid a second
+// obligation/path pass.
+public machine loan_index_range_at(
+    rows: @[IndexedLoanPointRow],
+    target_point: u64
+) -> LoanPointRange {
+    let start: u64 = lower_bound(rows, 0u64, rows.length, target_point);
+    let end: u64 = upper_bound(rows, start, rows.length, target_point);
+    LoanPointRange { start: start, end: end }
+
+    machine lower_bound(
+        rows: @[IndexedLoanPointRow],
+        low: u64,
+        high: u64,
+        target: u64
+    ) -> u64
+        requires low <= high
+        requires high <= rows.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match rows[mid].point_key < target {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> lower_bound(rows, next_low, high, target),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> lower_bound(rows, low, mid, target),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+
+    machine upper_bound(
+        rows: @[IndexedLoanPointRow],
+        low: u64,
+        high: u64,
+        target: u64
+    ) -> u64
+        requires low <= high
+        requires high <= rows.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match rows[mid].point_key <= target {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> upper_bound(rows, next_low, high, target),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> upper_bound(rows, low, mid, target),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+}

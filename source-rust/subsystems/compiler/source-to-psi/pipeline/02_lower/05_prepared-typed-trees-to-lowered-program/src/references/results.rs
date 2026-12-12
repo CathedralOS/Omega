@@ -352,9 +352,11 @@ fn publish_retained_call_loans(
         })
         .map(|machine| machine.id)
         .collect();
-    callers.sort_unstable();
     if callers.is_empty() {
         return Ok((Vec::new(), None));
+    }
+    if callers.len() > 1 && !callers.is_sorted() {
+        callers.sort_unstable();
     }
     // A caller's retained regions come from its callees' actual returns and
     // stored effects, so the one closure covers every body that returns or
@@ -789,27 +791,34 @@ fn publish_results(
     // A selected body can return a narrower permission than its public
     // requirement promises. Calls retain the full declared lifetime union;
     // the body's actual origins remain independently reconstructed below.
-    let mut selected_calls: Vec<_> = selections.iter().collect();
-    selected_calls.sort_unstable_by_key(|selection| selection.implementation);
-    for machine in &selected {
-        let start = selected_calls.partition_point(|selection| selection.implementation < *machine);
-        let end = selected_calls.partition_point(|selection| selection.implementation <= *machine);
-        for selection in &selected_calls[start..end] {
-            let required = selection.required_contract.ok_or_else(|| {
-                identity(
-                    selection.caller,
-                    "selected reference result requires its public requirement contract",
-                )
-            })?;
-            terminal_semantics::selected_reference_result(
-                module,
-                selection.caller,
-                *machine,
-                required,
-            )
-            .map_err(|reason| unavailable(selection.caller, reason))?;
+    let selected_calls: Vec<_> = if selections.is_empty() {
+        Vec::new()
+    } else {
+        let mut calls: Vec<_> = selections.iter().collect();
+        if calls.len() > 1 && !calls.is_sorted_by_key(|selection| selection.implementation) {
+            calls.sort_unstable_by_key(|selection| selection.implementation);
         }
-    }
+        for machine in &selected {
+            let start = calls.partition_point(|selection| selection.implementation < *machine);
+            let end = calls.partition_point(|selection| selection.implementation <= *machine);
+            for selection in &calls[start..end] {
+                let required = selection.required_contract.ok_or_else(|| {
+                    identity(
+                        selection.caller,
+                        "selected reference result requires its public requirement contract",
+                    )
+                })?;
+                terminal_semantics::selected_reference_result(
+                    module,
+                    selection.caller,
+                    *machine,
+                    required,
+                )
+                .map_err(|reason| unavailable(selection.caller, reason))?;
+            }
+        }
+        calls
+    };
     let analyses = ModuleAnalyses::new(module)
         .map_err(|error| graph_unavailable(module, error))?
         .with_nominal_calls(nominal_calls);
@@ -874,20 +883,27 @@ fn publish_results(
             &contents,
         )
         .map_err(|reason| unavailable(id, reason))?;
-        let start = selected_calls.partition_point(|selection| selection.implementation < id);
-        let end = selected_calls.partition_point(|selection| selection.implementation <= id);
-        for selection in &selected_calls[start..end] {
-            let required = selection.required_contract.ok_or_else(|| {
-                identity(
+        if !selected_calls.is_empty() {
+            let start = selected_calls.partition_point(|selection| selection.implementation < id);
+            let end = selected_calls.partition_point(|selection| selection.implementation <= id);
+            for selection in &selected_calls[start..end] {
+                let required = selection.required_contract.ok_or_else(|| {
+                    identity(
+                        selection.caller,
+                        "selected reference result lost its public requirement contract",
+                    )
+                })?;
+                terminal_semantics::selected_reference_result(
+                    module,
                     selection.caller,
-                    "selected reference result lost its public requirement contract",
+                    id,
+                    required,
                 )
-            })?;
-            terminal_semantics::selected_reference_result(module, selection.caller, id, required)
                 .and_then(|public| {
                     public.validate_actual_sources(&machine.structural_parameters, &mappings)
                 })
                 .map_err(|reason| unavailable(selection.caller, reason))?;
+            }
         }
         published.push((id, mappings));
     }
@@ -910,6 +926,7 @@ fn publish_results(
 struct IndexedLoan {
     id: semantic_vocabulary::ObligationId,
     access: language_core::ReferenceAccess,
+    lender: terminal_check_tables::obligations::Lender,
     root: semantic_vocabulary::PlaceId,
     path: Vec<terminal_check_tables::bindings::Segment>,
 }
@@ -926,7 +943,9 @@ impl MachineLoanIndex {
         let mut rows = Vec::new();
         for (id, row) in tables.obligations.iter() {
             let ObligationKind::Loan {
-                captured, access, ..
+                captured,
+                access,
+                lender,
             } = row.kind
             else {
                 continue;
@@ -937,12 +956,15 @@ impl MachineLoanIndex {
                 IndexedLoan {
                     id,
                     access,
+                    lender,
                     root,
                     path,
                 },
             ));
         }
-        rows.sort_by_key(|(point, _)| *point);
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(point, _)| *point) {
+            rows.sort_by_key(|(point, _)| *point);
+        }
         Ok(Self { rows })
     }
 
@@ -994,79 +1016,74 @@ fn publish_parents(
         let loan_index =
             MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
         let mut children = tables.obligations.map(|_, _| None);
-        for (id, row) in tables.obligations.iter() {
-            if let ObligationKind::Loan {
-                captured, lender, ..
-            } = row.kind
-            {
-                let (root, segments) = captured_path(tables, captured)
-                    .map_err(|reason| identity(machine.id, reason))?;
-                let root_type = machine.structural_place_type(root).ok_or_else(|| {
-                    identity(machine.id, "loan parent has no source storage type")
+        for (created_at, loan) in &loan_index.rows {
+            let id = loan.id;
+            let root = loan.root;
+            let segments = loan.path.as_slice();
+            let root_type = machine
+                .structural_place_type(root)
+                .ok_or_else(|| identity(machine.id, "loan parent has no source storage type"))?;
+            let element = terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
+                &module.types.structural_types,
+                root_type,
+                segments,
+            )
+            .map_err(|reason| identity(machine.id, reason))?;
+            if let Some(crossing) = element.or_else(|| {
+                segments
+                    .iter()
+                    .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent)
+            }) {
+                // A reference loaded from `values[index]` has a parent
+                // that ranges over every element the selector may
+                // choose; the query keeps that range instead of one
+                // static descriptor address.
+                let parent = contents_query_from_segments(
+                    &module.types.structural_types,
+                    root,
+                    root_type,
+                    &segments[..crossing],
+                )
+                .ok_or_else(|| {
+                    identity(
+                        machine.id,
+                        "reference parent has no exact static descriptor path",
+                    )
                 })?;
-                let element =
-                    terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
-                        &module.types.structural_types,
-                        root_type,
-                        &segments,
-                    )
-                    .map_err(|reason| identity(machine.id, reason))?;
-                if let Some(crossing) = element.or_else(|| {
-                    segments.iter().rposition(|step| {
-                        *step == terminal_check_tables::bindings::Segment::Referent
-                    })
-                }) {
-                    // A reference loaded from `values[index]` has a parent
-                    // that ranges over every element the selector may
-                    // choose; the query keeps that range instead of one
-                    // static descriptor address.
-                    let parent = contents_query_from_segments(
-                        &module.types.structural_types,
-                        root,
-                        root_type,
-                        &segments[..crossing],
-                    )
+                *children
+                    .get_mut(id)
+                    .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
+                    Some((*created_at, parent));
+            } else if loan.lender == Lender::Incoming {
+                // An invocation input's parent belongs to its caller. A
+                // block input or new edge reborrow can instead descend
+                // from a loan formed inside this machine.
+                let declaration = usize::try_from(root.get())
+                    .ok()
+                    .and_then(|position| position.checked_sub(1))
+                    .and_then(|position| machine.structural_places.get(position))
+                    .filter(|place| place.id == root)
                     .ok_or_else(|| {
-                        identity(
-                            machine.id,
-                            "reference parent has no exact static descriptor path",
-                        )
+                        identity(machine.id, "loan parent has no actual storage declaration")
                     })?;
-                    *children
-                        .get_mut(id)
-                        .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
-                        Some((row.created_at, parent));
-                } else if lender == Lender::Incoming {
-                    // An invocation input's parent belongs to its caller. A
-                    // block input or new edge reborrow can instead descend
-                    // from a loan formed inside this machine.
-                    let declaration = usize::try_from(root.get())
-                        .ok()
-                        .and_then(|position| position.checked_sub(1))
-                        .and_then(|position| machine.structural_places.get(position))
-                        .filter(|place| place.id == root)
-                        .ok_or_else(|| {
-                            identity(machine.id, "loan parent has no actual storage declaration")
-                        })?;
-                    if !matches!(
-                        declaration.kind,
-                        semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
-                    ) && !matches!(row.created_at, ProgramPoint::Edge(_))
-                    {
-                        continue;
-                    }
-                    // The header carries the parent permission. The child
-                    // still borrows its complete captured path, including any
-                    // runtime index; that suffix does not name the parent's
-                    // descriptor. The independent loan checker reconstructs
-                    // this same header origin in `source_lender`.
-                    let parent =
-                        DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
-                    *children
-                        .get_mut(id)
-                        .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
-                        Some((row.created_at, parent));
+                if !matches!(
+                    declaration.kind,
+                    semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+                ) && !matches!(created_at, ProgramPoint::Edge(_))
+                {
+                    continue;
                 }
+                // The header carries the parent permission. The child
+                // still borrows its complete captured path, including any
+                // runtime index; that suffix does not name the parent's
+                // descriptor. The independent loan checker reconstructs
+                // this same header origin in `source_lender`.
+                let parent =
+                    DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
+                *children
+                    .get_mut(id)
+                    .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
+                    Some((*created_at, parent));
             }
         }
         // Reborrowing an existing descriptor needs its immediate parent even
@@ -1199,7 +1216,9 @@ fn publish_parents(
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
             continue;
         }
-        view_reborrows.sort_unstable();
+        if view_reborrows.len() > 1 && !view_reborrows.is_sorted() {
+            view_reborrows.sort_unstable();
+        }
         queries.push((machine, loan_index, children, view_reborrows));
     }
     if queries.is_empty() {
@@ -1323,16 +1342,20 @@ fn publish_parents(
                             "reference formation has no actual descriptor result",
                         )
                     })?;
-                    let mut matching = Vec::new();
+                    let mut matched = None;
                     for (_, loan) in loan_index.at(before) {
                         if loan.access == expected_access
                             && loan.root == root
                             && loan.path == source_path
+                            && matched.replace(loan.id).is_some()
                         {
-                            matching.push(loan.id);
+                            return Err(identity(
+                                machine.id,
+                                "reference formation has no unique exact Loan row",
+                            ));
                         }
                     }
-                    let [loan_id] = matching.as_slice() else {
+                    let Some(loan_id) = matched else {
                         return Err(identity(
                             machine.id,
                             "reference formation has no unique exact Loan row",
@@ -1351,7 +1374,7 @@ fn publish_parents(
                         .ok_or_else(|| {
                             identity(machine.id, "view formation has no exact parent descriptor")
                         })?;
-                        *children.get_mut(*loan_id).ok_or_else(|| {
+                        *children.get_mut(loan_id).ok_or_else(|| {
                             identity(machine.id, "view formation lost its parent child row")
                         })? = Some((before, source_query));
                     }
@@ -1377,7 +1400,7 @@ fn publish_parents(
                             .and_then(|origin| origin.span());
                         return Err(refused);
                     }
-                    parents.push((*loan_id, lifetime));
+                    parents.push((loan_id, lifetime));
                 }
                 let retained = terminal_semantics::reference_call_lifetimes_indexed(
                     module,
@@ -1465,7 +1488,9 @@ fn publish_parents(
                 before = ProgramPoint::AfterOperation(operation.id);
             }
         }
-        op_positions.sort_unstable_by_key(|(id, _)| *id);
+        if op_positions.len() > 1 && !op_positions.is_sorted_by_key(|(id, _)| *id) {
+            op_positions.sort_unstable_by_key(|(id, _)| *id);
+        }
         for successor in successor_loans
             .iter()
             .filter(|loan| loan.machine == machine.id)
@@ -1500,8 +1525,12 @@ fn publish_parents(
                 parent_positions.push((pos, idx));
             }
         }
-        parent_positions.sort_unstable();
-        parent_positions.dedup();
+        if parent_positions.len() > 1 {
+            if !parent_positions.is_sorted() {
+                parent_positions.sort_unstable();
+            }
+            parent_positions.dedup();
+        }
         let mut local_updates = Vec::new();
         for (child, parent) in children.iter() {
             let Some((point, descriptor)) = parent else {
@@ -1882,5 +1911,51 @@ mod tests {
             err.detail,
             "successor loan publication lost its machine tables"
         );
+    }
+
+    #[test]
+    fn loan_index_preserves_lender_and_point_ranges() {
+        let mut tables = terminal_check_tables::MachineTables::default();
+        let root1 = semantic_vocabulary::PlaceId::new(1).unwrap();
+        let p1 = tables
+            .places
+            .push(terminal_check_tables::bindings::PlaceRow {
+                origin: terminal_check_tables::bindings::PlaceOrigin::Root(root1),
+                children: terminal_check_tables::bindings::Children::Empty,
+            });
+        let b1 = semantic_vocabulary::BlockId::new(1).unwrap();
+        let op1 = semantic_vocabulary::OperationId::new(1).unwrap();
+        let pt_entry = terminal_check_tables::ProgramPoint::BlockEntry(b1);
+        let pt_after = terminal_check_tables::ProgramPoint::AfterOperation(op1);
+
+        let ob_after = tables.obligations.push(ObligationRow {
+            kind: ObligationKind::Loan {
+                captured: p1,
+                access: language_core::ReferenceAccess::Mutable,
+                lender: Lender::Incoming,
+            },
+            created_at: pt_after,
+        });
+        let ob_entry = tables.obligations.push(ObligationRow {
+            kind: ObligationKind::Loan {
+                captured: p1,
+                access: language_core::ReferenceAccess::Shared,
+                lender: Lender::Owner,
+            },
+            created_at: pt_entry,
+        });
+
+        let index = MachineLoanIndex::build(&tables).expect("valid loan index");
+        assert_eq!(index.rows.len(), 2);
+        let at_entry = index.at(pt_entry);
+        assert_eq!(at_entry.len(), 1);
+        assert_eq!(at_entry[0].1.id, ob_entry);
+        assert_eq!(at_entry[0].1.lender, Lender::Owner);
+        assert_eq!(at_entry[0].1.root, root1);
+
+        let at_after = index.at(pt_after);
+        assert_eq!(at_after.len(), 1);
+        assert_eq!(at_after[0].1.id, ob_after);
+        assert_eq!(at_after[0].1.lender, Lender::Incoming);
     }
 }

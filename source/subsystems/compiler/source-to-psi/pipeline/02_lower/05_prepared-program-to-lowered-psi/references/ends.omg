@@ -1070,3 +1070,71 @@ public machine install_machine_reference_ends(
         }
     }
 }
+
+// Mirrors Rust `references/ends.rs::install`: skip planning and source-table
+// staging completely when no machine has pending reference-end candidates.
+public machine should_plan_reference_ends(
+    active_machine_count: u64
+) -> bool {
+    active_machine_count > 0u64
+}
+
+public const LOAN_MATCH_ABSENT: u8 = 0u8;
+public const LOAN_MATCH_UNIQUE: u8 = 1u8;
+public const LOAN_MATCH_AMBIGUOUS: u8 = 2u8;
+
+public data IndexedFormationLoan [copy] {
+    obligation_id: u64;
+    access: u8;
+    root_place: u64;
+    path_hash: u64;
+}
+
+public data UniqueLoanMatch [copy] {
+    status: u8;
+    obligation_id: u64;
+}
+
+// Mirrors Rust `references/results.rs::publish_parents`: zero-allocation
+// unique-match scan over loans formed at a program point, refusing both 0 and
+// >= 2 matching loans.
+public machine find_unique_formation_loan(
+    loans: @[IndexedFormationLoan],
+    expected_access: u8,
+    root_place: u64,
+    path_hash: u64
+) -> UniqueLoanMatch {
+    scan(loans, 0u64, expected_access, root_place, path_hash, false, 0u64)
+
+    machine scan(
+        loans: @[IndexedFormationLoan],
+        idx: u64,
+        expected_access: u8,
+        root_place: u64,
+        path_hash: u64,
+        has_match: bool,
+        matched_id: u64
+    ) -> UniqueLoanMatch
+        requires idx <= loans.length
+        terminates by loans.length - idx
+    {
+        match idx >= loans.length {
+            true ->
+                match has_match {
+                    true -> UniqueLoanMatch { status: LOAN_MATCH_UNIQUE, obligation_id: matched_id },
+                    false -> UniqueLoanMatch { status: LOAN_MATCH_ABSENT, obligation_id: 0u64 }
+                },
+            false -> {
+                let row: IndexedFormationLoan = loans[idx];
+                match (row.access == expected_access) && (row.root_place == root_place) && (row.path_hash == path_hash) {
+                    false -> scan(loans, idx + 1u64, expected_access, root_place, path_hash, has_match, matched_id),
+                    true ->
+                        match has_match {
+                            true -> UniqueLoanMatch { status: LOAN_MATCH_AMBIGUOUS, obligation_id: 0u64 },
+                            false -> scan(loans, idx + 1u64, expected_access, root_place, path_hash, true, row.obligation_id)
+                        }
+                }
+            }
+        }
+    }
+}
