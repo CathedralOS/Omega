@@ -77,7 +77,7 @@ use terminal_psi::StructuralAccess;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
-use terminal_semantics::descriptor_results::FlatIdMap;
+use terminal_semantics::descriptor_results::{FlatIdMap, FlatIdSet};
 
 use super::{Backing, Storage, index};
 
@@ -252,8 +252,8 @@ impl Formed {
 /// Cache each prefix once; no cleanup action creates a new loan occurrence.
 #[derive(Default)]
 struct CleanupCohort {
-    surviving: std::collections::BTreeSet<DescriptorLocation>,
-    authorized: std::collections::BTreeSet<DescriptorLocation>,
+    surviving: FlatIdSet<DescriptorLocation>,
+    authorized: FlatIdSet<DescriptorLocation>,
 }
 struct CleanupEntry {
     obligation: ObligationId,

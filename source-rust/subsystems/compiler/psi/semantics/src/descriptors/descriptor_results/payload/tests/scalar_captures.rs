@@ -657,11 +657,11 @@ fn borrowing_a_carrier_slot_does_not_copy_its_existing_permission() {
         descriptor_location_lifetime(&row.flow, row.entry, &DescriptorLocation::whole(child));
     assert_eq!(
         parent.surviving[&after],
-        BTreeSet::from([DescriptorLocation::whole(source)])
+        crate::descriptor_results::FlatIdSet::from([DescriptorLocation::whole(source)])
     );
     assert_eq!(
         child_life.surviving[&after],
-        BTreeSet::from([DescriptorLocation::whole(child)])
+        crate::descriptor_results::FlatIdSet::from([DescriptorLocation::whole(child)])
     );
     assert!(row.flow[&row.entry].authority_derivations.is_empty());
     assert!(

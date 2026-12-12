@@ -14,13 +14,13 @@ use crate::descriptor_lifetimes::{
     descriptor_location_lifetime_with_contents_indexed,
 };
 use crate::descriptor_results::{
-    DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, FlatIdMap,
+    DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin,
+    FlatIdMap, FlatIdSet,
 };
 use crate::descriptors::row_source::DescriptorRowSource;
 use crate::module_analyses::DescriptorRows;
 use arena::IdTable;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     OperationKind, StructuralAccess, StructuralArgument, TerminalModule, Terminator,
 };
@@ -1894,8 +1894,8 @@ fn machine_candidates(
                         record_parent_homes(
                             &predecessors,
                             &lifetimes[*child],
-                            ParentHomes::BTree(&parent.authorized),
-                            Some(ParentHomes::BTree(&parent.surviving)),
+                            ParentHomes::FlatMap(&parent.authorized),
+                            Some(ParentHomes::FlatMap(&parent.surviving)),
                             &mut dependencies,
                             &mut live,
                         );
@@ -2496,45 +2496,22 @@ fn propagate_live_dependencies(
 
 #[derive(Clone, Copy)]
 enum ParentHomes<'a> {
-    BTree(&'a BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>),
+    FlatMap(&'a FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>),
     Flat(&'a [(DescriptorPosition, Vec<DescriptorLocation>)]),
 }
 
-enum ParentSlice<'a> {
-    BTree(&'a BTreeSet<DescriptorLocation>),
-    Flat(&'a [DescriptorLocation]),
-}
-
 impl<'a> ParentHomes<'a> {
-    fn get(self, at: DescriptorPosition) -> Option<ParentSlice<'a>> {
+    fn get(self, at: DescriptorPosition) -> Option<&'a [DescriptorLocation]> {
         match self {
-            Self::BTree(map) => map
+            Self::FlatMap(map) => map
                 .get(&at)
-                .filter(|names| !names.is_empty())
-                .map(ParentSlice::BTree),
+                .map(FlatIdSet::as_slice)
+                .filter(|names| !names.is_empty()),
             Self::Flat(entries) => entries
                 .binary_search_by_key(&at, |(pos, _)| *pos)
                 .ok()
                 .map(|idx| entries[idx].1.as_slice())
-                .filter(|names| !names.is_empty())
-                .map(ParentSlice::Flat),
-        }
-    }
-}
-
-impl ParentSlice<'_> {
-    fn for_each(&self, mut f: impl FnMut(&DescriptorLocation)) {
-        match *self {
-            Self::BTree(set) => {
-                for loc in set {
-                    f(loc);
-                }
-            }
-            Self::Flat(slice) => {
-                for loc in slice {
-                    f(loc);
-                }
-            }
+                .filter(|names| !names.is_empty()),
         }
     }
 }
@@ -2647,7 +2624,7 @@ fn add_dependencies(
         record_parent_homes(
             predecessors,
             lifetime,
-            ParentHomes::BTree(&homes),
+            ParentHomes::FlatMap(&homes),
             None,
             dependencies,
             live,
@@ -2680,7 +2657,7 @@ fn record_parent_homes(
             && let Some(parents) = parents_at(at)
         {
             let target = live.entry_mut(at, predecessors);
-            parents.for_each(|parent| target.push(parent.clone()));
+            target.extend(parents.iter().cloned());
         }
     }
     // A live child loan that has no direct must-authorized slot at `at` (for
@@ -2688,33 +2665,35 @@ fn record_parent_homes(
     // borrow surviving inside one arm of a branch-joined sum) still forbids
     // releasing its parent loan at `at`.
     for &at in &child.live {
-        if child.authorized.get(&at).is_none_or(BTreeSet::is_empty)
+        if child.authorized.get(&at).is_none_or(FlatIdSet::is_empty)
             && let Some(parents) = parents_at(at)
         {
             let target = live.entry_mut(at, predecessors);
-            parents.for_each(|parent| target.push(parent.clone()));
+            for parent in parents {
+                target.push(parent.clone());
+            }
         }
     }
-    let mut record = |at: DescriptorPosition, children: &BTreeSet<DescriptorLocation>| {
+    let mut record = |at: DescriptorPosition, children: &FlatIdSet<DescriptorLocation>| {
         // A narrowed window carries its parent's authority. Its own moved
         // or copied homes can therefore occur in both continuations.
         // Another home of this child is never a parent to release after it.
         if let Some(parents) = parents_at(at) {
             let target = dependencies.entry_mut(at, predecessors);
-            parents.for_each(|parent| {
+            for parent in parents {
                 if !children.contains(parent) {
                     for child in children {
                         target.push((child.clone(), parent.clone()));
                     }
                 }
-            });
+            }
         }
     };
     for (&at, children) in &child.authorized {
         record(at, children);
     }
     for (&at, children) in &child.surviving {
-        if child.authorized.get(&at).is_none_or(BTreeSet::is_empty) {
+        if child.authorized.get(&at).is_none_or(FlatIdSet::is_empty) {
             record(at, children);
         }
     }

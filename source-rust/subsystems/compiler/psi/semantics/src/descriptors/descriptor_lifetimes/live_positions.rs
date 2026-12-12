@@ -3,10 +3,9 @@
 
 use super::lifetimes::root_bit;
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, FlowPredecessors};
-use crate::descriptor_results::FlatIdMap;
+use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 use std::hash::BuildHasher;
 
 const SMALL_LOC_LINEAR_LIMIT: usize = 8;
@@ -369,7 +368,7 @@ pub(crate) fn descriptor_location_live_positions(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
-) -> BTreeSet<DescriptorPosition> {
+) -> FlatIdSet<DescriptorPosition> {
     location_live_positions(
         steps,
         None,
@@ -391,12 +390,12 @@ pub(super) enum DescriptorStart {
     OnEdgeTo(DescriptorPosition),
 }
 
-pub(super) type LocationsByPosition = BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>;
+pub(super) type LocationsByPosition = FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>;
 
 pub(super) struct DescriptorDemand {
     pub(super) escaped: bool,
-    pub(super) live: BTreeSet<DescriptorPosition>,
-    pub(super) names: BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    pub(super) live: FlatIdSet<DescriptorPosition>,
+    pub(super) names: FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>,
 }
 
 /// Exact per-place dead-tail cutoff for `reference_ends::candidates`.
@@ -498,7 +497,7 @@ pub(super) fn location_live_positions_compact_indexed(
     borrowed_authority: bool,
     cutoff: Option<&DeadTailCutoff>,
     needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
-) -> (Vec<u32>, bool, Option<BTreeSet<DescriptorLocation>>) {
+) -> (Vec<u32>, bool, Option<FlatIdSet<DescriptorLocation>>) {
     let run = |scratch: &mut LivePositionsScratch| {
         let has_escape = run_live_positions_with_scratch(
             scratch,
@@ -520,7 +519,7 @@ pub(super) fn location_live_positions_compact_indexed(
             && scratch.live_pos_stamp[birth_idx as usize] == stamp
             && index.steps[birth_idx as usize].view_reborrow.is_some()
         {
-            let mut set = BTreeSet::new();
+            let mut set = FlatIdSet::new();
             for (occ_id, (&pos_idx, &loc_idx)) in
                 scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
             {
@@ -574,19 +573,18 @@ fn location_live_positions_with_scratch(
         needs_contents,
     );
     let stamp = scratch.stamp;
-    let mut live = BTreeSet::new();
+    let mut live = FlatIdSet::new();
     for &pos_idx in &scratch.touched_live_pos {
         live.insert(index.positions[pos_idx as usize]);
     }
-    let mut names = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
+    let mut names = FlatIdMap::<DescriptorPosition, FlatIdSet<DescriptorLocation>>::new();
     if include_demanded {
         for (occ_id, (&pos_idx, &loc_idx)) in
             scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
         {
             if scratch.observed[occ_id] || scratch.escaped_pos_stamp[pos_idx as usize] == stamp {
                 names
-                    .entry(index.positions[pos_idx as usize])
-                    .or_default()
+                    .entry_or_default(index.positions[pos_idx as usize])
                     .insert(scratch.locs[loc_idx as usize].clone());
             }
         }
@@ -599,8 +597,7 @@ fn location_live_positions_with_scratch(
         {
             if pos_idx == birth_idx && scratch.observed[occ_id] {
                 names
-                    .entry(birth)
-                    .or_default()
+                    .entry_or_default(birth)
                     .insert(scratch.locs[loc_idx as usize].clone());
             }
         }

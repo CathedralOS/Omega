@@ -12,8 +12,7 @@ use super::transport::{
     transported_locations_with_predecessors,
 };
 use super::{DescriptorFlowEdge, DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
-use crate::descriptor_results::FlatIdMap;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 
 /// One possible input selected by a checked call's returned reference.
 #[derive(Clone, PartialEq, Eq)]
@@ -28,29 +27,29 @@ pub struct DescriptorLifetime {
     /// At this formation the previous dynamic occurrence, when present,
     /// supplies the new one. The external lender still owns the lineage.
     pub(crate) recurring_authority: Option<Box<LocationsByPosition>>,
-    pub live: BTreeSet<DescriptorPosition>,
+    pub live: FlatIdSet<DescriptorPosition>,
     /// Future demand of each actual carrier spelling. A dead copy can
     /// be released without rewalking the graph from every possible cut.
-    pub demanded: BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
-    pub authorized: BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    pub demanded: FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>,
+    pub authorized: FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>,
     /// All carrier names that can still own this resource on any arrival.
     /// Unlike `authorized`, absence of a common name at a join does not
     /// erase a surviving occurrence on one of its predecessors.
-    pub surviving: BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    pub surviving: FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>,
 }
 
 impl DescriptorLifetime {
     /// Retain a loan across `live` positions without inventing descriptor
     /// carrier authority (for example, a projected callable keeping its
     /// borrowed provider alive until the callable's last use).
-    pub fn retained_live_only(live: BTreeSet<DescriptorPosition>) -> Self {
+    pub fn retained_live_only(live: FlatIdSet<DescriptorPosition>) -> Self {
         Self {
             returned_origin: None,
             recurring_authority: None,
             live,
-            demanded: BTreeMap::new(),
-            authorized: BTreeMap::new(),
-            surviving: BTreeMap::new(),
+            demanded: FlatIdMap::new(),
+            authorized: FlatIdMap::new(),
+            surviving: FlatIdMap::new(),
         }
     }
 
@@ -657,7 +656,7 @@ fn descriptor_lifetime_compact_with_predecessors(
                     .map(|&idx| predecessors.positions[idx as usize])
                     .collect(),
                 names: birth_names
-                    .map(|names| BTreeMap::from([(birth, names)]))
+                    .map(|names| FlatIdMap::from([(birth, names)]))
                     .unwrap_or_default(),
             };
             final_view_reborrow(
@@ -725,7 +724,7 @@ pub(crate) fn descriptor_continuation_locations_indexed(
     same_block_max: Option<DescriptorPosition>,
     at: DescriptorPosition,
     descriptor: &DescriptorLocation,
-) -> BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>> {
+) -> FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>> {
     transported_locations_with_predecessors(
         steps,
         Some(predecessors),
@@ -802,12 +801,12 @@ fn descriptor_lifetime_with_predecessors(
     } else {
         None
     };
-    let mut surviving = BTreeMap::new();
+    let mut surviving = FlatIdMap::new();
     let authorized = if start == DescriptorStart::AfterDefinition
         && recurring_authority.is_none()
         && !is_fresh_definition_indexed(steps, predecessors, birth, descriptor, &demand.live)
     {
-        BTreeMap::new()
+        FlatIdMap::new()
     } else {
         transported_locations_with_predecessors(
             steps,
@@ -1030,7 +1029,7 @@ fn returns_with_previous_authority(
         false,
         None,
     );
-    let empty = BTreeSet::new();
+    let empty = FlatIdSet::new();
     let exact = arrivals.iter().all(|&(from_idx, edge)| {
         let from = returns.positions[from_idx as usize];
         let before = permissions.get(&from).unwrap_or(&empty);
@@ -1044,7 +1043,7 @@ fn returns_with_previous_authority(
     if !exact {
         return None;
     }
-    permissions.insert(birth, BTreeSet::from([source.clone()]));
+    permissions.insert(birth, FlatIdSet::from([source.clone()]));
     Some(permissions)
 }
 
@@ -1053,7 +1052,7 @@ fn is_fresh_definition_indexed(
     predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
-    live: &BTreeSet<DescriptorPosition>,
+    live: &FlatIdSet<DescriptorPosition>,
 ) -> bool {
     if live.contains(&birth) {
         return false;
@@ -1074,7 +1073,7 @@ pub(super) fn is_fresh_definition(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
-    live: &BTreeSet<DescriptorPosition>,
+    live: &FlatIdSet<DescriptorPosition>,
 ) -> bool {
     !live.contains(&birth)
         && steps.get(&birth).is_some_and(|step| {
@@ -1089,13 +1088,13 @@ pub(crate) fn value_locations(
     establishment: DescriptorPosition,
     value: &DescriptorLocation,
     at_entry: bool,
-) -> BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>> {
+) -> FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>> {
     let start = if at_entry {
         DescriptorStart::AtEntry
     } else {
         let live = descriptor_location_live_positions(steps, establishment, value);
         if !is_fresh_definition(steps, establishment, value, &live) {
-            return BTreeMap::new();
+            return FlatIdMap::new();
         }
         DescriptorStart::AfterDefinition
     };

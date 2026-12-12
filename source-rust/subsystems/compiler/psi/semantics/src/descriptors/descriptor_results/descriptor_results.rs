@@ -642,8 +642,55 @@ impl<T: Ord> FlatIdSet<T> {
         true
     }
 
+    pub fn retain(&mut self, mut predicate: impl FnMut(&T) -> bool) {
+        self.0.retain(|item| predicate(item));
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn is_subset(&self, other: &Self) -> bool {
+        if self.0.len() > other.0.len() {
+            return false;
+        }
+        let mut other_idx = 0usize;
+        for item in &self.0 {
+            while other_idx < other.0.len() && &other.0[other_idx] < item {
+                other_idx += 1;
+            }
+            if other_idx >= other.0.len() || &other.0[other_idx] != item {
+                return false;
+            }
+            other_idx += 1;
+        }
+        true
+    }
+
+    pub fn as_slice(&self) -> &[T] {
+        &self.0
+    }
+
+    pub fn first(&self) -> Option<&T> {
+        self.0.first()
+    }
+
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.0.iter()
+    }
+}
+
+impl<T: Ord> Extend<T> for FlatIdSet<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        let start = self.0.len();
+        self.0.extend(iter);
+        if self.0.len() == start {
+            return;
+        }
+        if !self.0.is_sorted() {
+            self.0.sort_unstable();
+        }
+        self.0.dedup();
     }
 }
 
@@ -696,7 +743,10 @@ mod flat_id_set_tests {
         assert!(set.insert(4));
         assert!(!set.insert(3));
         assert!(set.insert(9));
+        assert_eq!(set.first(), Some(&1));
         assert!(set.contains(&4));
+        assert!(FlatIdSet::from([1u32, 4, 9]).is_subset(&set));
+        assert!(!FlatIdSet::from([1u32, 7]).is_subset(&set));
         assert!(set.remove(&2));
         assert!(!set.remove(&2));
         assert_eq!(set.into_iter().collect::<Vec<_>>(), vec![1, 3, 4, 5, 9]);
