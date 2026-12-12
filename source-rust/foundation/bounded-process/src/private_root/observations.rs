@@ -246,11 +246,7 @@ pub(super) mod linux {
                 for (byte_index, &byte) in path.iter().enumerate() {
                     if byte == b'/' {
                         let parent = &path[..byte_index];
-                        if !earlier_files.is_empty()
-                            && earlier_files
-                                .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
-                                .is_ok()
-                        {
+                        if lookup_initial_file(earlier_files, parent).is_some() {
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidInput,
                                 "an initial file is also a parent directory",
@@ -373,6 +369,31 @@ pub(super) mod linux {
             }
         }
         root.ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+
+    fn lookup_initial_file<V>(slice: &[(Vec<u8>, V)], target: &[u8]) -> Option<usize> {
+        let first = slice.first()?;
+        match first.0.as_slice().cmp(target) {
+            std::cmp::Ordering::Equal => return Some(0),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = slice.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match slice[last_index].0.as_slice().cmp(target) {
+            std::cmp::Ordering::Equal => Some(last_index),
+            std::cmp::Ordering::Less => None,
+            std::cmp::Ordering::Greater => (last_index > 1)
+                .then(|| {
+                    slice[1..last_index]
+                        .binary_search_by(|(existing, _)| existing.as_slice().cmp(target))
+                        .ok()
+                        .map(|offset| 1 + offset)
+                })
+                .flatten(),
+        }
     }
 }
 

@@ -295,11 +295,10 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             .iter()
             .position(|domain| domain.value_type == value_type);
         let generation_insertion_index = if let Some(domain_index) = domain_index {
-            match self.generation_remappings[domain_index]
-                .generations
-                .binary_search_by_key(&original_generation, |&(stored_generation, _)| {
-                    stored_generation
-                }) {
+            match search_generation(
+                &self.generation_remappings[domain_index].generations,
+                original_generation,
+            ) {
                 Ok(generation_index) => {
                     let existing_mapping =
                         &self.generation_remappings[domain_index].generations[generation_index].1;
@@ -358,16 +357,77 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             .find(|domain| domain.value_type == value_type)
         {
             None => Ok(original_generation),
-            Some(domain) => domain
-                .generations
-                .binary_search_by_key(&original_generation, |&(stored_generation, _)| {
-                    stored_generation
-                })
+            Some(domain) => lookup_generation(&domain.generations, original_generation)
                 .map(|generation_index| domain.generations[generation_index].1.restored)
-                .ok()
                 .ok_or_else(|| {
                     self.error("storage generation has no retained payload correspondence")
                 }),
+        }
+    }
+}
+
+#[inline]
+fn lookup_generation(
+    generations: &[(u32, RemappedGeneration)],
+    original_generation: u32,
+) -> Option<usize> {
+    let &(first_generation, _) = generations.first()?;
+    match first_generation.cmp(&original_generation) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = generations.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match generations[last_index].0.cmp(&original_generation) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                generations[1..last_index]
+                    .binary_search_by_key(&original_generation, |&(stored_generation, _)| {
+                        stored_generation
+                    })
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+#[inline]
+fn search_generation(
+    generations: &[(u32, RemappedGeneration)],
+    original_generation: u32,
+) -> Result<usize, usize> {
+    let Some(&(first_generation, _)) = generations.first() else {
+        return Err(0);
+    };
+    match first_generation.cmp(&original_generation) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = generations.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match generations[last_index].0.cmp(&original_generation) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(generations.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match generations[1..last_index]
+                .binary_search_by_key(&original_generation, |&(stored_generation, _)| {
+                    stored_generation
+                }) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
         }
     }
 }
