@@ -2,6 +2,7 @@
 
 use foreign_calls.omg as fc;
 use internal_calls.omg as ic;
+use primitive_locals.omg as pl;
 
 public trait CallPlansTests {
     machine run()
@@ -435,4 +436,153 @@ public machine test_established_and_block_view_custody_validates_carriers_and_re
         1u64
     );
     assert_true(loc_rz.error_code == |ic|::IC_ERR_LOCAL_VIEW_FRAME);
+}
+
+public machine test_primitive_locals_establishment_argument_and_frame_location()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    // 1. Primitive size table.
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 8u16) == 1u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 16u16) == 2u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 32u16) == 4u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 64u16) == 8u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 128u16) == 0u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_BOOLEAN, 0u16) == 1u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_F32, 0u16) == 4u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_F64, 0u16) == 8u8);
+    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_CALLABLE, 0u16) == 8u8);
+
+    // 2. Valid primitive-local establishment (u64 scalar, op=10, place=3, type=7).
+    let spec: |pl|::EstablishmentSpec = |pl|::EstablishmentSpec {
+        operation: 10u64,
+        place_id: 3u64,
+        structural_type: 7u64,
+        multiplicity: |pl|::MULT_UNRESTRICTED,
+        has_projected_quals: false,
+        has_qual_establishments: false,
+        has_claims: false,
+        scalar_kind: |pl|::SCALAR_KIND_INTEGER,
+        integer_bits: 64u16,
+        scalar_tag: 64u64,
+        source_value: 99u64
+    };
+    let places: [|pl|::StructuralPlaceRow; 1] = [|pl|::StructuralPlaceRow { place_id: 3u64, is_op_result: true, producer_op: 10u64, structural_type: 7u64 }];
+    let types: [|pl|::StructuralTypeRow; 2] = [
+        |pl|::StructuralTypeRow { type_id: 7u64, is_primitive_scalar: true, scalar_tag: 64u64 },
+        |pl|::StructuralTypeRow { type_id: 8u64, is_primitive_scalar: true, scalar_tag: 65u64 }
+    ];
+    let local_slots: [|pl|::LocalSlotRow; 1] = [|pl|::LocalSlotRow { is_structural: true, operation: 10u64, place_id: 3u64, byte_size: 8u32, alignment: 8u16 }];
+    let accesses: [|pl|::MemoryAccessRow; 2] = [
+        |pl|::MemoryAccessRow {
+            is_op_origin: true,
+            operation: 10u64,
+            place_id: 3u64,
+            byte_offset: 0u32,
+            byte_count: 8u32,
+            role: |pl|::ROLE_ADDRESS_LOCAL,
+            slot_operation: 10u64,
+            slot_place: 3u64,
+            instruction_id: 20u32
+        },
+        |pl|::MemoryAccessRow {
+            is_op_origin: true,
+            operation: 10u64,
+            place_id: 3u64,
+            byte_offset: 0u32,
+            byte_count: 8u32,
+            role: |pl|::ROLE_WRITE_PLACE,
+            slot_operation: 0u64,
+            slot_place: 0u64,
+            instruction_id: 21u32
+        }
+    ];
+    let insts: [|pl|::BlockInstRow; 2] = [
+        |pl|::BlockInstRow {
+            instruction_id: 20u32,
+            kind: |pl|::INST_KIND_FRAME_ADDRESS,
+            slot_operation: 10u64,
+            slot_place: 3u64,
+            byte_offset: 0u32,
+            byte_size: 0u8,
+            operand_count: 1u8,
+            op0_vreg: 1u32,
+            op1_vreg: 0u32,
+            has_last_op: true,
+            last_op: 10u64,
+            contains_source_value: false
+        },
+        |pl|::BlockInstRow {
+            instruction_id: 21u32,
+            kind: |pl|::INST_KIND_STORE,
+            slot_operation: 0u64,
+            slot_place: 0u64,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            operand_count: 2u8,
+            op0_vreg: 1u32,
+            op1_vreg: 2u32,
+            has_last_op: true,
+            last_op: 10u64,
+            contains_source_value: true
+        }
+    ];
+    let vregs: [|pl|::VregRow; 2] = [
+        |pl|::VregRow {
+            vreg_id: 1u32,
+            scalar_tag: 64u64,
+            origin_kind: |pl|::VREG_ORIGIN_ABI_TRANSPORT,
+            source_value: 0u64,
+            abi_instruction_id: 20u32,
+            abi_place: 3u64,
+            abi_byte_offset: 0u32
+        },
+        |pl|::VregRow {
+            vreg_id: 2u32,
+            scalar_tag: 64u64,
+            origin_kind: |pl|::VREG_ORIGIN_VALUE_PRODUCER,
+            source_value: 99u64,
+            abi_instruction_id: 0u32,
+            abi_place: 0u64,
+            abi_byte_offset: 0u32
+        }
+    ];
+    let est: |pl|::EstablishmentResult = |pl|::validate_primitive_local_establishment(
+        spec,
+        @places[..],
+        @types[..],
+        @local_slots[..],
+        @accesses[..],
+        @insts[..],
+        @vregs[..]
+    );
+    assert_true(est.error == |pl|::PL_OK && est.operation == 10u64 && est.size_bytes == 8u8);
+
+    // Negative: reversed instruction order (store before FrameAddress) rejected.
+    let insts_rev: [|pl|::BlockInstRow; 2] = [insts[1u64], insts[0u64]];
+    let est_bad: |pl|::EstablishmentResult = |pl|::validate_primitive_local_establishment(
+        spec,
+        @places[..],
+        @types[..],
+        @local_slots[..],
+        @accesses[..],
+        @insts_rev[..],
+        @vregs[..]
+    );
+    assert_true(est_bad.error == |pl|::PL_ERR_INSTRUCTION_PAIR_INVALID);
+
+    // 3. Frame location validation (valid aligned offset, misaligned offset, non-zero red zone).
+    let frame_slots: [|pl|::FrameSlotRow; 1] = [|pl|::FrameSlotRow { is_structural: true, operation: 10u64, place_id: 3u64, size_bytes: 8u32, alignment_bytes: 8u16, frame_offset_bytes: 24u64 }];
+    let loc_ok: |pl|::FrameLocationResult = |pl|::validate_primitive_local_frame_location(@frame_slots[..], 64u64, 0u64, 10u64, 3u64, 8u8);
+    assert_true(loc_ok.error == |pl|::PL_OK && loc_ok.byte_offset == 24u32);
+    let loc_rz: |pl|::FrameLocationResult = |pl|::validate_primitive_local_frame_location(@frame_slots[..], 64u64, 16u64, 10u64, 3u64, 8u8);
+    assert_true(loc_rz.error == |pl|::PL_ERR_RED_ZONE_NONZERO);
+    let loc_oob: |pl|::FrameLocationResult = |pl|::validate_primitive_local_frame_location(@frame_slots[..], 28u64, 0u64, 10u64, 3u64, 8u8);
+    assert_true(loc_oob.error == |pl|::PL_ERR_FRAME_SLOT_INVALID);
+
+    // 4. argument_matches_primitive_source (exact type, referent view conversion, owned rejection).
+    assert_true(|pl|::argument_matches_primitive_source(7u64, 7u64, true, false, |pl|::ACCESS_SHARED_BORROW, 7u64, 64u64, false, @types[..]));
+    assert_true(|pl|::argument_matches_primitive_source(7u64, 8u64, false, true, |pl|::ACCESS_MUTABLE_BORROW, 7u64, 64u64, true, @types[..]));
+    assert_true(!|pl|::argument_matches_primitive_source(7u64, 8u64, true, false, |pl|::ACCESS_MUTABLE_BORROW, 7u64, 64u64, true, @types[..]));
+    assert_true(!|pl|::argument_matches_primitive_source(7u64, 7u64, true, false, |pl|::ACCESS_OWNED, 7u64, 64u64, false, @types[..]));
 }

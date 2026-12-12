@@ -103,6 +103,17 @@ fn prepare(
         }
     }
     let mut cached_frame_bytes: Option<u32> = None;
+    let use_roster = selected.calls.len() > 1;
+    let mut instruction_roster: Option<crate::instruction_roster::SelectedInstructionRoster<'_>> =
+        None;
+    let use_access_index = selected.calls.len() > 1 && selected.memory_accesses.len() > 16;
+    let mut owned_access_index: Option<
+        Vec<(
+            semantic_vocabulary::OperationId,
+            semantic_vocabulary::PlaceId,
+            usize,
+        )>,
+    > = None;
     for contract in selected
         .calls
         .iter()
@@ -195,22 +206,60 @@ fn prepare(
                     .ok_or(Error::Mismatch("cleanup cannot own an outgoing value copy"))?;
                 let mut extent = Vec::new();
                 let mut transfers = Vec::new();
-                for row in &selected.memory_accesses {
-                    if row.origin
-                        != selected_instructions::SelectedMemoryAccessOrigin::Operation(operation)
-                        || row.place != target.place
-                    {
-                        continue;
+                if use_access_index {
+                    let index = owned_access_index.get_or_insert_with(|| {
+                        let mut rows: Vec<_> = selected
+                            .memory_accesses
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, row)| match row.origin {
+                                selected_instructions::SelectedMemoryAccessOrigin::Operation(
+                                    op,
+                                ) => Some((op, row.place, idx)),
+                                _ => None,
+                            })
+                            .collect();
+                        rows.sort_by_key(|&(op, place, _)| (op, place));
+                        rows
+                    });
+                    let start = index
+                        .partition_point(|&(op, place, _)| (op, place) < (operation, target.place));
+                    for &(op, place, row_idx) in &index[start..] {
+                        if op != operation || place != target.place {
+                            break;
+                        }
+                        let row = &selected.memory_accesses[row_idx];
+                        if !matches!(row.role, SelectedMemoryAccessRole::AddressOutgoing { .. }) {
+                            extent.push(row.instruction);
+                        }
+                        if matches!(
+                            row.role,
+                            SelectedMemoryAccessRole::ReadPlace
+                                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                        ) {
+                            transfers.push(row.instruction);
+                        }
                     }
-                    if !matches!(row.role, SelectedMemoryAccessRole::AddressOutgoing { .. }) {
-                        extent.push(row.instruction);
-                    }
-                    if matches!(
-                        row.role,
-                        SelectedMemoryAccessRole::ReadPlace
-                            | SelectedMemoryAccessRole::WriteOutgoing { .. }
-                    ) {
-                        transfers.push(row.instruction);
+                } else {
+                    for row in &selected.memory_accesses {
+                        if row.origin
+                            != selected_instructions::SelectedMemoryAccessOrigin::Operation(
+                                operation,
+                            )
+                            || row.place != target.place
+                        {
+                            continue;
+                        }
+                        if !matches!(row.role, SelectedMemoryAccessRole::AddressOutgoing { .. }) {
+                            extent.push(row.instruction);
+                        }
+                        if matches!(
+                            row.role,
+                            SelectedMemoryAccessRole::ReadPlace
+                                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                        ) {
+                            transfers.push(row.instruction);
+                        }
                     }
                 }
                 PhysicalArgumentSpan::Copy { extent, transfers }
@@ -261,7 +310,12 @@ fn prepare(
                 completion_receipts: completion_receipts.clone(),
             },
         };
-        let semantic_result = scalar_result::result(source, selected, contract)?;
+        let semantic_result = scalar_result::result(
+            source,
+            selected,
+            contract,
+            use_roster.then_some(&mut instruction_roster),
+        )?;
         publication.calls.push(PhysicalInternalCall {
             instruction: contract.instruction,
             source: call_source,
