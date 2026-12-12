@@ -2,6 +2,7 @@ use width_and_value_substitution.omg;
 use provider_method_dispatch.omg;
 use declaration_copy.omg;
 use application_dispatch.omg;
+use argument_and_overload_substitution.omg;
 
 public trait Stage04SpecializationApplicationsTests {
     machine run()
@@ -522,4 +523,129 @@ public machine test_bound_arguments_positional_and_reordered_matching()
     ];
     let r_dup: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(@params[..], @params[..], @req_ok[..], @sel_dup[..]);
     assert_equal_u32(r_dup.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
+}
+
+// 9. Requirement selection indexing avoids payload clones, and forwarded machine-binder
+//    collection short-circuits when no machine operands exist.
+public machine test_requirement_selection_indexing_and_forwarded_machine_binders()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let selections: [|argument_and_overload_substitution|::RequirementSelectionSpec; 2] = [
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10u32, realization_state: 100u32 },
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 20u32, realization_state: 200u32 }
+    ];
+    let calls: [|argument_and_overload_substitution|::BodyCallTarget; 3] = [
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 1u32, target_symbol: 99u32 },
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 2u32, target_symbol: 20u32 },
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 3u32, target_symbol: 10u32 }
+    ];
+    mutable matches: [|argument_and_overload_substitution|::RequirementDispatchMatch; 4];
+    let matched: u64 = |argument_and_overload_substitution|::plan_requirement_dispatch_selections(@calls[..], @selections[..], @mutable matches[..]);
+    assert_equal_u64(matched, 2u64);
+    assert_equal_u32(matches[0u64].call_handle, 2u32);
+    assert_equal_u32(matches[0u64].selection_index, 1u32);
+    assert_equal_u32(matches[1u64].call_handle, 3u32);
+    assert_equal_u32(matches[1u64].selection_index, 0u32);
+
+    let arg_syms: [u32; 3] = [50u32, 60u32, 70u32];
+    let no_mach: [u32; 0] = [];
+    mutable fwd: [|argument_and_overload_substitution|::ForwardedMachineBinder; 4];
+    let none_cnt: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@arg_syms[..], @no_mach[..], @mutable fwd[..]);
+    assert_equal_u64(none_cnt, 0u64);
+
+    let mach_params: [u32; 1] = [60u32];
+    let one_cnt: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@arg_syms[..], @mach_params[..], @mutable fwd[..]);
+    assert_equal_u64(one_cnt, 1u64);
+    assert_equal_u32(fwd[0u64].position, 1u32);
+    assert_equal_u32(fwd[0u64].parameter_symbol, 60u32);
+}
+
+// 10. Closed overload selection matches exact formal/result type identities, ignores
+//     generic/owned candidates, and short-circuits immediately on ambiguity.
+public machine test_closed_overload_selection_and_ambiguity_short_circuit()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let formals: [|argument_and_overload_substitution|::FormalParamType; 1] = [|argument_and_overload_substitution|::FormalParamType { symbol: 10u32, type_identity: 1001u64 }];
+    let operands: [|argument_and_overload_substitution|::OverloadOperandSpec; 2] = [
+        |argument_and_overload_substitution|::OverloadOperandSpec {
+            is_plain_name: true,
+            is_reserved_result: false,
+            symbol: 10u32
+        },
+        |argument_and_overload_substitution|::OverloadOperandSpec { is_plain_name: true, is_reserved_result: true, symbol: 0u32 }
+    ];
+    let param_types: [u64; 6] = [1001u64, 2002u64, 1001u64, 2002u64, 1001u64, 9999u64];
+    mutable scratch: [u64; 4];
+
+    // Unique match skips generic candidate 0 and selects non-generic ownerless candidate 1.
+    let cands_unique: [|argument_and_overload_substitution|::OverloadCandidateSpec; 3] = [
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 500u32,
+            is_generic: true,
+            has_owner: false,
+            param_start: 0u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 501u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 2u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 502u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 4u32,
+            param_len: 2u32
+        }
+    ];
+    let r_uniq: |argument_and_overload_substitution|::OverloadSelectionResult = |argument_and_overload_substitution|::select_unique_closed_overload(
+        @operands[..],
+        @formals[..],
+        2002u64,
+        @cands_unique[..],
+        @param_types[..],
+        @mutable scratch[..]
+    );
+    assert_equal_u32(r_uniq.status as u32, |argument_and_overload_substitution|::OVERLOAD_UNIQUE as u32);
+    assert_equal_u32(r_uniq.selected_machine, 501u32);
+
+    // Ambiguous match short-circuits on candidate 1 without inspecting candidate 2.
+    let cands_ambig: [|argument_and_overload_substitution|::OverloadCandidateSpec; 3] = [
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 500u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 0u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 501u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 2u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 502u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 4u32,
+            param_len: 2u32
+        }
+    ];
+    let r_ambig: |argument_and_overload_substitution|::OverloadSelectionResult = |argument_and_overload_substitution|::select_unique_closed_overload(
+        @operands[..],
+        @formals[..],
+        2002u64,
+        @cands_ambig[..],
+        @param_types[..],
+        @mutable scratch[..]
+    );
+    assert_equal_u32(r_ambig.status as u32, |argument_and_overload_substitution|::OVERLOAD_AMBIGUOUS as u32);
+    assert_equal_u64(r_ambig.candidates_checked, 2u64);
 }

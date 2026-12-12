@@ -1,0 +1,353 @@
+// 1:1 port of Stage 04 `passes/specialization/applications/substitution.rs`:
+// - Requirement-dispatch selection indexing without cloning dispatch records
+// - Forwarded machine-binder extraction with fast skip when no machine operands exist
+// - Closed overload selection over copied formal/result types with immediate
+//   ambiguity short-circuiting
+
+public const OVERLOAD_NONE: u8 = 0u8;
+public const OVERLOAD_UNIQUE: u8 = 1u8;
+public const OVERLOAD_AMBIGUOUS: u8 = 2u8;
+
+public data RequirementSelectionSpec [copy] {
+    placeholder_symbol: u32;
+    realization_state: u32;
+}
+
+public data BodyCallTarget [copy] {
+    call_handle: u32;
+    target_symbol: u32;
+}
+
+public data RequirementDispatchMatch [copy] {
+    call_handle: u32;
+    selection_index: u32;
+}
+
+public data ForwardedMachineBinder [copy] {
+    position: u32;
+    parameter_symbol: u32;
+}
+
+public data FormalParamType [copy] {
+    symbol: u32;
+    type_identity: u64;
+}
+
+public data OverloadOperandSpec [copy] {
+    is_plain_name: bool;
+    is_reserved_result: bool;
+    symbol: u32;
+}
+
+public data OverloadCandidateSpec [copy] {
+    machine_symbol: u32;
+    is_generic: bool;
+    has_owner: bool;
+    param_start: u32;
+    param_len: u32;
+}
+
+public data OverloadSelectionResult [copy] {
+    status: u8;
+    selected_machine: u32;
+    candidates_checked: u64;
+}
+
+machine find_selection_index(
+    selections: @[RequirementSelectionSpec],
+    target_symbol: u32,
+    cursor: u64
+) -> u64
+    requires selections.length <= 4096u64
+    requires cursor <= selections.length
+    terminates by selections.length - cursor
+{
+    transition cursor == selections.length {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition selections[cursor].placeholder_symbol == target_symbol {
+                true -> cursor,
+                false -> find_selection_index(selections, target_symbol, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine match_requirement_calls_loop(
+    calls: @[BodyCallTarget],
+    selections: @[RequirementSelectionSpec],
+    cursor: u64,
+    matches_out: @mutable [RequirementDispatchMatch],
+    match_count: u64
+) -> u64
+    requires calls.length <= 4096u64
+    requires selections.length <= 4096u64
+    requires matches_out.length <= 1048576u64
+    requires cursor <= calls.length
+    requires match_count <= matches_out.length
+    terminates by calls.length - cursor
+{
+    transition cursor == calls.length {
+        true -> match_count,
+        false -> {
+            let c: BodyCallTarget = calls[cursor];
+            let idx: u64 = find_selection_index(selections, c.target_symbol, 0u64);
+            transition idx < selections.length && match_count < matches_out.length {
+                false -> match_requirement_calls_loop(calls, selections, cursor + 1u64, matches_out, match_count),
+                true -> {
+                    matches_out[match_count] = RequirementDispatchMatch { call_handle: c.call_handle, selection_index: idx as u32 };
+                    match_requirement_calls_loop(calls, selections, cursor + 1u64, matches_out, match_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `select_requirements`: records `(call_handle, selection_index)` pairs
+// without cloning full dispatch payloads during the scan.
+public machine plan_requirement_dispatch_selections(
+    calls: @[BodyCallTarget],
+    selections: @[RequirementSelectionSpec],
+    matches_out: @mutable [RequirementDispatchMatch]
+) -> u64
+    requires calls.length <= 4096u64
+    requires selections.length <= 4096u64
+    requires matches_out.length <= 1048576u64
+{
+    transition selections.length == 0u64 {
+        true -> 0u64,
+        false -> match_requirement_calls_loop(calls, selections, 0u64, matches_out, 0u64)
+    }
+}
+
+machine contains_u32_linear(
+    items: @[u32],
+    needle: u32,
+    cursor: u64
+) -> bool
+    requires items.length <= 4096u64
+    requires cursor <= items.length
+    terminates by items.length - cursor
+{
+    transition cursor == items.length {
+        true -> false,
+        false -> {
+            transition items[cursor] == needle {
+                true -> true,
+                false -> contains_u32_linear(items, needle, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_forwarded_loop(
+    arg_symbols: @[u32],
+    machine_param_symbols: @[u32],
+    cursor: u64,
+    out: @mutable [ForwardedMachineBinder],
+    out_len: u64
+) -> u64
+    requires arg_symbols.length <= 4096u64
+    requires machine_param_symbols.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires cursor <= arg_symbols.length
+    requires out_len <= out.length
+    terminates by arg_symbols.length - cursor
+{
+    transition cursor == arg_symbols.length {
+        true -> out_len,
+        false -> {
+            let sym: u32 = arg_symbols[cursor];
+            let is_mach: bool = contains_u32_linear(machine_param_symbols, sym, 0u64);
+            transition is_mach && out_len < out.length {
+                false -> collect_forwarded_loop(arg_symbols, machine_param_symbols, cursor + 1u64, out, out_len),
+                true -> {
+                    out[out_len] = ForwardedMachineBinder { position: cursor as u32, parameter_symbol: sym };
+                    collect_forwarded_loop(arg_symbols, machine_param_symbols, cursor + 1u64, out, out_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `substitute_arguments` forwarded machine-binder scan with O(1) skip
+// when `machine_param_symbols` is empty.
+public machine collect_forwarded_machine_binders(
+    arg_symbols: @[u32],
+    machine_param_symbols: @[u32],
+    out: @mutable [ForwardedMachineBinder]
+) -> u64
+    requires arg_symbols.length <= 4096u64
+    requires machine_param_symbols.length <= 4096u64
+    requires out.length <= 1048576u64
+{
+    transition machine_param_symbols.length == 0u64 || arg_symbols.length == 0u64 {
+        true -> 0u64,
+        false -> collect_forwarded_loop(arg_symbols, machine_param_symbols, 0u64, out, 0u64)
+    }
+}
+
+machine lookup_formal_identity(
+    formals: @[FormalParamType],
+    symbol: u32,
+    cursor: u64
+) -> u64
+    requires formals.length <= 4096u64
+    requires cursor <= formals.length
+    terminates by formals.length - cursor
+{
+    transition cursor == formals.length {
+        true -> 0u64,
+        false -> {
+            let f: FormalParamType = formals[cursor];
+            transition f.symbol == symbol {
+                true -> f.type_identity,
+                false -> lookup_formal_identity(formals, symbol, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_actual_identities(
+    operands: @[OverloadOperandSpec],
+    formals: @[FormalParamType],
+    result_type_identity: u64,
+    cursor: u64,
+    actuals_out: @mutable [u64]
+) -> bool
+    requires operands.length <= 4096u64
+    requires formals.length <= 4096u64
+    requires actuals_out.length <= 1048576u64
+    requires operands.length <= actuals_out.length
+    requires cursor <= operands.length
+    terminates by operands.length - cursor
+{
+    transition cursor == operands.length {
+        true -> true,
+        false -> {
+            let op: OverloadOperandSpec = operands[cursor];
+            transition op.is_plain_name {
+                false -> false,
+                true -> {
+                    let id: u64 = match op.is_reserved_result {
+                        true -> result_type_identity,
+                        false -> lookup_formal_identity(formals, op.symbol, 0u64)
+                    };
+                    transition id == 0u64 {
+                        true -> false,
+                        false -> {
+                            actuals_out[cursor] = id;
+                            resolve_actual_identities(operands, formals, result_type_identity, cursor + 1u64, actuals_out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidate_params_match(
+    candidate_param_types: @[u64],
+    start: u64,
+    actuals: @[u64],
+    actual_len: u64,
+    cursor: u64
+) -> bool
+    requires candidate_param_types.length <= 1048576u64
+    requires actuals.length <= 1048576u64
+    requires actual_len <= actuals.length
+    requires start <= candidate_param_types.length
+    requires actual_len <= candidate_param_types.length - start
+    requires cursor <= actual_len
+    terminates by actual_len - cursor
+{
+    transition cursor == actual_len {
+        true -> true,
+        false -> {
+            transition candidate_param_types[start + cursor] == actuals[cursor] {
+                false -> false,
+                true -> candidate_params_match(candidate_param_types, start, actuals, actual_len, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_overload_candidates(
+    candidates: @[OverloadCandidateSpec],
+    candidate_param_types: @[u64],
+    actuals: @[u64],
+    actual_len: u64,
+    cursor: u64,
+    has_selected: bool,
+    selected_machine: u32
+) -> OverloadSelectionResult
+    requires candidates.length <= 4096u64
+    requires candidate_param_types.length <= 1048576u64
+    requires actuals.length <= 1048576u64
+    requires actual_len <= actuals.length
+    requires cursor <= candidates.length
+    terminates by candidates.length - cursor
+{
+    transition cursor == candidates.length {
+        true ->
+            OverloadSelectionResult {
+                status: match has_selected {
+                    true -> OVERLOAD_UNIQUE,
+                    false -> OVERLOAD_NONE
+                },
+                selected_machine: selected_machine,
+                candidates_checked: cursor
+            },
+        false -> {
+            let cand: OverloadCandidateSpec = candidates[cursor];
+            let p_start: u64 = cand.param_start as u64;
+            let p_len: u64 = cand.param_len as u64;
+            let eligible: bool = !cand.is_generic && !cand.has_owner && p_len == actual_len && p_start <= candidate_param_types.length && p_len <= candidate_param_types.length - p_start;
+            let matched: bool = match eligible {
+                true -> candidate_params_match(candidate_param_types, p_start, actuals, actual_len, 0u64),
+                false -> false
+            };
+            transition matched {
+                false -> scan_overload_candidates(candidates, candidate_param_types, actuals, actual_len, cursor + 1u64, has_selected, selected_machine),
+                true -> {
+                    // Immediately short-circuit on second matching overload.
+                    transition has_selected {
+                        true -> OverloadSelectionResult {
+                                status: OVERLOAD_AMBIGUOUS,
+                                selected_machine: 0u32,
+                                candidates_checked: cursor + 1u64
+                            },
+                        false -> scan_overload_candidates(candidates, candidate_param_types, actuals, actual_len, cursor + 1u64, true, cand.machine_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `select_closed_overloads` with immediate ambiguity short-circuit.
+public machine select_unique_closed_overload(
+    operands: @[OverloadOperandSpec],
+    formals: @[FormalParamType],
+    result_type_identity: u64,
+    candidates: @[OverloadCandidateSpec],
+    candidate_param_types: @[u64],
+    actuals_scratch: @mutable [u64]
+) -> OverloadSelectionResult
+    requires operands.length <= 4096u64
+    requires formals.length <= 4096u64
+    requires candidates.length <= 4096u64
+    requires candidate_param_types.length <= 1048576u64
+    requires actuals_scratch.length <= 1048576u64
+    requires operands.length <= actuals_scratch.length
+{
+    let resolved: bool = resolve_actual_identities(operands, formals, result_type_identity, 0u64, actuals_scratch);
+    transition resolved {
+        false -> OverloadSelectionResult {
+                status: OVERLOAD_NONE,
+                selected_machine: 0u32,
+                candidates_checked: 0u64
+            },
+        true -> scan_overload_candidates(candidates, candidate_param_types, @actuals_scratch[..], operands.length, 0u64, false, 0u32)
+    }
+}
