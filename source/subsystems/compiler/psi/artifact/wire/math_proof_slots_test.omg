@@ -233,9 +233,15 @@ public machine test_indexed_theorem_roots_carriers_and_grants(
         |mp|::MpCarrierRow { type_identity: 20u32, carrier_key_hash: 2000u64 }
     ];
     |mp|::mp_index_carriers_by_id(@mutable carriers[..], 3u64);
+    let hit10: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 10u32);
     let hit20: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 20u32);
+    let hit30: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 30u32);
+    let miss5: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 5u32);
+    let miss15: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 15u32);
     let miss99: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 99u32);
-    assert_ok(hit20.found && hit20.carrier_key_hash == 2000u64 && !miss99.found);
+    let miss_empty: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 0u64, 10u32);
+    assert_ok(hit10.found && hit10.carrier_key_hash == 1000u64 && hit20.found && hit20.carrier_key_hash == 2000u64 && hit30.found && hit30.carrier_key_hash == 3000u64
+        && !miss5.found && !miss15.found && !miss99.found && !miss_empty.found);
 
     // Indexed theorem-root unique matching: positive (out-of-order match), negative (carrier mismatch & duplicate ambiguous key).
     let actual_rows: [|mp|::MpIndexedTheoremRow; 2] = [

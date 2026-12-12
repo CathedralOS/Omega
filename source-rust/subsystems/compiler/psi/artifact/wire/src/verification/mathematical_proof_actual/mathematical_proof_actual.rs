@@ -111,15 +111,43 @@ fn prepare_mathematical_proof_actual(
 }
 
 pub(crate) fn grant_contains(granted: &[u32], sorted: bool, id: u32) -> bool {
-    if usize::try_from(id)
-        .ok()
-        .is_some_and(|slot| granted.get(slot) == Some(&id))
-    {
-        return true;
-    }
+    let Some(&first) = granted.first() else {
+        return false;
+    };
     if sorted {
+        if id < first {
+            return false;
+        }
+        if id == first {
+            return true;
+        }
+        let last = granted[granted.len() - 1];
+        if id > last {
+            return false;
+        }
+        if id == last {
+            return true;
+        }
+        if usize::try_from(id)
+            .ok()
+            .is_some_and(|slot| granted.get(slot) == Some(&id))
+        {
+            return true;
+        }
+        if usize::try_from(id - first)
+            .ok()
+            .is_some_and(|slot| granted.get(slot) == Some(&id))
+        {
+            return true;
+        }
         granted.binary_search(&id).is_ok()
     } else {
+        if usize::try_from(id)
+            .ok()
+            .is_some_and(|slot| granted.get(slot) == Some(&id))
+        {
+            return true;
+        }
         granted.contains(&id)
     }
 }
@@ -168,6 +196,26 @@ fn find_carrier_by_id<'a>(
     )],
     id: terminal_psi::TerminalIdentityIndex,
 ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
+    let &(first_id, first_row) = index.first()?;
+    if id < first_id {
+        return None;
+    }
+    if id == first_id {
+        return Some(first_row);
+    }
+    let &(last_id, last_row) = index.last()?;
+    if id > last_id {
+        return None;
+    }
+    if id == last_id {
+        return Some(last_row);
+    }
+    let offset = (id.0 - first_id.0) as usize;
+    if let Some(&(candidate_id, candidate_row)) = index.get(offset)
+        && candidate_id == id
+    {
+        return Some(candidate_row);
+    }
     index
         .binary_search_by_key(&id, |&(key, _)| key)
         .ok()
@@ -193,6 +241,18 @@ fn find_carrier_by_text<'a>(
     index: &[(&str, &'a terminal_psi::TerminalMathematicalCarrier)],
     identity: &str,
 ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
+    let &(first_key, first_row) = index.first()?;
+    match identity.cmp(first_key) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(first_row),
+        std::cmp::Ordering::Greater => {}
+    }
+    let &(last_key, last_row) = index.last()?;
+    match identity.cmp(last_key) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last_row),
+        std::cmp::Ordering::Less => {}
+    }
     index
         .binary_search_by_key(&identity, |&(key, _)| key)
         .ok()
@@ -286,8 +346,17 @@ pub fn verify_module_mathematical_actuals(
         let ordinal = if expected_slots
             .get(idx)
             .is_some_and(|slot| slot.key == actual.key)
+            && (idx == 0 || expected_slots[idx - 1].key != actual.key)
         {
             idx
+        } else if expected_slots
+            .first()
+            .is_none_or(|first| actual.key < first.key)
+            || expected_slots
+                .last()
+                .is_some_and(|last| actual.key > last.key)
+        {
+            return Err(Error::SourceCarrierMismatch);
         } else {
             expected_slots.partition_point(|slot| slot.key < actual.key)
         };

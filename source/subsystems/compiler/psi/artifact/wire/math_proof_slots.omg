@@ -346,31 +346,60 @@ machine mp_u64_insert_unique(
     requires len <= arr.length
     reaches none
 {
-    let pos: u64 = mp_u64_lb(@arr[..], 0u64, len, key);
-    transition pos < len {
-        true -> {
-            transition arr[pos] == key {
-                true -> 1u8,
-                _ -> {
-                    transition len < arr.length {
-                        true -> {
-                            mp_u64_shift(arr, pos, len);
-                            arr[pos] = key;
-                            0u8
-                        },
-                        _ -> 2u8
-                    }
-                }
-            }
-        },
-        _ -> {
-            transition len < arr.length && pos <= len {
+    match len == 0u64 {
+        true ->
+            match len < arr.length {
                 true -> {
-                    mp_u64_shift(arr, pos, len);
-                    arr[pos] = key;
+                    arr[0u64] = key;
                     0u8
                 },
-                _ -> 2u8
+                false -> 2u8
+            },
+        false -> {
+            let last: u64 = arr[len - 1u64];
+            match key > last {
+                true ->
+                    match len < arr.length {
+                        true -> {
+                            arr[len] = key;
+                            0u8
+                        },
+                        false -> 2u8
+                    },
+                false ->
+                    match key == last {
+                        true -> 1u8,
+                        false -> {
+                            let pos: u64 = mp_u64_lb(@arr[..], 0u64, len, key);
+                            transition pos < len {
+                                true -> {
+                                    transition arr[pos] == key {
+                                        true -> 1u8,
+                                        _ -> {
+                                            transition len < arr.length {
+                                                true -> {
+                                                    mp_u64_shift(arr, pos, len);
+                                                    arr[pos] = key;
+                                                    0u8
+                                                },
+                                                _ -> 2u8
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    transition len < arr.length && pos <= len {
+                                        true -> {
+                                            mp_u64_shift(arr, pos, len);
+                                            arr[pos] = key;
+                                            0u8
+                                        },
+                                        _ -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -437,31 +466,60 @@ machine mp_u32_insert_unique(
     requires len <= arr.length
     reaches none
 {
-    let pos: u64 = mp_u32_lb(@arr[..], 0u64, len, key);
-    transition pos < len {
-        true -> {
-            transition arr[pos] == key {
-                true -> 1u8,
-                _ -> {
-                    transition len < arr.length {
-                        true -> {
-                            mp_u32_shift(arr, pos, len);
-                            arr[pos] = key;
-                            0u8
-                        },
-                        _ -> 2u8
-                    }
-                }
-            }
-        },
-        _ -> {
-            transition len < arr.length && pos <= len {
+    match len == 0u64 {
+        true ->
+            match len < arr.length {
                 true -> {
-                    mp_u32_shift(arr, pos, len);
-                    arr[pos] = key;
+                    arr[0u64] = key;
                     0u8
                 },
-                _ -> 2u8
+                false -> 2u8
+            },
+        false -> {
+            let last: u32 = arr[len - 1u64];
+            match key > last {
+                true ->
+                    match len < arr.length {
+                        true -> {
+                            arr[len] = key;
+                            0u8
+                        },
+                        false -> 2u8
+                    },
+                false ->
+                    match key == last {
+                        true -> 1u8,
+                        false -> {
+                            let pos: u64 = mp_u32_lb(@arr[..], 0u64, len, key);
+                            transition pos < len {
+                                true -> {
+                                    transition arr[pos] == key {
+                                        true -> 1u8,
+                                        _ -> {
+                                            transition len < arr.length {
+                                                true -> {
+                                                    mp_u32_shift(arr, pos, len);
+                                                    arr[pos] = key;
+                                                    0u8
+                                                },
+                                                _ -> 2u8
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    transition len < arr.length && pos <= len {
+                                        true -> {
+                                            mp_u32_shift(arr, pos, len);
+                                            arr[pos] = key;
+                                            0u8
+                                        },
+                                        _ -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -637,31 +695,60 @@ machine mp_slots_insert_unique(
     requires len <= arr.length
     reaches none
 {
-    let pos: u64 = mp_slots_lb(@arr[..], 0u64, len, slot);
-    transition pos < len {
-        true -> {
-            transition mp_slot_key_cmp(arr[pos], slot) == 0i8 {
-                true -> 1u8,
-                _ -> {
-                    transition len < arr.length {
-                        true -> {
-                            mp_slots_shift(arr, pos, len);
-                            arr[pos] = slot;
-                            0u8
-                        },
-                        _ -> 2u8
-                    }
-                }
-            }
-        },
-        _ -> {
-            transition len < arr.length && pos <= len {
+    match len == 0u64 {
+        true ->
+            match len < arr.length {
                 true -> {
-                    mp_slots_shift(arr, pos, len);
-                    arr[pos] = slot;
+                    arr[0u64] = slot;
                     0u8
                 },
-                _ -> 2u8
+                false -> 2u8
+            },
+        false -> {
+            let cmp_last: i8 = mp_slot_key_cmp(arr[len - 1u64], slot);
+            match cmp_last < 0i8 {
+                true ->
+                    match len < arr.length {
+                        true -> {
+                            arr[len] = slot;
+                            0u8
+                        },
+                        false -> 2u8
+                    },
+                false ->
+                    match cmp_last == 0i8 {
+                        true -> 1u8,
+                        false -> {
+                            let pos: u64 = mp_slots_lb(@arr[..], 0u64, len, slot);
+                            transition pos < len {
+                                true -> {
+                                    transition mp_slot_key_cmp(arr[pos], slot) == 0i8 {
+                                        true -> 1u8,
+                                        _ -> {
+                                            transition len < arr.length {
+                                                true -> {
+                                                    mp_slots_shift(arr, pos, len);
+                                                    arr[pos] = slot;
+                                                    0u8
+                                                },
+                                                _ -> 2u8
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    transition len < arr.length && pos <= len {
+                                        true -> {
+                                            mp_slots_shift(arr, pos, len);
+                                            arr[pos] = slot;
+                                            0u8
+                                        },
+                                        _ -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -1272,7 +1359,8 @@ public machine mp_index_carriers_by_id(
     }
 }
 
-/// O(log C) binary-search lookup in a sorted `MpCarrierRow` table.
+/// O(1) empty/range/endpoint fast path with O(log C) binary-search fallback
+/// in a sorted `MpCarrierRow` table.
 /// Mirrors `mathematical_proof_actual::find_carrier_by_id`.
 public machine mp_find_carrier_by_id(
     rows: @[MpCarrierRow],
@@ -1282,7 +1370,34 @@ public machine mp_find_carrier_by_id(
     reaches none
     requires len <= rows.length
 {
-    search(rows, target_id, 0u64, len)
+    match len == 0u64 {
+        true -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 },
+        false -> {
+            let first_id: u32 = rows[0u64].type_identity;
+            match target_id < first_id {
+                true -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 },
+                false ->
+                    match target_id == first_id {
+                        true -> MpCarrierLookup { found: true, carrier_key_hash: rows[0u64].carrier_key_hash },
+                        false -> {
+                            let last_idx: u64 = len - 1u64;
+                            let last_id: u32 = rows[last_idx].type_identity;
+                            match target_id > last_id {
+                                true -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 },
+                                false ->
+                                    match target_id == last_id {
+                                        true -> MpCarrierLookup {
+                                                found: true,
+                                                carrier_key_hash: rows[last_idx].carrier_key_hash
+                                            },
+                                        false -> search(rows, target_id, 0u64, len)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine search(
         xs: @[MpCarrierRow],
@@ -1591,7 +1706,22 @@ public machine mp_verify_indexed_theorems(
                 match row.evidence_pos >= row.param_count || row.type_hash == 0u64 || row.semantic_hash == 0u64 || row.callable_hash == 0u64 {
                     true -> MP_ERR_SOURCE_CARRIER,
                     false -> {
-                        let start: u64 = mp_theorem_lower_bound(expected, 0u64, len, row);
+                        let same_pos_start: bool = match mp_theorem_key_cmp(expected[idx], row) == 0i8 {
+                            true ->
+                                match idx == 0u64 {
+                                    true -> true,
+                                    false -> mp_theorem_key_cmp(expected[idx - 1u64], row) != 0i8
+                                },
+                            false -> false
+                        };
+                        let start: u64 = match same_pos_start {
+                            true -> idx,
+                            false ->
+                                match mp_theorem_key_cmp(row, expected[0u64]) < 0i8 || mp_theorem_key_cmp(row, expected[len - 1u64]) > 0i8 {
+                                    true -> len,
+                                    false -> mp_theorem_lower_bound(expected, 0u64, len, row)
+                                }
+                        };
                         match start < len {
                             false -> MP_ERR_SOURCE_CARRIER,
                             true -> {

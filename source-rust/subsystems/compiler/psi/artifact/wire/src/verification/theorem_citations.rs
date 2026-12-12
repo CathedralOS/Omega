@@ -224,6 +224,86 @@ pub fn validate_theorem_evidence(
 }
 
 /// Check the complete invocation roster independently of theorem derivation.
+pub fn find_logical_callee<'a>(
+    logical_callees: &[&'a terminal_psi::TerminalMachine],
+    callee: semantic_vocabulary::MachineId,
+) -> Option<&'a terminal_psi::TerminalMachine> {
+    let first = *logical_callees.first()?;
+    if callee < first.id {
+        return None;
+    }
+    if callee == first.id {
+        return Some(first);
+    }
+    let last = *logical_callees.last()?;
+    if callee > last.id {
+        return None;
+    }
+    if callee == last.id {
+        return Some(last);
+    }
+    if let Some(slot) = callee
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(&candidate) = logical_callees.get(slot)
+        && candidate.id == callee
+    {
+        return Some(candidate);
+    }
+    if let Some(offset) = callee
+        .get()
+        .checked_sub(first.id.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(&candidate) = logical_callees.get(offset)
+        && candidate.id == callee
+    {
+        return Some(candidate);
+    }
+    logical_callees
+        .binary_search_by_key(&callee, |machine| machine.id)
+        .ok()
+        .map(|index| logical_callees[index])
+}
+
+fn citations_for_site(
+    rows: &[TheoremCitation],
+    site: (semantic_vocabulary::MachineId, InvocationSite),
+) -> &[TheoremCitation] {
+    let Some(first) = rows.first() else {
+        return &[];
+    };
+    let first_site = (first.machine, first.site);
+    if site < first_site {
+        return &[];
+    }
+    let last = &rows[rows.len() - 1];
+    let last_site = (last.machine, last.site);
+    if site > last_site {
+        return &[];
+    }
+    let start = if site == first_site {
+        0
+    } else {
+        rows.partition_point(|row| (row.machine, row.site) < site)
+    };
+    let tail = &rows[start..];
+    if tail
+        .first()
+        .is_none_or(|row| (row.machine, row.site) != site)
+    {
+        return &[];
+    }
+    if tail
+        .get(1)
+        .is_none_or(|row| (row.machine, row.site) != site)
+    {
+        return &tail[..1];
+    }
+    let count = tail.partition_point(|row| (row.machine, row.site) == site);
+    &tail[..count]
+}
+
 pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'static str> {
     let mut previous = None;
     for citation in &module.proofs.theorem_citations {
@@ -281,20 +361,14 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
                 } => (*callee, erased_proof_arguments.as_slice()),
                 _ => continue,
             };
-            let Ok(index) = logical_callees.binary_search_by_key(&callee, |machine| machine.id)
-            else {
+            let Some(callee) = find_logical_callee(&logical_callees, callee) else {
                 continue;
             };
-            let callee = logical_callees[index];
             if actuals.len() != callee.contract.erased_proof_formals.len() {
                 return Err("call lost its complete proof argument telescope");
             }
-            let rows = &module.proofs.theorem_citations;
             let site = (owner.id, InvocationSite::Operation(operation.id));
-            let start = rows.partition_point(|row| (row.machine, row.site) < site);
-            let tail = &rows[start..];
-            let count = tail.partition_point(|row| (row.machine, row.site) == site);
-            let citations = &tail[..count];
+            let citations = citations_for_site(&module.proofs.theorem_citations, site);
             let logical_positions = callee
                 .contract
                 .erased_proof_formals
