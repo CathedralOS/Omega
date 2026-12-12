@@ -1,0 +1,8 @@
+use scoped_ranges_relations_and_queries_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "scoped_ranges_relations_and_queries" };
+    _ = builder.tests.group::<|tests|::ScopedRangesRelationsAndQueriesTests::run>();
+}

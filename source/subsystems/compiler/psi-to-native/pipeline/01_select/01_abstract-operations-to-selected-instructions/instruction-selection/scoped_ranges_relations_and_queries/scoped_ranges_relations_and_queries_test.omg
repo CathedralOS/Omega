@@ -1,0 +1,414 @@
+use scoped_ranges_relations_and_queries.omg as core;
+
+public trait ScopedRangesRelationsAndQueriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine decision_is(
+    decision: |core|::ThreeValuedDecision,
+    expected_code: u8
+) -> bool {
+    match decision {
+        |core|::ThreeValuedDecision::Undecided -> expected_code == 0u8,
+        |core|::ThreeValuedDecision::DecidedFalse -> expected_code == 1u8,
+        |core|::ThreeValuedDecision::DecidedTrue -> expected_code == 2u8
+    }
+}
+
+public machine test_value_order_and_checked_access()
+    satisfies ScopedRangesRelationsAndQueriesTests::run
+    crashes? Trap
+{
+    let less: |core|::ValueOrder = |core|::value_order_less();
+    let reversed_less: |core|::ValueOrder = |core|::value_order_reversed(less);
+    assert_true(reversed_less.bits == 4u8);
+    assert_true(|core|::value_order_negated(less).bits == 6u8);
+    assert_true(decision_is(|core|::value_order_decides(less, |core|::value_order_less_or_equal()), 2u8));
+    assert_true(decision_is(|core|::value_order_decides(less, |core|::value_order_equal()), 1u8));
+    assert_true(decision_is(|core|::value_order_decides(|core|::ValueOrder { bits: 0u8 }, less), 0u8));
+
+    let state0: |core|::CheckedAccessState = |core|::checked_access_empty();
+    let sealed_access: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+        state0,
+        |core|::CheckedAccessObservation {
+            kind: |core|::CheckedAccessKind::SealedIndexAccess,
+            effect_input: 1u64,
+            effect_output: 2u64,
+            has_ownership: false,
+            has_result: true,
+            result_value_id: 10u32,
+            result_is_boolean: false,
+            is_sealed_order: true,
+            index_value_id: 1u32,
+            length_value_id: 2u32,
+            fact_identity: 99u64,
+            compare_left_value_id: 0u32,
+            compare_right_value_id: 0u32,
+            compare_predicate: |core|::OrderComparisonPredicate::LessThan
+        }
+    );
+    assert_true(!sealed_access.decided && sealed_access.next_state.has_active);
+
+    // Materialize u64::MAX witness along uninterrupted effect chain.
+    let max_witness: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+        sealed_access.next_state,
+        |core|::CheckedAccessObservation {
+            kind: |core|::CheckedAccessKind::UnsignedMaxConstant,
+            effect_input: 2u64,
+            effect_output: 3u64,
+            has_ownership: false,
+            has_result: true,
+            result_value_id: 77u32,
+            result_is_boolean: false,
+            is_sealed_order: false,
+            index_value_id: 0u32,
+            length_value_id: 0u32,
+            fact_identity: 0u64,
+            compare_left_value_id: 0u32,
+            compare_right_value_id: 0u32,
+            compare_predicate: |core|::OrderComparisonPredicate::LessThan
+        }
+    );
+    assert_true(max_witness.next_state.has_maximum_witness && max_witness.next_state.maximum_witness_value_id == 77u32);
+
+    // Compare `index < u64::MAX` must decide true with fact_identity == 99.
+    let compare_max: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+        max_witness.next_state,
+        |core|::CheckedAccessObservation {
+            kind: |core|::CheckedAccessKind::Unsigned64Compare,
+            effect_input: 3u64,
+            effect_output: 4u64,
+            has_ownership: false,
+            has_result: true,
+            result_value_id: 88u32,
+            result_is_boolean: true,
+            is_sealed_order: false,
+            index_value_id: 0u32,
+            length_value_id: 0u32,
+            fact_identity: 0u64,
+            compare_left_value_id: 1u32,
+            compare_right_value_id: 77u32,
+            compare_predicate: |core|::OrderComparisonPredicate::LessThan
+        }
+    );
+    assert_true(compare_max.decided && compare_max.answer && compare_max.result_value_id == 88u32 && compare_max.fact_identity == 99u64);
+
+    // Reversed compare `length <= index` must decide false.
+    let compare_reversed: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+        compare_max.next_state,
+        |core|::CheckedAccessObservation {
+            kind: |core|::CheckedAccessKind::Unsigned64Compare,
+            effect_input: 4u64,
+            effect_output: 5u64,
+            has_ownership: false,
+            has_result: true,
+            result_value_id: 89u32,
+            result_is_boolean: true,
+            is_sealed_order: false,
+            index_value_id: 0u32,
+            length_value_id: 0u32,
+            fact_identity: 0u64,
+            compare_left_value_id: 2u32,
+            compare_right_value_id: 1u32,
+            compare_predicate: |core|::OrderComparisonPredicate::LessOrEqual
+        }
+    );
+    assert_true(compare_reversed.decided && !compare_reversed.answer && compare_reversed.result_value_id == 89u32);
+
+    // Broken effect token ends the active window.
+    let broken: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+        compare_reversed.next_state,
+        |core|::CheckedAccessObservation {
+            kind: |core|::CheckedAccessKind::Unsigned64Compare,
+            effect_input: 999u64,
+            effect_output: 1000u64,
+            has_ownership: false,
+            has_result: true,
+            result_value_id: 90u32,
+            result_is_boolean: true,
+            is_sealed_order: false,
+            index_value_id: 0u32,
+            length_value_id: 0u32,
+            fact_identity: 0u64,
+            compare_left_value_id: 1u32,
+            compare_right_value_id: 2u32,
+            compare_predicate: |core|::OrderComparisonPredicate::LessThan
+        }
+    );
+    assert_true(!broken.decided && !broken.next_state.has_active);
+}
+
+public machine test_comparison_facts_and_queries()
+    satisfies ScopedRangesRelationsAndQueriesTests::run
+    crashes? Trap
+{
+    let conditions: [|core|::ConditionDefinition; 1] = [|core|::ConditionDefinition { result_value_id: 3u32, kind: |core|::ConditionDefinitionKind::Compare, predicate: |core|::OrderComparisonPredicate::LessThan, left_value_id: 1u32, right_value_id: 2u32 }];
+    let no_bindings: [|core|::EdgeParameterBinding; 2] = [
+        |core|::EdgeParameterBinding { parameter_value_id: 1u32, argument_value_id: 2u32 },
+        |core|::EdgeParameterBinding { parameter_value_id: 2u32, argument_value_id: 1u32 }
+    ];
+    let no_contracts: [|core|::ParameterOrderContract; 0] = [];
+
+    // Diamond join with both true and false arms of `1 < 2` -> ANY even with budget 1.
+    let diamond_edges: [|core|::IncomingEdgeRecord; 2] = [
+        |core|::IncomingEdgeRecord {
+            predecessor_block_index: 0u32,
+            bindings_start: 0u32,
+            bindings_length: 0u32,
+            has_boolean_guard: true,
+            guard_condition_value_id: 3u32,
+            guard_expected_value: true
+        },
+        |core|::IncomingEdgeRecord {
+            predecessor_block_index: 0u32,
+            bindings_start: 0u32,
+            bindings_length: 0u32,
+            has_boolean_guard: true,
+            guard_condition_value_id: 3u32,
+            guard_expected_value: false
+        }
+    ];
+    let diamond_spans: [|core|::BlockIncomingSpan; 2] = [
+        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 2u32 }
+    ];
+    let no_headers: [bool; 2] = [false, false];
+    let empty_frame: |core|::OrderSearchFrame = |core|::empty_order_search_frame();
+    mutable frame_stack: [|core|::OrderSearchFrame; 34] = [
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame
+    ];
+    let diamond_budget_1: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+        0u32,
+        @no_headers[..],
+        @diamond_spans[..],
+        @diamond_edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        1u32,
+        1u32,
+        2u32,
+        1u64
+    );
+    assert_true(diamond_budget_1.order.bits == 7u8);
+
+    // Single incoming guarded edge proves LESS (1u8); marking block 1 as loop header resets to ANY (7u8).
+    let single_spans: [|core|::BlockIncomingSpan; 2] = [
+        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
+    ];
+    let single_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+        0u32,
+        @no_headers[..],
+        @single_spans[..],
+        @diamond_edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        1u32,
+        1u32,
+        2u32,
+        32u64
+    );
+    assert_true(single_proved.order.bits == 1u8);
+
+    let header_flags: [bool; 2] = [false, true];
+    let header_blocked: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+        0u32,
+        @header_flags[..],
+        @single_spans[..],
+        @diamond_edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        1u32,
+        1u32,
+        2u32,
+        32u64
+    );
+    assert_true(header_blocked.order.bits == 7u8);
+
+    // Simultaneous edge swap `(1 -> 2, 2 -> 1)` reverses `1 < 2` into GREATER (4u8).
+    let swap_edges: [|core|::IncomingEdgeRecord; 1] = [|core|::IncomingEdgeRecord { predecessor_block_index: 0u32, bindings_start: 0u32, bindings_length: 2u32, has_boolean_guard: true, guard_condition_value_id: 3u32, guard_expected_value: true }];
+    let swap_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+        0u32,
+        @no_headers[..],
+        @single_spans[..],
+        @swap_edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        1u32,
+        1u32,
+        2u32,
+        32u64
+    );
+    assert_true(swap_proved.order.bits == 4u8);
+
+    // Unchanged mask operand queries.
+    let mask_ok: |core|::UnchangedMaskResult = |core|::unchanged_mask_operand_query(
+        10u32,
+        false,
+        0u64,
+        true,
+        |core|::SignedInterval { minimum: 0i64, maximum: 15i64 },
+        11u32,
+        true,
+        0x0Fu64,
+        false,
+        |core|::SignedInterval { minimum: 0i64, maximum: 0i64 }
+    );
+    assert_true(mask_ok.unchanged && mask_ok.source_value_id == 10u32);
+
+    let mask_too_wide: |core|::UnchangedMaskResult = |core|::unchanged_mask_operand_query(
+        10u32,
+        false,
+        0u64,
+        true,
+        |core|::SignedInterval { minimum: 0i64, maximum: 16i64 },
+        11u32,
+        true,
+        0x0Fu64,
+        false,
+        |core|::SignedInterval { minimum: 0i64, maximum: 0i64 }
+    );
+    assert_true(!mask_too_wide.unchanged);
+
+    // BooleanGuards fused single-pass analysis.
+    let scan_instructions: [|core|::GuardScanInstruction; 5] = [
+        |core|::GuardScanInstruction {
+            operation_id: 100u32,
+            kind: |core|::GuardScanInstructionKind::BooleanConstantFalse,
+            has_ownership: false,
+            has_boolean_result: true,
+            result_value_id: 1u32,
+            left_value_id: 0u32,
+            right_value_id: 0u32
+        },
+        |core|::GuardScanInstruction {
+            operation_id: 101u32,
+            kind: |core|::GuardScanInstructionKind::BooleanConstantTrue,
+            has_ownership: false,
+            has_boolean_result: true,
+            result_value_id: 2u32,
+            left_value_id: 0u32,
+            right_value_id: 0u32
+        },
+        |core|::GuardScanInstruction {
+            operation_id: 102u32,
+            kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
+            has_ownership: false,
+            has_boolean_result: true,
+            result_value_id: 3u32,
+            left_value_id: 50u32,
+            right_value_id: 1u32
+        },
+        |core|::GuardScanInstruction {
+            operation_id: 103u32,
+            kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
+            has_ownership: false,
+            has_boolean_result: true,
+            result_value_id: 4u32,
+            left_value_id: 2u32,
+            right_value_id: 60u32
+        },
+        |core|::GuardScanInstruction {
+            operation_id: 104u32,
+            kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
+            has_ownership: false,
+            has_boolean_result: true,
+            result_value_id: 5u32,
+            left_value_id: 1u32,
+            right_value_id: 1u32
+        }
+    ];
+    let empty_literal: |core|::BooleanLiteralEntry = |core|::BooleanLiteralEntry { value_id: 0u32, invert: false, constant_operation_id: 0u32 };
+    mutable literals_scratch: [|core|::BooleanLiteralEntry; 5] = [
+        empty_literal,
+        empty_literal,
+        empty_literal,
+        empty_literal,
+        empty_literal
+    ];
+    let empty_candidate: |core|::BooleanCompareCandidate = |core|::BooleanCompareCandidate {
+        operation_id: 0u32,
+        left_value_id: 0u32,
+        right_value_id: 0u32
+    };
+    mutable candidates_scratch: [|core|::BooleanCompareCandidate; 5] = [
+        empty_candidate,
+        empty_candidate,
+        empty_candidate,
+        empty_candidate,
+        empty_candidate
+    ];
+    let empty_row: |core|::BooleanGuardRow = |core|::BooleanGuardRow {
+        operation_id: 0u32,
+        operand_value_id: 0u32,
+        constant_value_id: 0u32,
+        invert: false,
+        constant_operation_id: 0u32
+    };
+    mutable guard_rows: [|core|::BooleanGuardRow; 5] = [empty_row, empty_row, empty_row, empty_row, empty_row];
+    let guard_count: u64 = |core|::analyze_boolean_guards(
+        @scan_instructions[..],
+        @mutable literals_scratch[..],
+        @mutable candidates_scratch[..],
+        @mutable guard_rows[..]
+    );
+    assert_true(guard_count == 2u64);
+    assert_true(guard_rows[0u64].operation_id == 102u32 && guard_rows[0u64].operand_value_id == 50u32 && guard_rows[0u64].invert && guard_rows[0u64].constant_operation_id == 100u32);
+    assert_true(guard_rows[1u64].operation_id == 103u32 && guard_rows[1u64].operand_value_id == 60u32 && !guard_rows[1u64].invert && guard_rows[1u64].constant_operation_id == 101u32);
+}

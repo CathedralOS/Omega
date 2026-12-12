@@ -115,17 +115,18 @@ impl CheckedAccess {
             }
         };
         self.maximum = None;
-        self.active = orders
-            .binary_search(&SealedIndexOrder {
-                machine,
-                operation: instruction.operation,
-                obligation,
-                accepted_fact: accepted_fact.bytes(),
-                index,
-                length,
-            })
-            .is_ok()
-            .then_some((index, length, instruction.effect.output, accepted_fact));
+        self.active = (!orders.is_empty()
+            && orders
+                .binary_search(&SealedIndexOrder {
+                    machine,
+                    operation: instruction.operation,
+                    obligation,
+                    accepted_fact: accepted_fact.bytes(),
+                    index,
+                    length,
+                })
+                .is_ok())
+        .then_some((index, length, instruction.effect.output, accepted_fact));
         None
     }
 }
@@ -137,6 +138,9 @@ impl ScopedValueRanges {
         &self,
         result: ValueId,
     ) -> Option<(bool, AcceptedObligationFactIdentity)> {
+        if self.sealed_comparisons.is_empty() {
+            return None;
+        }
         let position = self
             .sealed_comparisons
             .binary_search_by_key(&result, |entry| entry.0)
@@ -169,6 +173,9 @@ impl ComparisonFacts<'_> {
     /// Each comparison pays for at most 32 incoming edges and bindings total,
     /// including every arm of a diamond. No quadratic table of pairs is built.
     pub(super) fn decisions(&self, ranges: &ScopedValueRanges) -> Vec<(ValueId, bool)> {
+        if self.conditions.is_empty() {
+            return Vec::new();
+        }
         // Condition definitions already exclude non-integers and are sorted
         // by result ID, so filtering preserves binary-search order.
         self.conditions
@@ -211,8 +218,12 @@ impl ComparisonFacts<'_> {
         if block == self.entry || self.loop_headers[block] {
             return entry_order;
         }
+        let predecessors = &self.incoming[block];
+        if predecessors.is_empty() {
+            return entry_order;
+        }
         let mut arrivals: Option<ValueOrder> = None;
-        for &(predecessor, edge) in &self.incoming[block] {
+        for &(predecessor, edge) in predecessors {
             let (_, bindings, guard) = &self.outgoing[predecessor][edge];
             let Some(budget) = remaining.checked_sub(1 + bindings.len()) else {
                 return entry_order;
@@ -220,14 +231,17 @@ impl ComparisonFacts<'_> {
             *remaining = budget;
             // Bindings are simultaneous. Never follow a second binding from
             // the argument of the first one on the same edge.
-            let argument = |parameter| {
-                bindings
-                    .iter()
-                    .find(|(bound, _)| *bound == parameter)
-                    .map_or(parameter, |(_, argument)| *argument)
+            let (source_left, source_right) = if bindings.is_empty() {
+                (left, right)
+            } else {
+                let argument = |parameter| {
+                    bindings
+                        .iter()
+                        .find(|(bound, _)| *bound == parameter)
+                        .map_or(parameter, |(_, argument)| *argument)
+                };
+                (argument(left), argument(right))
             };
-            let source_left = argument(left);
-            let source_right = argument(right);
             let mut path = self.possible_order(predecessor, source_left, source_right, remaining);
             if let EdgeGuard::Bool(condition, expected) = *guard {
                 visit_guard_comparisons(
@@ -252,7 +266,12 @@ impl ComparisonFacts<'_> {
             }
             arrivals = Some(combined);
         }
-        entry_order.intersect(arrivals.unwrap_or(ValueOrder::ANY))
+        let arrived = arrivals.unwrap_or(ValueOrder::ANY);
+        if entry_order == ValueOrder::ANY {
+            arrived
+        } else {
+            entry_order.intersect(arrived)
+        }
     }
 }
 
