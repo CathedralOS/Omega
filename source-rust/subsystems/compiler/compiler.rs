@@ -199,12 +199,9 @@ fn review_publication_providers(
         std::sync::Arc<component_description::VerifiedComponent>,
     )> = Vec::with_capacity(direct.len());
     while let Some(package) = pending.pop() {
-        if imported
-            .binary_search_by_key(&package, |(key, _)| *key)
-            .is_ok()
-        {
+        let Err(insert_at) = search_imported_package(&imported, package) else {
             continue;
-        }
+        };
         let description = inputs.independent_component_description(package)
             .ok_or_else(|| vec![Diagnostic::error(format!("completed Product for `{}` has no exported provider description for this target", inputs.package_label(package))).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)])?;
         let verified = component_description::verify_component(
@@ -226,10 +223,7 @@ fn review_publication_providers(
         })?;
         let mut added = false;
         for &supplier in description.independent_suppliers() {
-            if imported
-                .binary_search_by_key(&supplier, |(key, _)| *key)
-                .is_err()
-            {
+            if search_imported_package(&imported, supplier).is_err() {
                 pending.push(supplier);
                 added = true;
             }
@@ -238,9 +232,6 @@ fn review_publication_providers(
             pending.sort_unstable_by(|left, right| right.cmp(left));
             pending.dedup();
         }
-        let insert_at = imported
-            .binary_search_by_key(&package, |(key, _)| *key)
-            .expect_err("package verified absent before insertion");
         imported.insert(insert_at, (package, std::sync::Arc::new(verified)));
     }
     let component_assumptions = runtime_consent::component_assumptions(
@@ -248,7 +239,13 @@ fn review_publication_providers(
     )?;
     // Consent covers the entire selected closure. Only the immediate suppliers
     // are candidates for this Product's provider slots.
-    imported.retain(|(package, _)| direct.binary_search(package).is_ok());
+    let mut direct_index = 0usize;
+    imported.retain(|(package, _)| {
+        while direct_index < direct.len() && direct[direct_index] < *package {
+            direct_index += 1;
+        }
+        direct_index < direct.len() && direct[direct_index] == *package
+    });
     let (artifact, providers, _) = publication.into_parts();
     let subject = artifact.view().identity();
     let authorized = authorize_current_compilation(artifact)?;
@@ -271,6 +268,32 @@ fn review_publication_providers(
             )
         }),
     })
+}
+
+fn search_imported_package<T>(
+    imported: &[(semantic_vocabulary::PackageKeyIdentity, T)],
+    package: semantic_vocabulary::PackageKeyIdentity,
+) -> Result<usize, usize> {
+    let Some(((first_key, _), rest)) = imported.split_first() else {
+        return Err(0);
+    };
+    match package.cmp(first_key) {
+        std::cmp::Ordering::Less => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    let Some(((last_key, _), middle)) = rest.split_last() else {
+        return Err(1);
+    };
+    match package.cmp(last_key) {
+        std::cmp::Ordering::Greater => return Err(imported.len()),
+        std::cmp::Ordering::Equal => return Ok(imported.len() - 1),
+        std::cmp::Ordering::Less => {}
+    }
+    match middle.binary_search_by_key(&package, |(key, _)| *key) {
+        Ok(offset) => Ok(1 + offset),
+        Err(offset) => Err(1 + offset),
+    }
 }
 
 fn authorize_current_compilation(

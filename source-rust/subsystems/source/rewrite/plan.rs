@@ -309,10 +309,47 @@ fn source_line_and_column_from_starts(
     byte_offset: usize,
 ) -> (usize, usize) {
     let clamped_offset = byte_offset.min(source_length);
-    let line_number = line_starts.partition_point(|&line_start| line_start <= clamped_offset);
+    let line_number = line_start_upper_bound(line_starts, clamped_offset);
     let line_start = line_starts[line_number.saturating_sub(1)];
     let column_number = 1 + (clamped_offset - line_start);
     (line_number.max(1), column_number)
+}
+
+fn line_start_upper_bound(line_starts: &[usize], clamped_offset: usize) -> usize {
+    let Some((&first, rest)) = line_starts.split_first() else {
+        return 0;
+    };
+    if first > clamped_offset {
+        return 0;
+    }
+    let Some((&last, middle)) = rest.split_last() else {
+        return 1;
+    };
+    if last <= clamped_offset {
+        return line_starts.len();
+    }
+    1 + middle.partition_point(|&line_start| line_start <= clamped_offset)
+}
+
+fn token_lower_bound(tokens: &[CodeTok<'_>], target_start: usize) -> usize {
+    let Some((first, rest)) = tokens.split_first() else {
+        return 0;
+    };
+    if first.span.start >= target_start {
+        return 0;
+    }
+    let Some((last, middle)) = rest.split_last() else {
+        return 1;
+    };
+    if last.span.start < target_start {
+        return tokens.len();
+    }
+    1 + middle.partition_point(|token| token.span.start < target_start)
+}
+
+fn token_index_at_start(tokens: &[CodeTok<'_>], target_start: usize) -> Option<usize> {
+    let index = token_lower_bound(tokens, target_start);
+    (index < tokens.len() && tokens[index].span.start == target_start).then_some(index)
 }
 
 fn is_ident(tok: CodeTok<'_>, name: &str) -> bool {
@@ -357,7 +394,7 @@ fn resolve_call_marker_spans(
     // In Omega, the call expression's span may start AT the acknowledgement
     // prefix (`suspends? foo()`) OR at the callee (`foo()`), so inspect both
     // tokens inside the start of `call_span` and tokens immediately preceding it.
-    let call_start_token_index = tokens.partition_point(|token| token.span.start < call_span.start);
+    let call_start_token_index = token_lower_bound(tokens, call_span.start);
     deletions.clear();
     let mut found_any_marker = false;
 
@@ -499,9 +536,7 @@ fn resolve_keyword_question(
     keyword_span: Span,
     keyword: &str,
 ) -> Result<Span, String> {
-    let keyword_index = tokens
-        .binary_search_by_key(&keyword_span.start, |token| token.span.start)
-        .ok()
+    let keyword_index = token_index_at_start(tokens, keyword_span.start)
         .filter(|&token_index| is_ident(tokens[token_index], keyword))
         .ok_or_else(|| {
             format!(
@@ -525,9 +560,7 @@ fn resolve_keyword_question(
 
 /// Resolve `crashes? <Cause> [route guards...]` anchored at `keyword_span`.
 fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result<Span, String> {
-    let crashes_keyword_index = tokens
-        .binary_search_by_key(&keyword_span.start, |token| token.span.start)
-        .ok()
+    let crashes_keyword_index = token_index_at_start(tokens, keyword_span.start)
         .filter(|&token_index| is_ident(tokens[token_index], "crashes"))
         .ok_or_else(|| {
             format!(
@@ -558,7 +591,7 @@ fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result
 
 /// Resolve `invokes <handler>` anchored at `clause_span` (either on `invokes` or on `<handler>`).
 fn resolve_invokes_clause(tokens: &[CodeTok<'_>], clause_span: Span) -> Result<Span, String> {
-    let clause_anchor_index = tokens.partition_point(|token| token.span.start < clause_span.start);
+    let clause_anchor_index = token_lower_bound(tokens, clause_span.start);
     let invokes_keyword_index =
         if clause_anchor_index < tokens.len() && is_ident(tokens[clause_anchor_index], "invokes") {
             clause_anchor_index
@@ -584,7 +617,7 @@ fn resolve_invokes_clause(tokens: &[CodeTok<'_>], clause_span: Span) -> Result<S
 }
 
 fn find_machine_header_start(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<usize, String> {
-    let anchor_token_index = tokens.partition_point(|token| token.span.start < machine_span.start);
+    let anchor_token_index = token_lower_bound(tokens, machine_span.start);
     // `machine_span` may point to the machine's name identifier OR to the `machine` keyword.
     if anchor_token_index < tokens.len()
         && tokens[anchor_token_index].kind == TokenKind::Keyword(KeywordKind::Machine)
