@@ -517,11 +517,24 @@ fn canonicalize_boundary_entry_plan(plan: &mut BoundaryEntryPlan) {
         .iter_mut()
         .chain(plan.call.result.iter_mut())
     {
-        placement.locations.sort_by_key(value_location_byte_offset);
+        if placement.locations.len() > 1
+            && !placement
+                .locations
+                .is_sorted_by_key(value_location_byte_offset)
+        {
+            placement.locations.sort_by_key(value_location_byte_offset);
+        }
     }
-    plan.call
-        .callback_materializations
-        .sort_by_key(|row| row.binder);
+    if plan.call.callback_materializations.len() > 1
+        && !plan
+            .call
+            .callback_materializations
+            .is_sorted_by_key(|row| row.binder)
+    {
+        plan.call
+            .callback_materializations
+            .sort_by_key(|row| row.binder);
+    }
 }
 
 fn value_location_byte_offset(location: &ValueLocation) -> u32 {

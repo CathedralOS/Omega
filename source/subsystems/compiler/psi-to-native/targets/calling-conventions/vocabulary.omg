@@ -219,13 +219,35 @@ public machine canonicalize_register_set(
 {
     transition len <= 1u64 {
         true -> len,
-        _ -> {
-            sort_outer(regs, len, 1u64);
-            dedup_walk(regs, len, 1u64, 1u64)
-        }
+        _ ->
+            match is_strictly_sorted(@regs[..], len, 1u64) {
+                true -> len,
+                _ -> {
+                    sort_outer(regs, len, 1u64);
+                    dedup_walk(regs, len, 1u64, 1u64)
+                }
+            }
     }
 
     machine done() {
+    }
+
+    machine is_strictly_sorted(
+        regs: @[|na|::MachineRegister],
+        len: u64,
+        register_index: u64
+    ) -> bool
+        requires len <= regs.length && register_index >= 1u64 && register_index <= len
+        terminates by len - register_index
+    {
+        transition register_index < len {
+            true ->
+                match register_code(regs[register_index - 1u64]) < register_code(regs[register_index]) {
+                    true -> is_strictly_sorted(regs, len, register_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 
     machine sort_outer(
@@ -233,14 +255,20 @@ public machine canonicalize_register_set(
         len: u64,
         register_index: u64
     )
-        requires len <= regs.length && register_index <= len
+        requires len <= regs.length && register_index >= 1u64 && register_index <= len
         terminates by len - register_index
     {
         transition register_index < len {
             true -> {
                 let key: |na|::MachineRegister = regs[register_index];
-                sort_insert(regs, key, register_code(key), register_index);
-                sort_outer(regs, len, register_index + 1u64)
+                let key_code: u16 = register_code(key);
+                match register_code(regs[register_index - 1u64]) <= key_code {
+                    true -> sort_outer(regs, len, register_index + 1u64),
+                    _ -> {
+                        sort_insert(regs, key, key_code, register_index);
+                        sort_outer(regs, len, register_index + 1u64)
+                    }
+                }
             },
             _ -> done()
         }

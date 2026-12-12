@@ -307,16 +307,21 @@ public machine close_native_parameter_telescope(
     machine sort_by_ordinal(
         arr: @mutable [NativeParamGeometry],
         len: u64,
-        i: u64
+        geometry_index: u64
     )
-        requires len <= arr.length && i <= len
-        terminates by len - i
+        requires len <= arr.length && geometry_index >= 1u64 && geometry_index <= len
+        terminates by len - geometry_index
     {
-        transition i < len {
+        transition geometry_index < len {
             true -> {
-                let key: NativeParamGeometry = arr[i];
-                insert(arr, key, i);
-                sort_by_ordinal(arr, len, i + 1u64)
+                let key: NativeParamGeometry = arr[geometry_index];
+                match arr[geometry_index - 1u64].native_ordinal <= key.native_ordinal {
+                    true -> sort_by_ordinal(arr, len, geometry_index + 1u64),
+                    _ -> {
+                        insert(arr, key, geometry_index);
+                        sort_by_ordinal(arr, len, geometry_index + 1u64)
+                    }
+                }
             },
             _ -> done()
         }

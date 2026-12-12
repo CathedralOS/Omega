@@ -23,8 +23,16 @@ pub struct RegisterSet(Vec<MachineRegister>);
 impl RegisterSet {
     pub fn new(registers: impl IntoIterator<Item = MachineRegister>) -> Self {
         let mut registers = registers.into_iter().collect::<Vec<_>>();
-        registers.sort_unstable_by_key(|register| register_code(*register));
-        registers.dedup();
+        if registers.len() > 1
+            && !registers
+                .windows(2)
+                .all(|pair| register_code(pair[0]) < register_code(pair[1]))
+        {
+            if !registers.is_sorted_by_key(|register| register_code(*register)) {
+                registers.sort_unstable_by_key(|register| register_code(*register));
+            }
+            registers.dedup();
+        }
         Self(registers)
     }
 
