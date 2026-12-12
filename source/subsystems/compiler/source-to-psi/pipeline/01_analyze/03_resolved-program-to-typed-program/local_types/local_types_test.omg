@@ -76,3 +76,35 @@ public machine test_expression_meaning_site_sorted_fast_path()
     expect_true(|lt|::sites_already_sorted(@ordered[..], 3u64));
     expect_true(!|lt|::sites_already_sorted(@unordered[..], 2u64));
 }
+
+public machine test_expression_meaning_and_result_type_dispatch()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap
+{
+    // Single-pass expression meaning site classification.
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_BINARY, true, false, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_BINARY, false, false, false, false, false, false) == |lt|::SITE_FLAG_NONE);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_UNARY, false, true, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_INDEXED, false, false, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_INDEXED, false, false, true, true, false, false) == (|lt|::SITE_FLAG_OPERATOR | |lt|::SITE_FLAG_RANGE));
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_INDEXED, false, false, true, false, false, false) == |lt|::SITE_FLAG_RANGE);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_CAST, false, false, false, false, true, false) == |lt|::SITE_FLAG_CAST);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_MEMBER, false, false, false, false, false, true) == |lt|::SITE_FLAG_MEMBER);
+    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_NAME, true, true, true, true, true, true) == |lt|::SITE_FLAG_NONE);
+
+    // Single-match result type inference dispatch.
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_SAVED_SUBJECT, true, false, false, false, false) == |lt|::INFER_SAVED_SUBJECT);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_SAVED_SUBJECT, false, false, false, false, false) == |lt|::INFER_NONE);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BORROW, false, false, false, false, false) == |lt|::INFER_BORROW);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_MEMBER, false, true, false, false, false) == |lt|::INFER_BUILTIN_U64);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_MEMBER, false, false, false, false, false) == |lt|::INFER_PROJECTION);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_CALL, false, false, true, false, false) == |lt|::INFER_BUILTIN_U64);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_CALL, false, false, false, false, false) == |lt|::INFER_CALL_RETURN);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_NAME, false, false, false, false, false) == |lt|::INFER_BINDING_NAME);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_INDEXED, false, false, false, false, false) == |lt|::INFER_PROJECTION);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BOOLEAN, false, false, false, false, false) == |lt|::INFER_BUILTIN_BOOL);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_MEMBERSHIP, false, false, false, false, false) == |lt|::INFER_BUILTIN_BOOL);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_UNARY, false, false, false, true, false) == |lt|::INFER_BUILTIN_BOOL);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BINARY, false, false, false, false, true) == |lt|::INFER_BUILTIN_BOOL);
+    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BINARY, false, false, false, false, false) == |lt|::INFER_NONE);
+}
