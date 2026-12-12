@@ -1,0 +1,632 @@
+/*
+place_aliasing.omg:
+1:1 Omega port of the core conservative immutable-aggregate aliasing analyses in
+`instruction-selection/src/instruction_selection/selection/structural/aggregates/place_aliasing.rs`:
+- `scan_straight_line_deferred_local`: straight-line single-predecessor Jump-chain
+  walk detecting full-extent `StoreStructuralField` overwrites before any
+  intervening mention, distinguishing `DeferredLocalAlias` vs `OverwrittenBeforeRead`
+- `check_same_block_leaf_copy_alias`: same-block unmutated `StructuralLeafCopy`
+  verification (no prior mention, last use in block, no intervening memory
+  mutation, owned-call-argument safety at `last_use`, and no cross-block escape)
+- `trace_exclusive_indirect_return_chain`: bounded 5-hop sole-use forwarding
+  chain through deferred-local stores into an indirect `Return`
+- `check_packed_gpr_return_placement`: 4/8/16-byte GPR return placement check
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const NONE_BLOCK: u32 = 4294967295u32;
+
+public data AliasInstSummary [copy] {
+    operation_id: u32;
+    is_full_store_to_dest: bool;
+    is_streaming_store: bool;
+    store_source_place: u32;
+    store_alignment_ok: bool;
+    store_source_alias_ok: bool;
+    mentions_target_place: bool;
+    may_mutate_memory: bool;
+    is_safe_owned_call_for_target: bool;
+}
+
+public data StraightLineBlockSummary [copy] {
+    inst_start: u32;
+    inst_count: u32;
+    pred_count: u32;
+    is_entry_block: bool;
+    has_structural_params: bool;
+    has_plain_jump: bool;
+    jump_target_block: u32;
+}
+
+public data DeferredLocalWalkOutcome [copy] {
+    case None;
+    case OverwrittenBeforeRead;
+    case DeferredAlias;
+}
+
+public data DeferredLocalWalkResult [copy] {
+    outcome: DeferredLocalWalkOutcome;
+    store_operation_id: u32;
+    source_place_id: u32;
+}
+
+public data DeferredHopEntry [copy] {
+    establish_op: u32;
+    store_op: u32;
+    source_place: u32;
+    dest_place: u32;
+}
+
+public data ReturnHopEvent [copy] {
+    operation_id: u32;
+    block_index: u32;
+    mentions_place_id: u32;
+    is_deferred_store: bool;
+    deferred_dest_place: u32;
+}
+
+public data PackedGprLocation [copy] {
+    is_gpr: bool;
+    byte_offset: u32;
+    byte_size: u32;
+}
+
+data BlockScanStep [copy] {
+    stopped: bool;
+    result: DeferredLocalWalkResult;
+}
+
+data HopLookup [copy] {
+    sole_use_ok: bool;
+    has_next_hop: bool;
+    next_producer_op: u32;
+    next_store_op: u32;
+    next_place_id: u32;
+}
+
+// Mirrors Step 5 of `PlaceAliasingFacts::analyze`: walks straight-line
+// single-predecessor `Jump` chains from `(start_block_index, start_inst_offset)`
+// with cycle guard `visited_stamp`, stopping on the first full-extent store to
+// `dest` or any intervening mention of `dest`.
+public machine scan_straight_line_deferred_local(
+    blocks: @[StraightLineBlockSummary],
+    instructions: @[AliasInstSummary],
+    start_block_index: u32,
+    start_inst_offset: u32,
+    deferred_eligible: bool,
+    visited_stamp: @mutable [u32],
+    walk_stamp: u32
+) -> DeferredLocalWalkResult
+    requires
+    blocks.length <= 256u64
+    requires visited_stamp.length ==
+    blocks.length
+{
+    walk_blocks(blocks, instructions, start_block_index, start_inst_offset, deferred_eligible, false, visited_stamp, walk_stamp, blocks.length + 1u64)
+
+    machine walk_blocks(
+        blocks: @[StraightLineBlockSummary],
+        instructions: @[AliasInstSummary],
+        current_block: u32,
+        inst_offset: u32,
+        deferred_eligible: bool,
+        crossed_jump: bool,
+        visited_stamp: @mutable [u32],
+        walk_stamp: u32,
+        remaining_blocks: u64
+    ) -> DeferredLocalWalkResult
+        requires visited_stamp.length ==
+        blocks.length
+        terminates by remaining_blocks
+    {
+        transition remaining_blocks > 0u64 {
+            false -> DeferredLocalWalkResult {
+                    outcome: DeferredLocalWalkOutcome::None,
+                    store_operation_id: 0u32,
+                    source_place_id: 0u32
+                },
+            true -> {
+                let block_pos: u64 = current_block as u64;
+                transition block_pos < blocks.length {
+                    false -> DeferredLocalWalkResult {
+                            outcome: DeferredLocalWalkOutcome::None,
+                            store_operation_id: 0u32,
+                            source_place_id: 0u32
+                        },
+                    true -> {
+                        let block_info: StraightLineBlockSummary = blocks[block_pos];
+                        let block_start: u64 = block_info.inst_start as u64;
+                        let block_len: u64 = block_info.inst_count as u64;
+                        let offset_u64: u64 = inst_offset as u64;
+                        let scan_res: BlockScanStep = run_block_scan(instructions, block_start, block_len, offset_u64, deferred_eligible);
+                        match scan_res.stopped {
+                            true -> scan_res.result,
+                            false -> {
+                                match block_info.has_plain_jump {
+                                    false ->
+                                        DeferredLocalWalkResult {
+                                            outcome: DeferredLocalWalkOutcome::None,
+                                            store_operation_id: 0u32,
+                                            source_place_id: 0u32
+                                        },
+                                    true -> {
+                                        let next_block: u32 = block_info.jump_target_block;
+                                        let next_pos: u64 = next_block as u64;
+                                        transition next_pos < blocks.length {
+                                            false ->
+                                                DeferredLocalWalkResult {
+                                                    outcome: DeferredLocalWalkOutcome::None,
+                                                    store_operation_id: 0u32,
+                                                    source_place_id: 0u32
+                                                },
+                                            true -> {
+                                                let next_info: StraightLineBlockSummary = blocks[next_pos];
+                                                match next_info.pred_count != 1u32 || next_info.is_entry_block || next_info.has_structural_params {
+                                                    true ->
+                                                        DeferredLocalWalkResult {
+                                                            outcome: DeferredLocalWalkOutcome::None,
+                                                            store_operation_id: 0u32,
+                                                            source_place_id: 0u32
+                                                        },
+                                                    false -> {
+                                                        match !crossed_jump {
+                                                            true -> {
+                                                                visited_stamp[block_pos] = walk_stamp;
+                                                            },
+                                                            false -> {
+                                                            }
+                                                        };
+                                                        let already_seen: bool = visited_stamp[next_pos] == walk_stamp;
+                                                        match already_seen {
+                                                            true ->
+                                                                DeferredLocalWalkResult {
+                                                                    outcome: DeferredLocalWalkOutcome::None,
+                                                                    store_operation_id: 0u32,
+                                                                    source_place_id: 0u32
+                                                                },
+                                                            false -> {
+                                                                visited_stamp[next_pos] = walk_stamp;
+                                                                walk_blocks(
+                                                                    blocks,
+                                                                    instructions,
+                                                                    next_block,
+                                                                    0u32,
+                                                                    deferred_eligible,
+                                                                    true,
+                                                                    visited_stamp,
+                                                                    walk_stamp,
+                                                                    remaining_blocks - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_insts_range(
+        instructions: @[AliasInstSummary],
+        inst_index: u64,
+        inst_end: u64,
+        deferred_eligible: bool
+    ) -> BlockScanStep
+        requires inst_index <= inst_end && inst_end <= instructions.length
+        terminates by inst_end - inst_index
+    {
+        transition inst_index < inst_end {
+            false ->
+                BlockScanStep {
+                    stopped: false,
+                    result: DeferredLocalWalkResult {
+                        outcome: DeferredLocalWalkOutcome::None,
+                        store_operation_id: 0u32,
+                        source_place_id: 0u32
+                    }
+                },
+            true -> {
+                let row: AliasInstSummary = instructions[inst_index];
+                match row.is_full_store_to_dest {
+                    true -> {
+                        let can_defer: bool = !row.is_streaming_store && deferred_eligible && row.store_alignment_ok && row.store_source_alias_ok;
+                        BlockScanStep {
+                            stopped: true,
+                            result: match can_defer {
+                                true ->
+                                    DeferredLocalWalkResult {
+                                        outcome: DeferredLocalWalkOutcome::DeferredAlias,
+                                        store_operation_id: row.operation_id,
+                                        source_place_id: row.store_source_place
+                                    },
+                                false ->
+                                    DeferredLocalWalkResult {
+                                        outcome: DeferredLocalWalkOutcome::OverwrittenBeforeRead,
+                                        store_operation_id: row.operation_id,
+                                        source_place_id: 0u32
+                                    }
+                            }
+                        }
+                    },
+                    false ->
+                        match row.mentions_target_place {
+                            true ->
+                                BlockScanStep {
+                                    stopped: true,
+                                    result: DeferredLocalWalkResult {
+                                        outcome: DeferredLocalWalkOutcome::None,
+                                        store_operation_id: 0u32,
+                                        source_place_id: 0u32
+                                    }
+                                },
+                            false -> scan_insts_range(instructions, inst_index + 1u64, inst_end, deferred_eligible)
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_block_scan(
+        instructions: @[AliasInstSummary],
+        block_start: u64,
+        block_len: u64,
+        offset_u64: u64,
+        deferred_eligible: bool
+    ) -> BlockScanStep {
+        transition block_start <= instructions.length {
+            false ->
+                BlockScanStep {
+                    stopped: true,
+                    result: DeferredLocalWalkResult {
+                        outcome: DeferredLocalWalkOutcome::None,
+                        store_operation_id: 0u32,
+                        source_place_id: 0u32
+                    }
+                },
+            true -> {
+                transition block_len <= instructions.length - block_start {
+                    false ->
+                        BlockScanStep {
+                            stopped: true,
+                            result: DeferredLocalWalkResult {
+                                outcome: DeferredLocalWalkOutcome::None,
+                                store_operation_id: 0u32,
+                                source_place_id: 0u32
+                            }
+                        },
+                    true -> {
+                        transition offset_u64 <= block_len {
+                            false ->
+                                BlockScanStep {
+                                    stopped: false,
+                                    result: DeferredLocalWalkResult {
+                                        outcome: DeferredLocalWalkOutcome::None,
+                                        store_operation_id: 0u32,
+                                        source_place_id: 0u32
+                                    }
+                                },
+                            true -> scan_insts_range(instructions, block_start + offset_u64, block_start + block_len, deferred_eligible)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Step 7 of `PlaceAliasingFacts::analyze`: checks local-block last use,
+// intervening memory mutations, last-use safety (including owned-call-argument
+// rule), no prior mentions, and no cross-block escape.
+public machine check_same_block_leaf_copy_alias(
+    block_instructions: @[AliasInstSummary],
+    def_inst_index: u64,
+    terminator_mentions_target: bool,
+    escapes_to_other_block: bool
+) -> bool
+    requires def_inst_index < block_instructions.length
+{
+    match terminator_mentions_target {
+        true -> false,
+        false -> {
+            let last_use_plus_one: u64 = find_last_use_after(block_instructions, def_inst_index + 1u64, block_instructions.length);
+            transition last_use_plus_one > def_inst_index + 1u64 {
+                false -> false,
+                true -> {
+                    let last_use_index: u64 = last_use_plus_one - 1u64;
+                    let has_intervening_mutation: bool = any_mutation_in_range(block_instructions, def_inst_index + 1u64, last_use_index);
+                    match has_intervening_mutation {
+                        true -> false,
+                        false -> {
+                            let last_row: AliasInstSummary = block_instructions[last_use_index];
+                            let last_use_safe: bool = !last_row.may_mutate_memory || last_row.is_safe_owned_call_for_target;
+                            match last_use_safe {
+                                false -> false,
+                                true -> {
+                                    let has_prior_mention: bool = any_mention_in_range(block_instructions, 0u64, def_inst_index);
+                                    !has_prior_mention && !escapes_to_other_block
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_last_use_after(
+        insts: @[AliasInstSummary],
+        start_index: u64,
+        end_index: u64
+    ) -> u64
+        requires start_index <= end_index && end_index <= insts.length
+        ensures result <= insts.length
+        terminates by end_index - start_index
+    {
+        transition end_index > start_index {
+            false -> 0u64,
+            true -> {
+                let probe_index: u64 = end_index - 1u64;
+                let row: AliasInstSummary = insts[probe_index];
+                match row.mentions_target_place {
+                    true -> end_index,
+                    false -> find_last_use_after(insts, start_index, probe_index)
+                }
+            }
+        }
+    }
+
+    machine any_mutation_in_range(
+        insts: @[AliasInstSummary],
+        scan_index: u64,
+        end_index: u64
+    ) -> bool
+        requires scan_index <= end_index && end_index <= insts.length
+        terminates by end_index - scan_index
+    {
+        transition scan_index < end_index {
+            false -> false,
+            true -> {
+                let row: AliasInstSummary = insts[scan_index];
+                match row.may_mutate_memory {
+                    true -> true,
+                    false -> any_mutation_in_range(insts, scan_index + 1u64, end_index)
+                }
+            }
+        }
+    }
+
+    machine any_mention_in_range(
+        insts: @[AliasInstSummary],
+        scan_index: u64,
+        end_index: u64
+    ) -> bool
+        requires scan_index <= end_index && end_index <= insts.length
+        terminates by end_index - scan_index
+    {
+        transition scan_index < end_index {
+            false -> false,
+            true -> {
+                let row: AliasInstSummary = insts[scan_index];
+                match row.mentions_target_place {
+                    true -> true,
+                    false -> any_mention_in_range(insts, scan_index + 1u64, end_index)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Step 6 of `PlaceAliasingFacts::analyze`: traces up to 5 sole-use hops
+// from an `EstablishRecord` `(producer_op, place_id)` through deferred-local
+// stores in `owner_block_index` to `(return_producer_op, return_place_id)`.
+public machine trace_exclusive_indirect_return_chain(
+    events: @[ReturnHopEvent],
+    deferred_hops: @[DeferredHopEntry],
+    owner_block_index: u32,
+    initial_producer_op: u32,
+    initial_place_id: u32,
+    return_producer_op: u32,
+    return_place_id: u32
+) -> bool {
+    step_hop(events, deferred_hops, owner_block_index, initial_producer_op, initial_producer_op, initial_place_id, return_producer_op, return_place_id, 5u64)
+
+    machine find_deferred_hop(
+        deferred_hops: @[DeferredHopEntry],
+        store_op: u32,
+        source_place: u32,
+        dest_place: u32,
+        scan_index: u64
+    ) -> HopLookup
+        requires scan_index <= deferred_hops.length
+        terminates by deferred_hops.length - scan_index
+    {
+        transition scan_index < deferred_hops.length {
+            false -> HopLookup {
+                    sole_use_ok: false,
+                    has_next_hop: false,
+                    next_producer_op: 0u32,
+                    next_store_op: 0u32,
+                    next_place_id: 0u32
+                },
+            true -> {
+                let entry: DeferredHopEntry = deferred_hops[scan_index];
+                match entry.dest_place == dest_place && entry.store_op == store_op && entry.source_place == source_place {
+                    true ->
+                        HopLookup {
+                            sole_use_ok: true,
+                            has_next_hop: true,
+                            next_producer_op: entry.establish_op,
+                            next_store_op: entry.store_op,
+                            next_place_id: entry.dest_place
+                        },
+                    false -> find_deferred_hop(deferred_hops, store_op, source_place, dest_place, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_events_for_place(
+        events: @[ReturnHopEvent],
+        deferred_hops: @[DeferredHopEntry],
+        owner_block_index: u32,
+        current_producer: u32,
+        current_store: u32,
+        current_place: u32,
+        scan_index: u64,
+        acc: HopLookup
+    ) -> HopLookup
+        requires scan_index <= events.length
+        terminates by events.length - scan_index
+    {
+        transition scan_index < events.length {
+            false -> acc,
+            true -> {
+                match acc.sole_use_ok {
+                    false -> acc,
+                    true -> {
+                        let ev: ReturnHopEvent = events[scan_index];
+                        match ev.operation_id == current_producer || ev.operation_id == current_store || ev.mentions_place_id != current_place {
+                            true ->
+                                scan_events_for_place(
+                                    events,
+                                    deferred_hops,
+                                    owner_block_index,
+                                    current_producer,
+                                    current_store,
+                                    current_place,
+                                    scan_index + 1u64,
+                                    acc
+                                ),
+                            false -> {
+                                match ev.block_index != owner_block_index || acc.has_next_hop || !ev.is_deferred_store {
+                                    true ->
+                                        HopLookup {
+                                            sole_use_ok: false,
+                                            has_next_hop: false,
+                                            next_producer_op: 0u32,
+                                            next_store_op: 0u32,
+                                            next_place_id: 0u32
+                                        },
+                                    false -> {
+                                        let matched: HopLookup = find_deferred_hop(deferred_hops, ev.operation_id, current_place, ev.deferred_dest_place, 0u64);
+                                        scan_events_for_place(
+                                            events,
+                                            deferred_hops,
+                                            owner_block_index,
+                                            current_producer,
+                                            current_store,
+                                            current_place,
+                                            scan_index + 1u64,
+                                            matched
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_hop(
+        events: @[ReturnHopEvent],
+        deferred_hops: @[DeferredHopEntry],
+        owner_block_index: u32,
+        current_producer: u32,
+        current_store: u32,
+        current_place: u32,
+        return_producer_op: u32,
+        return_place_id: u32,
+        remaining_hops: u64
+    ) -> bool
+        terminates by remaining_hops
+    {
+        transition remaining_hops > 0u64 {
+            false -> false,
+            true -> {
+                let init_acc: HopLookup = HopLookup {
+                    sole_use_ok: true,
+                    has_next_hop: false,
+                    next_producer_op: 0u32,
+                    next_store_op: 0u32,
+                    next_place_id: 0u32
+                };
+                let found: HopLookup = scan_events_for_place(
+                    events,
+                    deferred_hops,
+                    owner_block_index,
+                    current_producer,
+                    current_store,
+                    current_place,
+                    0u64,
+                    init_acc
+                );
+                match found.sole_use_ok {
+                    false -> false,
+                    true ->
+                        match found.has_next_hop {
+                            true ->
+                                step_hop(
+                                    events,
+                                    deferred_hops,
+                                    owner_block_index,
+                                    found.next_producer_op,
+                                    found.next_store_op,
+                                    found.next_place_id,
+                                    return_producer_op,
+                                    return_place_id,
+                                    remaining_hops - 1u64
+                                ),
+                            false -> current_producer == return_producer_op && current_place == return_place_id
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the 4/8/16-byte GPR return placement check in `packed_result_returns_in_gprs`.
+public machine check_packed_gpr_return_placement(
+    result_bytes: u32,
+    placement_shape_bytes: u32,
+    locations: @[PackedGprLocation]
+) -> bool {
+    match placement_shape_bytes != result_bytes {
+        true -> false,
+        false ->
+            match result_bytes == 16u32 {
+                true -> {
+                    transition locations.length == 2u64 {
+                        false -> false,
+                        true -> {
+                            let loc0: PackedGprLocation = locations[0u64];
+                            let loc1: PackedGprLocation = locations[1u64];
+                            loc0.is_gpr && loc0.byte_offset == 0u32 && loc0.byte_size == 8u32 && loc1.is_gpr && loc1.byte_offset == 8u32 && loc1.byte_size == 8u32
+                        }
+                    }
+                },
+                false ->
+                    match result_bytes == 8u32 || result_bytes == 4u32 {
+                        false -> false,
+                        true -> {
+                            transition locations.length == 1u64 {
+                                false -> false,
+                                true -> {
+                                    let loc0: PackedGprLocation = locations[0u64];
+                                    loc0.is_gpr && loc0.byte_offset == 0u32 && loc0.byte_size == result_bytes
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
