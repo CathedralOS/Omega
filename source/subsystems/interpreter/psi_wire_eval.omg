@@ -2301,8 +2301,38 @@ public machine reserve_frame(
     };
     transition pb <= |pw_cod|::PSI_MAX_SLOTS && shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb && vb <= |pw_cod|::PSI_MAX_SLOTS && shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb
             && mem_base <= |pw_cod|::PSI_MAX_MEM {
-        true -> alloc_places(m, st, mid, f, pb, vb, shape, 0, mem_base),
+        true -> {
+            let allocated: bool = alloc_places(m, st, mid, f, pb, vb, shape, 0, mem_base);
+            match allocated {
+                true -> {
+                    // Reused frame storage can contain a previous activation's
+                    // fields anywhere in the allocation, including array tails.
+                    let end: u64 = st.frame_mem_end[f] as u64;
+                    clear_frame_bytes(st, mem_base, end);
+                },
+                _ -> {
+                }
+            };
+            allocated
+        },
         _ -> false
+    }
+    machine clear_frame_bytes(
+        st: @mutable |pw_cod|::PsiExecState,
+        pos: u64,
+        end: u64
+    )
+        requires pos <= |pw_cod|::PSI_MAX_MEM
+        terminates by |pw_cod|::PSI_MAX_MEM - pos
+    {
+        transition pos < end && pos < |pw_cod|::PSI_MAX_MEM {
+            true -> {
+                st.mem[pos] = 0;
+                clear_frame_bytes(st, pos + 1, end)
+            },
+            _ -> {
+            }
+        }
     }
     machine alloc_places(
         m: @|pw_cod|::PsiModule,
@@ -2358,7 +2388,6 @@ public machine reserve_frame(
         let slot_p: u64 = pb + pid;
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS && alloc_sz <= |pw_cod|::PSI_MAX_MEM - cur_mem {
             true -> {
-                |pw_cod|::mem_write_le(st, cur_mem, 8, 0);
                 write_place_slot(st, slot_p, cur_mem as u32, psz as u32);
                 alloc_places(m, st, mid, f, pb, vb, shape, pid + 1, cur_mem + alloc_sz)
             },
@@ -2387,6 +2416,7 @@ public machine reserve_frame(
             st.place_offs[s] = off;
             st.place_sizes[s] = sz;
             st.place_is_ptr[s] = 0;
+            st.places_hi[s] = 0;
         }
     }
     machine end_of(

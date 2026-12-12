@@ -10,6 +10,7 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_eval.omg as pw_evl;
 use psi_memory.omg as pmem;
 use psi_host.omg as phost;
 use native_provider_abi.omg as provider_abi;
@@ -700,6 +701,50 @@ machine g3_projected_move_and_snapshot(
     let ok_a: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     let res: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 1000, st);
     require_true(ok_a && res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && res.exit_code == 42);
+}
+
+machine reused_frame_clears_aggregate_and_vector_storage(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    |pw_cod|::reset_shapes(st, 0);
+    m.machine_param_count[1] = 0;
+    m.machine_param_count[2] = 2;
+    m.big_place_count = 1;
+    m.big_place_mslot[0] = 2;
+    m.big_place_pid[0] = 1;
+    m.big_place_size[0] = 56;
+    require_true(|pw_evl|::reserve_frame(m, st, 1, 0));
+    require_true(|pw_evl|::reserve_frame(m, st, 2, 1));
+    let start: u64 = st.frame_mem_end[0] as u64;
+    let end: u64 = st.frame_mem_end[1] as u64;
+    let record: u64 = |pw_cod|::place_addr(st, 1, 1);
+    let vector: u64 = |pw_cod|::slot(st.frame_places[1], 2, |pw_cod|::PSI_MAX_SLOTS);
+    match start > 0 && start < |pw_cod|::PSI_MAX_MEM && record < |pw_cod|::PSI_MAX_MEM - 56 && end > 0 && end < |pw_cod|::PSI_MAX_MEM && vector < |pw_cod|::PSI_MAX_SLOTS {
+        true -> {
+            require_true(start <= record && record + 56 <= end);
+            st.mem[start - 1] = 11;
+            st.mem[record + 8] = 22;
+            st.mem[record + 55] = 33;
+            st.mem[end - 1] = 44;
+            st.mem[end] = 55;
+            st.places_hi[vector] = 66;
+            require_true(|pw_evl|::reserve_frame(m, st, 2, 1));
+            require_true(st.mem[record + 8] == 0 && st.mem[record + 55] == 0 && st.mem[end - 1] == 0);
+            require_true(st.places_hi[vector] == 0);
+            require_true(st.mem[start - 1] == 11 && st.mem[end] == 55);
+        },
+        _ -> {
+            require_true(false);
+        }
+    };
 }
 
 // G4: OP_STORAGE_ADDR namespace/offset + tail-call frame reuse past PSI_MAX_FRAMES (1024).
