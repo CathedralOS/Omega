@@ -417,7 +417,9 @@ pub(crate) fn pending_const_initializer_leaves(
             .enumerate()
             .map(|(ordinal, field)| (field.name.as_str(syntax), ordinal))
             .collect::<Vec<_>>();
-        sorted_fields.sort_unstable_by_key(|&(name, _)| name);
+        if sorted_fields.len() > 1 && !sorted_fields.is_sorted_by_key(|&(name, _)| name) {
+            sorted_fields.sort_unstable_by_key(|&(name, _)| name);
+        }
         let mut declared_hit_counts = vec![0u32; fields.len()];
         let mut resolved_ordinals = Vec::with_capacity(authored.len());
         for field in authored {

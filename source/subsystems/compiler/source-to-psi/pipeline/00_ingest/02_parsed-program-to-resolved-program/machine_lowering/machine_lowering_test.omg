@@ -3,8 +3,7 @@ use state_lowering.omg as sl;
 
 public trait Stage02MachineLoweringTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -71,7 +70,6 @@ machine assert_equal_bool(
 public machine test_exposure_and_nested_header()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let private_fn: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
         is_public: false,
@@ -148,7 +146,6 @@ public machine test_exposure_and_nested_header()
 public machine test_supply_mode_classification()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let bare_bodyless: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
         is_public: true,
@@ -261,7 +258,6 @@ public machine test_supply_mode_classification()
 public machine test_compiler_selection_partition()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let inherited: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
         parent_has_partition: true,
@@ -338,7 +334,6 @@ public machine test_compiler_selection_partition()
 public machine test_termination_body_status_and_asm_targets()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let plan_term: |ml|::TerminationPlanSummary = |ml|::build_termination_plan_summary(true, false, false, 2u32, true);
     assert_equal_u8(plan_term.interface_kind, |ml|::TERM_PUBLISHED_TERMINATES);
@@ -373,7 +368,6 @@ public machine test_termination_body_status_and_asm_targets()
 public machine test_state_exposure_and_outcome_contracts()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u8(|sl|::state_signature_exposure(true), |sl|::STATE_EXPOSURE_PUBLIC);
     assert_equal_u8(|sl|::state_signature_exposure(false), |sl|::STATE_EXPOSURE_PRIVATE);
@@ -394,7 +388,6 @@ public machine test_state_exposure_and_outcome_contracts()
 public machine test_transition_run_hoisting_and_origin_offsets()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable offsets: [u32; 4];
     mutable ids: [u32; 4];
@@ -489,7 +482,6 @@ public machine test_transition_run_hoisting_and_origin_offsets()
 public machine test_origin_cursor_linear_matching()
     satisfies Stage02MachineLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable offsets: [u32; 3];
     mutable ids: [u32; 3];

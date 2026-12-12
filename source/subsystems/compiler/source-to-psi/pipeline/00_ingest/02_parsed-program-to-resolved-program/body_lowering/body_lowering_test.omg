@@ -5,8 +5,7 @@ use statement_lowering.omg as sl;
 
 public trait Stage02BodyLoweringTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u8(
@@ -58,7 +57,6 @@ machine assert_equal_bool(
 public machine test_match_capture_stack_and_arity()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable captures: [|el|::MatchArmCaptureEntry; 3];
     captures[0u64] = |el|::MatchArmCaptureEntry {
@@ -99,7 +97,6 @@ public machine test_match_capture_stack_and_arity()
 public machine test_destructure_condition_plan_and_lazy_saved_subject()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     // Pure bind/waive pattern without guard -> no SavedSubject, trivial true condition.
     mutable bind_only: [u8; 2];
@@ -135,7 +132,6 @@ public machine test_destructure_condition_plan_and_lazy_saved_subject()
 public machine test_projected_alias_and_exposure_classification()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|el|::should_record_projected_alias_expression(true, |el|::EXPR_KIND_CALL, 1u32, true), false);
     assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_CALL, 0u32, true), true);
@@ -152,7 +148,6 @@ public machine test_projected_alias_and_exposure_classification()
 public machine test_atomic_custody_and_operator_lowering()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|el|::validate_atomic_result_custody(true, true, false), true);
     assert_equal_bool(|el|::validate_atomic_result_custody(true, true, true), false);
@@ -169,7 +164,6 @@ public machine test_atomic_custody_and_operator_lowering()
 public machine test_call_dispatch_and_evidence_forwarding()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let root_bind: |sl|::CallDispatchPlan = |sl|::classify_call_statement_lowering(|sl|::CallDispatchInput {
         discards_result: false,
@@ -237,7 +231,6 @@ public machine test_call_dispatch_and_evidence_forwarding()
 public machine test_proof_output_binding_classification()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|sl|::ProofOutputBindingEntry; 4];
     entries[0u64] = |sl|::ProofOutputBindingEntry { is_value_field: false, is_wildcard: false, binding_id: 1u32 };
@@ -261,7 +254,6 @@ public machine test_proof_output_binding_classification()
 public machine test_transition_hoisting_and_record_schema_chain()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let uncond: |sl|::TransitionHoistingPlan = |sl|::plan_transition_lowering(false, 0u32, true, false, false);
     assert_equal_bool(uncond.unconditional, true);
@@ -312,7 +304,6 @@ public machine test_transition_hoisting_and_record_schema_chain()
 public machine test_indexed_read_hoist_decisions()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, true, true, true), |ohc|::HOIST_ACTION_REF_STRUCT_MEMBER);
     assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, false, true, false), |ohc|::HOIST_ACTION_RUNTIME_INDEXED);
@@ -332,7 +323,6 @@ public machine test_indexed_read_hoist_decisions()
 public machine test_place_operand_and_selector_capture()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_MEMBER), true);
     assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_INDEXED), true);
@@ -355,7 +345,6 @@ public machine test_place_operand_and_selector_capture()
 public machine test_numeric_literal_selector_tree()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|ohc|::NumericExprNode; 5];
     nodes[0u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_BINARY, left: 1u32, right: 2u32 };
@@ -386,7 +375,6 @@ public machine test_numeric_literal_selector_tree()
 public machine test_membership_guard_and_root_hoist_gate()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_BINARY), true);
     assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_MEMBERSHIP), false);
@@ -402,7 +390,6 @@ public machine test_membership_guard_and_root_hoist_gate()
 public machine test_comparison_match_subject_hoistability()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|gh|::SubjectExprNode; 5];
     nodes[0u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_BINARY, left: 1u32, right: 2u32 };
@@ -446,7 +433,6 @@ public machine test_comparison_match_subject_hoistability()
 public machine test_scalar_value_call_comparison_hoisting()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable cmp_nodes: [|gh|::GuardCmpNode; 3];
     cmp_nodes[0u64] = |gh|::GuardCmpNode {

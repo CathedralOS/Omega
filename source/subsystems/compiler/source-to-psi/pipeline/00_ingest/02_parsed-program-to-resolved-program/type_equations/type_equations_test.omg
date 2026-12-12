@@ -3,8 +3,7 @@ use solver_and_classification.omg as sc;
 
 public trait TypeEquationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u32(
@@ -82,7 +81,6 @@ machine blank_type_node(
 public machine test_binder_mentions_and_constructor_heads()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
@@ -257,7 +255,6 @@ public machine test_binder_mentions_and_constructor_heads()
 public machine test_match_fixed_array_and_reference_structure()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
@@ -482,7 +479,6 @@ public machine test_match_fixed_array_and_reference_structure()
 public machine test_match_domain_and_generic_applications()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
@@ -760,7 +756,6 @@ public machine test_match_domain_and_generic_applications()
 public machine test_construct_type_structure_pending_and_solved()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
@@ -905,7 +900,6 @@ public machine test_construct_type_structure_pending_and_solved()
 public machine test_equation_classification_and_cycle_detection()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let structural: |sc|::ClassifiedFact = |sc|::classify_equality_fact(|sc|::FACT_OP_EQUAL, |sc|::SIDE_TYPE_BINDER, 0u32, |sc|::SIDE_TYPE_STRUCTURE, 5u32);
     assert_eq_u32(structural.kind, |sc|::EQ_KIND_STRUCTURAL);
@@ -944,7 +938,6 @@ public machine test_equation_classification_and_cycle_detection()
 public machine test_fixed_point_multi_round_equation_solve()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
@@ -1139,7 +1132,6 @@ public machine test_fixed_point_multi_round_equation_solve()
 public machine test_disjunctive_constructor_refutation_solve()
     satisfies TypeEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();

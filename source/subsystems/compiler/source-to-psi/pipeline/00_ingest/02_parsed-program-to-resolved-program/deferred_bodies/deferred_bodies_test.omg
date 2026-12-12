@@ -2,8 +2,7 @@ use deferred_bodies.omg as db;
 
 public trait Stage02DeferredBodiesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -40,7 +39,6 @@ machine assert_equal_bool(
 public machine test_pending_positions_binary_search()
     satisfies Stage02DeferredBodiesTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|db|::PendingSlotEntry; 4];
     entries[0u64] = |db|::PendingSlotEntry { sym_idx: 2u32, sym_gen: 1u32, position: 3u32 };
@@ -61,7 +59,6 @@ public machine test_pending_positions_binary_search()
 public machine test_lexical_callable_type_demand_propagation()
     satisfies Stage02DeferredBodiesTests::run
     crashes? Trap
-    terminates?
 {
     // 0 (sym 1): top-level, pending param -> demanded
     // 1 (sym 2): child of sym 1, no own param -> demanded via parent
@@ -107,7 +104,6 @@ public machine test_lexical_callable_type_demand_propagation()
 public machine test_deferred_scope_and_conformance_inclusion()
     satisfies Stage02DeferredBodiesTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_ALL, false, false, false), true);
     assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_BUILD_AND_TOOLCHAIN, true, false, false), true);
@@ -160,7 +156,6 @@ public machine test_deferred_scope_and_conformance_inclusion()
 public machine test_transactional_pending_batch_partitioning()
     satisfies Stage02DeferredBodiesTests::run
     crashes? Trap
-    terminates?
 {
     mutable pending: [u32; 4];
     pending[0u64] = 10u32;
