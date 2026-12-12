@@ -1,10 +1,120 @@
 //! Fixed-point callable value solver and public resolution entrypoints.
 
-use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 
 use super::*;
 
+const EMPTY_ORDINAL: usize = usize::MAX;
+const INITIAL_ORDINAL_BUCKETS: usize = 8;
+
+/// Deterministic 64-bit FNV-1a + SplitMix64 hasher for flat query lookup.
+struct QueryHasher(u64);
+
+impl QueryHasher {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    fn new() -> Self {
+        Self(Self::OFFSET_BASIS)
+    }
+}
+
+impl Hasher for QueryHasher {
+    fn finish(&self) -> u64 {
+        let mut z = self.0;
+        z ^= z >> 30;
+        z = z.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z ^= z >> 27;
+        z = z.wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &byte in bytes {
+            h ^= u64::from(byte);
+            h = h.wrapping_mul(Self::PRIME);
+        }
+        self.0 = h;
+    }
+}
+
+fn hash_query(query: &CallableValueQuery) -> u64 {
+    let mut hasher = QueryHasher::new();
+    query.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Flat open-addressed linear-probing index mapping each discovered query
+/// (owned once by `Solver::queries`) to its discovery ordinal.
+#[derive(Default)]
+struct QueryOrdinalIndex {
+    buckets: Vec<usize>,
+    len: usize,
+}
+
+impl QueryOrdinalIndex {
+    fn get_with_hash(
+        &self,
+        queries: &[CallableQueryState],
+        query: &CallableValueQuery,
+        hash: u64,
+    ) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let ordinal = self.buckets[bucket];
+            if ordinal == EMPTY_ORDINAL {
+                return None;
+            }
+            let entry = &queries[ordinal];
+            if entry.hash == hash && entry.query == *query {
+                return Some(ordinal);
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, queries: &[CallableQueryState], ordinal: usize, hash: u64) {
+        if (self.len + 1) * 2 > self.buckets.len() {
+            self.grow(queries);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        while self.buckets[bucket] != EMPTY_ORDINAL {
+            bucket = (bucket + 1) & mask;
+        }
+        self.buckets[bucket] = ordinal;
+        self.len += 1;
+    }
+
+    fn grow(&mut self, queries: &[CallableQueryState]) {
+        let new_capacity = if self.buckets.is_empty() {
+            INITIAL_ORDINAL_BUCKETS
+        } else {
+            self.buckets.len() * 2
+        };
+        let mut new_buckets = vec![EMPTY_ORDINAL; new_capacity];
+        let mask = new_capacity - 1;
+        for &ordinal in &self.buckets {
+            if ordinal == EMPTY_ORDINAL {
+                continue;
+            }
+            let mut bucket = (queries[ordinal].hash as usize) & mask;
+            while new_buckets[bucket] != EMPTY_ORDINAL {
+                bucket = (bucket + 1) & mask;
+            }
+            new_buckets[bucket] = ordinal;
+        }
+        self.buckets = new_buckets;
+    }
+}
+
 struct CallableQueryState {
+    hash: u64,
     query: CallableValueQuery,
     value: CallableValuePossibilities,
     sources: Option<std::rc::Rc<[Source]>>,
@@ -12,10 +122,11 @@ struct CallableQueryState {
 
 struct Solver<'a, 'program> {
     program: CallableValueView<'program>,
-    // Discovery order is the solver's evaluation order. The ordinal map gives
-    // O(log Q) query lookup and insertion without shifting a sorted roster.
+    // Discovery order is the solver's evaluation order. The open-addressed
+    // ordinal index gives O(1) lookup and insertion without cloning queries or
+    // shifting a sorted roster.
     queries: Vec<CallableQueryState>,
-    query_ordinals: BTreeMap<CallableValueQuery, usize>,
+    query_ordinals: QueryOrdinalIndex,
     reached_inputs: Option<&'a [(CallableFormalInput, CallableValuePossibilities)]>,
     requested_inputs: Vec<CallableFormalInput>,
 }
@@ -32,25 +143,34 @@ impl Solver<'_, '_> {
         &mut self,
         query: &CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
-        if let Some(&query_index) = self.query_ordinals.get(query) {
+        let hash = hash_query(query);
+        if let Some(query_index) = self
+            .query_ordinals
+            .get_with_hash(&self.queries, query, hash)
+        {
             return Ok(self.queries[query_index].value.clone());
         }
-        self.insert_missing(query.clone())
+        self.insert_missing(query.clone(), hash)
     }
 
     fn read(
         &mut self,
         query: CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
-        if let Some(&query_index) = self.query_ordinals.get(&query) {
+        let hash = hash_query(&query);
+        if let Some(query_index) = self
+            .query_ordinals
+            .get_with_hash(&self.queries, &query, hash)
+        {
             return Ok(self.queries[query_index].value.clone());
         }
-        self.insert_missing(query)
+        self.insert_missing(query, hash)
     }
 
     fn insert_missing(
         &mut self,
         query: CallableValueQuery,
+        hash: u64,
     ) -> CallableValueResult<CallableValuePossibilities> {
         self.program.validate_query(&query)?;
         if let CallableValueQuery::Storage {
@@ -69,12 +189,13 @@ impl Solver<'_, '_> {
             return Ok(CallableValuePossibilities::ceiling(*contract));
         }
         let query_index = self.queries.len();
-        self.query_ordinals.insert(query.clone(), query_index);
         self.queries.push(CallableQueryState {
+            hash,
             query,
             value: CallableValuePossibilities::default(),
             sources: None,
         });
+        self.query_ordinals.insert(&self.queries, query_index, hash);
         Ok(CallableValuePossibilities::default())
     }
 
@@ -237,7 +358,7 @@ pub fn resolve_callable_value<'p>(
     let mut solver = Solver {
         program: program.into(),
         queries: Vec::new(),
-        query_ordinals: BTreeMap::new(),
+        query_ordinals: QueryOrdinalIndex::default(),
         reached_inputs: None,
         requested_inputs: Vec::new(),
     };
@@ -276,7 +397,7 @@ pub(super) fn resolve_reached_value(
     let mut solver = Solver {
         program,
         queries: Vec::new(),
-        query_ordinals: BTreeMap::new(),
+        query_ordinals: QueryOrdinalIndex::default(),
         reached_inputs: Some(inputs),
         requested_inputs: Vec::new(),
     };
@@ -296,4 +417,69 @@ pub(super) fn resolve_reached_value(
         std::mem::take(&mut solver.queries[0].value),
         solver.requested_inputs,
     ))
+}
+
+#[cfg(test)]
+mod ordinal_index_tests {
+    use super::*;
+
+    fn scalar_query(machine: u64, value: u64, contract: u64) -> CallableValueQuery {
+        CallableValueQuery::Scalar {
+            machine: MachineId::new(machine).expect("nonzero machine id"),
+            value: ValueId::new(value).expect("nonzero value id"),
+            contract: CallableContractId::new(contract).expect("nonzero contract id"),
+        }
+    }
+
+    #[test]
+    fn query_ordinal_index_handles_growth_and_collisions() {
+        let mut queries = Vec::new();
+        let mut index = QueryOrdinalIndex::default();
+
+        // Force repeated bucket collisions (same synthetic hash) and multiple
+        // table growths past INITIAL_ORDINAL_BUCKETS.
+        for ordinal in 0..24u64 {
+            let query = scalar_query(1, ordinal + 1, 7);
+            let synthetic_hash = if ordinal < 6 {
+                0xdead_beef_0000_0007
+            } else {
+                hash_query(&query)
+            };
+            assert_eq!(
+                index.get_with_hash(&queries, &query, synthetic_hash),
+                None,
+                "uninserted query must miss"
+            );
+            let slot = queries.len();
+            queries.push(CallableQueryState {
+                hash: synthetic_hash,
+                query,
+                value: CallableValuePossibilities::default(),
+                sources: None,
+            });
+            index.insert(&queries, slot, synthetic_hash);
+        }
+
+        assert!(index.buckets.len() >= 64);
+        assert_eq!(index.len, 24);
+        for ordinal in 0..24u64 {
+            let query = scalar_query(1, ordinal + 1, 7);
+            let synthetic_hash = if ordinal < 6 {
+                0xdead_beef_0000_0007
+            } else {
+                hash_query(&query)
+            };
+            assert_eq!(
+                index.get_with_hash(&queries, &query, synthetic_hash),
+                Some(ordinal as usize)
+            );
+        }
+
+        // Absent query sharing the colliding hash still misses cleanly.
+        let missing = scalar_query(1, 99, 7);
+        assert_eq!(
+            index.get_with_hash(&queries, &missing, 0xdead_beef_0000_0007),
+            None
+        );
+    }
 }

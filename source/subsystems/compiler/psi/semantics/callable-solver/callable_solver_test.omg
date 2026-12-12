@@ -270,3 +270,49 @@ public machine test_callable_storage_contract_walk()
     let oob: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 2u64, @path[..], 4u64, 1u64);
     require_true(!oob.found);
 }
+
+public machine test_open_addressed_ordinal_table_probing()
+    satisfies CallableSolverTests::run
+    crashes? Trap
+{
+    mutable slots: [|cs|::QuerySlot; 4] = [
+        |cs|::QuerySlot { def_idx: 10u64, value: |cs|::empty_possibilities() },
+        |cs|::QuerySlot { def_idx: 20u64, value: |cs|::empty_possibilities() },
+        |cs|::QuerySlot { def_idx: 30u64, value: |cs|::empty_possibilities() },
+        |cs|::QuerySlot { def_idx: 40u64, value: |cs|::empty_possibilities() }
+    ];
+    mutable lookup: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    |cs|::ordinal_table_clear(@mutable lookup[..]);
+
+    // Insert three colliding entries starting at bucket 3 (wraps 3 -> 0 -> 1).
+    let p0: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
+    require_true(!p0.found && p0.pos == 3u64);
+    lookup[3u64] = 0u64;
+
+    let p1: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
+    require_true(!p1.found && p1.pos == 0u64);
+    lookup[0u64] = 1u64;
+
+    let p2: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
+    require_true(!p2.found && p2.pos == 1u64);
+    lookup[1u64] = 2u64;
+
+    // Positive hits along the wrapped probe chain.
+    let h0: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
+    let h1: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
+    let h2: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
+    require_true(h0.found && h0.pos == 0u64);
+    require_true(h1.found && h1.pos == 1u64);
+    require_true(h2.found && h2.pos == 2u64);
+
+    // Negative miss stops at the remaining empty bucket (2).
+    let miss: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 40u64, 3u64);
+    require_true(!miss.found && miss.pos == 2u64);
+
+    // Fill the final bucket and verify full-table miss returns lookup.length (4).
+    lookup[2u64] = 3u64;
+    let h3: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 40u64, 3u64);
+    require_true(h3.found && h3.pos == 3u64);
+    let full_miss: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 99u64, 3u64);
+    require_true(!full_miss.found && full_miss.pos == 4u64);
+}
