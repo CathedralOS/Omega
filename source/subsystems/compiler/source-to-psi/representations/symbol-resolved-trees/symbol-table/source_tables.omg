@@ -446,29 +446,76 @@ public machine srr_resolve_services(
     out: @mutable ServiceSet
 ) -> bool {
     out.len = 0u64;
-    chase(tbl, row_id, SRR_MAX_ROWS, out)
+    let lim: u64 = match tbl.len <= 32u64 {
+        true -> tbl.len,
+        _ -> 32u64
+    };
+    mutable visited: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    chase(tbl, lim, row_id, @mutable visited[..], lim, out)
 
     machine chase(
         t: @ServiceReachRowTable,
+        lim: u64,
         cur_id: u32,
-        fuel: u64,
+        visited: @mutable [u8],
+        rem_unvisited: u64,
         dst: @mutable ServiceSet
     ) -> bool
-        terminates by fuel
+        requires lim <= 32u64 && visited.length == 32u64 && rem_unvisited <= 32u64
+        terminates by rem_unvisited
     {
-        transition fuel == 0u64 || cur_id == 0u32 {
+        transition rem_unvisited == 0u64 || cur_id == 0u32 {
             true -> false,
             _ -> {
                 let idx: u64 = (cur_id - 1u32) as u64;
-                transition idx < t.len && idx < SRR_MAX_ROWS {
+                transition idx < lim {
                     false -> false,
                     true -> {
-                        transition t.rows[idx].kind == SRR_KIND_CONCRETE {
-                            true -> {
-                                $dst = t.rows[idx].services;
-                                true
-                            },
-                            _ -> chase(t, t.rows[idx].abstract_bound, fuel - 1u64, dst)
+                        match visited[idx] != 0u8 {
+                            true -> false,
+                            _ -> {
+                                visited[idx] = 1u8;
+                                match t.rows[idx].kind == SRR_KIND_CONCRETE {
+                                    true -> {
+                                        $dst = t.rows[idx].services;
+                                        true
+                                    },
+                                    _ -> chase(t, lim, t.rows[idx].abstract_bound, visited, rem_unvisited - 1u64, dst)
+                                }
+                            }
                         }
                     }
                 }

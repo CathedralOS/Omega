@@ -36,11 +36,12 @@ public machine has_same_header_as(
 machine lexical_root_step(
     machines: @[MachineParentRow],
     cur: u32,
-    fuel: u64
+    rem_hops: u64
 ) -> u32
-    terminates by fuel
+    requires rem_hops <= machines.length
+    terminates by rem_hops
 {
-    match fuel == 0u64 {
+    match rem_hops == 0u64 {
         true -> cur,
         false -> {
             let idx: u64 = cur as u64;
@@ -49,7 +50,7 @@ machine lexical_root_step(
                 false -> {
                     let row: MachineParentRow = machines[idx];
                     match row.has_parent && (row.parent_index as u64) < machines.length {
-                        true -> lexical_root_step(machines, row.parent_index, fuel - 1u64),
+                        true -> lexical_root_step(machines, row.parent_index, rem_hops - 1u64),
                         false -> cur
                     }
                 }

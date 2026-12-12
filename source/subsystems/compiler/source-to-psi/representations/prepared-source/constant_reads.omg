@@ -70,11 +70,15 @@ public machine is_pure_literal_initializer(
     children: @[u64],
     root: u64
 ) -> bool {
-    match root < exprs.length {
+    let cap: u64 = match exprs.length <= 64u64 {
+        true -> exprs.length,
+        _ -> 64u64
+    };
+    match root < cap {
         true -> {
             mutable stack: [u64; 64];
             stack[0u64] = root;
-            walk(exprs, children, @mutable stack, 1u64, 128u64)
+            walk(exprs, cap, children, @mutable stack, 1u64, 0u64, cap)
         },
         _ -> false
     }
@@ -87,18 +91,18 @@ public machine is_pure_literal_initializer(
         stack: @mutable [u64; 64],
         sp: u64
     ) -> u64
-        requires start <= children.length && len <= children.length - start && i <= len && sp <= MAX_EXPRS
+        requires start <= children.length && len <= children.length - start && i <= len && sp <= 64u64
         terminates by len - i
     {
         transition i < len {
             true ->
-                match sp < MAX_EXPRS {
+                match sp < 64u64 {
                     true -> {
                         let sub: @[u64] = @children[start..start + len];
                         stack[sp] = sub[i];
                         push_children(children, start, len, i + 1u64, stack, sp + 1u64)
                     },
-                    _ -> MAX_EXPRS + 1u64
+                    _ -> 65u64
                 },
             _ -> sp
         }
@@ -106,68 +110,70 @@ public machine is_pure_literal_initializer(
 
     machine walk(
         exprs: @[ExprNodeDesc],
+        cap: u64,
         children: @[u64],
         stack: @mutable [u64; 64],
         sp: u64,
-        fuel: u64
+        visited: u64,
+        rem_unvisited: u64
     ) -> bool
-        requires sp <= MAX_EXPRS
-        terminates by fuel
+        requires cap <= exprs.length && cap <= 64u64 && sp <= 64u64 && rem_unvisited <= 64u64
+        terminates by 65u64 * rem_unvisited + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top_idx: u64 = sp - 1u64;
                 let expr_id: u64 = stack[top_idx];
-                match expr_id < exprs.length {
+                match expr_id < cap {
                     false -> false,
                     _ -> {
-                        let node: ExprNodeDesc = exprs[expr_id];
-                        match node.kind {
-                            0u8 -> walk(exprs, children, stack, top_idx, fuel - 1u64),
-                            1u8 -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
-                            2u8 -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
-                            3u8 -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
-                            4u8 ->
-                                match !node.zero_omitted_fields && node.type_is_toolchain_build && node.case_is_toolchain_build {
-                                    true -> push_and_continue(exprs, children, node, stack, top_idx, fuel - 1u64),
-                                    _ -> false
-                                },
-                            5u8 ->
-                                match node.variant_is_toolchain_build {
-                                    true -> walk(exprs, children, stack, top_idx, fuel - 1u64),
-                                    _ -> false
-                                },
-                            _ -> false
+                        let bit: u64 = 1u64 << expr_id;
+                        match (visited & bit) != 0u64 {
+                            true -> walk(exprs, cap, children, stack, top_idx, visited, rem_unvisited),
+                            _ ->
+                                match rem_unvisited == 0u64 {
+                                    true -> false,
+                                    _ -> {
+                                        let next_vis: u64 = visited | bit;
+                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                        let node: ExprNodeDesc = exprs[expr_id];
+                                        let needs_children: bool = match node.kind {
+                                            1u8 -> true,
+                                            2u8 -> true,
+                                            3u8 -> true,
+                                            4u8 -> !node.zero_omitted_fields && node.type_is_toolchain_build && node.case_is_toolchain_build,
+                                            _ -> false
+                                        };
+                                        match needs_children {
+                                            true ->
+                                                match node.child_start <= children.length && node.child_len <= children.length - node.child_start {
+                                                    true -> {
+                                                        let next_sp: u64 = push_children(children, node.child_start, node.child_len, 0u64, stack, top_idx);
+                                                        match next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
+                                                            true -> walk(exprs, cap, children, stack, next_sp, next_vis, next_rem),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                },
+                                            _ ->
+                                                match node.kind {
+                                                    0u8 -> walk(exprs, cap, children, stack, top_idx, next_vis, next_rem),
+                                                    5u8 ->
+                                                        match node.variant_is_toolchain_build {
+                                                            true -> walk(exprs, cap, children, stack, top_idx, next_vis, next_rem),
+                                                            _ -> false
+                                                        },
+                                                    _ -> false
+                                                }
+                                        }
+                                    }
+                                }
                         }
                     }
                 }
             },
-            _ -> {
-                sp == 0u64
-            }
-        }
-    }
-
-    machine push_and_continue(
-        exprs: @[ExprNodeDesc],
-        children: @[u64],
-        node: ExprNodeDesc,
-        stack: @mutable [u64; 64],
-        sp: u64,
-        fuel: u64
-    ) -> bool
-        requires sp <= MAX_EXPRS
-        terminates by fuel
-    {
-        match node.child_start <= children.length && node.child_len <= children.length - node.child_start {
-            true -> {
-                let next_sp: u64 = push_children(children, node.child_start, node.child_len, 0u64, stack, sp);
-                match next_sp <= MAX_EXPRS {
-                    true -> walk(exprs, children, stack, next_sp, fuel),
-                    _ -> false
-                }
-            },
-            _ -> false
+            _ -> true
         }
     }
 }
