@@ -320,6 +320,26 @@ impl SourceFileSystem {
         }
     }
 
+    pub fn file_bytes_eq(&self, path: &Path, expected: &[u8]) -> bool {
+        match self.route(path) {
+            Ok(SourcePath::Captured { tree, relative, .. }) => tree
+                .file_bytes(&relative)
+                .is_ok_and(|bytes| bytes == expected),
+            Ok(SourcePath::Physical(path)) => match std::fs::read(path.as_ref()) {
+                Ok(bytes) => {
+                    super::read_accounting::record_source_file_read(
+                        "frontend_load",
+                        path.as_ref(),
+                        bytes.len() as u64,
+                    );
+                    bytes.as_slice() == expected
+                }
+                Err(_) => false,
+            },
+            Err(_) => false,
+        }
+    }
+
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => tree.read_to_string(&relative),

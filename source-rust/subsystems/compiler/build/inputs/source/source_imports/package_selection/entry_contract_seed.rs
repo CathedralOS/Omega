@@ -7,8 +7,11 @@ use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSou
 use diagnostics::Diagnostic;
 use source_compiler::representations::declaration_selection::ProductEntryBinding;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use target::ProgramEntryPhysicalContractPackage as ContractPackage;
+
+static EMBEDDED_TARGET_CONTRACT_TREE: OnceLock<Result<Arc<CapturedSourceTree>, String>> =
+    OnceLock::new();
 
 const ALL_CONTRACT_PACKAGES: [ContractPackage; 12] = [
     ContractPackage::UefiX64,
@@ -171,23 +174,43 @@ fn finalize_captured_entries(
     entries
 }
 
-fn embedded_target_contract_tree() -> Result<Arc<CapturedSourceTree>, Vec<Diagnostic>> {
-    let mut entries = Vec::new();
-    for contract in ALL_CONTRACT_PACKAGES {
-        for &(relative, bytes) in contract_closure_sources(contract) {
-            push_captured_file(&mut entries, relative, bytes);
-        }
+const fn contract_bit(contract: ContractPackage) -> u16 {
+    1u16 << match contract {
+        ContractPackage::UefiX64 => 0,
+        ContractPackage::MacosArm64 => 1,
+        ContractPackage::MacosX64 => 2,
+        ContractPackage::LinuxX86_64 => 3,
+        ContractPackage::LinuxArm64 => 4,
+        ContractPackage::WindowsX64 => 5,
+        ContractPackage::WindowsArm64 => 6,
+        ContractPackage::Wasm32Wasi => 7,
+        ContractPackage::Wasm32Freestanding => 8,
+        ContractPackage::Wasm32WasiP2 => 9,
+        ContractPackage::Wasm64Wasi => 10,
+        ContractPackage::Wasm64Freestanding => 11,
     }
-    CapturedSourceTree::new(finalize_captured_entries(entries))
-        .map(Arc::new)
-        .map_err(|error| {
-            vec![
-                Diagnostic::error(format!(
-                    "cannot construct embedded target entry contract tree: {error}"
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })
+}
+
+fn embedded_target_contract_tree() -> Result<Arc<CapturedSourceTree>, Vec<Diagnostic>> {
+    let built = EMBEDDED_TARGET_CONTRACT_TREE.get_or_init(|| {
+        let mut entries = Vec::new();
+        for contract in ALL_CONTRACT_PACKAGES {
+            for &(relative, bytes) in contract_closure_sources(contract) {
+                push_captured_file(&mut entries, relative, bytes);
+            }
+        }
+        CapturedSourceTree::new(finalize_captured_entries(entries))
+            .map(Arc::new)
+            .map_err(|error| error.to_string())
+    });
+    built.as_ref().map(Arc::clone).map_err(|error| {
+        vec![
+            Diagnostic::error(format!(
+                "cannot construct embedded target entry contract tree: {error}"
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]
+    })
 }
 
 /// Find the unique resolved package whose captured sources supply the exact
@@ -200,11 +223,13 @@ pub(super) fn package_entry_contract_supplier(
     let closure = contract_closure_sources(contract);
     let filesystem = inputs.source_filesystem();
     let mut matches = inputs.packages().filter(|(_, root)| {
-        closure.iter().all(|&(relative, expected)| {
-            filesystem
-                .read_to_string(&root.join(relative))
-                .is_ok_and(|actual| actual.as_bytes() == expected)
-        })
+        // Check target-specific `entry.omg` (the final closure member) first so
+        // non-matching packages short-circuit on a single lookup without comparing
+        // shared `calling.omg` / `entry_shapes.omg` files.
+        closure
+            .iter()
+            .rev()
+            .all(|&(relative, expected)| filesystem.file_bytes_eq(&root.join(relative), expected))
     });
     match (matches.next(), matches.next()) {
         (None, None) => Ok(None),
@@ -229,17 +254,29 @@ pub(crate) fn seed_entry_contracts(
     allow_non_entry_slots: bool,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut contracts = Vec::new();
+    let mut seen_contracts = 0u16;
+    let mut push_contract = |contract: ContractPackage| {
+        let bit = contract_bit(contract);
+        if seen_contracts & bit == 0 {
+            seen_contracts |= bit;
+            contracts.push(contract);
+        }
+    };
     if has_target_selected_entry {
         // A default main or registered test gets its target after source assembly.
-        contracts.extend(
-            target::TargetProfile::ALL
-                .into_iter()
-                .filter_map(|profile| profile.program_entry_slot().physical_contract_package),
-        );
+        for profile in target::TargetProfile::ALL {
+            if let Some(contract) = profile.program_entry_slot().physical_contract_package {
+                push_contract(contract);
+            }
+        }
     }
     for binding in bindings {
         match target::ProgramEntrySlots::resolve(&binding.slot) {
-            Ok(slot) => contracts.extend(slot.physical_contract_package),
+            Ok(slot) => {
+                if let Some(contract) = slot.physical_contract_package {
+                    push_contract(contract);
+                }
+            }
             Err(_) if allow_non_entry_slots => {
                 // `BuildProduct::SharedLibrary` binds `PrivateCallbackSlot`
                 // conformances via `Build::bind`; source compilation validates
@@ -420,6 +457,8 @@ mod tests {
     fn repeated_embedded_entry_seeding_reuses_the_first_captured_namespace() {
         let root = test_abs_path("virtual/omega/.target-entry-contracts");
         let tree = embedded_target_contract_tree().unwrap();
+        let tree_again = embedded_target_contract_tree().unwrap();
+        assert!(Arc::ptr_eq(&tree, &tree_again));
         let mut storage = SourceStorage::default();
         let first = storage
             .admit_captured_installed_root(
