@@ -264,7 +264,7 @@ impl FlowAdapter<'_> {
     // through an unrelated view. Keep the owner's inline image private
     // only if none of its actuals can convey a writable alias. In
     // particular, a shared borrow of atomic storage can still write.
-    fn read_only_owner_input(&self, operation: &Operation, root: PlaceId) -> bool {
+    fn read_only_owner_input(&self, operation: &Operation, root: PlaceId, ordinal: usize) -> bool {
         if !self.graph.private_storage.typed_memory
             || !self.graph.private_storage.no_native_write_reach
             || operation.result.as_structural().is_some()
@@ -280,27 +280,21 @@ impl FlowAdapter<'_> {
         let Some(&carrier) = self.graph.place_types.get(&root) else {
             return false;
         };
-        let mut supplied = false;
-        for (index, argument) in call.structural_arguments.iter().enumerate() {
-            if argument.place != root {
-                continue;
-            }
-            if !argument.path.is_empty()
-                || argument.access != StructuralAccess::SharedBorrow
-                || !callee
-                    .structural_parameters
-                    .get(index)
-                    .is_some_and(|formal| {
-                        formal.access == StructuralAccess::SharedBorrow
-                            && formal.structural_type == carrier
-                    })
-            {
-                return false;
-            }
-            supplied = true;
-        }
+        // Direct calls enumerate structural storage uses in argument
+        // order. Each occurrence must qualify independently. Observing
+        // even one writable use permanently removes the home.
+        let Some(argument) = call.structural_arguments.get(ordinal) else {
+            return false;
+        };
+        let Some(formal) = callee.structural_parameters.get(ordinal) else {
+            return false;
+        };
         let types = self.zeroed_cases.types();
-        supplied
+        argument.place == root
+            && argument.path.is_empty()
+            && argument.access == StructuralAccess::SharedBorrow
+            && formal.access == StructuralAccess::SharedBorrow
+            && formal.structural_type == carrier
             && plain_owned_shape_indexed(types, carrier)
             && crate::shared_mutation_indexed(types, carrier, &[]) == crate::SharedMutation::None
     }
@@ -314,7 +308,7 @@ impl FlowAdapter<'_> {
         // A scalar sibling does not observe the reference leaves
         // beside it. Retain the representation's projected uses;
         // reducing them to roots spuriously extends those loans.
-        for (used, access) in operation.kind.storage_uses() {
+        for (ordinal, (used, access)) in operation.kind.storage_uses().into_iter().enumerate() {
             use terminal_psi::StructuralStorageUse;
             let root = match used {
                 StructuralStorageUse::Place(root)
@@ -411,7 +405,7 @@ impl FlowAdapter<'_> {
                 }
                 _ => false,
             };
-            if !value_only && !self.read_only_owner_input(operation, root) {
+            if !value_only && !self.read_only_owner_input(operation, root, ordinal) {
                 self.local_homes.observe(root, None);
             }
             let selected = match selected {
