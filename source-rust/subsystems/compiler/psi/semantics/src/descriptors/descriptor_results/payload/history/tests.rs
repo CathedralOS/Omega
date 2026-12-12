@@ -117,7 +117,7 @@ fn shared_history_refuses_another_inventory_or_same_coordinate_graph() {
     history
         .current_payload_contract_in(&mut views, entry, root)
         .unwrap();
-    assert!(history.dataflow.cached.is_some());
+    assert!(history.dataflow.prior_cut.is_some());
 
     let mut borrowed = DescriptorAnalysis::with_borrowed_storage_slots(&[], &graph);
     assert_eq!(
@@ -134,7 +134,7 @@ fn shared_history_refuses_another_inventory_or_same_coordinate_graph() {
             .err(),
         Some("payload history analysis belongs to another immutable source graph")
     );
-    assert!(history.dataflow.cached.is_some());
+    assert!(history.dataflow.prior_cut.is_some());
     history
         .current_payload_contract_in(&mut views, entry, root)
         .unwrap();
