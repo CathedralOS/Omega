@@ -2925,6 +2925,34 @@ machine lower_displaced_storage(
     require_true(|index|::scan_file(unowned, ts, prog) && lower_plain(unowned, prog, mono, 2, ts, ir));
     require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED);
 
+    let refill: @[u8] = "data G [linear] dropped by rel {id:u64;} machine rel(g:G){let G{id}=g;} machine replace(v:@mutable G) { let prior:G = move $v; $v = G {id:9}; $v = G {id:18}; }";
+    require_true(|index|::scan_file(refill, ts, prog) && lower_plain(refill, prog, mono, 3, ts, ir));
+    require_true(read_count(ir, 1, 0) == 2 && |chk|::check_machine(prog, ir, @mutable cs));
+    let branch: @[u8] = "data G [linear] dropped by rel {id:u64;} machine rel(g:G){let G{id}=g;} machine replace(v:@mutable G,b:bool) { let prior:G = $v; match b { true -> { $v = G {id:9}; }, false -> { $v = G {id:18}; } } }";
+    require_true(|index|::scan_file(branch, ts, prog) && lower_plain(branch, prog, mono, 3, ts, ir));
+    require_true(read_count(ir, 1, 0) == 1 && |chk|::check_machine(prog, ir, @mutable cs));
+    let removed: @[u8] = "data G [linear] dropped by rel {id:u64;} machine rel(g:G){let G{id}=g;} machine replace(v:@mutable G) { let prior:G = move $v; }";
+    require_true(|index|::scan_file(removed, ts, prog) && lower_plain(removed, prog, mono, 3, ts, ir));
+    require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_RESTORE_MISSING);
+
+    machine read_count(
+        ir: @|psi|::TerminalMachine,
+        i: u64,
+        count: u64
+    ) -> u64
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS && count < |psi|::MAX_INSTS {
+            true -> {
+                let next: u64 = match ir.insts[i].op == |psi|::OP_DEREF_READ {
+                    true -> count + 1,
+                    _ -> count
+                };
+                read_count(ir, i + 1, next)
+            },
+            _ -> count
+        }
+    }
     machine repaired_before_cleanup(
         ir: @|psi|::TerminalMachine,
         i: u64
