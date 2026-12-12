@@ -1,0 +1,380 @@
+/*
+source-to-psi/driver/compile_build/compile_build.omg:
+1:1 Omega port of Build stage subject-file selection, override-filtered Build
+provider conformance demand, sorted/deduplicated ProductDeclarationFrontier
+build-source canonicalization, Build invocation root assembly, and Build
+provider production admission from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const BUILD_SCOPE_BUILD: u8 = 0u8;
+public const BUILD_SCOPE_PRODUCT: u8 = 1u8;
+
+public const BUILD_ORIGIN_USER: u8 = 0u8;
+public const BUILD_ORIGIN_TOOLCHAIN: u8 = 1u8;
+
+public const BUILD_PROVIDER_OK: u8 = 0u8;
+public const BUILD_PROVIDER_MISSING_PACKAGE: u8 = 1u8;
+public const BUILD_PROVIDER_UNSELECTED_TARGET: u8 = 2u8;
+
+public const BUILD_INVOCATION_OK: u8 = 0u8;
+public const BUILD_INVOCATION_MISSING_ENTRY_SPAN: u8 = 1u8;
+
+public const MAX_BUILD_ITEMS: u64 = 16u64;
+
+public data BuildSelectedFile [copy] {
+    source_id: u64;
+    dependency_scope: u8;
+    origin: u8;
+    is_build_prelude: bool;
+}
+
+public data BuildProviderChoice [copy] {
+    subject_id: u64;
+    provider_symbol_id: u64;
+}
+
+public data BuildIdList [copy] {
+    count: u64;
+    ids: [u64; 16];
+}
+
+// Mirrors `BuildStageSource::request` subject-file filtering:
+// Build-scoped user entry file (when `check_entry_file`) or Build-scoped toolchain prelude.
+public machine collect_build_subject_files(
+    selected_files: @[BuildSelectedFile],
+    entry_source_id: u64,
+    check_entry_file: bool,
+    output: @mutable BuildIdList
+)
+    reaches none
+{
+    output.count = 0u64;
+    scan(selected_files, 0u64, entry_source_id, check_entry_file, output)
+
+    machine scan(
+        selected_files: @[BuildSelectedFile],
+        file_index: u64,
+        entry_source_id: u64,
+        check_entry_file: bool,
+        output: @mutable BuildIdList
+    )
+        reaches none
+        requires file_index <= selected_files.length
+        terminates by selected_files.length - file_index
+    {
+        match file_index == selected_files.length {
+            true -> {
+            },
+            false -> {
+                let file: BuildSelectedFile = selected_files[file_index];
+                let matches_entry: bool = file.origin == BUILD_ORIGIN_USER && check_entry_file && file.source_id == entry_source_id;
+                let matches_prelude: bool = file.origin == BUILD_ORIGIN_TOOLCHAIN && file.is_build_prelude;
+                match file.dependency_scope == BUILD_SCOPE_BUILD && (matches_entry || matches_prelude) && output.count < MAX_BUILD_ITEMS {
+                    true -> {
+                        let write_index: u64 = output.count;
+                        output.ids[write_index] = file.source_id;
+                        output.count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                scan(selected_files, file_index + 1u64, entry_source_id, check_entry_file, output)
+            }
+        }
+    }
+}
+
+// Mirrors `BuildStageSource::request` `provider_conformances`:
+// all overrides, followed by defaults whose subject is not overridden.
+public machine collect_build_provider_conformances(
+    overrides: @[BuildProviderChoice],
+    defaults: @[BuildProviderChoice],
+    output: @mutable BuildIdList
+)
+    reaches none
+{
+    output.count = 0u64;
+    push_overrides(overrides, 0u64, output);
+    push_non_overridden_defaults(overrides, defaults, 0u64, output)
+
+    machine overrides_contain_subject(
+        overrides: @[BuildProviderChoice],
+        override_index: u64,
+        subject_id: u64
+    ) -> bool
+        reaches none
+        requires override_index <= overrides.length
+        terminates by overrides.length - override_index
+    {
+        match override_index == overrides.length {
+            true -> false,
+            false ->
+                match overrides[override_index].subject_id == subject_id {
+                    true -> true,
+                    false -> overrides_contain_subject(overrides, override_index + 1u64, subject_id)
+                }
+        }
+    }
+
+    machine push_overrides(
+        overrides: @[BuildProviderChoice],
+        override_index: u64,
+        output: @mutable BuildIdList
+    )
+        reaches none
+        requires override_index <= overrides.length
+        terminates by overrides.length - override_index
+    {
+        match override_index == overrides.length {
+            true -> {
+            },
+            false -> {
+                match output.count < MAX_BUILD_ITEMS {
+                    true -> {
+                        let write_index: u64 = output.count;
+                        output.ids[write_index] = overrides[override_index].provider_symbol_id;
+                        output.count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                push_overrides(overrides, override_index + 1u64, output)
+            }
+        }
+    }
+
+    machine push_non_overridden_defaults(
+        overrides: @[BuildProviderChoice],
+        defaults: @[BuildProviderChoice],
+        default_index: u64,
+        output: @mutable BuildIdList
+    )
+        reaches none
+        requires default_index <= defaults.length
+        terminates by defaults.length - default_index
+    {
+        match default_index == defaults.length {
+            true -> {
+            },
+            false -> {
+                let choice: BuildProviderChoice = defaults[default_index];
+                let overridden: bool = overrides.length > 0u64 && overrides_contain_subject(overrides, 0u64, choice.subject_id);
+                match !overridden && output.count < MAX_BUILD_ITEMS {
+                    true -> {
+                        let write_index: u64 = output.count;
+                        output.ids[write_index] = choice.provider_symbol_id;
+                        output.count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                push_non_overridden_defaults(overrides, defaults, default_index + 1u64, output)
+            }
+        }
+    }
+}
+
+// Mirrors `ProductDeclarationSource::frontier` sorted & deduplicated `build_sources`.
+public machine canonicalize_frontier_build_sources(
+    raw_sources: @[u64],
+    output: @mutable BuildIdList
+)
+    reaches none
+    requires raw_sources.length <= MAX_BUILD_ITEMS
+{
+    output.count = 0u64;
+    match raw_sources.length == 0u64 {
+        true -> {
+        },
+        false ->
+            match raw_sources.length == 1u64 {
+                true -> {
+                    output.ids[0u64] = raw_sources[0u64];
+                    output.count = 1u64;
+                },
+                false -> {
+                    mutable sorted: BuildIdList;
+                    sorted.count = 0u64;
+                    insert_all(raw_sources, 0u64, @mutable sorted);
+                    dedup_sorted(@sorted, 0u64, raw_sources.length, output);
+                }
+            }
+    }
+
+    machine shift_and_insert(
+        sorted: @mutable BuildIdList,
+        insert_index: u64,
+        candidate: u64
+    )
+        reaches none
+        requires insert_index < MAX_BUILD_ITEMS
+        terminates by insert_index
+    {
+        match insert_index == 0u64 {
+            true -> {
+                sorted.ids[0u64] = candidate;
+            },
+            false -> {
+                let prev_index: u64 = insert_index - 1u64;
+                match candidate < sorted.ids[prev_index] {
+                    false -> {
+                        sorted.ids[insert_index] = candidate;
+                    },
+                    true -> {
+                        sorted.ids[insert_index] = sorted.ids[prev_index];
+                        shift_and_insert(sorted, prev_index, candidate)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_all(
+        raw_sources: @[u64],
+        raw_index: u64,
+        sorted: @mutable BuildIdList
+    )
+        reaches none
+        requires raw_sources.length <= MAX_BUILD_ITEMS
+        requires raw_index <= raw_sources.length
+        terminates by raw_sources.length - raw_index
+    {
+        match raw_index == raw_sources.length {
+            true -> {
+                sorted.count = raw_sources.length;
+            },
+            false -> {
+                shift_and_insert(sorted, raw_index, raw_sources[raw_index]);
+                insert_all(raw_sources, raw_index + 1u64, sorted)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        sorted: @BuildIdList,
+        read_index: u64,
+        total_count: u64,
+        output: @mutable BuildIdList
+    )
+        reaches none
+        requires total_count <= MAX_BUILD_ITEMS
+        requires read_index <= total_count
+        terminates by total_count - read_index
+    {
+        match read_index == total_count {
+            true -> {
+            },
+            false -> {
+                let current: u64 = sorted.ids[read_index];
+                let should_keep: bool = match output.count == 0u64 {
+                    true -> true,
+                    false ->
+                        match output.count <= MAX_BUILD_ITEMS {
+                            true -> output.ids[output.count - 1u64] != current,
+                            false -> false
+                        }
+                };
+                match should_keep && output.count < MAX_BUILD_ITEMS {
+                    true -> {
+                        let write_index: u64 = output.count;
+                        output.ids[write_index] = current;
+                        output.count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                dedup_sorted(sorted, read_index + 1u64, total_count, output)
+            }
+        }
+    }
+}
+
+// Mirrors `CheckedBuildInvocation::judge_with_timings` entry span guard and root assembly.
+public machine collect_build_invocation_roots(
+    entry_has_source_span: bool,
+    entry_symbol_id: u64,
+    override_providers: @[u64],
+    default_providers: @[u64],
+    output: @mutable BuildIdList
+) -> u8
+    reaches none
+{
+    output.count = 0u64;
+    match !entry_has_source_span {
+        true -> BUILD_INVOCATION_MISSING_ENTRY_SPAN,
+        false -> {
+            output.ids[0u64] = entry_symbol_id;
+            output.count = 1u64;
+            append_ids(override_providers, 0u64, output);
+            append_ids(default_providers, 0u64, output);
+            BUILD_INVOCATION_OK
+        }
+    }
+
+    machine append_ids(
+        ids: @[u64],
+        id_index: u64,
+        output: @mutable BuildIdList
+    )
+        reaches none
+        requires id_index <= ids.length
+        terminates by ids.length - id_index
+    {
+        match id_index == ids.length {
+            true -> {
+            },
+            false -> {
+                match output.count < MAX_BUILD_ITEMS {
+                    true -> {
+                        let write_index: u64 = output.count;
+                        output.ids[write_index] = ids[id_index];
+                        output.count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                append_ids(ids, id_index + 1u64, output)
+            }
+        }
+    }
+}
+
+// Mirrors `StageSource::produce_build_provider` pre-checks.
+public machine validate_build_provider_production_inputs(
+    has_subject_package: bool,
+    calling_targets: @[u64],
+    requested_deployment_target: u64
+) -> u8
+    reaches none
+{
+    match !has_subject_package {
+        true -> BUILD_PROVIDER_MISSING_PACKAGE,
+        false ->
+            match target_selected(calling_targets, 0u64, requested_deployment_target) {
+                true -> BUILD_PROVIDER_OK,
+                false -> BUILD_PROVIDER_UNSELECTED_TARGET
+            }
+    }
+
+    machine target_selected(
+        calling_targets: @[u64],
+        target_index: u64,
+        requested: u64
+    ) -> bool
+        reaches none
+        requires target_index <= calling_targets.length
+        terminates by calling_targets.length - target_index
+    {
+        match target_index == calling_targets.length {
+            true -> false,
+            false ->
+                match calling_targets[target_index] == requested {
+                    true -> true,
+                    false -> target_selected(calling_targets, target_index + 1u64, requested)
+                }
+        }
+    }
+}

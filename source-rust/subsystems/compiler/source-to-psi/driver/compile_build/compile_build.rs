@@ -99,8 +99,10 @@ impl ProductDeclarationSource {
                 )
             })
             .collect();
-        if !selected_files.is_sorted_by_key(|(source_id, _, _, _)| source_id.0) {
-            selected_files.sort_by_key(|(source_id, _, _, _)| source_id.0);
+        if selected_files.len() > 1
+            && !selected_files.is_sorted_by_key(|(source_id, _, _, _)| source_id.0)
+        {
+            selected_files.sort_unstable_by_key(|(source_id, _, _, _)| source_id.0);
         }
         let mut build_sources = self.0.build_sources.clone();
         if build_sources.len() > 1 {
@@ -294,22 +296,28 @@ impl BuildStageSource {
         let entry = self.entry_declaration();
         let pending = imports::DeferredBuildImports::new(self.pending_imports)?;
         let providers = check.providers;
-        let provider_conformances = providers
-            .overrides
-            .iter()
-            .chain(providers.defaults.iter().filter(|choice| {
-                !providers
+        let mut provider_conformances =
+            Vec::with_capacity(providers.overrides.len() + providers.defaults.len());
+        for choice in &providers.overrides {
+            provider_conformances.push((
+                choice.provider.source().path.clone(),
+                choice.provider.span(),
+            ));
+        }
+        for choice in &providers.defaults {
+            if !providers.overrides.is_empty()
+                && providers
                     .overrides
                     .iter()
                     .any(|selected| selected.subject == choice.subject)
-            }))
-            .map(|choice| {
-                (
-                    choice.provider.source().path.clone(),
-                    choice.provider.span(),
-                )
-            })
-            .collect();
+            {
+                continue;
+            }
+            provider_conformances.push((
+                choice.provider.source().path.clone(),
+                choice.provider.span(),
+            ));
+        }
         let mut request = self.parsed.into_request(
             host,
             source_provenance::DependencyScope::Build,
@@ -376,7 +384,6 @@ impl CheckedBuildInvocation {
         use crate::compile_product::provider_declarations;
         use source_provenance::DependencyScope;
 
-        let mut program = typed.clone();
         let uncharged = |diagnostics| SourcePreparationFailure {
             diagnostics,
             accounting: Default::default(),
@@ -384,17 +391,17 @@ impl CheckedBuildInvocation {
         // The complete entry file belongs to a subject Build. Other files enter
         // this private program through the declarations the entry and its selected
         // providers actually need. Product checks have their own full subjects.
-        program.build_invocation_entry = Some(
-            program
-                .symbols
-                .symbol_provenance_source_span(entry)
-                .ok_or_else(|| {
-                    uncharged(vec![
-                        Diagnostic::error("Build entry has no matching source declaration")
-                            .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
-                    ])
-                })?,
-        );
+        let build_invocation_entry = typed
+            .symbols
+            .symbol_provenance_source_span(entry)
+            .ok_or_else(|| {
+                uncharged(vec![
+                    Diagnostic::error("Build entry has no matching source declaration")
+                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                ])
+            })?;
+        let mut program = typed.clone();
+        program.build_invocation_entry = Some(build_invocation_entry);
         let overrides = provider_declarations::rejoin_in_scope(
             &mut program,
             &providers.overrides,
@@ -409,11 +416,13 @@ impl CheckedBuildInvocation {
             true,
         )
         .map_err(uncharged)?;
-        let roots = overrides
-            .iter()
-            .chain(&defaults)
-            .map(|choice| choice.provider_type.symbol)
-            .collect::<Vec<_>>();
+        let mut roots = Vec::with_capacity(overrides.len() + defaults.len());
+        roots.extend(
+            overrides
+                .iter()
+                .chain(&defaults)
+                .map(|choice| choice.provider_type.symbol),
+        );
         let compilation = TerminalSourceCompilation {
             declaration_metadata: &[],
             entries: &[entry],
@@ -450,7 +459,7 @@ impl CheckedBuildInvocation {
         let constants = judged.accepted.constants_read();
         let mut build_roots = Vec::with_capacity(1 + roots.len());
         build_roots.push(entry);
-        build_roots.extend(roots.iter().copied());
+        build_roots.extend(roots);
         let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
         timings.record_result(
             artifacts::compile_timings::StageMeta::new(
