@@ -126,39 +126,6 @@ fn inst_in_sorted_foreign_call_ops(
             .any(|op| foreign_call_ops.binary_search(op).is_ok())
 }
 
-/// Whether `inst` carries provenance for any `NormalizedForeignCall` or its
-/// pinned scalar argument producers in `function`.
-pub(crate) fn belongs_to_normalized_foreign_call(
-    function: &SelectedFunction,
-    inst: &SelectedInstruction,
-) -> bool {
-    use target_vocabulary::TargetUnitScalarArgumentSource as Src;
-    !inst.provenance.operations.is_empty()
-        && !function.normalized_foreign_calls.is_empty()
-        && function.normalized_foreign_calls.iter().any(|record| {
-            record
-                .invocation_site
-                .operation()
-                .is_some_and(|op| inst.provenance.operations.contains(&op))
-                || record.call.scalar_arguments.iter().any(|arg| {
-                    let op = match arg.source {
-                        Src::Home(home) => Some(home.defining_operation),
-                        Src::IntegerImmediate {
-                            defining_operation, ..
-                        }
-                        | Src::BooleanImmediate {
-                            defining_operation, ..
-                        }
-                        | Src::IeeeFloatImmediate {
-                            defining_operation, ..
-                        } => Some(defining_operation),
-                        Src::BlockParameter(_) | Src::Parameter { .. } => None,
-                    };
-                    op.is_some_and(|op| inst.provenance.operations.contains(&op))
-                })
-        })
-}
-
 fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
     match target.architecture {
         // Windows x64 (`ObjectFormat::Coff`) preserves `xmm6..xmm15` across calls.

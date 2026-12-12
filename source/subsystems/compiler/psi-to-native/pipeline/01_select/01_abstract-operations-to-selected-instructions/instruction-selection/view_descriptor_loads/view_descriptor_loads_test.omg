@@ -1,3 +1,4 @@
+use float_constant_hoist.omg as fch;
 use hoist_and_pure_cse.omg as hpc;
 use view_descriptor_loads.omg as vdl;
 
@@ -460,4 +461,133 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
     require_true(substitutions[3u64] == 2u32);
     require_true(substitutions[6u64] == 5u32);
     require_true(substitutions[8u64] == |hpc|::NO_SUBSTITUTION);
+}
+
+public machine test_float_constant_hoist_liveness_budget_and_selection()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 1. Target FP headroom budgets.
+    // AArch64 (8 callee-saved FP): with call and 2 live across call -> min(8-1-2, 4) = 4.
+    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
+    // AArch64 with call and 5 live across call -> 8-1-5 = 2.
+    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
+    // x86-64 SysV (0 callee-saved FP): call-free with 6 peak live -> (12-4)-6 = 2.
+    require_true(|fch|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
+    // x86-64 SysV with call -> 0.
+    require_true(|fch|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
+
+    // 2. Preheader check + loop FP liveness & peak across call.
+    // CFG: B0 (preheader Jump) -> B1 (header) -> B2 (latch) -> B1.
+    let blocks: [|vdl|::BlockEdges; 3] = [
+        |vdl|::BlockEdges {
+            succ_start: 0u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 0u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 1u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 2u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 2u64,
+            succ_count: 1u64,
+            pred_start: 2u64,
+            pred_count: 1u64
+        }
+    ];
+    let succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let pred_pool: [u64; 3] = [0u64, 2u64, 1u64];
+    let idom: [u64; 3] = [0u64, 0u64, 1u64];
+    let in_loop: [bool; 3] = [false, true, true];
+    let is_jump: [bool; 3] = [true, false, true];
+    require_true(|fch|::find_unique_jump_preheader(1u64, 0u64, @blocks[..], @pred_pool[..], @idom[..], @in_loop[..], @is_jump[..]) == 0u64);
+
+    // B1 uses FP reg 0 (bit 0) and calls (while FP reg 1 bit 1 is live into B2).
+    // B2 uses FP reg 1 (bit 1) and defines FP reg 2 (bit 2).
+    let loop_blocks: [|fch|::LoopBlockLivenessInfo; 2] = [
+        |fch|::LoopBlockLivenessInfo {
+            block_index: 1u64,
+            block_param_mask: 0u64,
+            block_use_mask: 1u64,
+            block_def_mask: 0u64,
+            edge_arg_mask: 0u64,
+            term_use_mask: 0u64,
+            inst_start: 0u32,
+            inst_count: 2u32
+        },
+        |fch|::LoopBlockLivenessInfo {
+            block_index: 2u64,
+            block_param_mask: 0u64,
+            block_use_mask: 2u64,
+            block_def_mask: 4u64,
+            edge_arg_mask: 0u64,
+            term_use_mask: 0u64,
+            inst_start: 2u32,
+            inst_count: 1u32
+        }
+    ];
+    let fp_insts: [|fch|::LoopFpInst; 3] = [
+        |fch|::LoopFpInst { is_machine_call: false, def_mask: 0u64, use_mask: 1u64 },
+        |fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 },
+        |fch|::LoopFpInst { is_machine_call: false, def_mask: 4u64, use_mask: 2u64 }
+    ];
+    mutable live_in: [u64; 3];
+    mutable live_out: [u64; 3];
+    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks(
+        @blocks[..],
+        @succ_pool[..],
+        @in_loop[..],
+        @loop_blocks[..],
+        @fp_insts[..],
+        @mutable live_in[..],
+        @mutable live_out[..]
+    );
+    // Across the call in B1, reg 1 (live into B2) is live (and reg 0 is also live back around the loop!) -> 2 live across call, 2 peak live!
+    require_true(peaks.peak_live_across_call == 2u64 && peaks.peak_live_fp == 2u64);
+
+    // 3. Candidate prioritization & budget=1 deduplication:
+    // cand 0: single-inst immediate (bits=0x3ff0...), uses=5
+    // cand 1: MaterializeI64+BitsToFloat64 pair (bits=0x4000...), uses=1 -> prioritized FIRST!
+    // cand 2: single-inst immediate (bits=0x4000...), uses=2 -> deduplicated onto cand 1 (ACTION_REUSE)!
+    let candidates: [|fch|::FloatConstCandidate; 3] = [
+        |fch|::FloatConstCandidate {
+            block_index: 1u32,
+            has_materialize_i64: false,
+            conv_pos: 0u32,
+            use_count: 5u32,
+            format_tag: 1u8,
+            bits: 4607182418800017408u64,
+            class_and_type_tag: 1u32,
+            dest_register: 10u32
+        },
+        |fch|::FloatConstCandidate {
+            block_index: 2u32,
+            has_materialize_i64: true,
+            conv_pos: 1u32,
+            use_count: 1u32,
+            format_tag: 1u8,
+            bits: 4611686018427387904u64,
+            class_and_type_tag: 1u32,
+            dest_register: 11u32
+        },
+        |fch|::FloatConstCandidate {
+            block_index: 2u32,
+            has_materialize_i64: false,
+            conv_pos: 3u32,
+            use_count: 2u32,
+            format_tag: 1u8,
+            bits: 4611686018427387904u64,
+            class_and_type_tag: 1u32,
+            dest_register: 12u32
+        }
+    ];
+    mutable actions: [|fch|::FloatHoistAction; 3];
+    let action_count: u64 = |fch|::select_hoisted_float_constants(@candidates[..], 1u64, @mutable actions[..]);
+    require_true(action_count == 2u64);
+    require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 1u64);
+    require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].candidate_index == 2u64 && actions[1u64].reuse_register == 11u32);
 }
