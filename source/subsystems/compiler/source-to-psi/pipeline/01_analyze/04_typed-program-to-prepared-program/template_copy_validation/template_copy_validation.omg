@@ -1,0 +1,323 @@
+// Stage 04 declaration template binder validation, plain-interface gating,
+// ranking-witness custody checks, and copied-symbol remapping mirroring
+// `passes/specialization/applications/copy.rs`.
+
+public const PARAMETER_KIND_TYPE: u8 = 0u8;
+public const PARAMETER_KIND_OTHER: u8 = 1u8;
+
+public const SUPPLY_MODE_CHECKED_BODY: u8 = 0u8;
+public const SUPPLY_MODE_BOUNDARY: u8 = 1u8;
+public const SUPPLY_MODE_COMPILER_PROVIDED: u8 = 2u8;
+public const SUPPLY_MODE_OTHER: u8 = 3u8;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data BinderEntry [copy] {
+    symbol: SymbolKey;
+    kind: u8;
+}
+
+public data MachineInterfaceFlags [copy] {
+    body_is_present: bool;
+    has_bodyless_signature: bool;
+    supply_mode: u8;
+    specializes_sealed_header: bool;
+    has_attached_data_symbol: bool;
+    has_attached_data_application: bool;
+    has_generic_data_template: bool;
+    has_spelling: bool;
+    owned_data_empty: bool;
+    structural_type_equations_pending: bool;
+    service_reach_is_installation_bound: bool;
+    termination_no_guarantee: bool;
+    invokes_span_valid: bool;
+    plain_satisfies: bool;
+    plain_service_reach: bool;
+    has_proof_output_calls: bool;
+    has_evidence_forwardings: bool;
+}
+
+public data RankingCustodyCheck [copy] {
+    has_witness: bool;
+    has_custody: bool;
+    witness_subject_count: u64;
+    custody_subject_count: u64;
+    witness_view_argument_count: u64;
+    custody_view_argument_count: u64;
+    witness_has_rank_range: bool;
+    custody_has_rank_range: bool;
+}
+
+public data SymbolRebindingPair [copy] {
+    original_symbol: SymbolKey;
+    copied_symbol: SymbolKey;
+}
+
+public data SymbolLookupResult [copy] {
+    found: bool;
+    copied_symbol: SymbolKey;
+}
+
+machine symbol_less(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
+}
+
+machine symbol_equal(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine is_strictly_sorted_symbols_loop(
+    symbols: @[SymbolKey],
+    check_index: u64,
+    last_index: u64
+) -> bool
+    requires check_index <= last_index, last_index < symbols.length
+    terminates by last_index - check_index
+{
+    transition check_index < last_index {
+        false -> true,
+        true ->
+            match symbol_less(symbols[check_index], symbols[check_index + 1u64]) {
+                false -> false,
+                true -> is_strictly_sorted_symbols_loop(symbols, check_index + 1u64, last_index)
+            }
+    }
+}
+
+machine insert_symbol_into_sorted_prefix_loop(
+    symbols: @mutable [SymbolKey],
+    slot_index: u64,
+    inserted_symbol: SymbolKey
+)
+    requires slot_index < symbols.length
+    terminates by slot_index
+{
+    transition slot_index > 0u64 {
+        false -> {
+            symbols[0u64] = inserted_symbol;
+        },
+        true -> {
+            let previous_symbol: SymbolKey = symbols[slot_index - 1u64];
+            match symbol_less(inserted_symbol, previous_symbol) {
+                false -> {
+                    symbols[slot_index] = inserted_symbol;
+                },
+                true -> {
+                    symbols[slot_index] = previous_symbol;
+                    insert_symbol_into_sorted_prefix_loop(symbols, slot_index - 1u64, inserted_symbol)
+                }
+            }
+        }
+    }
+}
+
+machine sort_symbols_loop(
+    symbols: @mutable [SymbolKey],
+    sort_index: u64,
+    symbol_count: u64
+)
+    requires sort_index <= symbol_count, symbol_count <= symbols.length
+    terminates by symbol_count - sort_index
+{
+    transition sort_index < symbol_count {
+        false -> {
+        },
+        true -> {
+            let current_symbol: SymbolKey = symbols[sort_index];
+            insert_symbol_into_sorted_prefix_loop(symbols, sort_index, current_symbol);
+            sort_symbols_loop(symbols, sort_index + 1u64, symbol_count)
+        }
+    }
+}
+
+machine has_duplicate_adjacent_symbols_loop(
+    symbols: @[SymbolKey],
+    check_index: u64,
+    last_index: u64
+) -> bool
+    requires check_index <= last_index, last_index < symbols.length
+    terminates by last_index - check_index
+{
+    transition check_index < last_index {
+        false -> false,
+        true ->
+            match symbol_equal(symbols[check_index], symbols[check_index + 1u64]) {
+                true -> true,
+                false -> has_duplicate_adjacent_symbols_loop(symbols, check_index + 1u64, last_index)
+            }
+    }
+}
+
+// Mirrors `template` root binder normalization: sorts if not strictly increasing
+// and returns `false` if any callable binder symbol repeats.
+public machine normalize_and_validate_unique_binders(
+    binders: @mutable [SymbolKey],
+    binder_count: u64
+) -> bool
+    requires binder_count <= binders.length
+{
+    match binder_count <= 1u64 {
+        true -> true,
+        false -> {
+            let already_strictly_sorted: bool = is_strictly_sorted_symbols_loop(binders, 0u64, binder_count - 1u64);
+            match already_strictly_sorted {
+                true -> true,
+                false -> {
+                    sort_symbols_loop(binders, 1u64, binder_count);
+                    !has_duplicate_adjacent_symbols_loop(binders, 0u64, binder_count - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_symbol_binary_search_loop(
+    sorted_symbols: @[SymbolKey],
+    low_index: u64,
+    remaining_span: u64,
+    target_symbol: SymbolKey
+) -> bool
+    requires low_index <= sorted_symbols.length, remaining_span <= sorted_symbols.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> false,
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sorted_symbols.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_symbol: SymbolKey = sorted_symbols[mid_index];
+                    match {
+                        symbol_equal(mid_symbol, target_symbol) -> true,
+                        symbol_less(mid_symbol, target_symbol) ->
+                            contains_symbol_binary_search_loop(sorted_symbols, mid_index + 1u64, remaining_minus_one - half_span, target_symbol),
+                        _ -> contains_symbol_binary_search_loop(sorted_symbols, low_index, half_span, target_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine child_binders_allowed_loop(
+    enclosing_binders: @[SymbolKey],
+    enclosing_count: u64,
+    child_binders: @[BinderEntry],
+    child_index: u64
+) -> bool
+    requires enclosing_count <= enclosing_binders.length, child_index <= child_binders.length
+    terminates by child_binders.length - child_index
+{
+    transition child_index < child_binders.length {
+        false -> true,
+        true -> {
+            let entry: BinderEntry = child_binders[child_index];
+            // Check cheap `kind == PARAMETER_KIND_TYPE` first before binary searching
+            // enclosing binders (mirrors `template` nested child check).
+            match entry.kind == PARAMETER_KIND_TYPE {
+                true -> child_binders_allowed_loop(enclosing_binders, enclosing_count, child_binders, child_index + 1u64),
+                false ->
+                    match contains_symbol_binary_search_loop(enclosing_binders, 0u64, enclosing_count, entry.symbol) {
+                        false -> false,
+                        true -> child_binders_allowed_loop(enclosing_binders, enclosing_count, child_binders, child_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine nested_child_binders_allowed(
+    enclosing_binders: @[SymbolKey],
+    enclosing_count: u64,
+    child_binders: @[BinderEntry]
+) -> bool
+    requires enclosing_count <= enclosing_binders.length
+{
+    child_binders_allowed_loop(enclosing_binders, enclosing_count, child_binders, 0u64)
+}
+
+// Mirrors `copied_parts` plain-interface gate with cheap inline checks ordered
+// ahead of conformance-edge, service-reach, proof-output, and forwarding scans.
+public machine machine_interface_is_copyable(
+    flags: MachineInterfaceFlags
+) -> bool {
+    let sealed_header: bool = flags.has_bodyless_signature && (flags.supply_mode == SUPPLY_MODE_BOUNDARY || flags.supply_mode == SUPPLY_MODE_COMPILER_PROVIDED)
+        && flags.specializes_sealed_header;
+    let attached_any: bool = flags.has_attached_data_symbol || flags.has_attached_data_application || flags.has_generic_data_template;
+    let attached_namespace_only: bool = attached_any && (sealed_header || !flags.has_spelling);
+    ((flags.body_is_present && flags.supply_mode == SUPPLY_MODE_CHECKED_BODY) || sealed_header) && flags.owned_data_empty && (!flags.has_attached_data_symbol
+        || attached_namespace_only) && (!flags.has_attached_data_application || attached_namespace_only) && (!flags.has_generic_data_template
+        || attached_namespace_only) && !flags.structural_type_equations_pending && !flags.service_reach_is_installation_bound && (sealed_header
+        || flags.termination_no_guarantee) && flags.invokes_span_valid && flags.plain_satisfies && flags.plain_service_reach && !flags.has_proof_output_calls
+        && !flags.has_evidence_forwardings
+}
+
+// Mirrors `copied_parts` termination witness vs. ranking expression custody check.
+public machine ranking_witness_custody_matches(
+    check: RankingCustodyCheck
+) -> bool {
+    match {
+        !check.has_witness && !check.has_custody -> true,
+        check.has_witness && check.has_custody ->
+            check.witness_subject_count == check.custody_subject_count && check.witness_view_argument_count == check.custody_view_argument_count
+                && check.witness_has_rank_range == check.custody_has_rank_range,
+        _ -> false
+    }
+}
+
+machine lookup_copied_symbol_loop(
+    table: @[SymbolRebindingPair],
+    low_index: u64,
+    remaining_span: u64,
+    original_symbol: SymbolKey
+) -> SymbolLookupResult
+    requires low_index <= table.length, remaining_span <= table.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> SymbolLookupResult {
+                found: false,
+                copied_symbol: SymbolKey { arena_index: 0u32, generation: 0u32 }
+            },
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < table.length - low_index {
+                false -> SymbolLookupResult {
+                        found: false,
+                        copied_symbol: SymbolKey { arena_index: 0u32, generation: 0u32 }
+                    },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: SymbolRebindingPair = table[mid_index];
+                    match {
+                        symbol_equal(entry.original_symbol, original_symbol) -> SymbolLookupResult { found: true, copied_symbol: entry.copied_symbol },
+                        symbol_less(entry.original_symbol, original_symbol) ->
+                            lookup_copied_symbol_loop(table, mid_index + 1u64, remaining_minus_one - half_span, original_symbol),
+                        _ -> lookup_copied_symbol_loop(table, low_index, half_span, original_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `copied_symbol` sorted rebinding table lookup.
+public machine lookup_copied_symbol(
+    sorted_rebindings: @[SymbolRebindingPair],
+    original_symbol: SymbolKey
+) -> SymbolLookupResult {
+    lookup_copied_symbol_loop(sorted_rebindings, 0u64, sorted_rebindings.length, original_symbol)
+}

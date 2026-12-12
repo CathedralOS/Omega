@@ -1,0 +1,198 @@
+use template_copy_validation.omg as tcv;
+
+public data Trap {}
+
+public trait Stage04TemplateCopyValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |tcv|::SymbolKey {
+    |tcv|::SymbolKey { arena_index: arena_index, generation: generation }
+}
+
+public machine test_binder_uniqueness_and_nested_child_binder_validation()
+    satisfies Stage04TemplateCopyValidationTests::run
+    crashes? Trap
+{
+    mutable unique_binders: [|tcv|::SymbolKey; 3] = [
+        make_symbol(30u32, 1u32),
+        make_symbol(10u32, 1u32),
+        make_symbol(20u32, 2u32)
+    ];
+    assert_true(|tcv|::normalize_and_validate_unique_binders(@mutable unique_binders[0u64..3u64], 3u64));
+    assert_true(unique_binders[0u64].arena_index == 10u32);
+    assert_true(unique_binders[1u64].arena_index == 20u32);
+    assert_true(unique_binders[2u64].arena_index == 30u32);
+
+    mutable duplicate_binders: [|tcv|::SymbolKey; 3] = [
+        make_symbol(30u32, 1u32),
+        make_symbol(10u32, 1u32),
+        make_symbol(30u32, 1u32)
+    ];
+    assert_true(!|tcv|::normalize_and_validate_unique_binders(@mutable duplicate_binders[0u64..3u64], 3u64));
+
+    // Nested child with own Type binder + enclosing non-Type binder -> allowed.
+    let valid_child_binders: [|tcv|::BinderEntry; 2] = [
+        |tcv|::BinderEntry {
+            symbol: make_symbol(99u32, 1u32),
+            kind: |tcv|::PARAMETER_KIND_TYPE
+        },
+        |tcv|::BinderEntry {
+            symbol: make_symbol(20u32, 2u32),
+            kind: |tcv|::PARAMETER_KIND_OTHER
+        }
+    ];
+    assert_true(|tcv|::nested_child_binders_allowed(@unique_binders[0u64..3u64], 3u64, @valid_child_binders[0u64..2u64]));
+
+    // Nested child introducing its own non-Type binder -> rejected.
+    let invalid_child_binders: [|tcv|::BinderEntry; 2] = [
+        |tcv|::BinderEntry {
+            symbol: make_symbol(99u32, 1u32),
+            kind: |tcv|::PARAMETER_KIND_TYPE
+        },
+        |tcv|::BinderEntry {
+            symbol: make_symbol(20u32, 1u32),
+            kind: |tcv|::PARAMETER_KIND_OTHER
+        }
+    ];
+    assert_true(!|tcv|::nested_child_binders_allowed(@unique_binders[0u64..3u64], 3u64, @invalid_child_binders[0u64..2u64]));
+}
+
+public machine test_plain_interface_gate_custody_and_symbol_rebinding()
+    satisfies Stage04TemplateCopyValidationTests::run
+    crashes? Trap
+{
+    let base_flags: |tcv|::MachineInterfaceFlags = |tcv|::MachineInterfaceFlags {
+        body_is_present: true,
+        has_bodyless_signature: false,
+        supply_mode: |tcv|::SUPPLY_MODE_CHECKED_BODY,
+        specializes_sealed_header: false,
+        has_attached_data_symbol: false,
+        has_attached_data_application: false,
+        has_generic_data_template: false,
+        has_spelling: false,
+        owned_data_empty: true,
+        structural_type_equations_pending: false,
+        service_reach_is_installation_bound: false,
+        termination_no_guarantee: true,
+        invokes_span_valid: true,
+        plain_satisfies: true,
+        plain_service_reach: true,
+        has_proof_output_calls: false,
+        has_evidence_forwardings: false
+    };
+    assert_true(|tcv|::machine_interface_is_copyable(base_flags));
+
+    let blocked_flags: |tcv|::MachineInterfaceFlags = |tcv|::MachineInterfaceFlags {
+        body_is_present: true,
+        has_bodyless_signature: false,
+        supply_mode: |tcv|::SUPPLY_MODE_CHECKED_BODY,
+        specializes_sealed_header: false,
+        has_attached_data_symbol: false,
+        has_attached_data_application: false,
+        has_generic_data_template: false,
+        has_spelling: false,
+        owned_data_empty: true,
+        structural_type_equations_pending: true,
+        service_reach_is_installation_bound: false,
+        termination_no_guarantee: true,
+        invokes_span_valid: true,
+        plain_satisfies: true,
+        plain_service_reach: true,
+        has_proof_output_calls: false,
+        has_evidence_forwardings: false
+    };
+    assert_true(!|tcv|::machine_interface_is_copyable(blocked_flags));
+
+    // Sealed boundary header with attached data and spelling is still allowed.
+    let sealed_flags: |tcv|::MachineInterfaceFlags = |tcv|::MachineInterfaceFlags {
+        body_is_present: false,
+        has_bodyless_signature: true,
+        supply_mode: |tcv|::SUPPLY_MODE_BOUNDARY,
+        specializes_sealed_header: true,
+        has_attached_data_symbol: true,
+        has_attached_data_application: false,
+        has_generic_data_template: false,
+        has_spelling: true,
+        owned_data_empty: true,
+        structural_type_equations_pending: false,
+        service_reach_is_installation_bound: false,
+        termination_no_guarantee: false,
+        invokes_span_valid: true,
+        plain_satisfies: true,
+        plain_service_reach: true,
+        has_proof_output_calls: false,
+        has_evidence_forwardings: false
+    };
+    assert_true(|tcv|::machine_interface_is_copyable(sealed_flags));
+
+    assert_true(|tcv|::ranking_witness_custody_matches(|tcv|::RankingCustodyCheck {
+        has_witness: false,
+        has_custody: false,
+        witness_subject_count: 0u64,
+        custody_subject_count: 0u64,
+        witness_view_argument_count: 0u64,
+        custody_view_argument_count: 0u64,
+        witness_has_rank_range: false,
+        custody_has_rank_range: false
+    }));
+    assert_true(|tcv|::ranking_witness_custody_matches(|tcv|::RankingCustodyCheck {
+        has_witness: true,
+        has_custody: true,
+        witness_subject_count: 2u64,
+        custody_subject_count: 2u64,
+        witness_view_argument_count: 1u64,
+        custody_view_argument_count: 1u64,
+        witness_has_rank_range: true,
+        custody_has_rank_range: true
+    }));
+    assert_true(!|tcv|::ranking_witness_custody_matches(|tcv|::RankingCustodyCheck {
+        has_witness: true,
+        has_custody: false,
+        witness_subject_count: 1u64,
+        custody_subject_count: 0u64,
+        witness_view_argument_count: 0u64,
+        custody_view_argument_count: 0u64,
+        witness_has_rank_range: false,
+        custody_has_rank_range: false
+    }));
+
+    let rebindings: [|tcv|::SymbolRebindingPair; 3] = [
+        |tcv|::SymbolRebindingPair {
+            original_symbol: make_symbol(5u32, 1u32),
+            copied_symbol: make_symbol(50u32, 1u32)
+        },
+        |tcv|::SymbolRebindingPair {
+            original_symbol: make_symbol(15u32, 1u32),
+            copied_symbol: make_symbol(150u32, 1u32)
+        },
+        |tcv|::SymbolRebindingPair {
+            original_symbol: make_symbol(25u32, 2u32),
+            copied_symbol: make_symbol(250u32, 2u32)
+        }
+    ];
+    let hit: |tcv|::SymbolLookupResult = |tcv|::lookup_copied_symbol(@rebindings[0u64..3u64], make_symbol(15u32, 1u32));
+    assert_true(hit.found);
+    assert_true(hit.copied_symbol.arena_index == 150u32);
+
+    let miss: |tcv|::SymbolLookupResult = |tcv|::lookup_copied_symbol(@rebindings[0u64..3u64], make_symbol(25u32, 1u32));
+    assert_true(!miss.found);
+}
