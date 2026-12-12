@@ -101,7 +101,7 @@ machine all_supplied_in_expected_loop(
     }
 }
 
-// Mirrors `claims::validate_binding_paths` including the zero-alloc empty fast path.
+// Mirrors `claims::validate_binding_paths` including zero-alloc empty and single-binding fast paths.
 public machine validate_binding_paths(
     expected: @[u64],
     supplied: @[BindingRow],
@@ -112,12 +112,19 @@ public machine validate_binding_paths(
             (!complete) || expected.length == 0u64
         },
         false -> {
-            let len_ok: bool = (!complete) || supplied.length == expected.length;
-            len_ok && strictly_ascending_claims_loop(supplied, 0u64) && (!has_dup_binding_path_loop(supplied, 0u64)) && all_supplied_in_expected_loop(
-                expected,
-                supplied,
-                0u64
-            )
+            transition (supplied.length == 1u64) {
+                true -> {
+                    ((!complete) || expected.length == 1u64) && contains_expected_path_loop(expected, supplied[0u64].path_tag, 0u64)
+                },
+                false -> {
+                    let len_ok: bool = (!complete) || supplied.length == expected.length;
+                    len_ok && strictly_ascending_claims_loop(supplied, 0u64) && (!has_dup_binding_path_loop(supplied, 0u64)) && all_supplied_in_expected_loop(
+                        expected,
+                        supplied,
+                        0u64
+                    )
+                }
+            }
         }
     }
 }
@@ -383,6 +390,225 @@ public machine require_empty_return(
             transition (any_live_claim_loop(claims, 0u64)) {
                 true -> ClaimOpOutcome { ok: false, code: 6u64, taken_count: 0u64 },
                 false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 Omega mirrors of Rust's O(log E) sorted expected-path lookup and
+// ascending-tail + binary-search sorted `state.windows` insertion.
+
+machine binary_search_expected_path(
+    expected_sorted: @[u64],
+    target_tag: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires low_index <= high_index
+    requires high_index <= expected_sorted.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> false,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> false,
+                true -> {
+                    let mid_tag: u64 = expected_sorted[mid_index];
+                    transition mid_tag == target_tag {
+                        true -> true,
+                        false -> {
+                            transition mid_tag < target_tag {
+                                true -> binary_search_expected_path(expected_sorted, target_tag, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> binary_search_expected_path(expected_sorted, target_tag, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_supplied_in_sorted_expected_loop(
+    expected_sorted: @[u64],
+    supplied: @[BindingRow],
+    entry_index: u64
+) -> bool
+    requires entry_index <= supplied.length
+    terminates by supplied.length - entry_index
+{
+    transition entry_index >= supplied.length {
+        true -> true,
+        false -> {
+            transition binary_search_expected_path(expected_sorted, supplied[entry_index].path_tag, 0u64, expected_sorted.length, expected_sorted.length) {
+                true -> all_supplied_in_sorted_expected_loop(expected_sorted, supplied, entry_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine strictly_ascending_paths_loop(
+    supplied: @[BindingRow],
+    entry_index: u64
+) -> bool
+    requires entry_index <= supplied.length
+    terminates by supplied.length - entry_index
+{
+    transition supplied.length <= 1u64 || entry_index >= supplied.length - 1u64 {
+        true -> true,
+        false -> {
+            transition supplied[entry_index].path_tag < supplied[entry_index + 1u64].path_tag {
+                true -> strictly_ascending_paths_loop(supplied, entry_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine validate_binding_paths_sorted(
+    expected_sorted: @[u64],
+    supplied: @[BindingRow],
+    complete: bool
+) -> bool {
+    transition supplied.length == 0u64 {
+        true -> {
+            (!complete) || expected_sorted.length == 0u64
+        },
+        false -> {
+            transition supplied.length == 1u64 {
+                true -> {
+                    ((!complete) || expected_sorted.length == 1u64) && binary_search_expected_path(
+                        expected_sorted,
+                        supplied[0u64].path_tag,
+                        0u64,
+                        expected_sorted.length,
+                        expected_sorted.length
+                    )
+                },
+                false -> {
+                    let length_ok: bool = (!complete) || supplied.length == expected_sorted.length;
+                    let unique_paths: bool = strictly_ascending_paths_loop(supplied, 0u64) || (!has_dup_binding_path_loop(supplied, 0u64));
+                    length_ok && strictly_ascending_claims_loop(supplied, 0u64) && unique_paths && all_supplied_in_sorted_expected_loop(
+                        expected_sorted,
+                        supplied,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine vacancy_window_less_than(
+    left: VacancyWindowRow,
+    right: VacancyWindowRow
+) -> bool {
+    match left.place != right.place {
+        true -> left.place < right.place,
+        false ->
+            match left.path.len != right.path.len {
+                true -> left.path.len < right.path.len,
+                false ->
+                    match left.path.len == 0u64 {
+                        true -> false,
+                        false ->
+                            match left.path.seg0 != right.path.seg0 {
+                                true -> left.path.seg0 < right.path.seg0,
+                                false -> left.path.len >= 2u64 && left.path.seg1 < right.path.seg1
+                            }
+                    }
+            }
+    }
+}
+
+machine search_vacancy_insert_index(
+    windows: @[VacancyWindowRow],
+    incoming: VacancyWindowRow,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= windows.length
+    ensures result <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    transition vacancy_window_less_than(windows[mid_index], incoming) {
+                        true -> search_vacancy_insert_index(windows, incoming, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> search_vacancy_insert_index(windows, incoming, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_vacancy_windows_right(
+    windows: @mutable [VacancyWindowRow],
+    insert_index: u64,
+    cursor: u64
+)
+    requires insert_index <= cursor
+    requires cursor < windows.length
+    terminates by cursor - insert_index
+{
+    transition cursor <= insert_index {
+        true -> {
+        },
+        false -> {
+            windows[cursor] = windows[cursor - 1u64];
+            shift_vacancy_windows_right(windows, insert_index, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_vacancy_window_sorted(
+    windows: @mutable [VacancyWindowRow],
+    window_count: u64,
+    incoming: VacancyWindowRow
+) -> u64
+    requires window_count <= windows.length
+    ensures result <= windows.length
+{
+    transition window_count >= windows.length {
+        true -> window_count,
+        false -> {
+            transition window_count == 0u64 {
+                true -> {
+                    windows[0u64] = incoming;
+                    1u64
+                },
+                false -> {
+                    let tail_index: u64 = window_count - 1u64;
+                    transition !vacancy_window_less_than(incoming, windows[tail_index]) {
+                        true -> {
+                            windows[window_count] = incoming;
+                            window_count + 1u64
+                        },
+                        false -> {
+                            let insert_index: u64 = search_vacancy_insert_index(@windows[..], incoming, 0u64, window_count, window_count);
+                            transition insert_index <= window_count {
+                                true -> {
+                                    shift_vacancy_windows_right(windows, insert_index, window_count);
+                                    windows[insert_index] = incoming;
+                                    window_count + 1u64
+                                },
+                                false -> window_count
+                            }
+                        }
+                    }
+                }
             }
         }
     }
