@@ -9,6 +9,20 @@ pub struct TerminalMachineProvenance {
 
 impl TerminalMachineProvenance {
     fn machine_entry(&self, machine: MachineId) -> Option<&(String, Option<SourceSpan>)> {
+        let first = self.machines.first()?;
+        if machine < first.0 {
+            return None;
+        }
+        if machine == first.0 {
+            return Some(&first.1);
+        }
+        let last = self.machines.last()?;
+        if machine > last.0 {
+            return None;
+        }
+        if machine == last.0 {
+            return Some(&last.1);
+        }
         if let Some(slot) = machine
             .get()
             .checked_sub(1)
@@ -25,6 +39,20 @@ impl TerminalMachineProvenance {
     }
 
     fn caller_entry(&self, machine: MachineId) -> Option<MachineId> {
+        let first = self.callers.first()?;
+        if machine < first.0 {
+            return None;
+        }
+        if machine == first.0 {
+            return Some(first.1);
+        }
+        let last = self.callers.last()?;
+        if machine > last.0 {
+            return None;
+        }
+        if machine == last.0 {
+            return Some(last.1);
+        }
         if let Some(slot) = machine
             .get()
             .checked_sub(1)
@@ -95,6 +123,20 @@ impl TerminalMachineProvenance {
         let lookup_body =
             |machine: MachineId| -> Option<&terminal_psi::UnoptimizedMachineBehavior> {
                 if behaviors_sorted {
+                    let first = behaviors.first()?;
+                    if machine < first.machine {
+                        return None;
+                    }
+                    if machine == first.machine {
+                        return Some(first);
+                    }
+                    let last = behaviors.last()?;
+                    if machine > last.machine {
+                        return None;
+                    }
+                    if machine == last.machine {
+                        return Some(last);
+                    }
                     if let Some(slot) = machine
                         .get()
                         .checked_sub(1)
@@ -109,6 +151,20 @@ impl TerminalMachineProvenance {
                         .ok()
                         .map(|position| &behaviors[position])
                 } else {
+                    let first = behavior_index.first()?;
+                    if machine < first.0 {
+                        return None;
+                    }
+                    if machine == first.0 {
+                        return Some(&behaviors[first.1]);
+                    }
+                    let last = behavior_index.last()?;
+                    if machine > last.0 {
+                        return None;
+                    }
+                    if machine == last.0 {
+                        return Some(&behaviors[last.1]);
+                    }
                     behavior_index
                         .binary_search_by_key(&machine, |&(id, _)| id)
                         .ok()
@@ -148,13 +204,23 @@ impl TerminalMachineProvenance {
                         ..
                     } => {
                         if candidates_sorted {
-                            let start = candidates
-                                .partition_point(|candidate| candidate.boundary < *boundary);
-                            for candidate in &candidates[start..] {
-                                if candidate.boundary != *boundary {
-                                    break;
+                            if let (Some(first), Some(last)) =
+                                (candidates.first(), candidates.last())
+                                && *boundary >= first.boundary
+                                && *boundary <= last.boundary
+                            {
+                                let start = if *boundary == first.boundary {
+                                    0
+                                } else {
+                                    candidates
+                                        .partition_point(|candidate| candidate.boundary < *boundary)
+                                };
+                                for candidate in &candidates[start..] {
+                                    if candidate.boundary != *boundary {
+                                        break;
+                                    }
+                                    visit(candidate.candidate);
                                 }
-                                visit(candidate.candidate);
                             }
                         } else if candidates.len() <= 16 {
                             for candidate in candidates {
@@ -192,7 +258,15 @@ impl TerminalMachineProvenance {
     }
 
     pub fn name(&mut self, machine: MachineId, name: String, span: Option<SourceSpan>) {
-        if self.machines.last().is_none_or(|&(last, _)| last < machine) {
+        if let Some(&(last, _)) = self.machines.last() {
+            if last < machine {
+                self.machines.push((machine, (name, span)));
+                return;
+            }
+            if last == machine {
+                return;
+            }
+        } else {
             self.machines.push((machine, (name, span)));
             return;
         }
@@ -202,7 +276,15 @@ impl TerminalMachineProvenance {
     }
 
     pub fn record_caller(&mut self, machine: MachineId, caller: MachineId) {
-        if self.callers.last().is_none_or(|&(last, _)| last < machine) {
+        if let Some(&(last, _)) = self.callers.last() {
+            if last < machine {
+                self.callers.push((machine, caller));
+                return;
+            }
+            if last == machine {
+                return;
+            }
+        } else {
             self.callers.push((machine, caller));
             return;
         }

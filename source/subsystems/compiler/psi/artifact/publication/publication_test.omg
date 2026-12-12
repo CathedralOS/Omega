@@ -159,10 +159,12 @@ public machine test_machine_provenance_root_attribution_and_wire(
     let sp3: |mp|::SourceSpanLookup = |mp|::prov_source_span(@bufs.prov_b, 3u64);
     require_true(sp3.found && sp3.span.source_id.index == 7u64 && sp3.span.span.start == 10u64 && sp3.span.span.end == 42u64);
 
-    // Other(4) and unrelated Provider(6) have no named ancestor in Entry(1)'s rooted provenance.
+    // Other(4), unrelated Provider(6), and out-of-range ids (0, 99) have no named ancestor in Entry(1)'s rooted provenance.
     let anc4: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 4u64);
     let anc6: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 6u64);
-    require_true(!anc4.found && !anc6.found);
+    let anc0: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 0u64);
+    let anc99: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 99u64);
+    require_true(!anc4.found && !anc6.found && !anc0.found && !anc99.found);
 
     // Shared source provenance must remain untouched.
     let orig1: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 1u64);
