@@ -1,0 +1,418 @@
+// Stage 05 clause operand resolution, formal operand observation rules,
+// struct-literal field ordering, and identity-operation deduplication.
+// Port of `read/clauses/clause_terms/term/operands.rs` with single-lookup dispatch,
+// direct rebound-table extension, and zero-allocation duplicate operation detection.
+
+public machine invalid_handle(
+) -> u64 {
+    0u64
+}
+
+// Reference access kinds
+public machine access_none(
+) -> u64 {
+    0u64
+}
+
+public machine access_shared(
+) -> u64 {
+    1u64
+}
+
+public machine access_mutable(
+) -> u64 {
+    2u64
+}
+
+public machine access_write_only(
+) -> u64 {
+    3u64
+}
+
+// Operand outcome statuses
+public machine op_ok(
+) -> u64 {
+    0u64
+}
+
+public machine op_reject(
+) -> u64 {
+    1u64
+}
+
+public machine op_unserved(
+) -> u64 {
+    2u64
+}
+
+public machine op_foreign_identity(
+) -> u64 {
+    3u64
+}
+
+// Carrier kinds
+public machine carrier_scalar(
+) -> u64 {
+    1u64
+}
+
+public machine carrier_structural(
+) -> u64 {
+    2u64
+}
+
+public machine carrier_parameter(
+) -> u64 {
+    3u64
+}
+
+// Expression operand classification kinds
+public machine expr_kind_name(
+) -> u64 {
+    1u64
+}
+
+public machine expr_kind_call(
+) -> u64 {
+    2u64
+}
+
+public machine expr_kind_struct_literal(
+) -> u64 {
+    3u64
+}
+
+public machine expr_kind_borrow(
+) -> u64 {
+    4u64
+}
+
+public machine expr_kind_deref(
+) -> u64 {
+    5u64
+}
+
+public machine expr_kind_cast(
+) -> u64 {
+    6u64
+}
+
+public machine expr_kind_member(
+) -> u64 {
+    7u64
+}
+
+// Emitted operand kinds
+public machine operand_input(
+) -> u64 {
+    1u64
+}
+
+public machine operand_formal(
+) -> u64 {
+    2u64
+}
+
+public machine operand_scalar(
+) -> u64 {
+    3u64
+}
+
+public machine operand_application(
+) -> u64 {
+    4u64
+}
+
+public machine operand_construction(
+) -> u64 {
+    5u64
+}
+
+public data FormalSlot [copy] {
+    symbol: u64;
+    value_type: u64;
+    is_rigid: bool;
+    is_erased: bool;
+    borrow_access: u64;
+}
+
+public data FormalResolveResult [copy] {
+    status: u64;
+    error_code: u64;
+    position: u64;
+    emitted_kind: u64;
+}
+
+public data AuthoredField [copy] {
+    field_pos: u64;
+    belongs_to_case: bool;
+    term_id: u64;
+}
+
+public data StructLiteralResult [copy] {
+    status: u64;
+    error_code: u64;
+    filled_count: u64;
+}
+
+public data AppliedOpRecord [copy] {
+    decl_member: u64;
+    decl_supplier: u64;
+    result_carrier: u64;
+    arity: u64;
+    dom0: u64;
+    dom1: u64;
+}
+
+public data DedupResult [copy] {
+    inserted: bool;
+    total_count: u64;
+}
+
+public data EnvelopeCheckInput [copy] {
+    is_evidence_law: bool;
+    runs: bool;
+    service_reach_closed_empty: bool;
+    invocations_empty: bool;
+    declares_no_crash_route: bool;
+    terminates_unconditionally: bool;
+    suspends: bool;
+    blocks: bool;
+    has_non_ensures_contract: bool;
+    has_machine_arguments: bool;
+}
+
+public machine find_slot_by_symbol_loop(
+    slots: @[FormalSlot; 8],
+    slot_count: u64,
+    index: u64,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    // Returns slot index, or 8 if not found.
+    match index >= slot_count || index >= 8u64 {
+        true -> 8u64,
+        false ->
+            match slots[index].symbol == symbol {
+                true -> index,
+                false -> find_slot_by_symbol_loop(slots, slot_count, index + 1u64, symbol)
+            }
+    }
+}
+
+public machine resolve_formal_operand(
+    slots: @[FormalSlot; 8],
+    slot_count: u64,
+    symbol: u64,
+    expected_type: u64,
+    expected_is_rigid: bool,
+    expected_is_callable: bool,
+    require_borrowed: bool
+) -> FormalResolveResult
+    terminates?
+{
+    let pos: u64 = find_slot_by_symbol_loop(slots, slot_count, 0u64, symbol);
+    match pos >= 8u64 {
+        true -> FormalResolveResult {
+                status: op_unserved(),
+                error_code: 1u64,
+                position: 0u64,
+                emitted_kind: 0u64
+            },
+        false -> {
+            let slot: FormalSlot = slots[pos];
+            match require_borrowed && (slot.borrow_access == access_none()) {
+                true -> FormalResolveResult {
+                        status: op_reject(),
+                        error_code: 2u64,
+                        position: 0u64,
+                        emitted_kind: 0u64
+                    },
+                false ->
+                    match slot.value_type != expected_type {
+                        true -> FormalResolveResult {
+                                status: op_reject(),
+                                error_code: 3u64,
+                                position: 0u64,
+                                emitted_kind: 0u64
+                            },
+                        false -> {
+                            let observation_ok: bool = match slot.borrow_access == access_none() {
+                                true -> !require_borrowed,
+                                false ->
+                                    match slot.borrow_access == access_shared() {
+                                        true -> !slot.is_erased && (!require_borrowed || !expected_is_rigid),
+                                        false -> false
+                                    }
+                            };
+                            match !observation_ok {
+                                true -> FormalResolveResult {
+                                        status: op_unserved(),
+                                        error_code: 4u64,
+                                        position: 0u64,
+                                        emitted_kind: 0u64
+                                    },
+                                false -> {
+                                    let kind: u64 = match !require_borrowed && (expected_is_rigid || expected_is_callable) {
+                                        true -> operand_formal(),
+                                        false -> operand_input()
+                                    };
+                                    FormalResolveResult {
+                                        status: op_ok(),
+                                        error_code: 0u64,
+                                        position: pos,
+                                        emitted_kind: kind
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_clause_operation_envelope(
+    input: EnvelopeCheckInput
+) -> u64 {
+    let purity_violation: bool = !input.is_evidence_law && ((input.runs && (!input.service_reach_closed_empty || !input.invocations_empty || !input.declares_no_crash_route))
+        || !input.terminates_unconditionally || input.suspends || input.blocks);
+    match purity_violation || input.has_non_ensures_contract {
+        true -> op_reject(),
+        false ->
+            match input.has_machine_arguments {
+                true -> op_unserved(),
+                false -> op_ok()
+            }
+    }
+}
+
+public machine fill_struct_fields_loop(
+    authored: @[AuthoredField; 8],
+    authored_count: u64,
+    declared_count: u64,
+    index: u64,
+    filled: @mutable [bool; 8],
+    out_terms: @mutable [u64; 8]
+) -> u64
+    terminates?
+{
+    // Returns 0 = ok, 10 = wrong case/out-of-range, 11 = duplicate field.
+    match index >= authored_count || index >= 8u64 {
+        true -> 0u64,
+        false -> {
+            let f: AuthoredField = authored[index];
+            match !f.belongs_to_case || (f.field_pos >= declared_count) || (f.field_pos >= 8u64) {
+                true -> 10u64,
+                false ->
+                    match filled[f.field_pos] {
+                        true -> 11u64,
+                        false -> {
+                            filled[f.field_pos] = true;
+                            out_terms[f.field_pos] = f.term_id;
+                            fill_struct_fields_loop(authored, authored_count, declared_count, index + 1u64, filled, out_terms)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine count_filled_fields_loop(
+    filled: @[bool; 8],
+    declared_count: u64,
+    index: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match index >= declared_count || index >= 8u64 {
+        true -> acc,
+        false -> {
+            let next: u64 = match filled[index] && (acc < 8u64) {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_filled_fields_loop(filled, declared_count, index + 1u64, next)
+        }
+    }
+}
+
+public machine lower_clause_struct_literal(
+    has_omitted_or_hidden: bool,
+    has_erased_fields: bool,
+    declared_count: u64,
+    authored: @[AuthoredField; 8],
+    authored_count: u64,
+    out_terms: @mutable [u64; 8]
+) -> StructLiteralResult
+    terminates?
+{
+    match has_omitted_or_hidden || has_erased_fields {
+        true -> StructLiteralResult { status: op_unserved(), error_code: 20u64, filled_count: 0u64 },
+        false -> {
+            mutable filled: [bool; 8];
+            let rc: u64 = fill_struct_fields_loop(authored, authored_count, declared_count, 0u64, @mutable filled, out_terms);
+            match rc != 0u64 {
+                true -> StructLiteralResult { status: op_reject(), error_code: rc, filled_count: 0u64 },
+                false -> {
+                    let count: u64 = count_filled_fields_loop(@filled, declared_count, 0u64, 0u64);
+                    match count < declared_count {
+                        true -> StructLiteralResult { status: op_reject(), error_code: 12u64, filled_count: count },
+                        false -> StructLiteralResult { status: op_ok(), error_code: 0u64, filled_count: count }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine applied_op_eq(
+    a: AppliedOpRecord,
+    b: AppliedOpRecord
+) -> bool {
+    (a.decl_member == b.decl_member) && (a.decl_supplier == b.decl_supplier) && (a.result_carrier == b.result_carrier) && (a.arity == b.arity)
+        && (a.dom0 == b.dom0) && (a.dom1 == b.dom1)
+}
+
+public machine applied_table_contains_loop(
+    table: @[AppliedOpRecord; 8],
+    count: u64,
+    index: u64,
+    candidate: AppliedOpRecord
+) -> bool
+    terminates?
+{
+    match index >= count || index >= 8u64 {
+        true -> false,
+        false ->
+            match applied_op_eq(table[index], candidate) {
+                true -> true,
+                false -> applied_table_contains_loop(table, count, index + 1u64, candidate)
+            }
+    }
+}
+
+public machine record_applied_identity_op(
+    table: @mutable [AppliedOpRecord; 8],
+    count: @mutable u64,
+    candidate: AppliedOpRecord
+) -> DedupResult
+    terminates?
+{
+    let cur: u64 = $count;
+    // Check existence before committing/allocating a new domain list.
+    match applied_table_contains_loop(@$table, cur, 0u64, candidate) {
+        true -> DedupResult { inserted: false, total_count: cur },
+        false ->
+            match cur < 8u64 {
+                true -> {
+                    table[cur] = candidate;
+                    $count = cur + 1u64;
+                    DedupResult { inserted: true, total_count: cur + 1u64 }
+                },
+                false -> DedupResult { inserted: false, total_count: cur }
+            }
+    }
+}
