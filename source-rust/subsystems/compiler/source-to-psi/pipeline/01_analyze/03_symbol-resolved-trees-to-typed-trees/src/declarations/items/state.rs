@@ -56,6 +56,15 @@ pub(crate) fn complete_state_body(
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     let statements = lowerer.source_trees.state_body(state);
+    if statements.is_empty() && lowerer.typed_trees.state_parameters(typed_state).is_empty() {
+        if !lowerer.pending_blocks.is_empty() {
+            return Err(Diagnostic::error(
+                "internal compiler error: block expression typed outside its enclosing statement",
+            )
+            .with_refusal_kind(TypingRefusalKind::BlockValuePositionInvalid));
+        }
+        return Ok(());
+    }
     let locals = LocalTypes::new(
         &lowerer.typed_trees,
         typed_state,
@@ -144,21 +153,45 @@ fn lower_body_statements(
     Ok(())
 }
 
+fn find_state_by_symbol(
+    source_trees: &resolved::SymbolResolvedTrees,
+    target_symbol: SymbolHandle,
+) -> Option<(&resolved::machine::Machine, &resolved::state::State)> {
+    if source_trees
+        .symbols
+        .symbols()
+        .nodes()
+        .is_valid(target_symbol)
+    {
+        let owner = source_trees.symbols.get(target_symbol).parent;
+        if let Some(machine) = source_trees.machine(owner)
+            && let Some(state) = source_trees
+                .machine_state_handles(machine.states)
+                .iter()
+                .map(|state| source_trees.machine_state(*state))
+                .find(|state| state.symbol == target_symbol)
+        {
+            return Some((machine, state));
+        }
+    }
+    source_trees.machines.iter().find_map(|machine| {
+        source_trees
+            .machine_state_handles(machine.states)
+            .iter()
+            .map(|state| source_trees.machine_state(*state))
+            .find(|state| state.symbol == target_symbol)
+            .map(|state| (machine, state))
+    })
+}
+
 fn proof_output_call_requires_execution(lowerer: &Lowerer, call: ExpressionHandle) -> bool {
     let typed::expression::ExpressionNode::Call(call) =
         lowerer.typed_trees.expression_table.expression(call)
     else {
         return true;
     };
-    let Some((machine, state)) = lowerer.source_trees.machines.iter().find_map(|machine| {
-        lowerer
-            .source_trees
-            .machine_state_handles(machine.states)
-            .iter()
-            .map(|state| lowerer.source_trees.machine_state(*state))
-            .find(|state| state.symbol == call.target_symbol)
-            .map(|state| (machine, state))
-    }) else {
+    let Some((machine, state)) = find_state_by_symbol(lowerer.source_trees, call.target_symbol)
+    else {
         return true;
     };
 
@@ -186,7 +219,8 @@ fn proof_output_runtime_call(
                 .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid),
         );
     };
-    let mut call_occurrences = Vec::new();
+    let mut call_occurrence_count: usize = 0;
+    let mut single_call_occurrence = None;
     for occurrence in
         expression_table(&lowerer.typed_trees).authored_selection_occurrences(call_handle)
     {
@@ -203,21 +237,23 @@ fn proof_output_runtime_call(
         };
         if selection.kind() == crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
         {
-            call_occurrences.push(occurrence);
+            if call_occurrence_count == 0 {
+                single_call_occurrence = Some(occurrence);
+            }
+            call_occurrence_count += 1;
         }
     }
     let authored_call_selection = match (call.runtime_call, call.operational_acknowledgement.origin)
     {
         (Some(_), _) => None,
         (None, CallOperationalAcknowledgementOrigin::Source) => {
-            let [occurrence] = call_occurrences.as_slice() else {
+            if call_occurrence_count != 1 {
                 return Err(Diagnostic::error(format!(
-                    "internal compiler error: proof-output call recorded {} call selections; expected 1",
-                    call_occurrences.len(),
+                    "internal compiler error: proof-output call recorded {call_occurrence_count} call selections; expected 1",
                 ))
                 .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid));
-            };
-            Some(*occurrence)
+            }
+            single_call_occurrence
         }
         (None, CallOperationalAcknowledgementOrigin::CompilerSynthesized) => None,
     };
