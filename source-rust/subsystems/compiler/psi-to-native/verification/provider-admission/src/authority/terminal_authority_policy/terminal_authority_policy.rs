@@ -253,19 +253,26 @@ pub fn terminal_authority_policy_with_rows(
             },
         }
     }
+    if explicit_rows.is_empty() {
+        return Ok(current_terminal_authority_policy());
+    }
     let mut keyed: Vec<(Vec<u8>, TerminalAuthorityPolicyRow)> = explicit_rows
         .into_iter()
         .map(|row| (terminal_mechanism_identity_bytes(row.mechanism), row))
         .collect();
-    keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    if let Some(duplicate) = keyed
-        .windows(2)
-        .find(|rows| rows[0].1.mechanism == rows[1].1.mechanism)
-        .map(|rows| rows[0].1.mechanism)
-    {
-        return Err(TerminalAuthorityPolicyBuildError::DuplicateMechanism(
-            duplicate,
-        ));
+    if keyed.len() > 1 {
+        if !keyed.is_sorted_by(|left, right| left.0 <= right.0) {
+            keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+        if let Some(duplicate) = keyed
+            .windows(2)
+            .find(|rows| rows[0].1.mechanism == rows[1].1.mechanism)
+            .map(|rows| rows[0].1.mechanism)
+        {
+            return Err(TerminalAuthorityPolicyBuildError::DuplicateMechanism(
+                duplicate,
+            ));
+        }
     }
     let identity = TerminalAuthorityPolicyIdentity::from_parts(
         TERMINAL_AUTHORITY_POLICY_VERSION,

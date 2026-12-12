@@ -1,0 +1,705 @@
+/*
+1:1 structurally total Omega port of `provider-admission`'s terminal authority policy:
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_policy/terminal_authority_policy.rs`
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_policy/classification.rs`
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_policy/host_cohorts.rs`
+
+All loops and binary searches are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_POLICY_ROWS: u64 = 16;
+public const TERMINAL_AUTHORITY_POLICY_VERSION: u64 = 16;
+
+// Target profile tags.
+public const TARGET_LINUX_X64: u64 = 1;
+public const TARGET_LINUX_ARM64: u64 = 2;
+public const TARGET_MACOS_ARM64: u64 = 3;
+public const TARGET_MACOS_X64: u64 = 4;
+public const TARGET_WINDOWS_X64: u64 = 5;
+public const TARGET_WASM32: u64 = 6;
+
+// Host authority class bitmask flags.
+public const AUTH_NONE: u64 = 0;
+public const AUTH_MACHINE_CONTROL: u64 = 1;
+public const AUTH_INTERRUPT_CONTROL: u64 = 2;
+public const AUTH_PORT_IO: u64 = 4;
+public const AUTH_PROCESS_TERMINATION: u64 = 8;
+public const AUTH_PROCESS_OUTPUT: u64 = 16;
+public const AUTH_PROCESS_INPUT: u64 = 32;
+
+// Portable filesystem authority facet bitmask flags.
+public const FACET_NONE: u64 = 0;
+public const FACET_CONTENT_READ: u64 = 1;
+public const FACET_CONTENT_WRITE: u64 = 2;
+public const FACET_METADATA_QUERY: u64 = 4;
+public const FACET_DIRECTORY_ENUMERATION: u64 = 8;
+public const FACET_NAMESPACE_MUTATION: u64 = 16;
+public const FACET_METADATA_MUTATION: u64 = 32;
+public const FACET_CREATE: u64 = 50; // ContentWrite | NamespaceMutation | MetadataMutation
+public const FACET_CREATE_DIR: u64 = 48; // NamespaceMutation | MetadataMutation
+public const FACET_ALL: u64 = 63;
+
+// Mechanism kind tags.
+public const MECH_COMPILER_INTRINSIC: u64 = 1;
+public const MECH_NORMALIZED_FOREIGN: u64 = 2;
+public const MECH_TABLE: u64 = 3;
+public const MECH_SYSCALL: u64 = 4;
+public const MECH_CHECKED_PHYSICAL: u64 = 5;
+
+// Foreign argument contract tags.
+public const FOREIGN_ARG_ADMITTED_PLAN: u64 = 1;
+public const FOREIGN_ARG_CHECKED: u64 = 2;
+
+// Checked physical operation tags.
+public const PHYSICAL_PORT_WRITE: u64 = 1;
+
+// Compiler intrinsic family tags.
+public const INTRINSIC_STATIC_INTERRUPT_INSTALL: u64 = 1;
+public const INTRINSIC_STATIC_INTERRUPT_OTHER: u64 = 2;
+public const INTRINSIC_HOSTED_EXIT: u64 = 3;
+public const INTRINSIC_HOSTED_WRITE_BYTE: u64 = 4;
+public const INTRINSIC_HOSTED_READ_BYTE: u64 = 5;
+public const INTRINSIC_TASK_OR_SEGMENT_CONTROL: u64 = 6;
+public const INTRINSIC_PURE_STORAGE_OR_ACTIVATION: u64 = 7;
+public const INTRINSIC_BUILTIN_INTERRUPT_ONLY: u64 = 8;
+public const INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT: u64 = 9;
+public const INTRINSIC_BUILTIN_MACHINE_ONLY: u64 = 10;
+public const INTRINSIC_BUILTIN_PORT_IO: u64 = 11;
+public const INTRINSIC_BUILTIN_PURE: u64 = 12;
+public const INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM: u64 = 13;
+public const INTRINSIC_FLOAT_BINARY_OR_NEG: u64 = 14;
+public const INTRINSIC_PARAM_INT_CMP: u64 = 15;
+public const INTRINSIC_PARAM_FLOAT_CONV: u64 = 16;
+public const INTRINSIC_PARAM_ACCESSOR_SCALAR: u64 = 17;
+
+// Filesystem host cohort operation tags.
+public const FS_OP_CREATE: u64 = 1;
+public const FS_OP_OPEN: u64 = 2;
+public const FS_OP_READ: u64 = 3;
+public const FS_OP_WRITE: u64 = 4;
+public const FS_OP_REMOVE: u64 = 5;
+public const FS_OP_CREATE_DIR: u64 = 6;
+public const FS_OP_SET_PERMISSIONS: u64 = 7;
+public const FS_OP_READ_METADATA: u64 = 8;
+public const FS_OP_READ_DIR: u64 = 9;
+public const FS_OP_SYNC_OR_CLOSE: u64 = 10;
+
+// Time host cohort operation tags.
+public const TIME_OP_MONOTONIC_TICKS: u64 = 1;
+public const TIME_OP_MONOTONIC_TPS: u64 = 2;
+public const TIME_OP_WALL_RAW: u64 = 3;
+public const TIME_OP_WALL_UPS: u64 = 4;
+public const TIME_OP_WALL_EPOCH_OFFSET: u64 = 5;
+public const TIME_OP_SLEEP: u64 = 6;
+
+// Darwin clock constants.
+public const DARWIN_CLOCK_TRAIT_ID: u64 = 7001;
+public const DARWIN_CLOCK_NS_METHOD: u64 = 1;
+public const DARWIN_MACH_ABS_TIME_METHOD: u64 = 2;
+public const DARWIN_LOCATOR_ARM64_CLOCK_NS: u64 = 81001;
+public const DARWIN_LOCATOR_ARM64_MACH_ABS: u64 = 81002;
+public const DARWIN_LOCATOR_X64_CLOCK_NS: u64 = 82001;
+public const DARWIN_LOCATOR_X64_MACH_ABS: u64 = 82002;
+
+// Status codes.
+public const POLICY_OK: u64 = 0;
+public const ERR_COMPILER_INTRINSIC_RESERVED: u64 = 1;
+public const ERR_EMPTY_IMPL_CONTRACT: u64 = 2;
+public const ERR_UNSUPPORTED_SYSCALL_TARGET: u64 = 3;
+public const ERR_EMPTY_CHECKED_SYSCALL_ARG: u64 = 4;
+public const ERR_EMPTY_CHECKED_FOREIGN_ARG: u64 = 5;
+public const ERR_PORT_WRITE_REQUIRES_PORT_IO: u64 = 6;
+public const ERR_DUPLICATE_MECHANISM: u64 = 7;
+public const ERR_UNCLASSIFIED: u64 = 8;
+public const ERR_ROW_CAPACITY_EXCEEDED: u64 = 9;
+public const ERR_UNKNOWN_HOST_REQUIREMENT: u64 = 10;
+
+public data MechanismIdentity [copy] {
+    kind: u64;
+    canonical_key: u64;
+    target: u64;
+    intrinsic_family: u64;
+    signature_valid: u64;
+    impl_contract_nonzero: u64;
+    arg_contract_kind: u64;
+    arg_contract_nonzero: u64;
+    authority_commitment_nonzero: u64;
+    physical_op: u64;
+    locator_digest: u64;
+}
+
+public data PolicyRow [copy] {
+    mechanism: MechanismIdentity;
+    disposition_mask: u64;
+}
+
+public data TerminalAuthorityPolicy [copy] {
+    status: u64;
+    version: u64;
+    commitment_hash: u64;
+    row_count: u64;
+    rows: [PolicyRow; 16];
+}
+
+public data ClassificationResult [copy] {
+    status: u64;
+    disposition_mask: u64;
+}
+
+public data HostCohortResult [copy] {
+    status: u64;
+    facet_mask: u64;
+}
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+// =========================================================================
+// classification.rs: closed inventory and compiler-intrinsic classification
+// =========================================================================
+
+public machine is_committed_policy_mechanism(
+    family: u64
+) -> bool {
+    family >= INTRINSIC_STATIC_INTERRUPT_INSTALL && family <= INTRINSIC_FLOAT_BINARY_OR_NEG && family != INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM
+}
+
+public machine classify_compiler_intrinsic(
+    family: u64
+) -> u64 {
+    match family == INTRINSIC_STATIC_INTERRUPT_INSTALL || family == INTRINSIC_TASK_OR_SEGMENT_CONTROL || family == INTRINSIC_BUILTIN_MACHINE_ONLY {
+        true -> AUTH_MACHINE_CONTROL,
+        _ ->
+            match family == INTRINSIC_BUILTIN_INTERRUPT_ONLY {
+                true -> AUTH_INTERRUPT_CONTROL,
+                _ ->
+                    match family == INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT {
+                        true -> AUTH_MACHINE_CONTROL | AUTH_INTERRUPT_CONTROL,
+                        _ ->
+                            match family == INTRINSIC_BUILTIN_PORT_IO {
+                                true -> AUTH_PORT_IO,
+                                _ ->
+                                    match family == INTRINSIC_HOSTED_EXIT {
+                                        true -> AUTH_PROCESS_TERMINATION,
+                                        _ ->
+                                            match family == INTRINSIC_HOSTED_WRITE_BYTE {
+                                                true -> AUTH_PROCESS_OUTPUT,
+                                                _ ->
+                                                    match family == INTRINSIC_HOSTED_READ_BYTE {
+                                                        true -> AUTH_PROCESS_INPUT,
+                                                        _ -> AUTH_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine classify_parameterized_intrinsic(
+    m: MechanismIdentity
+) -> ClassificationResult {
+    match m.intrinsic_family == INTRINSIC_PARAM_INT_CMP || m.intrinsic_family == INTRINSIC_PARAM_FLOAT_CONV {
+        true ->
+            match m.signature_valid == 1 {
+                true -> ClassificationResult { status: POLICY_OK, disposition_mask: AUTH_NONE },
+                _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
+            },
+        _ ->
+            match m.intrinsic_family == INTRINSIC_PARAM_ACCESSOR_SCALAR {
+                true ->
+                    match m.impl_contract_nonzero == 1 && m.authority_commitment_nonzero == 1 {
+                        true -> ClassificationResult { status: POLICY_OK, disposition_mask: AUTH_NONE },
+                        _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
+                    },
+                _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
+            }
+    }
+}
+
+// =========================================================================
+// terminal_authority_policy.rs: policy construction, guarded sort, lookup
+// =========================================================================
+
+machine validate_explicit_row(
+    row: PolicyRow
+) -> u64 {
+    let m: MechanismIdentity = row.mechanism;
+    match m.kind == MECH_COMPILER_INTRINSIC {
+        true -> ERR_COMPILER_INTRINSIC_RESERVED,
+        _ ->
+            match m.kind == MECH_NORMALIZED_FOREIGN {
+                true ->
+                    match m.impl_contract_nonzero == 0 {
+                        true -> ERR_EMPTY_IMPL_CONTRACT,
+                        _ ->
+                            match m.arg_contract_kind == FOREIGN_ARG_CHECKED && m.arg_contract_nonzero == 0 {
+                                true -> ERR_EMPTY_CHECKED_FOREIGN_ARG,
+                                _ -> POLICY_OK
+                            }
+                    },
+                _ ->
+                    match m.kind == MECH_TABLE {
+                        true ->
+                            match m.impl_contract_nonzero == 0 || m.authority_commitment_nonzero == 0 {
+                                true -> ERR_EMPTY_IMPL_CONTRACT,
+                                _ -> POLICY_OK
+                            },
+                        _ ->
+                            match m.kind == MECH_SYSCALL {
+                                true ->
+                                    match m.target != TARGET_LINUX_X64 && m.target != TARGET_LINUX_ARM64 {
+                                        true -> ERR_UNSUPPORTED_SYSCALL_TARGET,
+                                        _ ->
+                                            match m.arg_contract_nonzero == 0 {
+                                                true -> ERR_EMPTY_CHECKED_SYSCALL_ARG,
+                                                _ -> POLICY_OK
+                                            }
+                                    },
+                                _ ->
+                                    match m.kind == MECH_CHECKED_PHYSICAL {
+                                        true ->
+                                            match m.physical_op == PHYSICAL_PORT_WRITE && (row.disposition_mask & AUTH_PORT_IO) == 0 {
+                                                true -> ERR_PORT_WRITE_REQUIRES_PORT_IO,
+                                                _ -> POLICY_OK
+                                            },
+                                        _ -> ERR_EMPTY_IMPL_CONTRACT
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_rows_loop(
+    rows: @[PolicyRow; 16],
+    n: u64,
+    i: u64
+) -> u64
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let rc: u64 = validate_explicit_row(rows[i]);
+            match rc != POLICY_OK {
+                true -> rc,
+                _ -> validate_rows_loop(rows, n, i + 1)
+            }
+        },
+        _ -> POLICY_OK
+    }
+}
+
+machine is_sorted_by_key(
+    rows: @[PolicyRow; 16],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i + 1 < n {
+        true ->
+            match rows[i].mechanism.canonical_key <= rows[i + 1].mechanism.canonical_key {
+                true -> is_sorted_by_key(rows, n, i + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine shift_row_down(
+    rows: @mutable [PolicyRow; 16],
+    pos: u64,
+    item: PolicyRow
+)
+    requires pos < MAX_POLICY_ROWS
+    terminates by pos
+{
+    transition pos > 0 {
+        true ->
+            match rows[pos - 1].mechanism.canonical_key > item.mechanism.canonical_key {
+                true -> {
+                    rows[pos] = rows[pos - 1];
+                    shift_row_down(rows, pos - 1, item)
+                },
+                _ -> {
+                    rows[pos] = item;
+                }
+            },
+        _ -> {
+            rows[0] = item;
+        }
+    }
+}
+
+machine insertion_sort_rows(
+    rows: @mutable [PolicyRow; 16],
+    n: u64,
+    i: u64
+)
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let item: PolicyRow = rows[i];
+            shift_row_down(rows, i, item);
+            insertion_sort_rows(rows, n, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine has_duplicate_key(
+    rows: @[PolicyRow; 16],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i + 1 < n {
+        true ->
+            match rows[i].mechanism.canonical_key == rows[i + 1].mechanism.canonical_key {
+                true -> true,
+                _ -> has_duplicate_key(rows, n, i + 1)
+            },
+        _ -> false
+    }
+}
+
+machine copy_rows_loop(
+    src: @[PolicyRow; 16],
+    dst: @mutable [PolicyRow; 16],
+    n: u64,
+    i: u64
+)
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_rows_loop(src, dst, n, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine compute_commitment_loop(
+    rows: @[PolicyRow; 16],
+    n: u64,
+    i: u64,
+    acc: u64
+) -> u64
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let next_acc: u64 = acc ^ rows[i].mechanism.canonical_key ^ rows[i].disposition_mask;
+            compute_commitment_loop(rows, n, i + 1, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+public machine current_terminal_authority_policy(
+) -> TerminalAuthorityPolicy {
+    mutable policy: TerminalAuthorityPolicy;
+    policy.status = POLICY_OK;
+    policy.version = TERMINAL_AUTHORITY_POLICY_VERSION;
+    policy.commitment_hash = TERMINAL_AUTHORITY_POLICY_VERSION;
+    policy.row_count = 0;
+    policy
+}
+
+public machine terminal_authority_policy_with_rows(
+    input_rows: @[PolicyRow; 16],
+    count: u64
+) -> TerminalAuthorityPolicy {
+    let n: u64 = clamp_u64(count, MAX_POLICY_ROWS);
+    let rc: u64 = validate_rows_loop(input_rows, n, 0);
+    match rc != POLICY_OK {
+        true -> {
+            mutable err: TerminalAuthorityPolicy;
+            err.status = rc;
+            err
+        },
+        _ ->
+            match n == 0 {
+                true -> current_terminal_authority_policy(),
+                _ -> {
+                    mutable rows: [PolicyRow; 16];
+                    copy_rows_loop(input_rows, @mutable rows, n, 0);
+                    match n > 1 {
+                        true ->
+                            match !is_sorted_by_key(@rows, n, 0) {
+                                true -> insertion_sort_rows(@mutable rows, n, 1),
+                                _ -> {
+                                }
+                            },
+                        _ -> {
+                        }
+                    };
+                    match n > 1 && has_duplicate_key(@rows, n, 0) {
+                        true -> {
+                            mutable dup: TerminalAuthorityPolicy;
+                            dup.status = ERR_DUPLICATE_MECHANISM;
+                            dup
+                        },
+                        _ -> {
+                            let commitment: u64 = compute_commitment_loop(@rows, n, 0, TERMINAL_AUTHORITY_POLICY_VERSION ^ n);
+                            TerminalAuthorityPolicy {
+                                status: POLICY_OK,
+                                version: TERMINAL_AUTHORITY_POLICY_VERSION,
+                                commitment_hash: commitment,
+                                row_count: n,
+                                rows: rows
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine binary_search_policy_row(
+    rows: @[PolicyRow; 16],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> u64
+    requires lo <= hi && hi <= MAX_POLICY_ROWS
+    ensures result <= MAX_POLICY_ROWS
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let cur: u64 = rows[mid].mechanism.canonical_key;
+                    match cur == key {
+                        true -> mid,
+                        _ ->
+                            match cur < key {
+                                true -> binary_search_policy_row(rows, mid + 1, hi, key),
+                                _ -> binary_search_policy_row(rows, lo, mid, key)
+                            }
+                    }
+                },
+                _ -> MAX_POLICY_ROWS
+            }
+        },
+        _ -> MAX_POLICY_ROWS
+    }
+}
+
+public machine classify_mechanism(
+    policy: @TerminalAuthorityPolicy,
+    m: MechanismIdentity
+) -> ClassificationResult {
+    match m.kind == MECH_COMPILER_INTRINSIC {
+        true -> {
+            let param: ClassificationResult = classify_parameterized_intrinsic(m);
+            match param.status == POLICY_OK {
+                true -> param,
+                _ ->
+                    match is_committed_policy_mechanism(m.intrinsic_family) {
+                        true -> ClassificationResult {
+                                status: POLICY_OK,
+                                disposition_mask: classify_compiler_intrinsic(m.intrinsic_family)
+                            },
+                        _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
+                    }
+            }
+        },
+        _ -> {
+            let n: u64 = clamp_u64(policy.row_count, MAX_POLICY_ROWS);
+            let idx: u64 = binary_search_policy_row(@policy.rows, 0, n, m.canonical_key);
+            match idx < n {
+                true -> ClassificationResult {
+                        status: POLICY_OK,
+                        disposition_mask: policy.rows[idx].disposition_mask
+                    },
+                _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
+            }
+        }
+    }
+}
+
+machine contains_key_prefix(
+    rows: @[PolicyRow; 16],
+    n: u64,
+    key: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_POLICY_ROWS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match rows[i].mechanism.canonical_key == key {
+                true -> true,
+                _ -> contains_key_prefix(rows, n, key, i + 1)
+            },
+        _ -> false
+    }
+}
+
+machine merge_reviewed_loop(
+    incoming: @[PolicyRow; 16],
+    incoming_count: u64,
+    idx: u64,
+    buf: @mutable [PolicyRow; 16],
+    cur_count: u64
+) -> u64
+    requires incoming_count <= MAX_POLICY_ROWS && idx <= incoming_count && cur_count <= MAX_POLICY_ROWS
+    ensures result <= MAX_POLICY_ROWS + 1
+    terminates by incoming_count - idx
+{
+    transition idx < incoming_count {
+        true -> {
+            let row: PolicyRow = incoming[idx];
+            match contains_key_prefix(buf, cur_count, row.mechanism.canonical_key, 0) {
+                true -> merge_reviewed_loop(incoming, incoming_count, idx + 1, buf, cur_count),
+                _ ->
+                    match cur_count < MAX_POLICY_ROWS {
+                        true -> {
+                            buf[cur_count] = row;
+                            merge_reviewed_loop(incoming, incoming_count, idx + 1, buf, cur_count + 1)
+                        },
+                        _ -> MAX_POLICY_ROWS + 1
+                    }
+            }
+        },
+        _ -> cur_count
+    }
+}
+
+// Receiver's own rows take precedence; newly discovered reviewed rows are appended and canonicalized.
+public machine with_reviewed_operations(
+    policy: @TerminalAuthorityPolicy,
+    reviewed: @[PolicyRow; 16],
+    reviewed_count: u64
+) -> TerminalAuthorityPolicy {
+    let base_n: u64 = clamp_u64(policy.row_count, MAX_POLICY_ROWS);
+    let rev_n: u64 = clamp_u64(reviewed_count, MAX_POLICY_ROWS);
+    mutable merged: [PolicyRow; 16];
+    copy_rows_loop(@policy.rows, @mutable merged, base_n, 0);
+    let final_n: u64 = merge_reviewed_loop(reviewed, rev_n, 0, @mutable merged, base_n);
+    match final_n > MAX_POLICY_ROWS {
+        true -> {
+            mutable err: TerminalAuthorityPolicy;
+            err.status = ERR_ROW_CAPACITY_EXCEEDED;
+            err
+        },
+        _ ->
+            match final_n == base_n {
+                true -> $policy,
+                _ -> terminal_authority_policy_with_rows(@merged, final_n)
+            }
+    }
+}
+
+// =========================================================================
+// host_cohorts.rs: filesystem facets, time cohort, Darwin clock review
+// =========================================================================
+
+public machine permitted_filesystem_facets(
+    op_tag: u64
+) -> HostCohortResult {
+    match op_tag == FS_OP_CREATE {
+        true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_CREATE },
+        _ ->
+            match op_tag == FS_OP_OPEN {
+                true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_ALL },
+                _ ->
+                    match op_tag == FS_OP_READ {
+                        true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_CONTENT_READ },
+                        _ ->
+                            match op_tag == FS_OP_WRITE {
+                                true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_CONTENT_WRITE },
+                                _ ->
+                                    match op_tag == FS_OP_REMOVE {
+                                        true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_NAMESPACE_MUTATION },
+                                        _ ->
+                                            match op_tag == FS_OP_CREATE_DIR {
+                                                true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_CREATE_DIR },
+                                                _ ->
+                                                    match op_tag == FS_OP_SET_PERMISSIONS {
+                                                        true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_METADATA_MUTATION },
+                                                        _ ->
+                                                            match op_tag == FS_OP_READ_METADATA {
+                                                                true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_METADATA_QUERY },
+                                                                _ ->
+                                                                    match op_tag == FS_OP_READ_DIR {
+                                                                        true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_DIRECTORY_ENUMERATION },
+                                                                        _ ->
+                                                                            match op_tag == FS_OP_SYNC_OR_CLOSE {
+                                                                                true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_NONE },
+                                                                                _ ->
+                                                                                    HostCohortResult {
+                                                                                        status: ERR_UNKNOWN_HOST_REQUIREMENT,
+                                                                                        facet_mask: FACET_NONE
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine settled_time_host_cohort(
+    op_tag: u64
+) -> bool {
+    op_tag >= TIME_OP_MONOTONIC_TICKS && op_tag <= TIME_OP_SLEEP
+}
+
+public machine is_reviewed_darwin_clock_import(
+    m: MechanismIdentity,
+    schema_trait_id: u64,
+    owner_trait_id: u64,
+    method_tag: u64
+) -> bool {
+    match schema_trait_id != DARWIN_CLOCK_TRAIT_ID || owner_trait_id != DARWIN_CLOCK_TRAIT_ID {
+        true -> false,
+        _ ->
+            match m.kind != MECH_NORMALIZED_FOREIGN || m.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN {
+                true -> false,
+                _ ->
+                    match m.target == TARGET_MACOS_ARM64 {
+                        true ->
+                            (method_tag == DARWIN_CLOCK_NS_METHOD && m.locator_digest == DARWIN_LOCATOR_ARM64_CLOCK_NS) || (method_tag == DARWIN_MACH_ABS_TIME_METHOD
+                                && m.locator_digest == DARWIN_LOCATOR_ARM64_MACH_ABS),
+                        _ ->
+                            match m.target == TARGET_MACOS_X64 {
+                                true ->
+                                    (method_tag == DARWIN_CLOCK_NS_METHOD && m.locator_digest == DARWIN_LOCATOR_X64_CLOCK_NS) || (method_tag == DARWIN_MACH_ABS_TIME_METHOD
+                                        && m.locator_digest == DARWIN_LOCATOR_X64_MACH_ABS),
+                                _ -> false
+                            }
+                    }
+            }
+    }
+}

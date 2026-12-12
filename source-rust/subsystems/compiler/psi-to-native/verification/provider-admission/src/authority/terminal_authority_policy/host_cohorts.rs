@@ -89,12 +89,13 @@ pub fn filesystem_host_permission_rows(
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
 ) -> Result<Vec<ServiceTerminalAuthorityPermission>, UnsettledFilesystemRequirement> {
     let digest = schema.identity_digest();
-    schema
-        .declaration
-        .methods
-        .iter()
-        .map(|method| filesystem_host_permission_row(schema, digest, method, identities))
-        .collect()
+    let mut rows = Vec::with_capacity(schema.declaration.methods.len());
+    for method in &schema.declaration.methods {
+        rows.push(filesystem_host_permission_row(
+            schema, digest, method, identities,
+        )?);
+    }
+    Ok(rows)
 }
 
 fn settled_time_host_cohort(name: &str) -> bool {
@@ -130,26 +131,42 @@ pub fn time_host_permission_rows(
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
 ) -> Result<Vec<ServiceTerminalAuthorityPermission>, UnsettledTimeHostRequirement> {
     let digest = schema.identity_digest();
-    schema
-        .declaration
-        .methods
-        .iter()
-        .map(|method| time_host_permission_row(schema, digest, method, identities))
-        .collect()
+    let mut rows = Vec::with_capacity(schema.declaration.methods.len());
+    for method in &schema.declaration.methods {
+        rows.push(time_host_permission_row(
+            schema, digest, method, identities,
+        )?);
+    }
+    Ok(rows)
+}
+
+#[derive(Clone, Copy)]
+enum ReviewedDarwinClockSymbol {
+    ClockGettimeNsecNp,
+    MachAbsoluteTime,
+}
+
+impl ReviewedDarwinClockSymbol {
+    const fn symbol_bytes(self) -> &'static [u8] {
+        match self {
+            Self::ClockGettimeNsecNp => b"_clock_gettime_nsec_np",
+            Self::MachAbsoluteTime => b"_mach_absolute_time",
+        }
+    }
 }
 
 fn reviewed_darwin_clock_symbol(
     schema: &ServiceSchema,
     method: &ServiceMethod,
-) -> Option<&'static [u8]> {
+) -> Option<ReviewedDarwinClockSymbol> {
     if schema.identity_text(schema.declaration.trait_name) != DARWIN_CLOCK_TRAIT
         || method.requirement_owner.rsplit("::").next() != Some(DARWIN_CLOCK_TRAIT)
     {
         return None;
     }
     match method.name.as_str() {
-        "clock_ns" => Some(b"_clock_gettime_nsec_np"),
-        "mach_absolute_time" => Some(b"_mach_absolute_time"),
+        "clock_ns" => Some(ReviewedDarwinClockSymbol::ClockGettimeNsecNp),
+        "mach_absolute_time" => Some(ReviewedDarwinClockSymbol::MachAbsoluteTime),
         _ => None,
     }
 }
@@ -169,15 +186,51 @@ pub(super) fn darwin_libsystem_locator(
     Some(locator.identity_digest())
 }
 
-fn is_reviewed_darwin_clock_import(mechanism: TerminalMechanismIdentity, symbol: &[u8]) -> bool {
+fn cached_darwin_clock_locator(
+    target: target::TargetProfile,
+    symbol: ReviewedDarwinClockSymbol,
+) -> Option<target::ForeignLocatorIdentityDigest> {
+    use std::sync::OnceLock;
+    static LOCATORS: OnceLock<[Option<target::ForeignLocatorIdentityDigest>; 4]> = OnceLock::new();
+    let table = LOCATORS.get_or_init(|| {
+        [
+            darwin_libsystem_locator(
+                target::TargetProfile::MacosArm64,
+                ReviewedDarwinClockSymbol::ClockGettimeNsecNp.symbol_bytes(),
+            ),
+            darwin_libsystem_locator(
+                target::TargetProfile::MacosArm64,
+                ReviewedDarwinClockSymbol::MachAbsoluteTime.symbol_bytes(),
+            ),
+            darwin_libsystem_locator(
+                target::TargetProfile::MacosX64,
+                ReviewedDarwinClockSymbol::ClockGettimeNsecNp.symbol_bytes(),
+            ),
+            darwin_libsystem_locator(
+                target::TargetProfile::MacosX64,
+                ReviewedDarwinClockSymbol::MachAbsoluteTime.symbol_bytes(),
+            ),
+        ]
+    });
+    let index = match (target, symbol) {
+        (target::TargetProfile::MacosArm64, ReviewedDarwinClockSymbol::ClockGettimeNsecNp) => 0,
+        (target::TargetProfile::MacosArm64, ReviewedDarwinClockSymbol::MachAbsoluteTime) => 1,
+        (target::TargetProfile::MacosX64, ReviewedDarwinClockSymbol::ClockGettimeNsecNp) => 2,
+        (target::TargetProfile::MacosX64, ReviewedDarwinClockSymbol::MachAbsoluteTime) => 3,
+        _ => return None,
+    };
+    table[index]
+}
+
+fn is_reviewed_darwin_clock_import(
+    mechanism: TerminalMechanismIdentity,
+    symbol: ReviewedDarwinClockSymbol,
+) -> bool {
     let TerminalMechanismIdentity::NormalizedForeign(foreign) = mechanism else {
         return false;
     };
-    matches!(
-        foreign.target(),
-        target::TargetProfile::MacosArm64 | target::TargetProfile::MacosX64
-    ) && foreign.argument_contract() == NormalizedForeignArgumentContract::AdmittedPlan
-        && darwin_libsystem_locator(foreign.target(), symbol) == Some(foreign.locator_identity())
+    foreign.argument_contract() == NormalizedForeignArgumentContract::AdmittedPlan
+        && cached_darwin_clock_locator(foreign.target(), symbol) == Some(foreign.locator_identity())
 }
 
 pub(crate) fn darwin_clock_mechanism_row(
