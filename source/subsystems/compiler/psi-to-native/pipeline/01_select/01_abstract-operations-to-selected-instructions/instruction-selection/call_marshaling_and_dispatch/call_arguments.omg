@@ -1,0 +1,393 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/calls/call_arguments.rs`:
+//   - invocation provenance and memory access origin classification
+//   - scalar argument float/vec128 bank bridging and stack-spill routing
+//   - structural argument route selection (owned aggregate vs borrowed byte
+//     carrier vs borrowed pointer)
+//   - referent pointer base selection, thin-scalar load, runtime index scaling,
+//     and descriptor presentation planning
+//   - pointer argument register-copy vs outgoing stack slot placement
+
+use call_marshaling_and_dispatch.omg as dispatch;
+
+public const PROVENANCE_OPERATION: u64 = 0u64;
+public const PROVENANCE_EDGE: u64 = 1u64;
+
+public const SCALAR_ARG_REJECT: u64 = 0u64;
+public const SCALAR_ARG_VEC128_COPY: u64 = 1u64;
+public const SCALAR_ARG_F64_TO_VEC128: u64 = 2u64;
+public const SCALAR_ARG_GPR_TO_F64_TO_VEC128: u64 = 3u64;
+public const SCALAR_ARG_VEC_BRIDGE_TO_F64: u64 = 4u64;
+public const SCALAR_ARG_COPY_F64: u64 = 5u64;
+public const SCALAR_ARG_STACK_SPILL: u64 = 6u64;
+public const SCALAR_ARG_OUTGOING_FLOAT: u64 = 7u64;
+public const SCALAR_ARG_COPY_GPR: u64 = 8u64;
+
+public const STRUCTURAL_ARG_REJECT: u64 = 0u64;
+public const STRUCTURAL_ARG_OWNED_AGGREGATE: u64 = 1u64;
+public const STRUCTURAL_ARG_BORROWED_BYTE_CARRIER: u64 = 2u64;
+public const STRUCTURAL_ARG_BORROWED_POINTER: u64 = 3u64;
+
+public const BASE_POINTER_BORROWED_REFERENCE: u64 = 0u64;
+public const BASE_POINTER_VIEW_ELEMENT: u64 = 1u64;
+public const BASE_POINTER_PLACE: u64 = 2u64;
+
+public const PRESENT_SCALAR_REF_PASSTHROUGH: u64 = 0u64;
+public const PRESENT_SCALAR_REF_STAGE_CODEC: u64 = 1u64;
+public const PRESENT_FIXED_ARRAY: u64 = 2u64;
+public const PRESENT_BYTE_FIELD: u64 = 3u64;
+public const PRESENT_ADDRESS: u64 = 4u64;
+
+public const POINTER_PLACE_REGISTER_COPY: u64 = 0u64;
+public const POINTER_PLACE_OUTGOING_STACK: u64 = 1u64;
+
+public data ScalarArgumentRequest [copy] {
+    use_vector128_bank: bool;
+    is_aarch64: bool;
+    is_register_float_placement: bool;
+    has_packed_copy_128_key: bool;
+    has_float64_to_vector128_key: bool;
+    has_scalar_float_plan: bool;
+    has_copy_float64_key: bool;
+    has_live_float_register: bool;
+    has_live_float64_register: bool;
+    has_resolved_scalar: bool;
+    shape_matches_placement: bool;
+    spills_to_stack: bool;
+    has_outgoing_float_transfer: bool;
+}
+
+public data StructuralArgumentRequest [copy] {
+    place_matches: bool;
+    path_matches: bool;
+    access_matches: bool;
+    is_owned_access: bool;
+    destination_is_borrowed_reference: bool;
+    is_borrowed_byte_carrier: bool;
+    shape_byte_size: u64;
+    shape_alignment: u64;
+    destination_byte_size: u64;
+    destination_alignment: u64;
+}
+
+public data ReferentPointerRequest [copy] {
+    has_reference: bool;
+    has_explicit_referent_segment: bool;
+    reference_has_scalar_descriptor: bool;
+    path_is_empty: bool;
+    has_borrowed_scalar_source: bool;
+    has_scalar_storage_type: bool;
+    shape_is_borrowed_reference: bool;
+    shape_is_borrowed_scalar_reference: bool;
+    has_fixed_array_length: bool;
+    place_is_established_view: bool;
+    has_runtime_indices: bool;
+    has_byte_field: bool;
+    byte_field_offset: u64;
+    target_source_byte_offset: u64;
+}
+
+public data ReferentPointerPlan [copy] {
+    valid: bool;
+    needs_thin_scalar_load: bool;
+    base_pointer_source: u64;
+    needs_runtime_index_scale: bool;
+    presentation_kind: u64;
+}
+
+public data PointerPlacementPlan [copy] {
+    placement_kind: u64;
+    stack_slot_byte_size: u64;
+    stack_slot_alignment: u64;
+    stack_byte_offset: u64;
+}
+
+public machine classify_invocation_provenance(
+    site_kind: u64
+) -> u64 {
+    match site_kind == |dispatch|::SITE_OPERATION {
+        true -> PROVENANCE_OPERATION,
+        false -> PROVENANCE_EDGE
+    }
+}
+
+public machine plan_scalar_argument_transfer(
+    request: ScalarArgumentRequest
+) -> u64 {
+    let bridge_float_to_vec128: bool = request.use_vector128_bank && request.is_aarch64 && request.is_register_float_placement;
+    match bridge_float_to_vec128 {
+        true ->
+            match request.has_packed_copy_128_key && request.has_float64_to_vector128_key {
+                false -> SCALAR_ARG_REJECT,
+                true ->
+                    match request.has_live_float_register {
+                        true ->
+                            match request.shape_matches_placement {
+                                true -> SCALAR_ARG_VEC128_COPY,
+                                false -> SCALAR_ARG_REJECT
+                            },
+                        false ->
+                            match request.has_live_float64_register {
+                                true ->
+                                    match request.shape_matches_placement {
+                                        true -> SCALAR_ARG_F64_TO_VEC128,
+                                        false -> SCALAR_ARG_REJECT
+                                    },
+                                false ->
+                                    match request.has_resolved_scalar && request.shape_matches_placement && request.has_outgoing_float_transfer {
+                                        true -> SCALAR_ARG_GPR_TO_F64_TO_VEC128,
+                                        false -> SCALAR_ARG_REJECT
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match request.has_scalar_float_plan && request.is_register_float_placement && request.has_live_float_register {
+                true ->
+                    match request.shape_matches_placement {
+                        true -> SCALAR_ARG_VEC_BRIDGE_TO_F64,
+                        false -> SCALAR_ARG_REJECT
+                    },
+                false ->
+                    match request.has_scalar_float_plan && request.has_copy_float64_key && request.is_register_float_placement && request.has_live_float64_register {
+                        true ->
+                            match request.shape_matches_placement {
+                                true -> SCALAR_ARG_COPY_F64,
+                                false -> SCALAR_ARG_REJECT
+                            },
+                        false ->
+                            match request.has_resolved_scalar && request.shape_matches_placement {
+                                false -> SCALAR_ARG_REJECT,
+                                true ->
+                                    match request.spills_to_stack {
+                                        true -> SCALAR_ARG_STACK_SPILL,
+                                        false ->
+                                            match request.has_outgoing_float_transfer {
+                                                true -> SCALAR_ARG_OUTGOING_FLOAT,
+                                                false -> SCALAR_ARG_COPY_GPR
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine plan_structural_argument_route(
+    request: StructuralArgumentRequest
+) -> u64 {
+    match request.place_matches && request.path_matches && request.access_matches {
+        false -> STRUCTURAL_ARG_REJECT,
+        true ->
+            match request.is_owned_access {
+                true -> STRUCTURAL_ARG_OWNED_AGGREGATE,
+                false ->
+                    match !request.destination_is_borrowed_reference && request.is_borrowed_byte_carrier {
+                        true ->
+                            match |dispatch|::valid_borrowed_byte_carrier_transport(
+                                    request.destination_is_borrowed_reference,
+                                    request.is_borrowed_byte_carrier,
+                                    request.shape_byte_size,
+                                    request.shape_alignment,
+                                    request.destination_byte_size,
+                                    request.destination_alignment
+                                ) {
+                                true -> STRUCTURAL_ARG_BORROWED_BYTE_CARRIER,
+                                false -> STRUCTURAL_ARG_REJECT
+                            },
+                        false -> STRUCTURAL_ARG_BORROWED_POINTER
+                    }
+            }
+    }
+}
+
+public machine plan_referent_pointer_steps(
+    request: ReferentPointerRequest
+) -> ReferentPointerPlan {
+    match request.has_explicit_referent_segment && !request.has_reference {
+        true ->
+            ReferentPointerPlan {
+                valid: false,
+                needs_thin_scalar_load: false,
+                base_pointer_source: BASE_POINTER_PLACE,
+                needs_runtime_index_scale: false,
+                presentation_kind: PRESENT_ADDRESS
+            },
+        false -> {
+            let needs_thin_scalar_load: bool = match request.shape_is_borrowed_reference {
+                false -> false,
+                true ->
+                    match request.has_reference && request.reference_has_scalar_descriptor {
+                        true -> request.has_scalar_storage_type,
+                        false -> !request.has_reference && request.path_is_empty && request.has_borrowed_scalar_source
+                    }
+            };
+            let base_pointer_source: u64 = match request.has_reference {
+                true -> BASE_POINTER_BORROWED_REFERENCE,
+                false ->
+                    match (!request.path_is_empty || request.has_fixed_array_length) && request.place_is_established_view {
+                        true -> BASE_POINTER_VIEW_ELEMENT,
+                        false -> BASE_POINTER_PLACE
+                    }
+            };
+            let needs_runtime_index_scale: bool = !request.has_reference && request.has_runtime_indices;
+            match request.shape_is_borrowed_scalar_reference {
+                true -> {
+                    let passthrough: bool = (request.has_reference && request.reference_has_scalar_descriptor) || (request.path_is_empty && request.has_borrowed_scalar_source);
+                    let presentation_kind: u64 = match passthrough {
+                        true -> PRESENT_SCALAR_REF_PASSTHROUGH,
+                        false -> PRESENT_SCALAR_REF_STAGE_CODEC
+                    };
+                    ReferentPointerPlan {
+                        valid: true,
+                        needs_thin_scalar_load: needs_thin_scalar_load,
+                        base_pointer_source: base_pointer_source,
+                        needs_runtime_index_scale: needs_runtime_index_scale,
+                        presentation_kind: presentation_kind
+                    }
+                },
+                false ->
+                    match request.has_fixed_array_length {
+                        true ->
+                            ReferentPointerPlan {
+                                valid: true,
+                                needs_thin_scalar_load: needs_thin_scalar_load,
+                                base_pointer_source: base_pointer_source,
+                                needs_runtime_index_scale: needs_runtime_index_scale,
+                                presentation_kind: PRESENT_FIXED_ARRAY
+                            },
+                        false ->
+                            match !request.has_reference && request.has_byte_field {
+                                true ->
+                                    match request.byte_field_offset == request.target_source_byte_offset {
+                                        true ->
+                                            ReferentPointerPlan {
+                                                valid: true,
+                                                needs_thin_scalar_load: needs_thin_scalar_load,
+                                                base_pointer_source: base_pointer_source,
+                                                needs_runtime_index_scale: needs_runtime_index_scale,
+                                                presentation_kind: PRESENT_BYTE_FIELD
+                                            },
+                                        false ->
+                                            ReferentPointerPlan {
+                                                valid: false,
+                                                needs_thin_scalar_load: false,
+                                                base_pointer_source: base_pointer_source,
+                                                needs_runtime_index_scale: false,
+                                                presentation_kind: PRESENT_ADDRESS
+                                            }
+                                    },
+                                false ->
+                                    ReferentPointerPlan {
+                                        valid: true,
+                                        needs_thin_scalar_load: needs_thin_scalar_load,
+                                        base_pointer_source: base_pointer_source,
+                                        needs_runtime_index_scale: needs_runtime_index_scale,
+                                        presentation_kind: PRESENT_ADDRESS
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_pointer_argument_placement(
+    has_stack_pointer_offset: bool,
+    stack_byte_offset: u64
+) -> PointerPlacementPlan {
+    match has_stack_pointer_offset {
+        false ->
+            PointerPlacementPlan {
+                placement_kind: POINTER_PLACE_REGISTER_COPY,
+                stack_slot_byte_size: 0u64,
+                stack_slot_alignment: 0u64,
+                stack_byte_offset: 0u64
+            },
+        true ->
+            PointerPlacementPlan {
+                placement_kind: POINTER_PLACE_OUTGOING_STACK,
+                stack_slot_byte_size: 8u64,
+                stack_slot_alignment: 8u64,
+                stack_byte_offset: stack_byte_offset
+            }
+    }
+}
+
+machine order_is_identity_loop(
+    order: @[u64],
+    order_index: u64
+) -> bool
+    requires order_index <= order.length
+    terminates by order.length - order_index
+{
+    match order_index >= order.length {
+        true -> true,
+        false ->
+            match order[order_index] == order_index {
+                false -> false,
+                true -> order_is_identity_loop(order, order_index + 1u64)
+            }
+    }
+}
+
+machine operands_sorted_below_limit_loop(
+    operands: @[|dispatch|::ArgRegPair],
+    operand_index: u64,
+    previous_argument_index: u64,
+    order_length: u64
+) -> bool
+    requires operand_index <= operands.length
+    terminates by operands.length - operand_index
+{
+    match operand_index >= operands.length {
+        true -> true,
+        false -> {
+            let current_argument_index: u64 = operands[operand_index].arg_index;
+            match current_argument_index >= previous_argument_index && current_argument_index < order_length {
+                false -> false,
+                true -> operands_sorted_below_limit_loop(operands, operand_index + 1u64, current_argument_index, order_length)
+            }
+        }
+    }
+}
+
+machine copy_operand_registers_loop(
+    operands: @[|dispatch|::ArgRegPair],
+    operand_index: u64,
+    out_registers: @mutable [u64]
+)
+    requires operand_index <= operands.length && operands.length <= out_registers.length
+    terminates by operands.length - operand_index
+{
+    match operand_index >= operands.length {
+        true -> {
+        },
+        false -> {
+            out_registers[operand_index] = operands[operand_index].vreg;
+            copy_operand_registers_loop(operands, operand_index + 1u64, out_registers)
+        }
+    }
+}
+
+public machine register_ordered_operands_fast(
+    order: @[u64],
+    operands: @[|dispatch|::ArgRegPair],
+    out_registers: @mutable [u64]
+) -> |dispatch|::OrderedOperandsResult {
+    match operands.length == 0u64 {
+        true -> |dispatch|::OrderedOperandsResult { ok: true, count: 0u64 },
+        false ->
+            match operands.length <= out_registers.length && order_is_identity_loop(order, 0u64) && operands_sorted_below_limit_loop(
+                    operands,
+                    0u64,
+                    0u64,
+                    order.length
+                ) {
+                true -> {
+                    copy_operand_registers_loop(operands, 0u64, out_registers);
+                    |dispatch|::OrderedOperandsResult { ok: true, count: operands.length }
+                },
+                false -> |dispatch|::register_ordered_operands(order, operands, out_registers)
+            }
+    }
+}
