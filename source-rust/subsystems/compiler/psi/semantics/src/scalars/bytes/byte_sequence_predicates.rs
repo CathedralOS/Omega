@@ -752,12 +752,7 @@ type IncomingArguments<'a> = (BlockId, &'a [StructuralArgument]);
 fn incoming_arguments(machine: &TerminalMachine) -> Option<Vec<IncomingArguments<'_>>> {
     let mut incoming = Vec::new();
     for block in &machine.blocks {
-        let edges = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if edges.len() != arguments.len() {
-            return None;
-        }
-        for ((_, target), arguments) in edges.into_iter().zip(arguments) {
+        for (_, target, arguments) in block.terminator.successor_edge_transfers() {
             incoming.push((target, arguments));
         }
     }

@@ -436,7 +436,7 @@ fn derive_with<'a>(
         let mut incoming: Vec<(BlockId, usize)> = vec![(header, 0usize)];
         let mut pending = vec![header];
         while let Some(id) = pending.pop() {
-            for (_, target) in machine.block(&id)?.terminator.successor_edges() {
+            for (_, target) in machine.block(&id)?.terminator.successor_edge_iter() {
                 if !internal_edge(target) {
                     continue;
                 }
@@ -460,7 +460,7 @@ fn derive_with<'a>(
             let block = machine.block(&id)?;
             analysis.block(block)?;
             done += 1;
-            for (_, target) in block.terminator.successor_edges() {
+            for (_, target) in block.terminator.successor_edge_iter() {
                 if !internal_edge(target) {
                     continue;
                 }

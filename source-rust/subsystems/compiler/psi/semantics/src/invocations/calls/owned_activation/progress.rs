@@ -413,7 +413,7 @@ fn machine_may_return_without_parking(
             | Terminator::ReturnUnit { .. }
             | Terminator::ReturnStructural { .. } => return Ok(true),
             _ => {
-                for (_, successor) in block.terminator.successor_edges() {
+                for (_, successor) in block.terminator.successor_edge_iter() {
                     if let Some(next) = block_index.get(successor) {
                         stack.push(next);
                     }
@@ -441,7 +441,7 @@ fn has_step_cut_cfg_cycle(
         if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
             continue;
         }
-        for (_, successor) in block.terminator.successor_edges() {
+        for (_, successor) in block.terminator.successor_edge_iter() {
             if let Some(next) = block_index.get(successor) {
                 adj[i].push(next);
             }
@@ -519,7 +519,7 @@ fn step_cut_entry_callees(
         if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
             push_callee(*callee);
         }
-        for (_, successor) in block.terminator.successor_edges() {
+        for (_, successor) in block.terminator.successor_edge_iter() {
             if let Some(next) = block_index.get(successor) {
                 stack.push(next);
             }

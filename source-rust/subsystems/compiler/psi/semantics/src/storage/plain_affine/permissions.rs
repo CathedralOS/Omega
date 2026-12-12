@@ -60,12 +60,7 @@ pub(crate) fn validate_carried_permissions(
         return Err("carried permission bindings are not strictly ordered");
     }
     for block in &machine.blocks {
-        let edges = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if edges.len() != arguments.len() {
-            return Err("a structural successor has no complete argument roster");
-        }
-        for ((_, target), arguments) in edges.into_iter().zip(arguments) {
+        for (_, target, arguments) in block.terminator.successor_edge_transfers() {
             let target = machine
                 .blocks
                 .binary_search_by_key(&target, |block| block.id)

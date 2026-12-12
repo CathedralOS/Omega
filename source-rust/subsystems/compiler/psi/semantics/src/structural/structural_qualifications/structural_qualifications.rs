@@ -625,15 +625,7 @@ pub fn byte_qualification_change_judgments_in(
                 machine: Some(machine.id),
                 detail: "byte qualification cut exceeds descriptor coordinates",
             })?;
-        let edges = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if edges.len() != arguments.len() {
-            return malformed(
-                Some(machine.id),
-                "byte qualification successor lost its edge",
-            );
-        }
-        for ((edge, target), arguments) in edges.into_iter().zip(arguments) {
+        for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
             let target = machine.block(&target).ok_or(StructuralQualificationError {
                 violation: None,
                 machine: Some(machine.id),
