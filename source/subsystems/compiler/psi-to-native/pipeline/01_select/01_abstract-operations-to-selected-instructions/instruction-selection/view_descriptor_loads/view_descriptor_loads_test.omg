@@ -1,0 +1,159 @@
+use view_descriptor_loads.omg as vdl;
+
+public trait ViewDescriptorLoadsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_fp_budgets_and_pure_expr_canonicalization()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF) == 10u64);
+    require_true(|vdl|::max_cross_call_fp_constants(10u64) == 3u64);
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_AARCH64, |vdl|::FMT_MACHO) == 8u64);
+    require_true(|vdl|::max_cross_call_fp_constants(8u64) == 2u64);
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_ELF) == 0u64);
+    require_true(|vdl|::max_cross_call_fp_constants(0u64) == 0u64);
+
+    require_true(|vdl|::pure_expr_is_same_block_only(|vdl|::EXPR_MATERIALIZE_I64));
+    require_true(!|vdl|::pure_expr_is_same_block_only(|vdl|::EXPR_ADD_I64));
+
+    // Commutative AddI64 canonicalizes operand order (7, 3) -> (3, 7); non-commutative SubI64 preserves (7, 3).
+    let add_key: |vdl|::PureExprKey = |vdl|::canonicalize_pure_expr(|vdl|::EXPR_ADD_I64, 7u32, 3u32, 0u32, 0u64);
+    require_true(add_key.operand0 == 3u32 && add_key.operand1 == 7u32);
+    let sub_key: |vdl|::PureExprKey = |vdl|::canonicalize_pure_expr(|vdl|::EXPR_SUB_I64, 7u32, 3u32, 0u32, 0u64);
+    require_true(sub_key.operand0 == 7u32 && sub_key.operand1 == 3u32);
+}
+
+public machine test_dominators_loops_call_free_and_invalidation()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // CFG with diamond + natural loop:
+    // B0 (entry) -> B1, B2
+    // B1 -> B3
+    // B2 -> B3
+    // B3 (loop header) -> B4, B5
+    // B4 (loop latch) -> B3
+    // B5 (exit)
+    let blocks: [|vdl|::BlockEdges; 6] = [
+        |vdl|::BlockEdges {
+            succ_start: 0u64,
+            succ_count: 2u64,
+            pred_start: 0u64,
+            pred_count: 0u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 2u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 1u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 3u64,
+            succ_count: 1u64,
+            pred_start: 1u64,
+            pred_count: 1u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 4u64,
+            succ_count: 2u64,
+            pred_start: 2u64,
+            pred_count: 3u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 6u64,
+            succ_count: 1u64,
+            pred_start: 5u64,
+            pred_count: 1u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 7u64,
+            succ_count: 0u64,
+            pred_start: 6u64,
+            pred_count: 1u64
+        }
+    ];
+    let succ_pool: [u64; 7] = [1u64, 2u64, 3u64, 3u64, 4u64, 5u64, 3u64];
+    let pred_pool: [u64; 7] = [0u64, 0u64, 1u64, 2u64, 4u64, 3u64, 3u64];
+    let rpo_order: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
+    let rpo_num: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
+    mutable idom: [u64; 6];
+    mutable in_loop: [bool; 6];
+    mutable worklist: [u64; 6];
+
+    let iters: u64 = |vdl|::compute_dominators_and_loops(
+        @blocks[..],
+        @succ_pool[..],
+        @pred_pool[..],
+        0u64,
+        @rpo_order[..],
+        6u64,
+        @rpo_num[..],
+        @mutable idom[..],
+        @mutable in_loop[..],
+        @mutable worklist[..]
+    );
+    require_true(iters >= 1u64);
+    require_true(idom[0u64] == 0u64 && idom[1u64] == 0u64 && idom[2u64] == 0u64 && idom[3u64] == 0u64 && idom[4u64] == 3u64 && idom[5u64] == 3u64);
+    require_true(!in_loop[0u64] && !in_loop[1u64] && !in_loop[2u64] && in_loop[3u64] && in_loop[4u64] && !in_loop[5u64]);
+
+    // Call-free dominance path check: B2 has a call, so B0 -> B3 is NOT call-free, while B3 -> B5 IS call-free.
+    let has_call: [bool; 6] = [false, false, true, false, false, false];
+    mutable marks: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable rstack: [u64; 6];
+    require_true(!|vdl|::is_call_free_from_idom(@blocks[..], @pred_pool[..], @has_call[..], true, 0u64, 3u64, @mutable marks[..], 1u32, @mutable rstack[..]));
+    require_true(|vdl|::is_call_free_from_idom(@blocks[..], @pred_pool[..], @has_call[..], true, 3u64, 5u64, @mutable marks[..], 2u32, @mutable rstack[..]));
+
+    // Descriptor word invalidation:
+    // Entry 0: immutable param place 1 (no local slot)
+    // Entry 1: local slot 4 (place 2)
+    mutable avail: [|vdl|::DescriptorWordEntry; 2] = [
+        |vdl|::DescriptorWordEntry {
+            place_id: 1u32,
+            has_local_slot: false,
+            local_slot: 0u32,
+            byte_offset: 0u32,
+            value_register: 10u32,
+            is_function_immutable: true
+        },
+        |vdl|::DescriptorWordEntry {
+            place_id: 2u32,
+            has_local_slot: true,
+            local_slot: 4u32,
+            byte_offset: 8u32,
+            value_register: 11u32,
+            is_function_immutable: true
+        }
+    ];
+    // Backing-element write preserves BOTH descriptors.
+    let c0: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], 2u64, false, 0u32, |vdl|::EVENT_BACKING_ELEMENT_WRITE, 0u32);
+    require_true(c0 == 2u64);
+    // Internal Omega call keeps immutable param (Entry 0) and evicts local slot (Entry 1).
+    let c1: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], c0, false, 0u32, |vdl|::EVENT_INTERNAL_OMEGA_CALL, 0u32);
+    require_true(c1 == 1u64 && avail[0u64].place_id == 1u32);
+    // WritePlace(1) evicts Entry 0.
+    let c2: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], c1, false, 0u32, |vdl|::EVENT_WRITE_PLACE, 1u32);
+    require_true(c2 == 0u64);
+}
