@@ -411,7 +411,7 @@ pub(super) fn split_aarch64_large_address_offsets(
     changed
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum PureKey {
     AddressOffset {
         base: VirtualRegisterId,
@@ -555,7 +555,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
 
     let mut any_changed = false;
     // Reusable per-block scratch buffers and O(1) stamp-cleared replacement table.
-    let mut seen: Vec<(PureKey, VirtualRegisterId, usize)> = Vec::new();
+    let mut seen: super::FlatMap<PureKey, (VirtualRegisterId, usize)> = super::FlatMap::new();
     let mut repl_map: StampMap<VirtualRegisterId> = StampMap::new();
     let mut delete: Vec<bool> = Vec::new();
     let mut prov_moves: Vec<(usize, usize)> = Vec::new();
@@ -640,26 +640,25 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 };
 
                 if let (Some(k), Some(dst)) = (key, dst) {
-                    if let Some(entry) = seen.iter_mut().find(|(sk, _, _)| *sk == k) {
+                    if let Some(entry) = seen.get_mut(&k) {
                         let local_only = matches!(
                             use_scope.get(dst.0 as usize).copied().flatten(),
                             Some(Some(ub)) if ub == b_idx
                         );
                         if local_only
                             && (dst.0 as usize) <= max_vreg
-                            && i - entry.2 <= max_dist
+                            && i - entry.1 <= max_dist
                             && !other_origin_depends(inst.id, dst)
                         {
-                            repl_map.insert(dst.0, entry.1);
+                            repl_map.insert(dst.0, entry.0);
                             block_replaced = true;
                             delete[i] = true;
-                            prov_moves.push((i, entry.2));
+                            prov_moves.push((i, entry.1));
                             continue;
                         }
-                        entry.1 = dst;
-                        entry.2 = i;
+                        *entry = (dst, i);
                     } else {
-                        seen.push((k, dst, i));
+                        seen.insert(k, (dst, i));
                     }
                 }
             }
