@@ -298,21 +298,45 @@ public machine find_enclosing_default(
     requires symbols.length <= 1048576u64
     requires rows.length <= 1048576u64
 {
-    walk(symbols, rows, owner, declaring, symbols.length)
+    mutable seen: [u32; 64];
+    walk(symbols, rows, owner, declaring, @mutable seen, 0u64)
+    machine seen_sym(
+        seen: @[u32; 64],
+        seen_len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires seen_len <= 64u64
+        requires idx <= seen_len
+        terminates by seen_len - idx
+    {
+        transition idx == seen_len {
+            true -> false,
+            false -> {
+                transition seen[idx] == target {
+                    true -> true,
+                    false -> seen_sym(seen, seen_len, target, idx + 1u64)
+                }
+            }
+        }
+    }
     machine walk(
         symbols: @[SymbolInfo],
         rows: @[ConformanceRowEntry],
         cur: u32,
         declaring: u32,
-        fuel: u64
+        seen: @mutable [u32; 64],
+        seen_len: u64
     ) -> EnclosingLookup
         requires symbols.length <= 1048576u64
         requires rows.length <= 1048576u64
-        terminates by fuel
+        requires seen_len <= 64u64
+        terminates by 64u64 - seen_len
     {
         let idx: u64 = cur as u64;
-        transition fuel > 0u64 && cur > 0u32 && idx < symbols.length {
+        transition seen_len < 64u64 && cur > 0u32 && idx < symbols.length && !seen_sym(seen, seen_len, cur, 0u64) {
             true -> {
+                seen[seen_len] = cur;
                 let info: SymbolInfo = symbols[idx];
                 transition info.has_owned_row {
                     true -> {
@@ -351,7 +375,7 @@ public machine find_enclosing_default(
                                 }
                         }
                     },
-                    false -> walk(symbols, rows, info.parent, declaring, fuel - 1u64)
+                    false -> walk(symbols, rows, info.parent, declaring, seen, seen_len + 1u64)
                 }
             },
             false -> EnclosingLookup {

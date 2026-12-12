@@ -652,15 +652,37 @@ public machine resolve_default_owner(
 ) -> DefaultOwnerResult {
     scan_owners(parents, candidate_owners, declaring_trait, demanded_mask, has_demand_filter, 0u64, false, 0u32, 0u32)
 
+    machine seen_u32_32(
+        seen: @[u32; 32],
+        len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires len <= 32u64
+        requires idx <= len
+        terminates by len - idx
+    {
+        transition idx == len {
+            true -> false,
+            _ ->
+                match seen[idx] == target {
+                    true -> true,
+                    _ -> seen_u32_32(seen, len, target, idx + 1u64)
+                }
+        }
+    }
+
     machine find_enclosing(
         parents: @[DefaultParentEdge],
         cur: u32,
         declaring_trait: u32,
-        fuel: u32
+        seen: @mutable [u32; 32],
+        seen_len: u64
     ) -> DefaultOwnerResult
-        terminates by fuel
+        requires seen_len <= 32u64
+        terminates by 32u64 - seen_len
     {
-        transition fuel == 0u32 || cur == 0u32 {
+        transition seen_len == 32u64 || cur == 0u32 {
             true -> DefaultOwnerResult {
                     status: SPEC_OK,
                     found: false,
@@ -669,7 +691,7 @@ public machine resolve_default_owner(
                 },
             _ -> {
                 let ci: u64 = cur as u64;
-                match ci >= parents.length {
+                match ci >= parents.length || seen_u32_32(seen, seen_len, cur, 0u64) {
                     true -> DefaultOwnerResult {
                             status: SPEC_OK,
                             found: false,
@@ -677,6 +699,7 @@ public machine resolve_default_owner(
                             requirement: 0u32
                         },
                     _ -> {
+                        seen[seen_len] = cur;
                         let edge: DefaultParentEdge = parents[ci];
                         match edge.is_trait_default {
                             true ->
@@ -694,7 +717,7 @@ public machine resolve_default_owner(
                                             requirement: 0u32
                                         }
                                 },
-                            _ -> find_enclosing(parents, edge.parent_symbol, declaring_trait, fuel - 1u32)
+                            _ -> find_enclosing(parents, edge.parent_symbol, declaring_trait, seen, seen_len + 1u64)
                         }
                     }
                 }
@@ -718,7 +741,8 @@ public machine resolve_default_owner(
     {
         transition i < owners.length {
             true -> {
-                let enc: DefaultOwnerResult = find_enclosing(parents, owners[i], declaring_trait, 32u32);
+                mutable seen: [u32; 32];
+                let enc: DefaultOwnerResult = find_enclosing(parents, owners[i], declaring_trait, @mutable seen, 0u64);
                 let is_demanded: bool = match !has_demand_filter {
                     true -> true,
                     _ ->
@@ -769,25 +793,49 @@ public machine resolve_callable_contract(
     type_refs: @[|ifam|::TypeRefNode],
     carrier: u32
 ) -> CallableContractResult {
-    peel(type_refs, carrier, 32u32)
+    mutable seen: [u32; 32];
+    peel(type_refs, carrier, @mutable seen, 0u64)
+
+    machine seen_ref(
+        seen: @[u32; 32],
+        len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires len <= 32u64
+        requires idx <= len
+        terminates by len - idx
+    {
+        transition idx == len {
+            true -> false,
+            _ ->
+                match seen[idx] == target {
+                    true -> true,
+                    _ -> seen_ref(seen, len, target, idx + 1u64)
+                }
+        }
+    }
 
     machine peel(
         type_refs: @[|ifam|::TypeRefNode],
         cur: u32,
-        fuel: u32
+        seen: @mutable [u32; 32],
+        seen_len: u64
     ) -> CallableContractResult
-        terminates by fuel
+        requires seen_len <= 32u64
+        terminates by 32u64 - seen_len
     {
-        transition fuel == 0u32 {
+        transition seen_len == 32u64 {
             true -> CallableContractResult { found: false, contract_handle: 0u32 },
             _ -> {
                 let ci: u64 = cur as u64;
-                match ci >= type_refs.length {
+                match ci >= type_refs.length || seen_ref(seen, seen_len, cur, 0u64) {
                     true -> CallableContractResult { found: false, contract_handle: 0u32 },
                     _ -> {
+                        seen[seen_len] = cur;
                         let tr: |ifam|::TypeRefNode = type_refs[ci];
                         match tr.tag == |ifam|::TY_CONSTRAINED {
-                            true -> peel(type_refs, tr.inner_ref, fuel - 1u32),
+                            true -> peel(type_refs, tr.inner_ref, seen, seen_len + 1u64),
                             _ ->
                                 match tr.tag == |ifam|::TY_CALLABLE {
                                     true -> CallableContractResult { found: true, contract_handle: tr.symbol },

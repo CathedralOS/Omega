@@ -229,8 +229,28 @@ public machine collect_late_static_selections(
             // Push timer_slot_root first, then registrar_root so registrar_root pops first (matching Rust order).
             work_stack[0u64] = timer_slot_root;
             work_stack[1u64] = registrar_root;
-            let fuel: u64 = nodes.length + arg_children.length + 4u64;
-            drain(nodes, arg_children, work_stack, 2u64, out_pairs, init_res.count, fuel)
+            mutable seen: [u32; 256];
+            drain(nodes, arg_children, work_stack, 2u64, out_pairs, init_res.count, @mutable seen, 0u64)
+        }
+    }
+    machine seen_node(
+        seen: @[u32; 256],
+        seen_len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires seen_len <= 256u64
+        requires idx <= seen_len
+        terminates by seen_len - idx
+    {
+        transition idx == seen_len {
+            true -> false,
+            false -> {
+                transition seen[idx] == target {
+                    true -> true,
+                    false -> seen_node(seen, seen_len, target, idx + 1u64)
+                }
+            }
         }
     }
     machine push_children_rev(
@@ -269,7 +289,8 @@ public machine collect_late_static_selections(
         sp: u64,
         out_pairs: @mutable [LateSelectionPair],
         count: u64,
-        fuel: u64
+        seen: @mutable [u32; 256],
+        seen_len: u64
     ) -> LateSelectionCollectResult
         requires nodes.length <= 1048576u64
         requires arg_children.length <= 1048576u64
@@ -277,44 +298,53 @@ public machine collect_late_static_selections(
         requires sp <= work_stack.length
         requires out_pairs.length <= 1048576u64
         requires count <= out_pairs.length
-        terminates by fuel
+        requires seen_len <= 256u64
+        terminates by 1048577u64 * (256u64 - seen_len) + sp
     {
-        transition sp == 0u64 || fuel == 0u64 {
+        transition sp == 0u64 {
             true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
             false -> {
                 let next_sp0: u64 = sp - 1u64;
-                let node_id: u64 = work_stack[next_sp0] as u64;
-                transition node_id < nodes.length {
-                    false -> drain(nodes, arg_children, work_stack, next_sp0, out_pairs, count, fuel - 1u64),
-                    true -> {
-                        let node: StaticArgNode = nodes[node_id];
-                        transition node.has_authored_selection && count >= out_pairs.length {
-                            true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count },
-                            false -> {
-                                let next_count: u64 = match node.has_authored_selection && count < out_pairs.length {
-                                    true -> {
-                                        out_pairs[count] = LateSelectionPair { occurrence: node.authored_occurrence, symbol: node.symbol };
-                                        count + 1u64
-                                    },
-                                    false -> count
-                                };
-                                // Push member first so nested arguments pop before member (matching Rust DFS order).
-                                let sp1: u64 = match node.has_member && next_sp0 < work_stack.length {
-                                    true -> {
-                                        work_stack[next_sp0] = node.member_node;
-                                        next_sp0 + 1u64
-                                    },
-                                    false -> next_sp0
-                                };
-                                let st: u64 = node.arg_start as u64;
-                                let ln: u64 = node.arg_len as u64;
-                                let sp2: u64 = match st <= arg_children.length && ln <= arg_children.length - st {
-                                    true -> push_children_rev(arg_children, st, ln, work_stack, sp1),
-                                    false -> sp1
-                                };
-                                transition sp2 <= work_stack.length && next_count <= out_pairs.length {
-                                    true -> drain(nodes, arg_children, work_stack, sp2, out_pairs, next_count, fuel - 1u64),
-                                    false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
+                let node_raw: u32 = work_stack[next_sp0];
+                let node_id: u64 = node_raw as u64;
+                transition node_id >= nodes.length || seen_node(seen, seen_len, node_raw, 0u64) {
+                    true -> drain(nodes, arg_children, work_stack, next_sp0, out_pairs, count, seen, seen_len),
+                    false -> {
+                        transition seen_len < 256u64 {
+                            false -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
+                            true -> {
+                                seen[seen_len] = node_raw;
+                                let next_seen: u64 = seen_len + 1u64;
+                                let node: StaticArgNode = nodes[node_id];
+                                transition node.has_authored_selection && count >= out_pairs.length {
+                                    true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count },
+                                    false -> {
+                                        let next_count: u64 = match node.has_authored_selection && count < out_pairs.length {
+                                            true -> {
+                                                out_pairs[count] = LateSelectionPair { occurrence: node.authored_occurrence, symbol: node.symbol };
+                                                count + 1u64
+                                            },
+                                            false -> count
+                                        };
+                                        // Push member first so nested arguments pop before member (matching Rust DFS order).
+                                        let sp1: u64 = match node.has_member && next_sp0 < work_stack.length {
+                                            true -> {
+                                                work_stack[next_sp0] = node.member_node;
+                                                next_sp0 + 1u64
+                                            },
+                                            false -> next_sp0
+                                        };
+                                        let st: u64 = node.arg_start as u64;
+                                        let ln: u64 = node.arg_len as u64;
+                                        let sp2: u64 = match st <= arg_children.length && ln <= arg_children.length - st {
+                                            true -> push_children_rev(arg_children, st, ln, work_stack, sp1),
+                                            false -> sp1
+                                        };
+                                        transition sp2 <= work_stack.length && next_count <= out_pairs.length && 1048577u64 * (256u64 - next_seen) + sp2 < 1048577u64 * (256u64 - seen_len) + sp {
+                                            true -> drain(nodes, arg_children, work_stack, sp2, out_pairs, next_count, seen, next_seen),
+                                            false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -625,16 +625,17 @@ machine scan_duplicate_overloads(
         false -> {
             let row: OverloadGroupEntry = entries[cursor];
             let same_bucket: bool = has_bucket && (row.bucket_key == bucket_key);
-            let active_start: u64 = match same_bucket {
-                true -> bucket_start,
-                false -> cursor
-            };
             let is_valid_id: bool = row.callable_identity != CALL_SEL_ABSENT;
             let better_ordinal: bool = !found || (row.ordinal < earliest_ordinal);
-            let is_dup: bool = same_bucket && is_valid_id && better_ordinal && scan_bucket_identity(entries, active_start, cursor, row.callable_identity);
-            transition is_dup {
-                true -> scan_duplicate_overloads(entries, cursor + 1u64, active_start, true, row.bucket_key, true, row.ordinal, row.callable_identity),
-                false -> scan_duplicate_overloads(entries, cursor + 1u64, active_start, true, row.bucket_key, found, earliest_ordinal, dup_identity)
+            transition same_bucket {
+                true -> {
+                    let is_dup: bool = is_valid_id && better_ordinal && scan_bucket_identity(entries, bucket_start, cursor, row.callable_identity);
+                    transition is_dup {
+                        true -> scan_duplicate_overloads(entries, cursor + 1u64, bucket_start, true, row.bucket_key, true, row.ordinal, row.callable_identity),
+                        false -> scan_duplicate_overloads(entries, cursor + 1u64, bucket_start, true, row.bucket_key, found, earliest_ordinal, dup_identity)
+                    }
+                },
+                false -> scan_duplicate_overloads(entries, cursor + 1u64, cursor, true, row.bucket_key, found, earliest_ordinal, dup_identity)
             }
         }
     }
@@ -708,19 +709,18 @@ machine bfs_visible_traits(
     edges: @[TraitParentEdge],
     visited_out: @mutable [u32],
     read_cursor: u64,
-    visited_count: u64,
-    fuel: u64
+    visited_count: u64
 ) -> u64
     requires read_cursor <= visited_count
     requires visited_count <= visited_out.length
-    terminates by fuel
+    terminates by visited_out.length - read_cursor
 {
-    transition (fuel == 0u64) || (read_cursor == visited_count) {
+    transition read_cursor == visited_count {
         true -> visited_count,
         false -> {
             let current: u32 = visited_out[read_cursor];
             let next_count: u64 = expand_trait_edges(edges, current, 0u64, visited_out, visited_count);
-            bfs_visible_traits(edges, visited_out, read_cursor + 1u64, next_count, fuel - 1u64)
+            bfs_visible_traits(edges, visited_out, read_cursor + 1u64, next_count)
         }
     }
 }
@@ -734,9 +734,8 @@ public machine collect_visible_traits_closure(
     transition (start_trait == CALL_SEL_ABSENT) || (visited_out.length == 0u64) {
         true -> 0u64,
         false -> {
-            let max_steps: u64 = visited_out.length;
             visited_out[0u64] = start_trait;
-            bfs_visible_traits(edges, visited_out, 0u64, 1u64, max_steps)
+            bfs_visible_traits(edges, visited_out, 0u64, 1u64)
         }
     }
 }

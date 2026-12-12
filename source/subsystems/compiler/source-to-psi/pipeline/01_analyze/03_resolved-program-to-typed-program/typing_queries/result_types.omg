@@ -282,14 +282,13 @@ machine walk_conformance_traits(
     visited: @mutable [u32],
     read_cursor: u64,
     visited_count: u64,
-    acc: ReqMatchAccum,
-    fuel: u64
+    acc: ReqMatchAccum
 ) -> UniqueRequirementResult
     requires read_cursor <= visited_count
     requires visited_count <= visited.length
-    terminates by fuel
+    terminates by visited.length - read_cursor
 {
-    transition (fuel == 0u64) || (read_cursor == visited_count) {
+    transition read_cursor == visited_count {
         true -> {
             let ok: bool = acc.has_match && !acc.ambiguous && (acc.ret_type != RESULT_ABSENT);
             transition ok {
@@ -316,7 +315,7 @@ machine walk_conformance_traits(
                     },
                 false -> {
                     let next_count: u64 = enqueue_trait_parents(edges, current_trait, 0u64, visited, visited_count);
-                    walk_conformance_traits(requirements, edges, target_name_hash, visited, read_cursor + 1u64, next_count, next_acc, fuel - 1u64)
+                    walk_conformance_traits(requirements, edges, target_name_hash, visited, read_cursor + 1u64, next_count, next_acc)
                 }
             }
         }
@@ -339,7 +338,6 @@ public machine select_unique_conformance_requirement(
                 return_type: RESULT_ABSENT
             },
         false -> {
-            let max_steps: u64 = visited_scratch.length;
             visited_scratch[0u64] = root_trait;
             walk_conformance_traits(
                 requirements,
@@ -353,8 +351,7 @@ public machine select_unique_conformance_requirement(
                     has_match: false,
                     req_symbol: RESULT_ABSENT,
                     ret_type: RESULT_ABSENT
-                },
-                max_steps
+                }
             )
         }
     }
@@ -416,20 +413,47 @@ machine push_generic_args(
     }
 }
 
+machine pair_already_seen(
+    seen_formal: @[u32; 64],
+    seen_concrete: @[u32; 64],
+    seen_len: u64,
+    formal: u32,
+    concrete: u32,
+    idx: u64
+) -> bool
+    requires seen_len <= 64u64
+    requires idx <= seen_len
+    terminates by seen_len - idx
+{
+    transition idx == seen_len {
+        true -> false,
+        false -> {
+            transition seen_formal[idx] == formal && seen_concrete[idx] == concrete {
+                true -> true,
+                false -> pair_already_seen(seen_formal, seen_concrete, seen_len, formal, concrete, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine drain_type_arg_inference(
     nodes: @[InferTypeNode],
     child_args: @[u32],
     param_symbols: @[u32],
     substitutions: @mutable [u32],
     stack: @mutable [TypePairWork],
-    depth: u64,
-    fuel: u32
+    seen_formal: @mutable [u32; 64],
+    seen_concrete: @mutable [u32; 64],
+    seen_len: u64,
+    depth: u64
 )
     requires param_symbols.length == substitutions.length
+    requires stack.length <= 1048576u64
+    requires seen_len <= 64u64
     requires depth <= stack.length
-    terminates by fuel
+    terminates by 1048577u64 * (64u64 - seen_len) + depth
 {
-    transition (fuel == 0u32) || (depth == 0u64) {
+    transition depth == 0u64 {
         true -> {
         },
         false -> {
@@ -438,99 +462,88 @@ machine drain_type_arg_inference(
             let f_idx: u64 = pair.formal as u64;
             let c_idx: u64 = pair.concrete as u64;
             let valid: bool = (f_idx < nodes.length) && (c_idx < nodes.length);
-            transition valid {
-                false -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32),
-                true -> {
-                    let f_node: InferTypeNode = nodes[f_idx];
-                    let c_node: InferTypeNode = nodes[c_idx];
-                    transition f_node.kind == TNODE_NAMED {
+            transition !valid || pair_already_seen(seen_formal, seen_concrete, seen_len, pair.formal, pair.concrete, 0u64) {
+                true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, seen_formal, seen_concrete, seen_len, top),
+                false -> {
+                    transition seen_len < 64u64 {
+                        false -> {
+                        },
                         true -> {
-                            let slot: u64 = find_param_index(param_symbols, f_node.symbol, 0u64);
-                            transition slot < substitutions.length {
+                            seen_formal[seen_len] = pair.formal;
+                            seen_concrete[seen_len] = pair.concrete;
+                            let next_seen: u64 = seen_len + 1u64;
+                            let f_node: InferTypeNode = nodes[f_idx];
+                            let c_node: InferTypeNode = nodes[c_idx];
+                            let next_depth: u64 = match f_node.kind == TNODE_NAMED {
                                 true -> {
-                                    transition substitutions[slot] == RESULT_ABSENT {
+                                    let slot: u64 = find_param_index(param_symbols, f_node.symbol, 0u64);
+                                    match slot < substitutions.length && substitutions[slot] == RESULT_ABSENT {
                                         true -> {
                                             substitutions[slot] = pair.concrete;
-                                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32)
+                                            top
                                         },
-                                        false -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32)
+                                        false -> top
                                     }
                                 },
-                                false -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32)
-                            }
-                        },
-                        false -> {
-                            transition f_node.kind == TNODE_CONSTRAINED {
-                                true -> {
-                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: pair.concrete };
-                                    drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top + 1u64, fuel - 1u32)
-                                },
-                                false -> {
-                                    transition c_node.kind == TNODE_CONSTRAINED {
+                                false ->
+                                    match f_node.kind == TNODE_CONSTRAINED {
                                         true -> {
-                                            stack[top] = TypePairWork { formal: pair.formal, concrete: c_node.inner };
-                                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top + 1u64, fuel - 1u32)
+                                            stack[top] = TypePairWork { formal: f_node.inner, concrete: pair.concrete };
+                                            top + 1u64
                                         },
-                                        false -> {
-                                            let same_unary_wrap: bool = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE) || (f_node.kind == TNODE_SLICE)
-                                                || (f_node.kind == TNODE_FIXED_ARRAY));
-                                            transition same_unary_wrap {
+                                        false ->
+                                            match c_node.kind == TNODE_CONSTRAINED {
                                                 true -> {
-                                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: c_node.inner };
-                                                    drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top + 1u64, fuel - 1u32)
+                                                    stack[top] = TypePairWork { formal: pair.formal, concrete: c_node.inner };
+                                                    top + 1u64
                                                 },
                                                 false -> {
-                                                    let same_generic: bool = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
-                                                        && (f_node.symbol == c_node.symbol);
-                                                    transition same_generic {
-                                                        false ->
-                                                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32),
+                                                    let same_unary_wrap: bool = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE)
+                                                        || (f_node.kind == TNODE_SLICE) || (f_node.kind == TNODE_FIXED_ARRAY));
+                                                    match same_unary_wrap {
                                                         true -> {
-                                                            let f_start: u64 = f_node.arg_start as u64;
-                                                            let c_start: u64 = c_node.arg_start as u64;
-                                                            let min_count: u64 = match f_node.arg_count <= c_node.arg_count {
-                                                                true -> f_node.arg_count as u64,
-                                                                false -> c_node.arg_count as u64
-                                                            };
-                                                            let starts_ok: bool = (f_start <= child_args.length) && (c_start <= child_args.length);
-                                                            transition starts_ok {
-                                                                false ->
-                                                                    drain_type_arg_inference(
-                                                                        nodes,
-                                                                        child_args,
-                                                                        param_symbols,
-                                                                        substitutions,
-                                                                        stack,
-                                                                        top,
-                                                                        fuel - 1u32
-                                                                    ),
+                                                            stack[top] = TypePairWork { formal: f_node.inner, concrete: c_node.inner };
+                                                            top + 1u64
+                                                        },
+                                                        false -> {
+                                                            let same_generic: bool = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
+                                                                && (f_node.symbol == c_node.symbol);
+                                                            match same_generic {
+                                                                false -> top,
                                                                 true -> {
-                                                                    let next_depth: u64 = push_generic_args(
-                                                                        child_args,
-                                                                        f_start,
-                                                                        c_start,
-                                                                        min_count,
-                                                                        0u64,
-                                                                        stack,
-                                                                        top
-                                                                    );
-                                                                    drain_type_arg_inference(
-                                                                        nodes,
-                                                                        child_args,
-                                                                        param_symbols,
-                                                                        substitutions,
-                                                                        stack,
-                                                                        next_depth,
-                                                                        fuel - 1u32
-                                                                    )
+                                                                    let f_start: u64 = f_node.arg_start as u64;
+                                                                    let c_start: u64 = c_node.arg_start as u64;
+                                                                    let min_count: u64 = match f_node.arg_count <= c_node.arg_count {
+                                                                        true -> f_node.arg_count as u64,
+                                                                        false -> c_node.arg_count as u64
+                                                                    };
+                                                                    let starts_ok: bool = (f_start <= child_args.length) && (c_start <= child_args.length);
+                                                                    match starts_ok {
+                                                                        false -> top,
+                                                                        true -> push_generic_args(child_args, f_start, c_start, min_count, 0u64, stack, top)
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
+                            };
+                            transition next_depth <= stack.length && 1048577u64 * (64u64 - next_seen) + next_depth < 1048577u64 * (64u64 - seen_len) + depth {
+                                true ->
+                                    drain_type_arg_inference(
+                                        nodes,
+                                        child_args,
+                                        param_symbols,
+                                        substitutions,
+                                        stack,
+                                        seen_formal,
+                                        seen_concrete,
+                                        next_seen,
+                                        next_depth
+                                    ),
+                                false -> {
                                 }
                             }
                         }
@@ -554,12 +567,14 @@ public machine infer_declared_type_arguments_iterative(
 )
     requires param_symbols.length == substitutions.length
 {
-    transition work_stack.length == 0u64 {
+    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 {
         true -> {
         },
         false -> {
+            mutable seen_formal: [u32; 64];
+            mutable seen_concrete: [u32; 64];
             work_stack[0u64] = TypePairWork { formal: formal_root, concrete: concrete_root };
-            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, 1u64, 64u32)
+            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, @mutable seen_formal, @mutable seen_concrete, 0u64, 1u64)
         }
     }
 }
