@@ -369,3 +369,62 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
     require_true(out_block[6].concrete);
     require_true(out_block[7].concrete);
 }
+
+public machine test_union_sorted_u64_and_validate_callback_arguments()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
+    let left: [u64; 3] = [2u64, 5u64, 9u64];
+    let subset_right: [u64; 2] = [2u64, 9u64];
+    let mixed_right: [u64; 3] = [1u64, 5u64, 12u64];
+    mutable merged: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Subset fast path preserves left unchanged.
+    let subset_len: u64 = |sr|::union_sorted_u64(@left[..], 3u64, @subset_right[..], 2u64, @mutable merged[..]);
+    require_true(subset_len == 3u64 && merged[0u64] == 2u64 && merged[1u64] == 5u64 && merged[2u64] == 9u64);
+
+    // Mixed merge deduplicates 5 and produces [1, 2, 5, 9, 12].
+    let merged_len: u64 = |sr|::union_sorted_u64(@left[..], 3u64, @mixed_right[..], 3u64, @mutable merged[..]);
+    require_true(merged_len == 5u64);
+    require_true(merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 5u64);
+    require_true(merged[3u64] == 9u64 && merged[4u64] == 12u64);
+
+    // Callback actuals validation (dense and sparse machine tables).
+    let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
+    let catalog: [|sr|::StaticParamSpec; 2] = [
+        |sr|::StaticParamSpec {
+            owner_machine: 1u64,
+            parameter_slot: 0u64,
+            requirement_id: 10u64
+        },
+        |sr|::StaticParamSpec {
+            owner_machine: 1u64,
+            parameter_slot: 1u64,
+            requirement_id: 20u64
+        }
+    ];
+    let valid_actuals: [|sr|::CallbackActualSpec; 2] = [
+        |sr|::CallbackActualSpec {
+            owner_machine: 1u64,
+            parameter_slot: 0u64,
+            requirement_id: 10u64,
+            selected_machine: 2u64
+        },
+        |sr|::CallbackActualSpec {
+            owner_machine: 1u64,
+            parameter_slot: 1u64,
+            requirement_id: 20u64,
+            selected_machine: 3u64
+        }
+    ];
+    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @valid_actuals[..], 2u64) == |sr|::VALIDATE_ARGS_OK);
+
+    let reordered_actuals: [|sr|::CallbackActualSpec; 2] = [valid_actuals[1u64], valid_actuals[0u64]];
+    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @reordered_actuals[..], 2u64) == |sr|::VALIDATE_ARGS_NON_CANONICAL);
+
+    let absent_machine_actuals: [|sr|::CallbackActualSpec; 1] = [|sr|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 10u64, selected_machine: 9u64 }];
+    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @absent_machine_actuals[..], 1u64) == |sr|::VALIDATE_ARGS_ABSENT_MACHINE);
+
+    let wrong_req_actuals: [|sr|::CallbackActualSpec; 1] = [|sr|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 99u64, selected_machine: 2u64 }];
+    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @wrong_req_actuals[..], 1u64) == |sr|::VALIDATE_ARGS_MISMATCHED_REQUIREMENT);
+}

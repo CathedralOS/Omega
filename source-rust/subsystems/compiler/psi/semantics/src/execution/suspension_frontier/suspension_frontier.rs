@@ -245,12 +245,21 @@ fn block_slot(machine: &TerminalMachine, id: BlockId) -> Option<usize> {
     machine.blocks.iter().position(|block| block.id == id)
 }
 
+fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
+}
+
 /// The sorted unique names live after the operation at `position` of `block`,
 /// given what is live when the block ends.
 fn live_after(block: &Block, position: usize, mut live: Vec<Name>) -> Vec<Name> {
     push_terminator_uses(block, &mut live);
-    live.sort_unstable();
-    live.dedup();
+    sort_dedup_if_needed(&mut live);
     let mut op_uses = Vec::new();
     for operation in block.operations.iter().skip(position + 1).rev() {
         if let Some(defined) = operation_definition(operation)
@@ -295,8 +304,7 @@ impl BlockLiveness {
             let mut uses = Vec::new();
             let mut defs = Vec::new();
             push_terminator_uses(block, &mut uses);
-            uses.sort_unstable();
-            uses.dedup();
+            sort_dedup_if_needed(&mut uses);
             for operation in block.operations.iter().rev() {
                 if let Some(defined) = operation_definition(operation) {
                     if let Ok(idx) = uses.binary_search(&defined) {
@@ -318,15 +326,13 @@ impl BlockLiveness {
                 }
                 defs.push(defined);
             }
-            defs.sort_unstable();
-            defs.dedup();
+            sort_dedup_if_needed(&mut defs);
             all_names.extend_from_slice(&uses);
             all_names.extend_from_slice(&defs);
             block_uses.push(uses);
             block_defs.push(defs);
         }
-        all_names.sort_unstable();
-        all_names.dedup();
+        sort_dedup_if_needed(&mut all_names);
         let words = all_names.len().div_ceil(64);
         if words == 0 {
             return Self {
@@ -505,8 +511,12 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                     ));
                 }
             }
-            decls.sort_by_key(|(id, _, _)| *id);
-            decls.dedup_by_key(|(id, _, _)| *id);
+            if decls.len() > 1 && !decls.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                if !decls.is_sorted_by_key(|(id, _, _)| *id) {
+                    decls.sort_by_key(|(id, _, _)| *id);
+                }
+                decls.dedup_by_key(|(id, _, _)| *id);
+            }
             decls
         })
     }
@@ -650,13 +660,20 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                 loans: loans_of(types, structural_type, argument.access),
             });
         }
-        rows.sort_by(|left, right| {
-            (&left.place, left.storage, left.value_type).cmp(&(
-                &right.place,
-                right.storage,
-                right.value_type,
-            ))
-        });
+        if rows.len() > 1
+            && !rows.is_sorted_by(|left, right| {
+                (&left.place, left.storage, left.value_type)
+                    <= (&right.place, right.storage, right.value_type)
+            })
+        {
+            rows.sort_by(|left, right| {
+                (&left.place, left.storage, left.value_type).cmp(&(
+                    &right.place,
+                    right.storage,
+                    right.value_type,
+                ))
+            });
+        }
         let live_value_count = u32::try_from(rows.len())
             .map_err(|_| "a suspension frontier holds more rows than a plan can count")?;
         let loans = if has_loans {

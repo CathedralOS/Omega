@@ -1432,3 +1432,357 @@ public machine derive_static_reach(
         }
     }
 }
+
+// 1:1 Omega mirror of Rust's `union` (sorted set union with subset/append fast paths)
+// and `validate_arguments` (`static_reach.rs` lines 154–273).
+
+machine binary_search_u64(
+    sorted: @[u64],
+    count: u64,
+    target: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires count <= sorted.length
+    requires low_index <= high_index
+    requires high_index <= count
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> false,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> false,
+                true -> {
+                    let mid_value: u64 = sorted[mid_index];
+                    transition mid_value == target {
+                        true -> true,
+                        false -> {
+                            transition mid_value < target {
+                                true -> binary_search_u64(sorted, count, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> binary_search_u64(sorted, count, target, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_present_in_sorted(
+    target: @[u64],
+    target_count: u64,
+    source: @[u64],
+    source_count: u64,
+    source_cursor: u64
+) -> bool
+    requires target_count <= target.length
+    requires source_count <= source.length
+    requires source_cursor <= source_count
+    terminates by source_count - source_cursor
+{
+    transition source_cursor >= source_count {
+        true -> true,
+        false ->
+            match binary_search_u64(target, target_count, source[source_cursor], 0u64, target_count, target_count) {
+                true -> all_present_in_sorted(target, target_count, source, source_count, source_cursor + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine copy_u64_range(
+    src: @[u64],
+    src_cursor: u64,
+    src_end: u64,
+    out_buf: @mutable [u64],
+    out_cursor: u64
+) -> u64
+    requires src_cursor <= src_end
+    requires src_end <= src.length
+    requires out_cursor <= out_buf.length
+    ensures result <= out_buf.length
+    terminates by src_end - src_cursor
+{
+    transition src_cursor >= src_end || out_cursor >= out_buf.length {
+        true -> out_cursor,
+        false -> {
+            out_buf[out_cursor] = src[src_cursor];
+            copy_u64_range(src, src_cursor + 1u64, src_end, out_buf, out_cursor + 1u64)
+        }
+    }
+}
+
+machine merge_sorted_u64_loop(
+    left: @[u64],
+    left_count: u64,
+    left_cursor: u64,
+    right: @[u64],
+    right_count: u64,
+    right_cursor: u64,
+    out_buf: @mutable [u64],
+    out_cursor: u64
+) -> u64
+    requires left_count <= left.length
+    requires right_count <= right.length
+    requires left_cursor <= left_count
+    requires right_cursor <= right_count
+    requires out_cursor <= out_buf.length
+    ensures result <= out_buf.length
+    terminates by out_buf.length - out_cursor
+{
+    transition out_cursor >= out_buf.length {
+        true -> out_cursor,
+        false -> {
+            transition left_cursor >= left_count {
+                true -> copy_u64_range(right, right_cursor, right_count, out_buf, out_cursor),
+                false -> {
+                    transition right_cursor >= right_count {
+                        true -> copy_u64_range(left, left_cursor, left_count, out_buf, out_cursor),
+                        false -> {
+                            let left_val: u64 = left[left_cursor];
+                            let right_val: u64 = right[right_cursor];
+                            transition left_val < right_val {
+                                true -> {
+                                    out_buf[out_cursor] = left_val;
+                                    merge_sorted_u64_loop(left, left_count, left_cursor + 1u64, right, right_count, right_cursor, out_buf, out_cursor + 1u64)
+                                },
+                                false -> {
+                                    transition right_val < left_val {
+                                        true -> {
+                                            out_buf[out_cursor] = right_val;
+                                            merge_sorted_u64_loop(
+                                                left,
+                                                left_count,
+                                                left_cursor,
+                                                right,
+                                                right_count,
+                                                right_cursor + 1u64,
+                                                out_buf,
+                                                out_cursor + 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            out_buf[out_cursor] = left_val;
+                                            merge_sorted_u64_loop(
+                                                left,
+                                                left_count,
+                                                left_cursor + 1u64,
+                                                right,
+                                                right_count,
+                                                right_cursor + 1u64,
+                                                out_buf,
+                                                out_cursor + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sorted-set union mirroring `static_reach::union`: fast-paths empty source,
+// small-subset containment, and strictly-greater tail appends before O(N+M) merge.
+public machine union_sorted_u64(
+    left: @[u64],
+    left_count: u64,
+    right: @[u64],
+    right_count: u64,
+    out_buf: @mutable [u64]
+) -> u64
+    requires left_count <= left.length
+    requires right_count <= right.length
+    ensures result <= out_buf.length
+{
+    transition right_count == 0u64 {
+        true -> copy_u64_range(left, 0u64, left_count, out_buf, 0u64),
+        false -> {
+            transition left_count == 0u64 {
+                true -> copy_u64_range(right, 0u64, right_count, out_buf, 0u64),
+                false -> {
+                    let small_subset: bool = right_count <= 4u64 && all_present_in_sorted(left, left_count, right, right_count, 0u64);
+                    transition small_subset {
+                        true -> copy_u64_range(left, 0u64, left_count, out_buf, 0u64),
+                        false -> merge_sorted_u64_loop(left, left_count, 0u64, right, right_count, 0u64, out_buf, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public const VALIDATE_ARGS_OK: u8 = 0u8;
+public const VALIDATE_ARGS_NON_CANONICAL: u8 = 1u8;
+public const VALIDATE_ARGS_ABSENT_MACHINE: u8 = 2u8;
+public const VALIDATE_ARGS_MISMATCHED_REQUIREMENT: u8 = 3u8;
+
+public data StaticParamSpec [copy] {
+    owner_machine: u64;
+    parameter_slot: u64;
+    requirement_id: u64;
+}
+
+public data CallbackActualSpec [copy] {
+    owner_machine: u64;
+    parameter_slot: u64;
+    requirement_id: u64;
+    selected_machine: u64;
+}
+
+machine param_spec_compare(
+    left: StaticParamSpec,
+    right: StaticParamSpec
+) -> i32 {
+    match left.owner_machine < right.owner_machine {
+        true -> -1i32,
+        false ->
+            match left.owner_machine > right.owner_machine {
+                true -> 1i32,
+                false ->
+                    match left.parameter_slot < right.parameter_slot {
+                        true -> -1i32,
+                        false ->
+                            match left.parameter_slot > right.parameter_slot {
+                                true -> 1i32,
+                                false ->
+                                    match left.requirement_id < right.requirement_id {
+                                        true -> -1i32,
+                                        false ->
+                                            match left.requirement_id > right.requirement_id {
+                                                true -> 1i32,
+                                                false -> 0i32
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine param_catalog_contains(
+    catalog: @[StaticParamSpec],
+    catalog_count: u64,
+    target: StaticParamSpec,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires catalog_count <= catalog.length
+    requires low_index <= high_index
+    requires high_index <= catalog_count
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> false,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> false,
+                true -> {
+                    let cmp: i32 = param_spec_compare(catalog[mid_index], target);
+                    transition cmp == 0i32 {
+                        true -> true,
+                        false -> {
+                            transition cmp < 0i32 {
+                                true -> param_catalog_contains(catalog, catalog_count, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> param_catalog_contains(catalog, catalog_count, target, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine machine_id_exists(
+    machines: @[u64],
+    machine_count: u64,
+    dense_machines: bool,
+    target_machine: u64
+) -> bool
+    requires machine_count <= machines.length
+{
+    match dense_machines {
+        true -> target_machine > 0u64 && target_machine - 1u64 < machine_count,
+        false -> binary_search_u64(machines, machine_count, target_machine, 0u64, machine_count, machine_count)
+    }
+}
+
+machine validate_actuals_loop(
+    machines: @[u64],
+    machine_count: u64,
+    dense_machines: bool,
+    catalog: @[StaticParamSpec],
+    catalog_count: u64,
+    actuals: @[CallbackActualSpec],
+    actual_count: u64,
+    cursor: u64
+) -> u8
+    requires machine_count <= machines.length
+    requires catalog_count <= catalog.length
+    requires actual_count <= actuals.length
+    requires cursor <= actual_count
+    terminates by actual_count - cursor
+{
+    transition cursor >= actual_count {
+        true -> VALIDATE_ARGS_OK,
+        false -> {
+            let current: CallbackActualSpec = actuals[cursor];
+            let order_ok: bool = match cursor > 0u64 {
+                true -> {
+                    let previous: CallbackActualSpec = actuals[cursor - 1u64];
+                    previous.owner_machine != current.owner_machine || previous.parameter_slot < current.parameter_slot || (previous.parameter_slot == current.parameter_slot
+                        && previous.requirement_id < current.requirement_id)
+                },
+                false -> true
+            };
+            transition !order_ok {
+                true -> VALIDATE_ARGS_NON_CANONICAL,
+                false -> {
+                    transition !machine_id_exists(machines, machine_count, dense_machines, current.selected_machine) {
+                        true -> VALIDATE_ARGS_ABSENT_MACHINE,
+                        false -> {
+                            let expected_param: StaticParamSpec = StaticParamSpec {
+                                owner_machine: current.owner_machine,
+                                parameter_slot: current.parameter_slot,
+                                requirement_id: current.requirement_id
+                            };
+                            transition !param_catalog_contains(catalog, catalog_count, expected_param, 0u64, catalog_count, catalog_count) {
+                                true -> VALIDATE_ARGS_MISMATCHED_REQUIREMENT,
+                                false ->
+                                    validate_actuals_loop(machines, machine_count, dense_machines, catalog, catalog_count, actuals, actual_count, cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `static_reach::validate_arguments`: verifies canonical ordering,
+// machine presence (dense O(1) or sparse binary search), and parameter-catalog membership.
+public machine validate_callback_arguments(
+    machines: @[u64],
+    machine_count: u64,
+    dense_machines: bool,
+    catalog: @[StaticParamSpec],
+    catalog_count: u64,
+    actuals: @[CallbackActualSpec],
+    actual_count: u64
+) -> u8
+    requires machine_count <= machines.length
+    requires catalog_count <= catalog.length
+    requires actual_count <= actuals.length
+{
+    validate_actuals_loop(machines, machine_count, dense_machines, catalog, catalog_count, actuals, actual_count, 0u64)
+}
