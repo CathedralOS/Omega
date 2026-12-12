@@ -21,6 +21,8 @@ public const ERR_RECORD_WRAPPER_INNER: u32 = 13u32;
 public const ERR_EMPTY_REQUIRES_CLAUSES: u32 = 14u32;
 public const ERR_BORROWING_OPAQUE_ZERO_LIFETIMES: u32 = 15u32;
 public const ERR_FRAGMENTED_EMPTY_OR_TRUNCATED: u32 = 16u32;
+public const ERR_INVALID_BOOLEAN: u32 = 17u32;
+public const ERR_ZERO_IDENTITY: u32 = 18u32;
 
 public const TAG_RECORD_PACKED: u8 = 1u8;
 public const TAG_FIXED_ARRAY: u8 = 2u8;
@@ -77,6 +79,23 @@ public data ShapeHeaderDecoded [copy] {
     shape_tag: u8;
     declares_requires: bool;
     offset: u64;
+}
+
+// The shape offset points at the first payload byte. A zero quotient or
+// cleanup machine denotes absence. Identity table indices can themselves be zero.
+public data DeclarationHeader [copy] {
+    quotient_carrier: u64;
+    type_id: u64;
+    identity: u32;
+    declaration_identity: u32;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_erased_lifetimes: bool;
+    multiplicity: u8;
+    cleanup_declaration: u32;
+    cleanup_machine: u64;
+    shape: ShapeHeaderDecoded;
 }
 
 public data BitFragmentRec [copy] {
@@ -273,6 +292,133 @@ public machine validate_encodable_shape(
                             }
                     }
             }
+    }
+}
+
+// Keep the first refusal and publish the header only after its shape tag
+// has been checked. Payload and requires tables follow separately.
+public machine decode_declaration_header(
+    buf: @[u8],
+    offset: u64,
+    out: @mutable DeclarationHeader
+) -> u32 {
+    mutable pos: WireCursor = WireCursor { code: OK, offset: offset };
+    let quotient: u64 = match flag(buf, @mutable pos) {
+        true -> id(buf, @mutable pos),
+        false -> 0u64
+    };
+    let type_id: u64 = id(buf, @mutable pos);
+    let identity: u32 = index(buf, @mutable pos);
+    let declaration: u32 = index(buf, @mutable pos);
+    let linear: bool = flag(buf, @mutable pos);
+    let affine: bool = flag(buf, @mutable pos);
+    let descriptor: bool = flag(buf, @mutable pos);
+    let erased: bool = flag(buf, @mutable pos);
+    let multiplicity: u8 = byte(buf, @mutable pos);
+    transition {
+        pos.code != OK -> pos.code,
+        validate_multiplicity_tag(multiplicity) != OK -> ERR_INVALID_MULTIPLICITY_TAG,
+        _ -> {
+            let has_cleanup: bool = flag(buf, @mutable pos);
+            let cleanup_declaration: u32 = match has_cleanup {
+                true -> index(buf, @mutable pos),
+                false -> 0u32
+            };
+            let cleanup_machine: u64 = match has_cleanup {
+                true -> id(buf, @mutable pos),
+                false -> 0u64
+            };
+            match pos.code != OK {
+                true -> pos.code,
+                false -> {
+                    let shape: ShapeHeaderDecoded = decode_shape_header(buf, pos.offset);
+                    match shape.code == OK {
+                        true -> {
+                            out.quotient_carrier = quotient;
+                            out.type_id = type_id;
+                            out.identity = identity;
+                            out.declaration_identity = declaration;
+                            out.owns_linear_claim = linear;
+                            out.no_code_affine_cleanup = affine;
+                            out.descriptor_cleanup = descriptor;
+                            out.has_erased_lifetimes = erased;
+                            out.multiplicity = multiplicity;
+                            out.cleanup_declaration = cleanup_declaration;
+                            out.cleanup_machine = cleanup_machine;
+                            out.shape = shape;
+                        },
+                        false -> {
+                        }
+                    };
+                    shape.code
+                }
+            }
+        }
+    }
+
+    machine byte(
+        bytes: @[u8],
+        r: @mutable WireCursor
+    ) -> u8 {
+        let start: u64 = r.offset;
+        transition {
+            r.code != OK -> 0u8,
+            start >= bytes.length -> {
+                r.code = ERR_UNEXPECTED_END;
+                0u8
+            },
+            _ -> {
+                r.offset = start + 1;
+                bytes[start]
+            }
+        }
+    }
+
+    machine flag(
+        bytes: @[u8],
+        r: @mutable WireCursor
+    ) -> bool {
+        let value: u8 = byte(bytes, r);
+        match value > 1 {
+            true -> {
+                r.code = ERR_INVALID_BOOLEAN;
+                false
+            },
+            false -> value == 1
+        }
+    }
+
+    machine index(
+        bytes: @[u8],
+        r: @mutable WireCursor
+    ) -> u32 {
+        match r.code == OK {
+            false -> 0u32,
+            true -> {
+                let value: DecodeU32 = read_u32_le(bytes, r.offset);
+                r.code = value.code;
+                r.offset = value.offset;
+                value.value
+            }
+        }
+    }
+
+    machine id(
+        bytes: @[u8],
+        r: @mutable WireCursor
+    ) -> u64 {
+        match r.code == OK {
+            false -> 0u64,
+            true -> {
+                let value: DecodeU64 = read_u64_le(bytes, r.offset);
+                r.code = match value.code == OK && value.value == 0 {
+                    true -> ERR_ZERO_IDENTITY,
+                    false -> value.code
+                };
+                r.offset = value.offset;
+                value.value
+            }
+        }
     }
 }
 
