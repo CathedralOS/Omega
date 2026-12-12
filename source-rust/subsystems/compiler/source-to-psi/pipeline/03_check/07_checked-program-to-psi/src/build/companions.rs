@@ -263,10 +263,8 @@ pub(crate) fn produce(
                             companions.native_formations.push(formation);
                         }
                     }
-                    if let BuildSelectionRequest::Declaration(request) = &row.request
-                        && !companions.declarations.contains(request)
-                    {
-                        companions.declarations.push(Arc::clone(request));
+                    if let BuildSelectionRequest::Declaration(request) = &row.request {
+                        retain_unique_declaration(&mut companions.declarations, request);
                     }
                     companions.bindings.push(row);
                 }
@@ -660,6 +658,18 @@ fn query_operation(name: &str) -> Result<TerminalBuildQueryOperation, &str> {
     })
 }
 
+fn retain_unique_declaration(
+    declarations: &mut Vec<Arc<ProductDeclarationRequest>>,
+    request: &Arc<ProductDeclarationRequest>,
+) {
+    if !declarations
+        .iter()
+        .any(|existing| Arc::ptr_eq(existing, request) || existing == request)
+    {
+        declarations.push(Arc::clone(request));
+    }
+}
+
 fn capture_declared_inputs(
     accepted: &AcceptedTerminalSource,
     module: &TerminalModule,
@@ -685,9 +695,7 @@ fn capture_declared_inputs(
     for occurrence in crate::source_state::product_operand::selections_in_machines(source, machines)
     {
         let declaration = occurrence.request;
-        if !companions.declarations.contains(&declaration) {
-            companions.declarations.push(Arc::clone(&declaration));
-        }
+        retain_unique_declaration(&mut companions.declarations, &declaration);
         if declaration.operation != BuildOperation::NativeBinding {
             continue;
         }
@@ -935,6 +943,19 @@ impl NativeLocatorShapes {
         }
         Ok(Self { rows })
     }
+
+    fn position_of(&self, id: StructuralTypeId) -> Option<usize> {
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && self.rows.get(slot).is_some_and(|(row_id, _)| *row_id == id)
+        {
+            return Some(slot);
+        }
+        self.rows
+            .binary_search_by_key(&id, |(row_id, _)| *row_id)
+            .ok()
+    }
 }
 
 fn collect_shape(
@@ -943,9 +964,8 @@ fn collect_shape(
     shapes: &mut NativeLocatorShapes,
 ) -> Result<Arc<TerminalBuildValueShape>, Diagnostic> {
     let position = shapes
-        .rows
-        .binary_search_by_key(&id, |(id, _)| *id)
-        .map_err(|_| refused("native locator child has no declaration"))?;
+        .position_of(id)
+        .ok_or_else(|| refused("native locator child has no declaration"))?;
     match &shapes.rows[position].1 {
         LocatorShapeState::Ready(shape) => return Ok(Arc::clone(shape)),
         LocatorShapeState::Active => {
@@ -1061,4 +1081,72 @@ fn label(
         Diagnostic::error("native locator descriptor label is absent")
             .with_refusal_kind(diagnostics::PublicationRefusalKind::InvalidNativeLocator)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        LocatorShapeState, NativeLocatorShapes, SelectionProtocolOperation,
+        TerminalBuildBindingOperation, TerminalBuildFilesystemOperation,
+        TerminalBuildQueryOperation, TerminalBuildRequestOperation, filesystem_operation,
+        protocol_action, query_operation, request_operation,
+    };
+    use semantic_vocabulary::StructuralTypeId;
+
+    #[test]
+    fn locator_shape_position_of_supports_direct_probe_and_sparse_fallback() {
+        let dense = NativeLocatorShapes {
+            rows: vec![
+                (StructuralTypeId::new(1).unwrap(), LocatorShapeState::Unread),
+                (StructuralTypeId::new(2).unwrap(), LocatorShapeState::Unread),
+                (StructuralTypeId::new(5).unwrap(), LocatorShapeState::Unread),
+                (StructuralTypeId::new(9).unwrap(), LocatorShapeState::Unread),
+            ],
+        };
+        assert_eq!(
+            dense.position_of(StructuralTypeId::new(1).unwrap()),
+            Some(0)
+        );
+        assert_eq!(
+            dense.position_of(StructuralTypeId::new(2).unwrap()),
+            Some(1)
+        );
+        assert_eq!(
+            dense.position_of(StructuralTypeId::new(5).unwrap()),
+            Some(2)
+        );
+        assert_eq!(
+            dense.position_of(StructuralTypeId::new(9).unwrap()),
+            Some(3)
+        );
+        assert_eq!(dense.position_of(StructuralTypeId::new(3).unwrap()), None);
+    }
+
+    #[test]
+    fn protocol_and_operation_classifiers_match_declared_actions() {
+        assert!(protocol_action(SelectionProtocolOperation::DescribeParameter).is_err());
+        assert!(protocol_action(SelectionProtocolOperation::DescribeField).is_err());
+        assert!(protocol_action(SelectionProtocolOperation::DescribeCase).is_err());
+        assert_eq!(
+            protocol_action(SelectionProtocolOperation::BindNative).unwrap(),
+            TerminalBuildBindingOperation::BindNative
+        );
+        assert_eq!(
+            protocol_action(SelectionProtocolOperation::BindDescription).unwrap(),
+            TerminalBuildBindingOperation::Bind
+        );
+        assert_eq!(
+            request_operation("extend_workspace"),
+            Ok(TerminalBuildRequestOperation::ExtendWorkspace)
+        );
+        assert_eq!(request_operation("unknown_op"), Err("unknown_op"));
+        assert_eq!(
+            filesystem_operation("resolve_output"),
+            Ok(TerminalBuildFilesystemOperation::ResolveOutput)
+        );
+        assert_eq!(
+            query_operation("provider_path"),
+            Ok(TerminalBuildQueryOperation::ProviderPath)
+        );
+    }
 }
