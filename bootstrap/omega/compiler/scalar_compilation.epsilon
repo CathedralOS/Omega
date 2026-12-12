@@ -3294,8 +3294,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_to_unsigned(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
-        transition (kind == 65) && (omega_unsigned_width(target) > 0) {
-            true -> i64_to_unsigned(row, target)
+        transition (omega_signed_width(kind) > 0) && (omega_unsigned_width(target) > 0) {
+            true -> signed_to_unsigned_check(row, target, kind)
             _ -> carrier_source_domain(row, kind)
         }
     }
@@ -3313,20 +3313,25 @@ machine OmegaScalarCompiler::check_value(
             _ -> unsupported(row.start)
         }
     }
-    machine i64_to_unsigned(row: OmegaCastExpressionSyntax, target: i32) {
-        transition self.check_value(source, owner, state_index, before, row.value, 65) {
-            1 -> i64_unsigned_fit(row, target)
+    machine signed_to_unsigned_check(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition self.check_value(source, owner, state_index, before, row.value, kind) {
+            1 -> signed_unsigned_fit(row, target, omega_signed_width(kind), omega_unsigned_width(target))
             _ -> return 0
         }
     }
-    machine i64_unsigned_fit(row: OmegaCastExpressionSyntax, target: i32) {
-        transition target {
-            64 -> i64_range_cast(row, 0, 0)
-            32 -> i64_range_cast(row, 1, 2147483647)
-            _ -> i64_range_cast(row, 1, omega_subword_ceiling(omega_unsigned_width(target)))
+    machine signed_unsigned_fit(row: OmegaCastExpressionSyntax, target: i32, from_bits: i32, to_bits: i32) {
+        transition to_bits >= from_bits {
+            true -> signed_range_cast(row, 0, 0)
+            _ -> signed_narrow_unsigned(row, target, to_bits)
         }
     }
-    machine i64_range_cast(row: OmegaCastExpressionSyntax, has_max: i32, maximum: i32) {
+    machine signed_narrow_unsigned(row: OmegaCastExpressionSyntax, target: i32, to_bits: i32) {
+        transition target {
+            32 -> signed_range_cast(row, 1, 2147483647)
+            _ -> signed_range_cast(row, 1, omega_subword_ceiling(to_bits))
+        }
+    }
+    machine signed_range_cast(row: OmegaCastExpressionSyntax, has_max: i32, maximum: i32) {
         transition self.prove_signed_range(source, state_index, before, row.value, 1, 0, has_max, maximum,
             self.value_guard.condition, self.value_guard.truth) {
             1 -> retain(OmegaCheckedValueKind::RepresentationCast, row.value)
@@ -3429,10 +3434,24 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
         OmegaCheckedValueKind::WidthBoundArithmetic -> width_arithmetic(self.value_payloads[expression])
         OmegaCheckedValueKind::ExactAddition -> exact_addition(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::LowBits -> return self.low_mask(expression)
-        OmegaCheckedValueKind::RepresentationCast -> return self.possible_word_bits(self.value_payloads[expression])
+        OmegaCheckedValueKind::RepresentationCast -> cast_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
         _ -> carrier()
+    }
+    machine cast_bits(inner: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + expression]) > 0 {
+            true -> cast_signed_bits(inner, self.cell_types[49152 + inner])
+            _ -> return self.possible_word_bits(inner)
+        }
+    }
+    machine cast_signed_bits(inner: i32, inner_kind: i32) {
+        transition inner_kind {
+            33 -> return 2147483647
+            17 -> return 32767
+            9 -> return 127
+            _ -> return self.possible_word_bits(inner)
+        }
     }
     machine width_arithmetic(bits: i32) {
         let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
@@ -10043,7 +10062,38 @@ machine OmegaScalarCompiler::guard_bound_pair(
             OmegaCheckedValueKind::Place -> upper_place()
             OmegaCheckedValueKind::RepresentationCast -> upper_transitive()
             OmegaCheckedValueKind::ProjectedRead -> ceiling_field(self.value_payloads[other])
+            OmegaCheckedValueKind::ExactSubtraction -> ceiling_sub(self.parser.binary_expressions[self.value_payloads[other]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> ceiling_sub_word(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> ceiling_sub_word(self.parser.binary_expressions[self.parser.expressions[other].payload0])
             _ -> return 0
+        }
+    }
+    machine ceiling_sub_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> ceiling_sub(row)
+            _ -> return 0
+        }
+    }
+    machine ceiling_sub(row: OmegaBinaryExpressionSyntax) {
+        transition (minimum <= 0) && (maximum >= 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + other]) > 0) {
+            true -> ceiling_sub_minuend(row.left)
+            _ -> return 0
+        }
+    }
+    machine ceiling_sub_minuend(minuend: i32) {
+        transition self.value_kinds[minuend] {
+            OmegaCheckedValueKind::Literal -> ceiling_literal(self.value_payloads[minuend])
+            _ -> ceiling_sub_transitive(minuend)
+        }
+    }
+    machine ceiling_sub_transitive(minuend: i32) {
+        let known: i32 = self.checked_unsigned_ceiling(self.value_states[minuend], -1, minuend, 0);
+        transition (known >= strict) && (known - strict <= maximum) {
+            true -> return 1
+            _ -> return (depth > 0) &&
+                (self.transitive_guard_interval(minuend, maximum, strict, scope, scope_truth, use_active, stable_only) == 1)
         }
     }
     machine ceiling_literal(value: i32) {

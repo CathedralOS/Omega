@@ -24,6 +24,7 @@ data OmegaGuardGoal {
     case LiteralSet(root: i32, offset: i32, lit_first: i32, lit_count: i32);
     case MulQuotient(left: i32, right: i32, width: i32);
     case DiffFloor(state: i32, minuend: i32, subtrahend: i32, minimum: i32);
+    case DiffRankStrict(state: i32, next_limit: i32, next_current: i32, caller_limit_kind: i32, caller_limit: i32, current: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -305,7 +306,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
             return (self.guard_place(subject, root, offset) == 1) &&
                 ((self.literal_below_ceiling(other, low, high, strict) == 1) ||
-                    ((depth > 0) && (self.transitive_guard_word_ceiling(other, low, high, strict, scope, scope_truth, use_active, stable_only) == 1)))
+                    ((depth > 0) && (self.transitive_guard_word_ceiling(other, low, high, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                    (self.guard_sub_word_ceiling(other, low, high, strict, scope, scope_truth, depth, use_active, stable_only) == 1))
         OmegaGuardGoal::WordFloor{root, offset, low, high} ->
             return (self.guard_place(other, root, offset) == 1) &&
                 (self.literal_above_word_floor(subject, low, high, strict) == 1)
@@ -372,6 +374,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.guard_mul_quotient(right, left, width, subject, other) == 1)
         OmegaGuardGoal::DiffFloor{state, minuend, subtrahend, minimum} ->
             return self.guard_diff_floor(state, minuend, subtrahend, minimum, subject, other, strict)
+        OmegaGuardGoal::DiffRankStrict{state, next_limit, next_current, caller_limit_kind, caller_limit, current} ->
+            return self.guard_diff_rank_strict(state, next_limit, next_current, caller_limit_kind, caller_limit, current, subject, other, strict)
     }
 }
 
@@ -774,6 +778,141 @@ machine OmegaScalarCompiler::guard_diff_floor(
     }
 }
 
+machine OmegaScalarCompiler::guard_sub_word_ceiling(
+    @mutable self, other: i32, low: i32, high: i32, strict: i32,
+    scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
+) -> i32 {
+    transition omega_unsigned_width(self.cell_types[49152 + other]) > 0 {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_minuend(self.parser.binary_expressions[self.value_payloads[other]].left)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_minuend(row.left)
+            _ -> return 0
+        }
+    }
+    machine check_minuend(minuend: i32) {
+        return (self.literal_below_ceiling(minuend, low, high, strict) == 1) ||
+            ((depth > 0) && (self.transitive_guard_word_ceiling(minuend, low, high, strict, scope, scope_truth, use_active, stable_only) == 1));
+    }
+}
+
+// A strict guard comparison `next_limit - next_current < caller_limit - current`
+// between two checked non-underflowing unsigned differences directly proves
+// strict descent of the `limit - current` natural rank when every operand is
+// stable across the arm.
+machine OmegaScalarCompiler::guard_diff_rank_strict(
+    @mutable self, state: i32, next_limit: i32, next_current: i32,
+    caller_limit_kind: i32, caller_limit: i32, current: i32,
+    subject: i32, other: i32, strict: i32
+) -> i32 {
+    transition (strict == 1) &&
+        (self.stable_predicate(state, subject) == 1) &&
+        (self.stable_predicate(state, other) == 1) {
+        true -> left_unwrap(self.immutable_value_source(subject))
+        _ -> return 0
+    }
+    machine left_unwrap(left_origin: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + left_origin]) > 0 {
+            true -> left_kind(left_origin)
+            _ -> return 0
+        }
+    }
+    machine left_kind(left_origin: i32) {
+        transition self.value_kinds[left_origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> left_sub(left_origin, self.parser.binary_expressions[self.value_payloads[left_origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> left_word(left_origin, self.parser.binary_expressions[self.parser.expressions[left_origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> left_word(left_origin, self.parser.binary_expressions[self.parser.expressions[left_origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine left_word(left_origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> left_sub(left_origin, row)
+            _ -> return 0
+        }
+    }
+    machine left_sub(left_origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((left_origin == subject) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.same_unsigned_value(row.right, next_current) == 1) {
+            true -> left_limit(row.left)
+            _ -> return 0
+        }
+    }
+    machine left_limit(limit_expr: i32) {
+        transition caller_limit_kind {
+            4 -> left_param(limit_expr)
+            3 -> left_const(limit_expr)
+            5 -> left_slice(limit_expr)
+            _ -> return 0
+        }
+    }
+    machine left_param(limit_expr: i32) {
+        transition self.same_unsigned_value(limit_expr, next_limit) {
+            1 -> right_unwrap(self.immutable_value_source(other))
+            _ -> return 0
+        }
+    }
+    machine left_const(limit_expr: i32) {
+        transition self.interval_literal(limit_expr) == caller_limit {
+            true -> right_unwrap(self.immutable_value_source(other))
+            _ -> return 0
+        }
+    }
+    machine left_slice(limit_expr: i32) {
+        transition self.slice_length_operand(limit_expr, caller_limit) {
+            1 -> right_unwrap(self.immutable_value_source(other))
+            _ -> return 0
+        }
+    }
+    machine right_unwrap(right_origin: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + right_origin]) > 0 {
+            true -> right_kind(right_origin)
+            _ -> return 0
+        }
+    }
+    machine right_kind(right_origin: i32) {
+        transition self.value_kinds[right_origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> right_sub(right_origin, self.parser.binary_expressions[self.value_payloads[right_origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> right_word(right_origin, self.parser.binary_expressions[self.parser.expressions[right_origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> right_word(right_origin, self.parser.binary_expressions[self.parser.expressions[right_origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine right_word(right_origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> right_sub(right_origin, row)
+            _ -> return 0
+        }
+    }
+    machine right_sub(right_origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((right_origin == other) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.ordered_right_read(row.right, current, 0) == 1) {
+            true -> right_limit(row.left)
+            _ -> return 0
+        }
+    }
+    machine right_limit(limit_expr: i32) {
+        transition caller_limit_kind {
+            4 -> return self.ordered_right_read(limit_expr, caller_limit, 0)
+            3 -> return self.interval_literal(limit_expr) == caller_limit
+            5 -> return self.slice_length_operand(limit_expr, caller_limit)
+            _ -> return 0
+        }
+    }
+}
+
 // This comparison is between the values read from two checked scalar cells,
 // or between a scalar cell and a slice's length. Only value-preserving
 // unsigned widening and policy removal can retain the source cell identity.
@@ -932,7 +1071,14 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
     let b: i32 = self.unwrap_unsigned_widening(right);
     transition self.same_unsigned_atom(a, b) {
         1 -> return 1
-        _ -> binary_a(a, b)
+        _ -> unwrap_binary(a, b, self.immutable_value_source(a), self.immutable_value_source(b))
+    }
+    machine unwrap_binary(orig_a: i32, orig_b: i32, ua: i32, ub: i32) {
+        transition ((ua == orig_a) || (self.stable_predicate(self.value_states[orig_a], ua) == 1)) &&
+            ((ub == orig_b) || (self.stable_predicate(self.value_states[orig_b], ub) == 1)) {
+            true -> binary_a(ua, ub)
+            _ -> binary_a(orig_a, orig_b)
+        }
     }
     machine binary_a(a: i32, b: i32) {
         transition self.value_kinds[a] {

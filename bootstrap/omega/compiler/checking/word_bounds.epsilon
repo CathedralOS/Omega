@@ -619,11 +619,20 @@ machine OmegaScalarCompiler::prove_signed_range(
             _ -> add_wide_shift(base, k)
         }
     }
-    // Support wide ceiling checks (such as <= 2147483646) when k is small.
+    // Support wide ceiling and floor checks (such as <= 2147483646 or i32 + i32::MAX >= -1)
+    // without overflowing i32 when shifting by k.
     machine add_wide_shift(base: i32, k: i32) {
-        transition (has_max == 1) && (k >= 0) && (k <= 1073741823) && (maximum >= k) {
+        transition (has_max == 1) && (k >= 0) && (maximum >= 0) {
             true -> return self.prove_signed_range(source, state_index, before, base, 0, 0, 1, maximum - k, guard, truth)
-            _ -> return (has_min == 1) && (k <= 0) && (k >= -1073741823) && (minimum <= k) &&
+            _ -> add_wide_min(base, k)
+        }
+    }
+    machine add_wide_min(base: i32, k: i32) {
+        transition (has_min == 1) && (self.cell_types[49152 + expression] == 33) &&
+            (k >= 0) && (minimum <= -1) && (k >= (minimum + 2147483647) + 1) {
+            true -> return 1
+            _ -> return (has_min == 1) && (k <= 0) && (k >= -2147483647) &&
+                (minimum <= 0) && (minimum >= -2147483647) &&
                 (self.prove_signed_range(source, state_index, before, base, 1, minimum - k, 0, 0, guard, truth) == 1)
         }
     }

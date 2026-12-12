@@ -354,12 +354,18 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     // when its initializer is a composite value.
     machine actual_operand(head: OmegaEquationHead, expression: i32) {
         transition actual {
-            OmegaEquationValue::Checked{other} -> same_place(head, expression, self.same_sum_operand(state, expression, other))
+            OmegaEquationValue::Checked{other} -> same_place(head, expression, other, self.same_sum_operand(state, expression, other))
             _ -> expanded(head, expression)
         }
     }
-    machine same_place(head: OmegaEquationHead, expression: i32, same: i32) {
-        transition same { 1 -> return 1 _ -> expanded(head, expression) }
+    machine same_place(head: OmegaEquationHead, expression: i32, other: i32, same: i32) {
+        transition (same == 1) ||
+            ((self.same_unsigned_value(expression, other) == 1) &&
+             (self.stable_predicate(state, expression) == 1) &&
+             (self.stable_predicate(state, other) == 1)) {
+            true -> return 1
+            _ -> expanded(head, expression)
+        }
     }
     machine expanded(head: OmegaEquationHead, expression: i32) {
         transition self.equation_head(state, OmegaEquationValue::Checked(expression)) {
