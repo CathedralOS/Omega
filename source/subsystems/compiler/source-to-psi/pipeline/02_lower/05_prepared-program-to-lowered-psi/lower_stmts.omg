@@ -1325,12 +1325,13 @@ machine lower_one_guard_arm(
             _ -> {
             }
         };
-        let ret_ok: bool = is_nev || (dom_ok && |lcst|::emit_deferred_recast_arg_reqs(src, prog, ret_v, pos, ir) && |lcst|::emit_param_data_asserts(
+        let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(
             src,
             prog,
+            ret_v,
             pos,
             ir
-        ));
+        ) && |lcst|::emit_param_data_asserts(src, prog, pos, ir));
         let ens_ok: bool = is_nev || (ret_ok && |lcst|::emit_decl_contracts(
             src,
             prog,
@@ -1662,12 +1663,13 @@ machine lower_multi_transition(
             _ -> {
             }
         };
-        let ret_ok: bool = is_nev || (dom_ok && |lcst|::emit_deferred_recast_arg_reqs(src, prog, ret_v, pos, ir) && |lcst|::emit_param_data_asserts(
+        let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(
             src,
             prog,
+            ret_v,
             pos,
             ir
-        ));
+        ) && |lcst|::emit_param_data_asserts(src, prog, pos, ir));
         let ens_ok: bool = is_nev || (ret_ok && |lcst|::emit_decl_contracts(
             src,
             prog,
@@ -1958,12 +1960,8 @@ public machine lower_transition(
             _ -> {
             }
         };
-        let ret_ok: bool = is_nev || (dom_ok && |lcst|::emit_deferred_recast_arg_reqs(src, prog, v1, pos, ir) && |lcst|::emit_param_data_asserts(
-            src,
-            prog,
-            pos,
-            ir
-        ));
+        let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, v1, pos, ir)
+            && |lcst|::emit_param_data_asserts(src, prog, pos, ir));
         let ens_ok: bool = is_nev || (ret_ok && |lcst|::emit_decl_contracts(
             src,
             prog,
@@ -2129,12 +2127,8 @@ public machine lower_transition(
             _ -> {
             }
         };
-        let ret_ok: bool = is_nev || (dom_ok && |lcst|::emit_deferred_recast_arg_reqs(src, prog, v2, pos, ir) && |lcst|::emit_param_data_asserts(
-            src,
-            prog,
-            pos,
-            ir
-        ));
+        let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, v2, pos, ir)
+            && |lcst|::emit_param_data_asserts(src, prog, pos, ir));
         let ens_ok: bool = is_nev || (ret_ok && |lcst|::emit_decl_contracts(
             src,
             prog,

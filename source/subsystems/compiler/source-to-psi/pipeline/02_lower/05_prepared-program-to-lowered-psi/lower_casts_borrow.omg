@@ -509,6 +509,64 @@ public machine emit_decl_contracts(
     |lcon|::emit_decl_contracts_imm(src, prog, did, want_kind, emit_op, 0, subst_did, subst_ca, res_vid, err_pos, ir)
 }
 
+// Retire unconsumed named locals on a terminating transition arm without
+// mutating `place_consumed` for sibling arms of the same transition.
+public machine retire_arm_locals(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition prog.domain_count <= 3 && prog.has_data_cleanup == 0 {
+        true -> true,
+        _ -> walk(src, prog, ir.place_count, pos, ir)
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        transition {
+            pid == 0 -> true,
+            pid < |psi|::MAX_PLACES -> retire(src, prog, pid, pos, ir),
+            _ -> |psi|::fail_machine(ir, pos)
+        }
+    }
+
+    machine retire(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires pid > 0, pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let place: |psi|::Place = ir.places[pid];
+        let cleanup: u64 = |psi|::type_cleanup_decl(prog, place.type_id);
+        let need_cleanup: bool = place.kind == |psi|::PLACE_LOCAL && place.name_len > 0 && ir.place_consumed[pid] == 0 && cleanup > 0 && cleanup != ir.decl_id;
+        let ok: bool = match need_cleanup {
+            true -> {
+                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, place.type_id, pid, |psi|::FIELD_WHOLE, 0, pos, ir);
+                cleanup_moved_value(src, prog, value, cleanup, pos, ir)
+            },
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, prog, pid - 1, pos, ir),
+            _ -> |psi|::fail_machine(ir, pos)
+        }
+    }
+}
+
 // Retire the named locals introduced by a normally completing expression scope.
 // The caller hides bindings after emitting these calls.
 public machine retire_expression_locals(
