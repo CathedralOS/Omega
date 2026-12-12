@@ -10,18 +10,13 @@ pub struct TerminalMachineProvenance {
 impl TerminalMachineProvenance {
     fn machine_entry(&self, machine: MachineId) -> Option<&(String, Option<SourceSpan>)> {
         let first = self.machines.first()?;
-        if machine < first.0 {
-            return None;
+        if machine <= first.0 {
+            return (machine == first.0).then_some(&first.1);
         }
-        if machine == first.0 {
-            return Some(&first.1);
-        }
-        let last = self.machines.last()?;
-        if machine > last.0 {
-            return None;
-        }
-        if machine == last.0 {
-            return Some(&last.1);
+        let last_index = self.machines.len() - 1;
+        let last = &self.machines[last_index];
+        if machine >= last.0 {
+            return (machine == last.0).then_some(&last.1);
         }
         if let Some(slot) = machine
             .get()
@@ -32,26 +27,24 @@ impl TerminalMachineProvenance {
         {
             return Some(entry);
         }
-        self.machines
+        if last_index <= 1 {
+            return None;
+        }
+        self.machines[1..last_index]
             .binary_search_by_key(&machine, |&(id, _)| id)
             .ok()
-            .map(|index| &self.machines[index].1)
+            .map(|offset| &self.machines[1 + offset].1)
     }
 
     fn caller_entry(&self, machine: MachineId) -> Option<MachineId> {
         let first = self.callers.first()?;
-        if machine < first.0 {
-            return None;
+        if machine <= first.0 {
+            return (machine == first.0).then_some(first.1);
         }
-        if machine == first.0 {
-            return Some(first.1);
-        }
-        let last = self.callers.last()?;
-        if machine > last.0 {
-            return None;
-        }
-        if machine == last.0 {
-            return Some(last.1);
+        let last_index = self.callers.len() - 1;
+        let last = &self.callers[last_index];
+        if machine >= last.0 {
+            return (machine == last.0).then_some(last.1);
         }
         if let Some(slot) = machine
             .get()
@@ -62,10 +55,13 @@ impl TerminalMachineProvenance {
         {
             return Some(caller);
         }
-        self.callers
+        if last_index <= 1 {
+            return None;
+        }
+        self.callers[1..last_index]
             .binary_search_by_key(&machine, |&(id, _)| id)
             .ok()
-            .map(|index| self.callers[index].1)
+            .map(|offset| self.callers[1 + offset].1)
     }
 
     pub fn for_root(
@@ -87,22 +83,44 @@ impl TerminalMachineProvenance {
                 && *id == entry
             {
                 *slot_entry = (name.to_owned(), span);
-            } else if provenance
-                .machines
-                .last()
-                .is_none_or(|&(last, _)| last < entry)
-            {
-                provenance.machines.push((entry, (name.to_owned(), span)));
-            } else {
-                match provenance
-                    .machines
-                    .binary_search_by_key(&entry, |&(id, _)| id)
-                {
-                    Ok(index) => provenance.machines[index].1 = (name.to_owned(), span),
-                    Err(index) => provenance
-                        .machines
-                        .insert(index, (entry, (name.to_owned(), span))),
+            } else if let Some(&(last, _)) = provenance.machines.last() {
+                if entry >= last {
+                    if entry == last {
+                        let last_index = provenance.machines.len() - 1;
+                        provenance.machines[last_index].1 = (name.to_owned(), span);
+                    } else {
+                        provenance.machines.push((entry, (name.to_owned(), span)));
+                    }
+                } else {
+                    let first = provenance.machines[0].0;
+                    let last_index = provenance.machines.len() - 1;
+                    if entry <= first {
+                        if entry == first {
+                            provenance.machines[0].1 = (name.to_owned(), span);
+                        } else {
+                            provenance
+                                .machines
+                                .insert(0, (entry, (name.to_owned(), span)));
+                        }
+                    } else if last_index <= 1 {
+                        provenance
+                            .machines
+                            .insert(1, (entry, (name.to_owned(), span)));
+                    } else {
+                        match provenance.machines[1..last_index]
+                            .binary_search_by_key(&entry, |&(id, _)| id)
+                        {
+                            Ok(offset) => {
+                                provenance.machines[1 + offset].1 = (name.to_owned(), span);
+                            }
+                            Err(offset) => provenance
+                                .machines
+                                .insert(1 + offset, (entry, (name.to_owned(), span))),
+                        }
+                    }
                 }
+            } else {
+                provenance.machines.push((entry, (name.to_owned(), span)));
             }
         }
         let behaviors = &module.execution.unoptimized_behavior;
@@ -124,18 +142,13 @@ impl TerminalMachineProvenance {
             |machine: MachineId| -> Option<&terminal_psi::UnoptimizedMachineBehavior> {
                 if behaviors_sorted {
                     let first = behaviors.first()?;
-                    if machine < first.machine {
-                        return None;
+                    if machine <= first.machine {
+                        return (machine == first.machine).then_some(first);
                     }
-                    if machine == first.machine {
-                        return Some(first);
-                    }
-                    let last = behaviors.last()?;
-                    if machine > last.machine {
-                        return None;
-                    }
-                    if machine == last.machine {
-                        return Some(last);
+                    let last_index = behaviors.len() - 1;
+                    let last = &behaviors[last_index];
+                    if machine >= last.machine {
+                        return (machine == last.machine).then_some(last);
                     }
                     if let Some(slot) = machine
                         .get()
@@ -146,29 +159,30 @@ impl TerminalMachineProvenance {
                     {
                         return Some(body);
                     }
-                    behaviors
+                    if last_index <= 1 {
+                        return None;
+                    }
+                    behaviors[1..last_index]
                         .binary_search_by_key(&machine, |body| body.machine)
                         .ok()
-                        .map(|position| &behaviors[position])
+                        .map(|offset| &behaviors[1 + offset])
                 } else {
                     let first = behavior_index.first()?;
-                    if machine < first.0 {
+                    if machine <= first.0 {
+                        return (machine == first.0).then_some(&behaviors[first.1]);
+                    }
+                    let last_index = behavior_index.len() - 1;
+                    let last = &behavior_index[last_index];
+                    if machine >= last.0 {
+                        return (machine == last.0).then_some(&behaviors[last.1]);
+                    }
+                    if last_index <= 1 {
                         return None;
                     }
-                    if machine == first.0 {
-                        return Some(&behaviors[first.1]);
-                    }
-                    let last = behavior_index.last()?;
-                    if machine > last.0 {
-                        return None;
-                    }
-                    if machine == last.0 {
-                        return Some(&behaviors[last.1]);
-                    }
-                    behavior_index
+                    behavior_index[1..last_index]
                         .binary_search_by_key(&machine, |&(id, _)| id)
                         .ok()
-                        .map(|position| &behaviors[behavior_index[position].1])
+                        .map(|offset| &behaviors[behavior_index[1 + offset].1])
                 }
             };
         let candidates = &module.interfaces.provider_candidates;
@@ -270,8 +284,22 @@ impl TerminalMachineProvenance {
             self.machines.push((machine, (name, span)));
             return;
         }
-        if let Err(insert_index) = self.machines.binary_search_by_key(&machine, |&(id, _)| id) {
-            self.machines.insert(insert_index, (machine, (name, span)));
+        let first = self.machines[0].0;
+        if machine <= first {
+            if machine < first {
+                self.machines.insert(0, (machine, (name, span)));
+            }
+            return;
+        }
+        let last_index = self.machines.len() - 1;
+        if last_index <= 1 {
+            self.machines.insert(1, (machine, (name, span)));
+            return;
+        }
+        if let Err(offset) =
+            self.machines[1..last_index].binary_search_by_key(&machine, |&(id, _)| id)
+        {
+            self.machines.insert(1 + offset, (machine, (name, span)));
         }
     }
 
@@ -288,8 +316,22 @@ impl TerminalMachineProvenance {
             self.callers.push((machine, caller));
             return;
         }
-        if let Err(insert_index) = self.callers.binary_search_by_key(&machine, |&(id, _)| id) {
-            self.callers.insert(insert_index, (machine, caller));
+        let first = self.callers[0].0;
+        if machine <= first {
+            if machine < first {
+                self.callers.insert(0, (machine, caller));
+            }
+            return;
+        }
+        let last_index = self.callers.len() - 1;
+        if last_index <= 1 {
+            self.callers.insert(1, (machine, caller));
+            return;
+        }
+        if let Err(offset) =
+            self.callers[1..last_index].binary_search_by_key(&machine, |&(id, _)| id)
+        {
+            self.callers.insert(1 + offset, (machine, caller));
         }
     }
 
@@ -362,14 +404,34 @@ impl VisitedMachines {
             self.bits[word_index] |= mask;
             return true;
         }
-        if self.overflow.last().is_none_or(|&last| last < machine) {
+        let Some(&last) = self.overflow.last() else {
+            self.overflow.push(machine);
+            return true;
+        };
+        if machine >= last {
+            if machine == last {
+                return false;
+            }
             self.overflow.push(machine);
             return true;
         }
-        match self.overflow.binary_search(&machine) {
+        let first = self.overflow[0];
+        if machine <= first {
+            if machine == first {
+                return false;
+            }
+            self.overflow.insert(0, machine);
+            return true;
+        }
+        let last_index = self.overflow.len() - 1;
+        if last_index <= 1 {
+            self.overflow.insert(1, machine);
+            return true;
+        }
+        match self.overflow[1..last_index].binary_search(&machine) {
             Ok(_) => false,
-            Err(insert_index) => {
-                self.overflow.insert(insert_index, machine);
+            Err(offset) => {
+                self.overflow.insert(1 + offset, machine);
                 true
             }
         }
