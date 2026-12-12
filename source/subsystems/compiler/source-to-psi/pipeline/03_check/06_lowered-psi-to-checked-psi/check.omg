@@ -3568,7 +3568,8 @@ machine dl_add_lock_edges(
     worker: u8,
     current: u64
 )
-    terminates?
+    requires current <= 16
+    terminates by 16u64 - current
 {
     transition current >= 1 && current <= 15 && acquired < 16 {
         true -> {
@@ -3604,9 +3605,7 @@ machine dl_prop_succ(
     succ: u64,
     held: u16,
     unowned: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition succ > 0 && succ < |psi|::MAX_BLOCKS {
         true -> upd(g, succ, held, unowned),
         _ -> false
@@ -3618,7 +3617,6 @@ machine dl_prop_succ(
         unowned: u16
     ) -> bool
         requires succ < |psi|::MAX_BLOCKS
-        terminates?
     {
         let prev_h: u16 = g.blk_in_held[succ];
         let prev_v: u8 = g.blk_visited[succ];
@@ -3642,18 +3640,19 @@ machine dl_scan_block(
     cs: @mutable |cst|::CheckState
 ) -> DlScanRes
     requires blk < |psi|::MAX_BLOCKS
-    terminates?
 {
     let b: |psi|::Block = ir.blocks[blk];
     let ok_rng: bool = b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= 1024;
     let init_held: u16 = g.blk_in_held[blk];
     g.missing = g.blk_in_missing[blk];
     g.unowned = g.blk_in_unowned[blk];
-    transition ok_rng {
+    transition ok_rng && b.first_inst <= |psi|::MAX_INSTS {
         true -> walk_i(ir, g, blk, b.first_inst, b.first_inst + b.inst_count, init_held, 0, 0, 0, 0, cs),
         _ -> fail_dl(g, cs, |cst|::CHK_BAD_IR, 0, 0)
     }
 
+    // Four phases per instruction. Dispatch, decode and commit each
+    // decrease the phase. Only advancing idx resets the phase.
     machine walk_i(
         ir: @|psi|::TerminalMachine,
         g: @mutable |ptab|::DeadlockGraph,
@@ -3667,8 +3666,8 @@ machine dl_scan_block(
         try_rank: u64,
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
-        requires blk < |psi|::MAX_BLOCKS
-        terminates?
+        requires blk < |psi|::MAX_BLOCKS, idx <= |psi|::MAX_INSTS
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 3
     {
         transition idx < end_i && idx < |psi|::MAX_INSTS {
             true -> step_i(ir, g, blk, idx, end_i, held, try_val, try_bit, try_lid, try_rank, cs),
@@ -3690,7 +3689,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 2
     {
         let ins: |psi|::Inst = ir.insts[idx];
         // These instructions need a checked release, transfer or progress
@@ -3742,7 +3741,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         let lid: u64 = ins.arg0;
         let bit: u16 = dl_bit16(lid);
@@ -3767,7 +3766,6 @@ machine dl_scan_block(
         cur_rank: u64
     ) -> bool
         requires lid >= 1, lid <= 15
-        terminates?
     {
         let prev_r: u64 = g.held_rank[lid] as u64;
         prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank)
@@ -3809,7 +3807,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx)
     {
         // Add wait-for edges from other held locks (excluding self when same-class rank-ordered).
         dl_add_lock_edges(g, held & (~bit), lid, worker, 1);
@@ -3846,7 +3844,6 @@ machine dl_scan_block(
         cur_rank: u64
     )
         requires lid >= 1, lid <= 15
-        terminates?
     {
         g.held_rank[lid] = match cur_rank < 512 {
             true -> cur_rank as u16,
@@ -3867,7 +3864,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         let lid: u64 = ins.arg0;
         let bit: u16 = dl_bit16(lid);
@@ -3894,7 +3891,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx)
     {
         match lid >(g.lock_count as u64) && lid <= 15 {
             true -> {
@@ -3936,7 +3933,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         let lid: u64 = ins.arg0;
         let bit: u16 = dl_bit16(lid);
@@ -3982,7 +3979,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         let sid: u64 = ins.arg0;
         let sbit: u16 = dl_bit16(sid);
@@ -3999,9 +3996,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState,
         idx: u64,
         pos: u64
-    ) -> DlScanRes
-        terminates?
-    {
+    ) -> DlScanRes {
         g.sig_reset_mask = g.sig_reset_mask | sbit;
         fail_dl(g, cs, |cst|::CHK_DEADLOCK_SIGNAL_RESET, idx, pos)
     }
@@ -4022,7 +4017,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx)
     {
         g.missing = g.missing & (~sbit);
         match sid >(g.sig_count as u64) && sid <= 15 {
@@ -4050,7 +4045,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         let signal: u16 = dl_bit16(ins.arg0);
         match (g.missing & signal) != 0 && cs.open_sync_inst == 0 {
@@ -4082,7 +4077,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         transition held != 0 {
             true -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_CALLBACK_UNPROVED, idx, ins.src_tok),
@@ -4105,7 +4100,7 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
-        terminates?
+        terminates by 4 * (|psi|::MAX_INSTS - idx) + 1
     {
         let bit: u16 = dl_bit16(ins.arg0);
         transition bit == 0 || ins.arg1 > 1 {
@@ -4138,7 +4133,6 @@ machine dl_scan_block(
         try_rank: u64
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS
-        terminates?
     {
         let is_try_br: bool = (dead_edges & 1) == 0 && try_val > 0 && cond == try_val;
         let t_held: u16 = match is_try_br {
@@ -4167,7 +4161,6 @@ machine dl_scan_block(
         held: u16
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS
-        terminates?
     {
         let unowned: u16 = g.unowned;
         let c1: bool = dl_prop_succ(g, t_blk, held, unowned);
@@ -4181,7 +4174,6 @@ machine dl_scan_block(
         chg: bool
     ) -> DlScanRes
         requires blk < |psi|::MAX_BLOCKS
-        terminates?
     {
         g.blk_out_held[blk] = held;
         DlScanRes { ok: true, changed: chg }
@@ -4193,9 +4185,7 @@ machine dl_scan_block(
         code: u8,
         idx: u64,
         pos: u64
-    ) -> DlScanRes
-        terminates?
-    {
+    ) -> DlScanRes {
         g.last_err = code;
         _ = |cint|::reject(cs, code, idx, pos);
         DlScanRes { ok: false, changed: false }
@@ -4206,18 +4196,14 @@ machine dl_scan_block(
 public machine verify_deadlock_graph(
     prog: @mutable |pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     analyze_deadlock_graph(prog, cs) && (|evidence|::closed_order(@prog.deadlock) || |cint|::reject(cs, |progress|::UNPROVED, 0, 0))
 }
 
 machine analyze_deadlock_graph(
     prog: @mutable |pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     // Report observed conflicts separately from missing mask evidence.
     transition (prog.deadlock.irq_lock_mask & prog.deadlock.thread_unmasked_mask) != 0 {
         true -> fail_irq(prog, cs),
@@ -4226,18 +4212,14 @@ machine analyze_deadlock_graph(
     machine fail_irq(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         prog.deadlock.last_err = |cst|::CHK_DEADLOCK_IRQ_PREEMPT;
         |cint|::reject(cs, |cst|::CHK_DEADLOCK_IRQ_PREEMPT, 0, 0)
     }
     machine check_cycles(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable reach: [u16; 16];
         let observed: u16 = prog.deadlock.thread_unmasked_mask;
         let possible: u16 = |evidence|::possible_exposure(@prog.deadlock);
@@ -4262,52 +4244,34 @@ machine analyze_deadlock_graph(
         exposed: u16,
         i: u64
     )
-        terminates?
+        requires i <= 16
+        terminates by 16u64 - i
     {
         transition i < 16 {
-            true -> step_cp(g, reach, exposed, i),
+            true -> {
+                reach[i] = |evidence|::effective_row(g, exposed, i);
+                copy_adj(g, reach, exposed, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_cp(
-        g: @|ptab|::DeadlockGraph,
-        reach: @mutable [u16; 16],
-        exposed: u16,
-        i: u64
-    )
-        requires i < 16
-        terminates?
-    {
-        reach[i] = |evidence|::effective_row(g, exposed, i);
-        transition {
-            _ -> copy_adj(g, reach, exposed, i + 1)
         }
     }
     machine fw_k(
         reach: @mutable [u16; 16],
         k: u64
     )
-        terminates?
+        requires k <= 16
+        terminates by 16u64 - k
     {
         transition k >= 1 && k <= 15 {
-            true -> step_k(reach, k),
+            true -> {
+                let rk: u16 = reach[k];
+                let kbit: u16 = dl_bit16(k);
+                fw_i(reach, kbit, rk, 1);
+                fw_k(reach, k + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_k(
-        reach: @mutable [u16; 16],
-        k: u64
-    )
-        requires k >= 1, k <= 15
-        terminates?
-    {
-        let rk: u16 = reach[k];
-        let kbit: u16 = dl_bit16(k);
-        fw_i(reach, kbit, rk, 1);
-        transition {
-            _ -> fw_k(reach, k + 1)
         }
     }
     machine fw_i(
@@ -4316,32 +4280,22 @@ machine analyze_deadlock_graph(
         rk: u16,
         i: u64
     )
-        terminates?
+        requires i <= 16
+        terminates by 16u64 - i
     {
         transition i >= 1 && i <= 15 {
-            true -> step_i(reach, kbit, rk, i),
-            _ -> {
-            }
-        }
-    }
-    machine step_i(
-        reach: @mutable [u16; 16],
-        kbit: u16,
-        rk: u16,
-        i: u64
-    )
-        requires i >= 1, i <= 15
-        terminates?
-    {
-        match (reach[i] & kbit) != 0 {
             true -> {
-                reach[i] = reach[i] | rk;
+                match (reach[i] & kbit) != 0 {
+                    true -> {
+                        reach[i] = reach[i] | rk;
+                    },
+                    _ -> {
+                    }
+                };
+                fw_i(reach, kbit, rk, i + 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> fw_i(reach, kbit, rk, i + 1)
         }
     }
     machine check_diag(
@@ -4351,28 +4305,19 @@ machine analyze_deadlock_graph(
         diagnose: bool,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        terminates?
+        requires i <= 16
+        terminates by 16u64 - i
     {
         transition i >= 1 && i <= 15 {
-            true -> step_diag(prog, reach, i, diagnose, cs),
+            true -> {
+                prog.deadlock.order_rank[i] = reach[i];
+                let cyclic: bool = (reach[i] & dl_bit16(i)) != 0;
+                transition diagnose && cyclic && !one_worker(@prog.deadlock, reach, reach[i], dl_bit16(i), 16, 0) {
+                    true -> fail_cyc(prog, cs),
+                    _ -> check_diag(prog, reach, i + 1, diagnose, cs)
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_diag(
-        prog: @mutable |pops|::ProgramArena,
-        reach: @[u16; 16],
-        i: u64,
-        diagnose: bool,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires i >= 1, i <= 15
-        terminates?
-    {
-        prog.deadlock.order_rank[i] = reach[i];
-        let cyclic: bool = (reach[i] & dl_bit16(i)) != 0;
-        transition diagnose && cyclic && !one_worker(@prog.deadlock, reach, reach[i], dl_bit16(i), 16, 0) {
-            true -> fail_cyc(prog, cs),
-            _ -> check_diag(prog, reach, i + 1, diagnose, cs)
         }
     }
     // An open body can defer a cycle attributed to one worker. A worker
@@ -4386,47 +4331,35 @@ machine analyze_deadlock_graph(
         edge: u64,
         owner: u8
     ) -> bool
-        terminates?
+        requires edge <= 256
+        terminates by 256u64 - edge
     {
         transition edge < 256 {
-            true -> inspect_edge(g, reach, outbound, root_bit, edge, owner),
+            true -> {
+                let from_lock: u64 = edge / 16;
+                let to_lock: u64 = edge % 16;
+                let present: bool = (outbound & dl_bit16(from_lock)) != 0 && (|evidence|::effective_row(g, g.thread_unmasked_mask, from_lock) & dl_bit16(to_lock)) != 0
+                    && (reach[to_lock] & root_bit) != 0;
+                // An interrupt is a distinct activation even when an ordinary
+                // acquisition already recorded this pair for the current worker.
+                let preempts: bool = (g.thread_unmasked_mask & dl_bit16(from_lock)) != 0 && (g.irq_lock_mask & dl_bit16(to_lock)) != 0;
+                let worker: u8 = match preempts {
+                    true -> 0,
+                    _ -> g.edge_worker[edge]
+                };
+                transition {
+                    !present -> one_worker(g, reach, outbound, root_bit, edge + 1, owner),
+                    worker == 0 || (owner != 0 && worker != owner) -> false,
+                    _ -> one_worker(g, reach, outbound, root_bit, edge + 1, worker)
+                }
+            },
             _ -> true
-        }
-    }
-    machine inspect_edge(
-        g: @|ptab|::DeadlockGraph,
-        reach: @[u16; 16],
-        outbound: u16,
-        root_bit: u16,
-        edge: u64,
-        owner: u8
-    ) -> bool
-        requires edge < 256
-        terminates?
-    {
-        let from_lock: u64 = edge / 16;
-        let to_lock: u64 = edge % 16;
-        let present: bool = (outbound & dl_bit16(from_lock)) != 0 && (|evidence|::effective_row(g, g.thread_unmasked_mask, from_lock) & dl_bit16(to_lock)) != 0
-            && (reach[to_lock] & root_bit) != 0;
-        // An interrupt is a distinct activation even when an ordinary
-        // acquisition already recorded this pair for the current worker.
-        let preempts: bool = (g.thread_unmasked_mask & dl_bit16(from_lock)) != 0 && (g.irq_lock_mask & dl_bit16(to_lock)) != 0;
-        let worker: u8 = match preempts {
-            true -> 0,
-            _ -> g.edge_worker[edge]
-        };
-        transition {
-            !present -> one_worker(g, reach, outbound, root_bit, edge + 1, owner),
-            worker == 0 || (owner != 0 && worker != owner) -> false,
-            _ -> one_worker(g, reach, outbound, root_bit, edge + 1, worker)
         }
     }
     machine fail_cyc(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         prog.deadlock.last_err = |cst|::CHK_DEADLOCK_LOCK_CYCLE;
         |cint|::reject(cs, |cst|::CHK_DEADLOCK_LOCK_CYCLE, 0, 0)
     }
@@ -4440,9 +4373,7 @@ machine check_deadlock_soundness(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ir.has_sync_ops == 0 {
         true -> true,
         _ -> run_dl(prog, ir, cs)
@@ -4451,9 +4382,7 @@ machine check_deadlock_soundness(
         prog: @mutable |pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         prog.deadlock.dirty = 1;
         clear_cfg(@mutable prog.deadlock, 0);
         prog.deadlock.blk_visited[1] = 1;
@@ -4469,33 +4398,25 @@ machine check_deadlock_soundness(
         g: @mutable |ptab|::DeadlockGraph,
         i: u64
     )
-        terminates?
+        requires i <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - i
     {
         transition i < |psi|::MAX_BLOCKS {
-            true -> step_cl(g, i),
+            true -> {
+                g.blk_in_held[i] = 0;
+                g.blk_in_missing[i] = 0;
+                g.blk_in_unowned[i] = 0;
+                g.blk_out_held[i] = 0;
+                g.blk_visited[i] = 0;
+                match i < 16 {
+                    true -> clear_rk(g, i),
+                    _ -> {
+                    }
+                };
+                clear_cfg(g, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_cl(
-        g: @mutable |ptab|::DeadlockGraph,
-        i: u64
-    )
-        requires i < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        g.blk_in_held[i] = 0;
-        g.blk_in_missing[i] = 0;
-        g.blk_in_unowned[i] = 0;
-        g.blk_out_held[i] = 0;
-        g.blk_visited[i] = 0;
-        match i < 16 {
-            true -> clear_rk(g, i),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> clear_cfg(g, i + 1)
         }
     }
     machine clear_rk(
@@ -4503,7 +4424,6 @@ machine check_deadlock_soundness(
         i: u64
     )
         requires i < 16
-        terminates?
     {
         g.held_rank[i] = 0;
         g.nested_holds[i] = 0;
@@ -4514,10 +4434,18 @@ machine check_deadlock_soundness(
         round: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        terminates?
+        requires round <= DL_MAX_ROUNDS
+        terminates by DL_MAX_ROUNDS - round
     {
         transition round < DL_MAX_ROUNDS {
-            true -> walk_blks(ir, g, 1, false, round, cs),
+            true -> {
+                let res: DlScanRes = walk_blks(ir, g, 1, false, cs);
+                transition {
+                    !res.ok -> false,
+                    res.changed -> fp_round(ir, g, round + 1, cs),
+                    _ -> true
+                }
+            },
             _ -> |cint|::reject(cs, |cst|::CHK_PRIVATE_PROGRESS_UNPROVED, 0, 0)
         }
     }
@@ -4526,49 +4454,25 @@ machine check_deadlock_soundness(
         g: @mutable |ptab|::DeadlockGraph,
         blk: u64,
         any_chg: bool,
-        round: u64,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires round < DL_MAX_ROUNDS
-        terminates?
+    ) -> DlScanRes
+        requires blk <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - blk
     {
-        transition {
-            blk <= ir.block_count && blk < |psi|::MAX_BLOCKS -> step_blk(ir, g, blk, any_chg, round, cs),
-            any_chg -> fp_round(ir, g, round + 1, cs),
-            _ -> true
-        }
-    }
-    machine step_blk(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        any_chg: bool,
-        round: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires blk < |psi|::MAX_BLOCKS, round < DL_MAX_ROUNDS
-        terminates?
-    {
-        transition g.blk_visited[blk] != 0 {
-            true -> do_scan(ir, g, blk, any_chg, round, cs),
-            _ -> walk_blks(ir, g, blk + 1, any_chg, round, cs)
-        }
-    }
-    machine do_scan(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        any_chg: bool,
-        round: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires blk < |psi|::MAX_BLOCKS, round < DL_MAX_ROUNDS
-        terminates?
-    {
-        let r: DlScanRes = dl_scan_block(ir, g, blk, cs);
-        transition r.ok {
-            true -> walk_blks(ir, g, blk + 1, any_chg || r.changed, round, cs),
-            _ -> false
+        transition blk <= ir.block_count && blk < |psi|::MAX_BLOCKS {
+            true -> {
+                transition g.blk_visited[blk] != 0 {
+                    true -> {
+                        let r: DlScanRes = dl_scan_block(ir, g, blk, cs);
+                        transition r.ok {
+                            true -> walk_blks(ir, g, blk + 1, any_chg || r.changed, cs),
+                            _ -> DlScanRes { ok: false, changed: false }
+                        }
+                    },
+                    _ -> walk_blks(ir, g, blk + 1, any_chg, cs)
+                }
+            },
+            _ -> DlScanRes { ok: true, changed: any_chg }
         }
     }
 }
