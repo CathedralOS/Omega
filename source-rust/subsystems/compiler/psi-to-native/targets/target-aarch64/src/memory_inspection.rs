@@ -1,0 +1,226 @@
+//! Advisory readback of scalar, SIMD and pair transfers. Keep unclassified
+//! memory encodings visible. These counts are never used to verify effects.
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Transfers {
+    /// Buckets by total bytes transferred per instruction, from 1 to 32.
+    pub loads: [u64; 6],
+    pub stores: [u64; 6],
+    pub stack_stores: u64,
+    pub zero_stores: u64,
+    /// Adjacent identical stores or a load stored straight back in place.
+    /// These are review sites only. A write may be externally observable.
+    pub repeat_candidates: u64,
+    /// Known only for one uninterrupted group of fixed-offset stores.
+    pub distinct_bytes: Option<u64>,
+    /// Local backwards branches covering a zero store. A static loop
+    /// candidate does not establish the number of iterations.
+    pub zero_backedges: u64,
+    pub unclassified: u64,
+}
+
+impl Transfers {
+    pub fn inspect(bytes: &[u8]) -> Option<Self> {
+        let (words, tail) = bytes.as_chunks::<4>();
+        if !tail.is_empty() {
+            return None;
+        }
+        let mut totals = Self::default();
+        let mut ranges = Vec::new();
+        let mut last = None;
+        let mut last_zero = None;
+        let mut one_base = true;
+        for (i, word) in words.iter().enumerate() {
+            let word = u32::from_le_bytes(*word);
+            if word & 0x0a00_0000 != 0x0800_0000 {
+                if let Some(distance) = backward_distance(word)
+                    && last_zero.is_some_and(|at| i - at <= distance && distance <= i)
+                {
+                    totals.zero_backedges += 1;
+                }
+                continue;
+            }
+            let Some((load, bucket, zero)) = transfer(word) else {
+                totals.unclassified += 1;
+                continue;
+            };
+            if load {
+                totals.loads[bucket] += 1;
+            } else {
+                totals.stores[bucket] += 1;
+                if zero {
+                    last_zero = Some(i);
+                }
+                let base = (word >> 5) & 31;
+                let width = 1_i64 << bucket;
+                one_base &= last.is_none_or(|prev| prev == (i, base));
+                last = Some((i + 1, base));
+                if word & 0x3b00_0000 == 0x3900_0000 {
+                    let offset = i64::from((word >> 10) & 4095) * width;
+                    ranges.push((offset, offset + width));
+                } else if word & 0x3b80_0000 == 0x2900_0000 {
+                    let offset = i64::from(((word << 10) as i32) >> 25) * (width / 2);
+                    ranges.push((offset, offset + width));
+                } else {
+                    one_base = false;
+                }
+                if i > 0 && repeats(u32::from_le_bytes(words[i - 1]), word) {
+                    totals.repeat_candidates += 1;
+                }
+                totals.stack_stores += u64::from((word >> 5) & 31 == 31);
+                totals.zero_stores += u64::from(zero);
+            }
+        }
+        if one_base && totals.unclassified == 0 && !ranges.is_empty() {
+            ranges.sort_unstable();
+            let mut end = i64::MIN;
+            let mut unique = 0;
+            for (a, b) in ranges {
+                unique += (b - a.max(end)).max(0) as u64;
+                end = end.max(b);
+            }
+            totals.distinct_bytes = Some(unique);
+        }
+        Some(totals)
+    }
+}
+
+fn backward_distance(word: u32) -> Option<usize> {
+    let delta = if word & 0xfc00_0000 == 0x1400_0000 {
+        ((word << 6) as i32) >> 6
+    } else if word & 0xff00_0010 == 0x5400_0000 || word & 0x7e00_0000 == 0x3400_0000 {
+        ((word << 8) as i32) >> 13
+    } else if word & 0x7e00_0000 == 0x3600_0000 {
+        ((word << 13) as i32) >> 18
+    } else {
+        return None;
+    };
+    (delta < 0).then_some(delta.unsigned_abs() as usize)
+}
+
+fn repeats(previous: u32, store: u32) -> bool {
+    // Unsigned offsets and non-updating pairs have a stable effective address.
+    let pair = store & 0x3b80_0000 == 0x2900_0000;
+    if !pair && store & 0x3b00_0000 != 0x3900_0000 {
+        return false;
+    }
+    if previous == store {
+        return true;
+    }
+    if previous != store | (1 << 22) {
+        return false;
+    }
+    if store & (1 << 26) != 0 {
+        return true;
+    }
+    // A load into the base changes the following address. Loading into
+    // XZR discards the value, so the following store writes a fresh zero.
+    let retains = |r: u32| r != 31 && r != (store >> 5) & 31;
+    retains(store & 31) && (!pair || retains((store >> 10) & 31))
+}
+
+fn transfer(word: u32) -> Option<(bool, usize, bool)> {
+    let vector = word & (1 << 26) != 0;
+    let zero = !vector && word & 31 == 31;
+    let size = (word >> 30) as usize;
+    match word & 0x3b00_0000 {
+        // Pair address modes include non-temporal, pre- and post-indexed.
+        0x2800_0000 | 0x2900_0000 => {
+            let load = word & (1 << 22) != 0;
+            let bucket = match (vector, size) {
+                (true, 0..=2) => size + 3,
+                (false, 0) => 3,
+                (false, 1) if load => 3, // LDPSW
+                (false, 2) => 4,
+                _ => return None,
+            };
+            Some((load, bucket, zero && (word >> 10) & 31 == 31))
+        }
+        0x3900_0000 | 0x3800_0000 => {
+            // Exclude atomic and authenticated forms from the register offset class.
+            if word & (1 << 24) == 0 && word & (1 << 21) != 0 && word & 0xc00 != 0x800 {
+                return None;
+            }
+            let op = (word >> 22) & 3;
+            if vector && op >= 2 {
+                return (size == 0).then_some((op == 3, 4, false));
+            }
+            if (size == 3 && op >= 2) || (size == 2 && op == 3) {
+                return None;
+            }
+            Some((op != 0, size, zero))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(words: &[u32]) -> Transfers {
+        Transfers::inspect(
+            &words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn flags_same_address_only_without_intervening_writes_or_writeback() {
+        assert_eq!(
+            count(&[0xf940_0020, 0xf900_0020, 0xf900_0020]).repeat_candidates,
+            2
+        );
+        for pair in [
+            [0xf940_0000, 0xf900_0000],
+            [0xf840_8420, 0xf800_8420],
+            [0xf940_003f, 0xf900_003f],
+            [0xf940_0020, 0xf900_0420],
+        ] {
+            assert_eq!(count(&pair).repeat_candidates, 0);
+        }
+    }
+
+    #[test]
+    fn distinct_ranges_require_one_stable_base_and_backedges_are_local() {
+        let t = count(&[0xa93f_7c1f, 0xa900_7c1f, 0xa900_7c1f, 0x54ff_ffa1]);
+        assert_eq!(t.distinct_bytes, Some(32));
+        assert_eq!(t.zero_backedges, 1);
+        assert_eq!(count(&[0xb900_0020, 0xb900_0040]).distinct_bytes, None);
+        assert_eq!(
+            count(&[0xb900_0020, 0x9100_1021, 0xb900_0020]).distinct_bytes,
+            None
+        );
+    }
+
+    #[test]
+    fn same_payload_different_store_widths() {
+        assert_eq!(count(&[0xb900_0020; 16]).stores, [0, 0, 16, 0, 0, 0]);
+        assert_eq!(count(&[0xa900_0440; 4]).stores, [0, 0, 0, 0, 4, 0]);
+    }
+
+    #[test]
+    fn preserves_unknowns_and_distinguishes_zero_register_from_vector_31() {
+        let row = count(&[
+            0xa900_7fff,
+            0xad00_7fff,
+            0x3d80_0020,
+            0xf840_8420,
+            0x39c0_0020,
+            0x3940_0020,
+            0xd65f_03c0,
+            0xc85f_7c20,
+            0xf980_0020,
+        ]);
+        assert_eq!(row.loads, [2, 0, 0, 1, 0, 0]);
+        assert_eq!(row.stores, [0, 0, 0, 0, 2, 1]);
+        assert_eq!(
+            (row.stack_stores, row.zero_stores, row.unclassified),
+            (2, 1, 2)
+        );
+        assert_eq!(Transfers::inspect(&[0, 1]), None);
+    }
+}

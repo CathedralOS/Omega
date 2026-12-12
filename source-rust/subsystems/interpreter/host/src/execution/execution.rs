@@ -137,6 +137,7 @@ pub struct TerminalRuntimeObservation {
     pub stderr: Vec<u8>,
     pub private_entry_ram: Vec<(u32, Vec<u8>)>,
     pub effects: Vec<terminal_interpreter::TerminalEffect>,
+    pub branches: Vec<terminal_work::BranchCount>,
     pub work_usage: terminal_work::WorkUsage, // Logical work consumed, including independently executing children.
     pub work_suspensions: u64,                // Work pauses resumed by this sponsor.
     pub component_suspensions: u64, // Pauses where a producing child still owned its invocation.
@@ -242,7 +243,7 @@ pub fn execute_installed(
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_mode(host, installation, quantum, false)
+    execute_installed_mode(host, installation, quantum, ObservationMode::Capture)
 }
 
 pub fn execute_installed_streaming(
@@ -250,14 +251,20 @@ pub fn execute_installed_streaming(
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_mode(host, installation, quantum, true)
+    execute_installed_mode(host, installation, quantum, ObservationMode::Stream)
 }
 
-fn execute_installed_mode(
+pub(crate) enum ObservationMode {
+    Capture,
+    Stream,
+    Branches,
+}
+
+pub(crate) fn execute_installed_mode(
     host: HostedTerminalProgram<'_>,
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
-    stream_to_host_stdio: bool,
+    mode: ObservationMode,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let cohort_entry = host.cohort_entry;
     let scalar_admission = host
@@ -276,7 +283,7 @@ fn execute_installed_mode(
         installation,
         &callable_analysis,
         quantum,
-        stream_to_host_stdio,
+        mode,
     )
 }
 
@@ -295,7 +302,7 @@ pub(crate) fn execute_installed_with_analysis<'program>(
         installation,
         callable_analysis,
         quantum,
-        false,
+        ObservationMode::Capture,
     )
 }
 
@@ -306,8 +313,9 @@ fn execute_installed_with_analysis_mode<'program>(
     mut installation: TerminalRuntimeSupplies,
     callable_analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, 'program>,
     quantum: std::num::NonZeroU64,
-    stream_to_host_stdio: bool,
+    mode: ObservationMode,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let stream_to_host_stdio = matches!(mode, ObservationMode::Stream);
     let component_products = request
         .provisions
         .map(|provisions| provisions.root_components())
@@ -497,6 +505,12 @@ fn execute_installed_with_analysis_mode<'program>(
     let first_quantum = request.work_budget.min(quantum.get());
     let mut remaining = request.work_budget - first_quantum;
     let mut work = terminal_work::WorkMeter::with_budget(first_quantum);
+    if matches!(mode, ObservationMode::Branches) {
+        work.profile_branches(
+            request.artifact.view().identity(),
+            request.artifact.semantic_module(),
+        );
+    }
     let mut work_suspensions = 0u64;
     let mut component_suspensions = 0u64;
     let status = loop {
@@ -527,6 +541,7 @@ fn execute_installed_with_analysis_mode<'program>(
     host.finish_native_provider()?;
     Ok(TerminalRuntimeObservation {
         files: host.declared_files()?,
+        branches: work.take_branch_counts(),
         work_usage: work.into_usage(),
         work_suspensions,
         component_suspensions,

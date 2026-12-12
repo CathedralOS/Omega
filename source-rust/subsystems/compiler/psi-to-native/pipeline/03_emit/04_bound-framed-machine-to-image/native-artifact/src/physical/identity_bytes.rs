@@ -80,12 +80,3 @@ pub(crate) fn append_boundary_occurrence_identity(
     buf[pos + 8..pos + 16].copy_from_slice(&ordinal);
     canonical.extend_from_slice(&buf[..pos + 16]);
 }
-
-pub(crate) fn append_invocation_site(
-    canonical: &mut Vec<u8>,
-    site: semantic_vocabulary::InvocationSite,
-) {
-    let mut buf = [0u8; 13];
-    let len = encode_invocation_site(site, &mut buf);
-    canonical.extend_from_slice(&buf[..len]);
-}

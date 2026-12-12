@@ -141,6 +141,9 @@ fn psi_cases(
 ) -> Result<(Vec<CaseOutcome>, String), RunError> {
     let mut cases = Vec::with_capacity(inputs.len());
     let mut table = String::from("case\ttermination\tdetail\n");
+    let fingerprint = report
+        .artifact()
+        .map(|p| p.artifact.view().identity().program_fingerprint);
     for input in inputs {
         let outcome = TerminalOutcome::from(psi::execute(
             report,
@@ -149,16 +152,28 @@ fn psi_cases(
             directories.clone(),
             program_launch.clone(),
             guest_arguments.to_vec(),
-            false,
+            psi::Output::Profile,
         ));
         if let TerminalOutcome::Completed(observation) = &outcome {
             input.write_observation(directory, "stdout", &observation.stdout)?;
             input.write_observation(directory, "stderr", &observation.stderr)?;
-            input.write_observation(
-                directory,
-                "psi.work.tsv",
-                format_work_tsv(observation, budget).as_bytes(),
-            )?;
+            let mut usage = format_work_tsv(observation, budget);
+            if let Some(id) = fingerprint {
+                let _ = writeln!(usage, "program_fingerprint\t{id}");
+            }
+            for row in &observation.branches {
+                if row.executions != 0 {
+                    let _ = writeln!(
+                        usage,
+                        "branch\tm{}\tb{}\te{}\t{}",
+                        row.machine.get(),
+                        row.block.get(),
+                        row.edge.get(),
+                        row.executions
+                    );
+                }
+            }
+            input.write_observation(directory, "psi.work.tsv", usage.as_bytes())?;
             for (position, contents) in &observation.private_entry_ram {
                 input.write_observation(
                     directory,

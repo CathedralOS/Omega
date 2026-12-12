@@ -7,6 +7,7 @@
 //! caller sees uncommitted files
 //! (`wiki/spec/build/declarations.md#releases-with-independent-products`).
 
+mod memory;
 mod preparation;
 
 use artifacts::compile_timings::CompileTimings;
@@ -1025,11 +1026,15 @@ fn compile_target(
                         .map(|rule| rule.build_case_name())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    optimization_report = Some(format!(
+                    let mut report = format!(
                         "{} native_selected={} native_rules=[{names}]",
                         psi_statistics(program.psi_artifact()),
                         rules.len()
-                    ));
+                    );
+                    if observer.wants_optimization_report() {
+                        memory::append(&mut report, &product);
+                    }
+                    optimization_report = Some(report);
                 }
                 observer.on_published_psi(
                     &format!("Product ({})", profile.target_name()),

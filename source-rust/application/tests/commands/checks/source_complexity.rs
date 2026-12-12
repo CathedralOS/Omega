@@ -159,6 +159,36 @@ fn unknowns_stay_unknown_and_budgets_are_opt_in() {
     assert!(!inspect("cleanup").contains("Budget"));
 }
 
+#[test]
+fn failing_call_keeps_later_helper_without_claiming_a_total() {
+    let scratch = TemporaryDirectory::create("partial-work", false).unwrap();
+    let root = scratch.path();
+    let fixture = Path::new(FIXTURE);
+    fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
+    let definitions = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let (helpers, _) = definitions.split_once("machine main()").unwrap();
+    fs::write(
+        root.join("main.omg"),
+        format!("{helpers}machine main() {{ missing(); pairs(16); }}\n"),
+    )
+    .unwrap();
+    let report = omega(root, &["source", "complexity", "--budget", "999999"]);
+    assert!(report.contains("missing foreign summary"), "{report}");
+    assert!(
+        report.contains("Partial evidence") && report.contains("::pairs["),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("≤ {} units", ceiling(&inspect("pairs")))),
+        "{report}"
+    );
+    assert!(!report.contains("Work ceiling") && !report.contains("covered by ceiling"));
+    let helper = omega(root, &["source", "complexity", "--helper", "pairs"]);
+    assert_eq!(ceiling(&helper), ceiling(&inspect("pairs")));
+    let limited = omega(root, &["source", "complexity", "--analysis-limit", "1"]);
+    assert!(!limited.contains("::pairs["), "{limited}");
+}
+
 fn compare(body: &str, exact: bool) -> u64 {
     let scratch = TemporaryDirectory::create("complexity", false).unwrap();
     let root = scratch.path();
@@ -186,6 +216,10 @@ fn measure(root: &Path, body: &str, exact: bool) -> u64 {
             .unwrap()
             .contains("one\treturn")
     );
+    assert!(usage.contains("program_fingerprint\t"));
+    if body == "outer(4);" {
+        assert!(usage.contains("branch\t"), "{usage}");
+    }
     assert!(usage.contains("WorkScheduleIdentity(1)") && report.contains("schedule 1"));
     let measured: u64 = usage
         .lines()
@@ -476,4 +510,64 @@ fn deep_shared_calls_keep_a_single_budget_and_a_hard_nesting_limit() {
         deep.contains("analysis nesting limit exhausted") && !deep.contains("Work ceiling"),
         "{deep}"
     );
+}
+
+#[test]
+fn native_readback_is_opt_in_and_target_scoped() {
+    let scratch = TemporaryDirectory::create("memory-stats", false).unwrap();
+    let build = |target: &str, flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(FIXTURE)
+            .args(["build", "--target", target, "--build-dir"])
+            .arg(scratch.path().join(target))
+            .args(flags)
+            .arg("build.omg")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{text}");
+        text
+    };
+    assert!(!build("macos_arm64", &[]).contains("native-memory"));
+    let text = build("macos_arm64", &["--stats"]);
+    for marker in [
+        "native-memory artifact=",
+        "entry-stack known_bytes=",
+        "peak_path=m",
+        "largest_slot_bytes=",
+        "store_count=",
+        "distinct_bytes=",
+    ] {
+        assert!(text.contains(marker), "{marker} absent in {text}");
+    }
+    let other = build("linux_x86_64", &["--stats"]);
+    assert!(
+        other.contains("transfer widths unavailable") && !other.contains("store_count="),
+        "{other}"
+    );
+}
+
+#[test]
+fn branch_counts_are_local_to_the_executing_machine() {
+    let scratch = TemporaryDirectory::create("branch-visits", false).unwrap();
+    let root = scratch.path();
+    fs::copy(Path::new(FIXTURE).join("build.omg"), root.join("build.omg")).unwrap();
+    let mut source = String::new();
+    for name in ["first", "second", "unused"] {
+        source.push_str(&format!("machine {name}(n: u64) terminates by n {{ transition n == 0 {{ true -> {{}}, false -> {{ {name}(n - 1) }} }} }}\n"));
+    }
+    source.push_str("machine main() { first(2); second(3); }\n");
+    fs::write(root.join("main.omg"), source).unwrap();
+    fs::create_dir(root.join("inputs")).unwrap();
+    fs::write(root.join("inputs/one.stdin"), []).unwrap();
+    omega(root, &["run", "--inputs", "inputs", "--outputs", "results"]);
+    let work = fs::read_to_string(root.join("results/one.psi.work.tsv")).unwrap();
+    let mut counts = work
+        .lines()
+        .filter(|l| l.starts_with("branch\t"))
+        .map(|l| l.rsplit_once('\t').unwrap().1.parse::<u64>().unwrap())
+        .collect::<Vec<_>>();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 1, 2, 3], "{work}");
 }

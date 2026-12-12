@@ -22,6 +22,8 @@ use crate::inspection::{
 
 use crate::diagnostic_output::DiagnosticOutput;
 
+mod measurements;
+
 pub(crate) fn complexity(
     arguments: crate::arguments::source::ComplexityArguments,
     diagnostics: DiagnosticOutput,
@@ -36,17 +38,48 @@ pub(crate) fn complexity(
         .unwrap_or_else(|error| {
             std::process::exit(inspection_error_exit_status(&error, diagnostics))
         });
-        omega_source::complexity::analyze(
-            inspection.artifact.semantic_module(),
-            arguments.budget,
-            arguments.analysis_limit,
-        )
+        let fingerprint = inspection.artifact.view().identity().program_fingerprint;
+        let report = if let Some(name) = &arguments.helper {
+            omega_source::complexity::analyze_helper(
+                inspection.artifact.semantic_module(),
+                name,
+                arguments.budget,
+                arguments.analysis_limit,
+            )
+            .unwrap_or_else(|error| {
+                eprintln!("{error}");
+                std::process::exit(1)
+            })
+        } else {
+            omega_source::complexity::analyze(
+                inspection.artifact.semantic_module(),
+                arguments.budget,
+                arguments.analysis_limit,
+            )
+        };
+        (report, fingerprint)
     };
     let baseline = arguments.compare.as_deref().map(inspect);
-    let current = inspect(&arguments.root_path);
-    if let Some(previous) = baseline {
+    let (current, after) = inspect(&arguments.root_path);
+    if let Some((previous, before)) = baseline {
+        let target =
+            target::TargetProfile::from_omega_target_name(arguments.target_name.as_deref())
+                .expect("inspected target");
+        let key = format!("pair\t{}\t{before}\t{after}", target.target_name());
+        println!("{key}");
         println!("Baseline\n{}Current\n{}", previous.text(), current.text());
-        if let Some(reason) = current.review_against(&previous) {
+        let regression = arguments.measurements.as_ref().is_some_and(|path| {
+            let (summary, review) = measurements::read(path, &key).unwrap_or_else(|error| {
+                eprintln!("cannot compare measurements: {error}");
+                std::process::exit(1);
+            });
+            print!("{summary}");
+            review
+        });
+        if let Some(reason) = current
+            .review_against(&previous)
+            .or(regression.then_some("measured regression"))
+        {
             println!("Review required · {reason}");
             std::process::exit(1);
         }

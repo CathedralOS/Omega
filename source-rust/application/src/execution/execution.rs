@@ -171,6 +171,7 @@ pub fn run_project(
                 stderr: Vec::new(),
                 private_entry_ram: Vec::new(),
                 effects: Vec::new(),
+                branches: Vec::new(),
                 work_usage: terminal_work::WorkMeter::with_budget(0).into_usage(),
                 work_suspensions: 0,
                 component_suspensions: 0,
@@ -187,7 +188,11 @@ pub fn run_project(
         request.run_directories,
         request.program_launch,
         request.guest_arguments,
-        request.stream_output && !request.keep_artifacts,
+        if request.stream_output && !request.keep_artifacts {
+            psi::Output::Stream
+        } else {
+            psi::Output::Capture
+        },
     ));
     if request.keep_artifacts
         && let TerminalOutcome::Completed(observation) = &outcome
