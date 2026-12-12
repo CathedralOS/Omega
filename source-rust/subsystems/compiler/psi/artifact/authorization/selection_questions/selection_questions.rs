@@ -83,7 +83,7 @@ impl ProductSchemaCustody {
                 requests.push((name, declaration));
             }
         }
-        if requests.len() > 1 {
+        if requests.len() > 1 && !requests.windows(2).all(|rows| rows[0].0 < rows[1].0) {
             if !requests.is_sorted_by_key(|(name, _)| *name) {
                 // Stable sort preserves the first-seen `identity` per `name`.
                 requests.sort_by_key(|(name, _)| *name);
@@ -105,8 +105,7 @@ impl ProductSchemaCustody {
         if !requests.is_empty() {
             for (_, row) in questions.declarations.iter() {
                 if row.purpose == SelectionPurpose::Product
-                    && let Ok(index) =
-                        requests.binary_search_by_key(&row.identity.as_str(), |(name, _)| *name)
+                    && let Some(index) = lookup_request_index(&requests, row.identity.as_str())
                 {
                     let schema = &mut requests[index].1;
                     if let Some(previous) = schema.owner {
@@ -144,6 +143,36 @@ impl ProductSchemaCustody {
         self.owner(artifact, schema, |row| row.entry)
     }
 
+    fn find_declaration(
+        &self,
+        identity: terminal_psi::TerminalIdentityIndex,
+    ) -> Option<&SchemaDeclaration> {
+        let first = self.declarations.first()?;
+        if identity < first.identity {
+            return None;
+        }
+        if identity == first.identity {
+            return Some(first);
+        }
+        let last = &self.declarations[self.declarations.len() - 1];
+        if identity > last.identity {
+            return None;
+        }
+        if identity == last.identity {
+            return Some(last);
+        }
+        let offset = (identity.0 - first.identity.0) as usize;
+        if let Some(candidate) = self.declarations.get(offset)
+            && candidate.identity == identity
+        {
+            return Some(candidate);
+        }
+        self.declarations
+            .binary_search_by_key(&identity, |row| row.identity)
+            .ok()
+            .map(|index| &self.declarations[index])
+    }
+
     fn owner(
         &self,
         artifact: terminal_codec::TerminalExecutionView<'_>,
@@ -156,10 +185,7 @@ impl ProductSchemaCustody {
             );
         }
         let declaration = self
-            .declarations
-            .binary_search_by_key(&identity, |row| row.identity)
-            .ok()
-            .map(|index| &self.declarations[index])
+            .find_declaration(identity)
             .filter(|row| requested(row))
             .ok_or("selected declaration has no authenticated source custody")?;
         if declaration.conflicting {
@@ -169,6 +195,24 @@ impl ProductSchemaCustody {
             .owner
             .ok_or_else(|| "selected declaration has no authenticated source custody".into())
     }
+}
+
+fn lookup_request_index(requests: &[(&str, SchemaDeclaration)], name: &str) -> Option<usize> {
+    let first = requests.first()?;
+    match name.cmp(first.0) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = requests.len() - 1;
+    match name.cmp(requests[last_index].0) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => {}
+    }
+    requests
+        .binary_search_by_key(&name, |(candidate, _)| *candidate)
+        .ok()
 }
 
 impl SchemaDeclaration {
@@ -285,7 +329,7 @@ fn generated_accessor_boundaries(
             }
         }
     }
-    if boundaries.len() > 1 {
+    if boundaries.len() > 1 && !boundaries.windows(2).all(|pair| pair[0] < pair[1]) {
         if !boundaries.is_sorted() {
             boundaries.sort_unstable();
         }
@@ -298,7 +342,31 @@ fn is_generated_accessor(
     generated_accessors: &[semantic_vocabulary::BoundaryMachineId],
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> bool {
-    !generated_accessors.is_empty() && generated_accessors.binary_search(&boundary).is_ok()
+    let Some(&first) = generated_accessors.first() else {
+        return false;
+    };
+    if boundary < first {
+        return false;
+    }
+    if boundary == first {
+        return true;
+    }
+    let last = generated_accessors[generated_accessors.len() - 1];
+    if boundary > last {
+        return false;
+    }
+    if boundary == last {
+        return true;
+    }
+    if let Some(slot) = boundary
+        .get()
+        .checked_sub(1)
+        .and_then(|raw| usize::try_from(raw).ok())
+        && generated_accessors.get(slot) == Some(&boundary)
+    {
+        return true;
+    }
+    generated_accessors.binary_search(&boundary).is_ok()
 }
 
 fn actual_calls<'module>(
@@ -379,7 +447,7 @@ fn actual_calls<'module>(
             }
         }
     }
-    if calls.len() > 1 {
+    if calls.len() > 1 && !calls.windows(2).all(|rows| rows[0].0 < rows[1].0) {
         if !calls.windows(2).all(|rows| rows[0].0 <= rows[1].0) {
             calls.sort_unstable_by_key(|(site, _)| *site);
         }
@@ -391,6 +459,21 @@ fn actual_calls<'module>(
 }
 
 fn lookup_index<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Option<usize> {
+    let first = rows.first()?;
+    if key < first.0 {
+        return None;
+    }
+    if key == first.0 {
+        return Some(0);
+    }
+    let last_index = rows.len() - 1;
+    let last = &rows[last_index];
+    if key > last.0 {
+        return None;
+    }
+    if key == last.0 {
+        return Some(last_index);
+    }
     rows.binary_search_by_key(&key, |(key, _)| *key).ok()
 }
 
@@ -405,6 +488,20 @@ fn lookup_boundary_origin(
     )],
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&SelectionDeclarationId> {
+    let &(first_boundary, ref first_decl) = rows.first()?;
+    if boundary < first_boundary {
+        return None;
+    }
+    if boundary == first_boundary {
+        return Some(first_decl);
+    }
+    let &(last_boundary, ref last_decl) = &rows[rows.len() - 1];
+    if boundary > last_boundary {
+        return None;
+    }
+    if boundary == last_boundary {
+        return Some(last_decl);
+    }
     if let Some(dense_idx) = usize::try_from(boundary.get())
         .ok()
         .and_then(|raw| raw.checked_sub(1))
@@ -413,7 +510,18 @@ fn lookup_boundary_origin(
     {
         return Some(decl);
     }
-    lookup(rows, boundary)
+    if let Some(offset) = boundary
+        .get()
+        .checked_sub(first_boundary.get())
+        .and_then(|raw| usize::try_from(raw).ok())
+        && let Some((candidate, decl)) = rows.get(offset)
+        && *candidate == boundary
+    {
+        return Some(decl);
+    }
+    rows.binary_search_by_key(&boundary, |(key, _)| *key)
+        .ok()
+        .map(|index| &rows[index].1)
 }
 
 type MachineOrigin = (
@@ -428,13 +536,30 @@ fn origin_heads(
     machine: MachineId,
     source: SelectionDeclarationId,
 ) -> &[MachineOrigin] {
+    let Some(first) = rows.first() else {
+        return &[];
+    };
     let key = (machine, source);
-    let start = rows.partition_point(|(row, _)| *row < key);
-    let count = rows[start..]
-        .iter()
-        .take_while(|(row, _)| *row == key)
-        .count();
-    &rows[start..start + count]
+    if key < first.0 {
+        return &[];
+    }
+    if key > rows[rows.len() - 1].0 {
+        return &[];
+    }
+    let start = if key == first.0 {
+        0
+    } else {
+        rows.partition_point(|(row, _)| *row < key)
+    };
+    let tail = &rows[start..];
+    if tail.first().is_none_or(|(row, _)| *row != key) {
+        return &[];
+    }
+    if tail.get(1).is_none_or(|(row, _)| *row != key) {
+        return &tail[..1];
+    }
+    let count = tail.iter().take_while(|(row, _)| *row == key).count();
+    &tail[..count]
 }
 
 fn origin(
@@ -608,7 +733,7 @@ pub fn validate_selection_questions(
             }
         }
     }
-    if constructed.len() > 1 {
+    if constructed.len() > 1 && !constructed.windows(2).all(|rows| rows[0].0 < rows[1].0) {
         if !constructed.windows(2).all(|rows| rows[0].0 <= rows[1].0) {
             constructed.sort_unstable_by_key(|(site, _)| *site);
         }
@@ -712,7 +837,11 @@ pub fn validate_selection_questions(
             return Err("source selection repeats a machine origin".into());
         }
     }
-    if boundary_origins.len() > 1 {
+    if boundary_origins.len() > 1
+        && !boundary_origins
+            .windows(2)
+            .all(|rows| rows[0].0 < rows[1].0)
+    {
         if !boundary_origins
             .windows(2)
             .all(|rows| rows[0].0 <= rows[1].0)
@@ -726,23 +855,44 @@ pub fn validate_selection_questions(
             return Err("source selection repeats a boundary origin".into());
         }
     }
+    let mut origin_cursor = 0usize;
     for machine in &module.machines {
         let checked = machine
             .declaration
             .as_ref()
             .ok_or("source selection machine has no checked semantic declaration")?;
-        let start = origins.partition_point(|((id, _), _)| *id < machine.id);
-        if !origins[start..]
-            .iter()
-            .take_while(|((id, _), _)| *id == machine.id)
-            .any(|((_, id), head)| {
-                *head == machine.entry
-                    && packet.declarations.get(*id).is_some_and(|row| {
-                        module.identities.text(checked.semantic_declaration)
-                            == Some(row.identity.as_str())
-                    })
-            })
+        let start = if origins
+            .get(origin_cursor)
+            .is_some_and(|((id, _), _)| *id == machine.id)
+            && (origin_cursor == 0 || origins[origin_cursor - 1].0.0 != machine.id)
         {
+            origin_cursor
+        } else if origins.first().is_none_or(|((id, _), _)| machine.id < *id)
+            || origins.last().is_some_and(|((id, _), _)| machine.id > *id)
+        {
+            origins.len()
+        } else {
+            origins.partition_point(|((id, _), _)| *id < machine.id)
+        };
+        let mut cursor = start;
+        let mut matched_declaration = false;
+        while let Some(&((id, decl_id), head)) = origins.get(cursor) {
+            if id != machine.id {
+                break;
+            }
+            if !matched_declaration
+                && head == machine.entry
+                && packet.declarations.get(decl_id).is_some_and(|row| {
+                    module.identities.text(checked.semantic_declaration)
+                        == Some(row.identity.as_str())
+                })
+            {
+                matched_declaration = true;
+            }
+            cursor += 1;
+        }
+        origin_cursor = cursor;
+        if !matched_declaration {
             return Err("published machine origins omit its checked semantic declaration".into());
         }
     }
@@ -921,7 +1071,7 @@ pub fn validate_selection_questions(
             _ => (),
         }
     }
-    if folded_edges.len() > 1 {
+    if folded_edges.len() > 1 && !folded_edges.windows(2).all(|rows| rows[0] < rows[1]) {
         if !folded_edges.windows(2).all(|rows| rows[0] <= rows[1]) {
             folded_edges.sort_unstable();
         }
@@ -940,7 +1090,7 @@ pub fn validate_selection_questions(
             "published descriptor construction lacks its exact source selection question".into(),
         );
     }
-    if joined_questions.len() > 1 {
+    if joined_questions.len() > 1 && !joined_questions.windows(2).all(|pair| pair[0] < pair[1]) {
         if !joined_questions.is_sorted() {
             joined_questions.sort_unstable();
         }
@@ -970,7 +1120,7 @@ pub fn validate_selection_questions(
         ) && matches!(
             row.role,
             SelectionRole::Executable | SelectionRole::MachineValue
-        ) && joined_questions.binary_search(&id).is_err()
+        ) && !contains_sorted_question_id(&joined_questions, id)
         {
             return Err(format!(
                 "published executable question {id} has no actual emitted association"
@@ -978,6 +1128,26 @@ pub fn validate_selection_questions(
         }
     }
     Ok(())
+}
+
+fn contains_sorted_question_id(ids: &[SelectionQuestionId], target: SelectionQuestionId) -> bool {
+    let Some(&first) = ids.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last = ids[ids.len() - 1];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    ids.binary_search(&target).is_ok()
 }
 
 pub fn admit_selection_questions(

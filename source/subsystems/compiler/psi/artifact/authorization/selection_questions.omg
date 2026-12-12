@@ -630,13 +630,71 @@ public machine product_schema_custody_lookup(
             },
         _ -> {
             let row_count: u64 = cust.count;
-            match row_count <= 32u64 {
-                true -> bsearch(cust, row_count, schema_identity, want_entry, 0u64, row_count),
-                _ -> SchemaCustodyResult {
+            match row_count == 0u64 || row_count > 32u64 {
+                true -> SchemaCustodyResult {
                         status: SQ_ERR_CUSTODY_REFUSED,
                         custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                    },
+                _ -> {
+                    let first_row: SchemaDeclarationRow = cust.rows[0u64];
+                    match schema_identity < first_row.identity {
+                        true -> SchemaCustodyResult {
+                                status: SQ_ERR_CUSTODY_REFUSED,
+                                custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                            },
+                        _ ->
+                            match schema_identity == first_row.identity {
+                                true -> evaluate_row(first_row, want_entry),
+                                _ -> {
+                                    let last_idx: u64 = row_count - 1u64;
+                                    let last_row: SchemaDeclarationRow = cust.rows[last_idx];
+                                    match schema_identity > last_row.identity {
+                                        true -> SchemaCustodyResult {
+                                                status: SQ_ERR_CUSTODY_REFUSED,
+                                                custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                            },
+                                        _ ->
+                                            match schema_identity == last_row.identity {
+                                                true -> evaluate_row(last_row, want_entry),
+                                                _ -> bsearch(cust, row_count, schema_identity, want_entry, 0u64, row_count)
+                                            }
+                                    }
+                                }
+                            }
                     }
+                }
             }
+        }
+    }
+
+    machine evaluate_row(
+        row: SchemaDeclarationRow,
+        want_entry: bool
+    ) -> SchemaCustodyResult {
+        let ok_kind: bool = match want_entry {
+            true -> row.entry,
+            _ -> row.calling_policy
+        };
+        match ok_kind {
+            false -> SchemaCustodyResult {
+                    status: SQ_ERR_CUSTODY_REFUSED,
+                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                },
+            true ->
+                match row.conflicting {
+                    true -> SchemaCustodyResult {
+                            status: SQ_ERR_CONFLICTING_CUSTODY,
+                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                        },
+                    _ ->
+                        match row.has_owner {
+                            true -> SchemaCustodyResult { status: SQ_OK, custody: row.owner },
+                            _ -> SchemaCustodyResult {
+                                    status: SQ_ERR_CUSTODY_REFUSED,
+                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                }
+                        }
+                }
         }
     }
 
@@ -669,35 +727,7 @@ public machine product_schema_custody_lookup(
                         let mid: u64 = lo + half;
                         let row: SchemaDeclarationRow = cust.rows[mid];
                         match row.identity == schema_identity {
-                            true -> {
-                                let ok_kind: bool = match want_entry {
-                                    true -> row.entry,
-                                    _ -> row.calling_policy
-                                };
-                                match ok_kind {
-                                    false -> SchemaCustodyResult {
-                                            status: SQ_ERR_CUSTODY_REFUSED,
-                                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
-                                        },
-                                    true ->
-                                        match row.conflicting {
-                                            true ->
-                                                SchemaCustodyResult {
-                                                    status: SQ_ERR_CONFLICTING_CUSTODY,
-                                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
-                                                },
-                                            _ ->
-                                                match row.has_owner {
-                                                    true -> SchemaCustodyResult { status: SQ_OK, custody: row.owner },
-                                                    _ ->
-                                                        SchemaCustodyResult {
-                                                            status: SQ_ERR_CUSTODY_REFUSED,
-                                                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
-                                                        }
-                                                }
-                                        }
-                                }
-                            },
+                            true -> evaluate_row(row, want_entry),
                             false ->
                                 match row.identity < schema_identity {
                                     true -> {
@@ -1880,21 +1910,42 @@ public data BoundaryOriginEntry [copy] {
     declaration_id: u64;
 }
 
-// Mirrors O(1) dense 1-based probe + O(log B) binary-search fallback on sorted
-// `boundary_origins` in `selection_questions.rs::lookup_boundary_origin`.
+// Mirrors O(1) empty/range/endpoint/dense 1-based probe + O(log B) binary-search
+// fallback on sorted `boundary_origins` in `selection_questions.rs::lookup_boundary_origin`.
 public machine lookup_boundary_origin_dense(
     rows: @[BoundaryOriginEntry],
     boundary_id: u64
 ) -> u64 {
-    match boundary_id > 0u64 {
-        true -> {
-            let dense_idx: u64 = boundary_id - 1u64;
-            match dense_idx < rows.length && rows[dense_idx].boundary_id == boundary_id {
-                true -> dense_idx,
-                _ -> bsearch_borigin(rows, boundary_id, 0u64, rows.length)
+    match rows.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first_id: u64 = rows[0u64].boundary_id;
+            match boundary_id < first_id {
+                true -> rows.length,
+                _ ->
+                    match boundary_id == first_id {
+                        true -> 0u64,
+                        _ -> {
+                            let last_idx: u64 = rows.length - 1u64;
+                            let last_id: u64 = rows[last_idx].boundary_id;
+                            match boundary_id > last_id {
+                                true -> rows.length,
+                                _ ->
+                                    match boundary_id == last_id {
+                                        true -> last_idx,
+                                        _ -> {
+                                            let dense_idx: u64 = boundary_id - 1u64;
+                                            match dense_idx < rows.length && rows[dense_idx].boundary_id == boundary_id {
+                                                true -> dense_idx,
+                                                _ -> bsearch_borigin(rows, boundary_id, 0u64, rows.length)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        _ -> bsearch_borigin(rows, boundary_id, 0u64, rows.length)
+        }
     }
 
     machine bsearch_borigin(
@@ -1951,14 +2002,36 @@ public machine normalize_u64_ids(
     };
     transition limit <= 1u64 {
         true -> limit,
-        _ -> {
-            transition is_sorted_u64(@ids[..], limit, 1u64) {
-                true -> dedup_sorted_u64(ids, limit, 1u64, 1u64),
+        _ ->
+            match is_strictly_sorted_u64(@ids[..], limit, 1u64) {
+                true -> limit,
                 _ -> {
-                    sort_u64(ids, limit, 1u64);
-                    dedup_sorted_u64(ids, limit, 1u64, 1u64)
+                    transition is_sorted_u64(@ids[..], limit, 1u64) {
+                        true -> dedup_sorted_u64(ids, limit, 1u64, 1u64),
+                        _ -> {
+                            sort_u64(ids, limit, 1u64);
+                            dedup_sorted_u64(ids, limit, 1u64, 1u64)
+                        }
+                    }
                 }
             }
+    }
+
+    machine is_strictly_sorted_u64(
+        xs: @[u64],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= n && n <= xs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match xs[i - 1u64] >= xs[i] {
+                    true -> false,
+                    _ -> is_strictly_sorted_u64(xs, n, i + 1u64)
+                },
+            _ -> true
         }
     }
 
