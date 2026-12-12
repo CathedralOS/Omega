@@ -1,3 +1,4 @@
+use local_vector_and_fragment_compatibility.omg as lvf;
 use place_aliasing.omg as pa;
 
 public trait PlaceAliasingTests {
@@ -175,4 +176,158 @@ public machine test_indirect_return_chain_and_gpr_placement()
     require_true(|pa|::check_packed_gpr_return_placement(16u32, 16u32, @locs16[..]));
     locs16[1u64].is_gpr = false;
     require_true(!|pa|::check_packed_gpr_return_placement(16u32, 16u32, @locs16[..]));
+}
+
+public machine test_fragment_compatibility_and_gpr_return_hops()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    // Scalar read word-boundary checks: [4..8) stays in word 0, [6..10) straddles word 0/1.
+    require_true(|lvf|::direct_fragment_scalar_read_ok(4u32, 4u32));
+    require_true(!|lvf|::direct_fragment_scalar_read_ok(6u32, 4u32));
+    require_true(!|lvf|::direct_fragment_scalar_read_ok(0u32, 0u32));
+
+    // Fragment-compatible call argument: two 8-byte chunks fit cleanly; straddling [4..12) rejected.
+    let ok_arg_locs: [|lvf|::FragmentLocation; 2] = [
+        |lvf|::FragmentLocation {
+            kind: |lvf|::FRAG_LOC_REGISTER,
+            value_byte_offset: 0u32,
+            byte_size: 8u32
+        },
+        |lvf|::FragmentLocation {
+            kind: |lvf|::FRAG_LOC_STACK,
+            value_byte_offset: 8u32,
+            byte_size: 4u32
+        }
+    ];
+    require_true(|lvf|::fragment_compatible_call_argument(12u32, false, @ok_arg_locs[..]));
+    let bad_arg_locs: [|lvf|::FragmentLocation; 1] = [|lvf|::FragmentLocation { kind: |lvf|::FRAG_LOC_REGISTER, value_byte_offset: 4u32, byte_size: 8u32 }];
+    require_true(!|lvf|::fragment_compatible_call_argument(12u32, false, @bad_arg_locs[..]));
+    // Indirect call argument <= 16B is compatible regardless of locations.
+    require_true(|lvf|::fragment_compatible_call_argument(16u32, true, @bad_arg_locs[..]));
+
+    // Return placement fragment compatibility for 12-byte direct return in 2 GPRs (8B + 4B).
+    let ok_ret_locs: [|lvf|::FragmentLocation; 2] = [
+        |lvf|::FragmentLocation {
+            kind: |lvf|::FRAG_LOC_REGISTER,
+            value_byte_offset: 0u32,
+            byte_size: 8u32
+        },
+        |lvf|::FragmentLocation {
+            kind: |lvf|::FRAG_LOC_REGISTER,
+            value_byte_offset: 8u32,
+            byte_size: 4u32
+        }
+    ];
+    require_true(|lvf|::return_placement_fragment_compatible(true, true, false, 12u32, @ok_ret_locs[..]));
+    require_true(!|lvf|::return_placement_fragment_compatible(true, true, true, 12u32, @ok_ret_locs[..]));
+
+    // 5-hop packed GPR return forwarding: op 10 (place 1) -> deferred store op 11 (place 2) -> wrapper op 12 (place 3) -> Return(place 3).
+    let events: [|lvf|::GprReturnEvent; 2] = [
+        |lvf|::GprReturnEvent {
+            operation_id: 11u32,
+            mentions_place_id: 1u32,
+            is_deferred_establish: false,
+            hop_kind: |lvf|::GPR_HOP_DEFERRED_STORE,
+            hop_dest_place: 2u32
+        },
+        |lvf|::GprReturnEvent {
+            operation_id: 12u32,
+            mentions_place_id: 2u32,
+            is_deferred_establish: false,
+            hop_kind: |lvf|::GPR_HOP_WRAPPER_RECORD,
+            hop_dest_place: 3u32
+        }
+    ];
+    let terms_ok: [|lvf|::GprReturnTerminatorEvent; 1] = [|lvf|::GprReturnTerminatorEvent { is_plain_return: true, mentions_place_id: 3u32, mentions_any: true }];
+    require_true(|lvf|::trace_packed_gpr_return_hops(@events[..], @terms_ok[..], 10u32, 1u32));
+    // Non-return terminator mentioning place 2 rejects the chain.
+    let terms_bad: [|lvf|::GprReturnTerminatorEvent; 2] = [
+        |lvf|::GprReturnTerminatorEvent {
+            is_plain_return: false,
+            mentions_place_id: 2u32,
+            mentions_any: true
+        },
+        |lvf|::GprReturnTerminatorEvent {
+            is_plain_return: true,
+            mentions_place_id: 3u32,
+            mentions_any: true
+        }
+    ];
+    require_true(!|lvf|::trace_packed_gpr_return_hops(@events[..], @terms_bad[..], 10u32, 1u32));
+}
+
+public machine test_local_vector_only_straight_line_chain()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    // Ascending 2-block straight-line chain: B0 (producer at 0, deferred store to place 2 at 1) -> B1 (2 vector consumers of place 2).
+    let blocks: [|lvf|::LocalVectorBlock; 2] = [
+        |lvf|::LocalVectorBlock {
+            inst_start: 0u32,
+            inst_count: 2u32,
+            pred_count: 0u32,
+            is_entry_block: true,
+            has_structural_params: false,
+            has_plain_jump: true,
+            jump_target_block: 1u32,
+            terminator_mentions_place_id: 0u32,
+            terminator_mentions_any: false
+        },
+        |lvf|::LocalVectorBlock {
+            inst_start: 2u32,
+            inst_count: 2u32,
+            pred_count: 1u32,
+            is_entry_block: false,
+            has_structural_params: false,
+            has_plain_jump: false,
+            jump_target_block: |pa|::NONE_BLOCK,
+            terminator_mentions_place_id: 0u32,
+            terminator_mentions_any: false
+        }
+    ];
+    mutable insts: [|lvf|::LocalVectorInst; 4] = [
+        |lvf|::LocalVectorInst {
+            operation_id: 1u32,
+            mentions_place_id: 1u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: false,
+            deferred_dest_place: 0u32,
+            consumer_admitted: false
+        },
+        |lvf|::LocalVectorInst {
+            operation_id: 2u32,
+            mentions_place_id: 1u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: true,
+            deferred_dest_place: 2u32,
+            consumer_admitted: false
+        },
+        |lvf|::LocalVectorInst {
+            operation_id: 3u32,
+            mentions_place_id: 2u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: false,
+            deferred_dest_place: 0u32,
+            consumer_admitted: true
+        },
+        |lvf|::LocalVectorInst {
+            operation_id: 4u32,
+            mentions_place_id: 2u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: false,
+            deferred_dest_place: 0u32,
+            consumer_admitted: true
+        }
+    ];
+    mutable chain_scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    require_true(|lvf|::check_packed_result_local_vector_only(@blocks[..], @insts[..], 0u32, 0u32, 1u32, @mutable chain_scratch[..]));
+
+    // Unadmitted consumer at inst 3 rejects local-vector-only eligibility.
+    insts[3u64].consumer_admitted = false;
+    require_true(!|lvf|::check_packed_result_local_vector_only(@blocks[..], @insts[..], 0u32, 0u32, 1u32, @mutable chain_scratch[..]));
 }
