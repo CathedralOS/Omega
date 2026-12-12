@@ -185,8 +185,15 @@ pub(super) fn finish_reading_into<'source>(
     program.finish_declarations(diagnostic)?;
     program.prepare_external_providers(diagnostic)?;
     if !program.requirements.is_empty() {
-        if program.requirements.len() > 1 {
-            program.requirements.sort_unstable();
+        if program.requirements.len() > 1
+            && !program
+                .requirements
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !program.requirements.is_sorted() {
+                program.requirements.sort_unstable();
+            }
             program.requirements.dedup();
         }
         for requirement in program.requirements.clone() {
@@ -300,7 +307,11 @@ pub(super) fn finish_reading_into<'source>(
     let declaration_error = |reason| foreign(diagnostic, reason);
     elaboration.static_reach_parameters =
         program.static_reach_contexts(&mut elaboration.module, &source.calls)?;
-    if elaboration.static_reach_applications.len() > 1 {
+    if elaboration.static_reach_applications.len() > 1
+        && !elaboration
+            .static_reach_applications
+            .is_sorted_by_key(|row| (row.caller, row.site))
+    {
         elaboration
             .static_reach_applications
             .sort_unstable_by_key(|row| (row.caller, row.site));
@@ -323,10 +334,14 @@ pub(super) fn finish_reading_into<'source>(
     )
     .map_err(|error| error.into_refusal(diagnostic, &program, &elaboration))?;
     if !elaboration.requirements.is_empty() {
-        let mut requirements = elaboration.requirements.clone();
-        if requirements.len() > 1 {
-            requirements.sort_unstable();
-        }
+        let requirements: std::borrow::Cow<'_, [MachineId]> =
+            if elaboration.requirements.len() <= 1 || elaboration.requirements.is_sorted() {
+                std::borrow::Cow::Borrowed(&elaboration.requirements)
+            } else {
+                let mut sorted = elaboration.requirements.clone();
+                sorted.sort_unstable();
+                std::borrow::Cow::Owned(sorted)
+            };
         for slot in &mut elaboration.module.execution.callables.machine_envelopes {
             // An abstract header retains its static bounds, never an executable
             // declaration or a synthetic checked body.
@@ -468,7 +483,19 @@ pub(super) fn finish_reading_into<'source>(
             .task_activation_demands
             .push(demand);
     }
-    if elaboration.module.execution.task_activation_demands.len() > 1 {
+    if elaboration.module.execution.task_activation_demands.len() > 1
+        && !elaboration
+            .module
+            .execution
+            .task_activation_demands
+            .is_sorted_by_key(|demand| {
+                (
+                    demand.report_fingerprint,
+                    demand.machine_callable_identity,
+                    demand.entry,
+                )
+            })
+    {
         elaboration
             .module
             .execution

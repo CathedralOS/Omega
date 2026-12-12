@@ -170,8 +170,17 @@ pub(crate) fn bind_invocation_declarations(
         .chain(questions.dependencies.iter().map(|row| row.target));
     let mut named = questions.declarations.clone();
     named.extend(selected);
-    named.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-    named.dedup();
+    if named.len() > 1
+        && !named.windows(2).all(|pair| {
+            (pair[0].arena_index(), pair[0].generation())
+                < (pair[1].arena_index(), pair[1].generation())
+        })
+    {
+        if !named.is_sorted_by_key(|symbol| (symbol.arena_index(), symbol.generation())) {
+            named.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        }
+        named.dedup();
+    }
     let mut identities = std::mem::take(&mut form.module.identities).into_builder();
     let mut bound = Vec::new();
     for symbol in named {
@@ -282,13 +291,35 @@ pub(crate) fn capture_with_bodies(
         .filter_map(|view| typed.closed_requirement_application(view.symbol))
         .map(|closed| closed.template)
         .collect::<Vec<_>>();
-    closed_signature_templates
-        .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-    closed_signature_templates.dedup();
+    if closed_signature_templates.len() > 1
+        && !closed_signature_templates.windows(2).all(|pair| {
+            (pair[0].arena_index(), pair[0].generation())
+                < (pair[1].arena_index(), pair[1].generation())
+        })
+    {
+        if !closed_signature_templates
+            .is_sorted_by_key(|symbol| (symbol.arena_index(), symbol.generation()))
+        {
+            closed_signature_templates
+                .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        }
+        closed_signature_templates.dedup();
+    }
     let mut template_requirements = template_requirements.to_vec();
-    template_requirements
-        .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-    template_requirements.dedup();
+    if template_requirements.len() > 1
+        && !template_requirements.windows(2).all(|pair| {
+            (pair[0].arena_index(), pair[0].generation())
+                < (pair[1].arena_index(), pair[1].generation())
+        })
+    {
+        if !template_requirements
+            .is_sorted_by_key(|symbol| (symbol.arena_index(), symbol.generation()))
+        {
+            template_requirements
+                .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        }
+        template_requirements.dedup();
+    }
     // Ordinary references need no additional walk over the alias table.
     // Retain malformed rows here so their first actual use reports the error.
     let product_alias_instances = typed
@@ -373,11 +404,24 @@ pub(crate) fn capture_with_bodies(
     match capture.error {
         Some(error) => Err(error),
         None => {
-            capture
-                .output
-                .declarations
-                .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-            capture.output.declarations.dedup();
+            if capture.output.declarations.len() > 1
+                && !capture.output.declarations.windows(2).all(|pair| {
+                    (pair[0].arena_index(), pair[0].generation())
+                        < (pair[1].arena_index(), pair[1].generation())
+                })
+            {
+                if !capture
+                    .output
+                    .declarations
+                    .is_sorted_by_key(|symbol| (symbol.arena_index(), symbol.generation()))
+                {
+                    capture
+                        .output
+                        .declarations
+                        .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+                }
+                capture.output.declarations.dedup();
+            }
             Ok(capture.output)
         }
     }

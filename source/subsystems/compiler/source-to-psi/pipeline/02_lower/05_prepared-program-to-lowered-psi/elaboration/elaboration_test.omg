@@ -1,5 +1,6 @@
 use storage.omg as sto;
 use program.omg as prg;
+use witnesses.omg as wit;
 
 public data Trap {}
 
@@ -308,4 +309,67 @@ public machine test_forwarded_callback_relation_remapping()
     require_true(out_applied[0u64].remapped_count == 2u64);
     require_true(app_decls[0u64] == 200u64 && app_decls[1u64] == 200u64);
     require_true(app_decls[2u64] == 999u64 && app_decls[3u64] == 888u64);
+}
+
+public machine test_witness_scope_and_summary_rebuild_gating()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    let bound_scope: |wit|::WitnessRefinementScope = |wit|::classify_witness_refinement_scope(true, true, true);
+    require_true(bound_scope.body_scope == |wit|::WITNESS_BODY_SCOPE_UP_TO_CALLEE);
+    require_true(bound_scope.installation_bound_refinement);
+
+    let ordinary_scope: |wit|::WitnessRefinementScope = |wit|::classify_witness_refinement_scope(false, true, false);
+    require_true(ordinary_scope.body_scope == |wit|::WITNESS_BODY_SCOPE_ALL);
+    require_true(!ordinary_scope.installation_bound_refinement);
+
+    let summarized: [u64; 3] = [10u64, 20u64, 30u64];
+    let hit_reqs: [u64; 2] = [5u64, 20u64];
+    let miss_reqs: [u64; 2] = [5u64, 25u64];
+
+    // No summaries or no access rules -> never rebuild.
+    require_true(!|wit|::should_rebuild_witness_without_summaries(false, true, false, @hit_reqs[..], @summarized[..]));
+    require_true(!|wit|::should_rebuild_witness_without_summaries(true, false, false, @hit_reqs[..], @summarized[..]));
+    // Access rules present, but no requirement was summarized -> no rebuild.
+    require_true(!|wit|::should_rebuild_witness_without_summaries(true, true, false, @miss_reqs[..], @summarized[..]));
+    // Access rules present and requirement 20 was summarized -> rebuild!
+    require_true(|wit|::should_rebuild_witness_without_summaries(true, false, true, @hit_reqs[..], @summarized[..]));
+}
+
+public machine test_clear_abstract_requirement_envelopes_and_point_relocation()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    let sorted_requirements: [u64; 2] = [2u64, 5u64];
+    mutable slots: [|wit|::MachineEnvelopeSlot; 4] = [
+        |wit|::MachineEnvelopeSlot { present: true, machine_id: 1u64 },
+        |wit|::MachineEnvelopeSlot { present: true, machine_id: 2u64 },
+        |wit|::MachineEnvelopeSlot { present: false, machine_id: 5u64 },
+        |wit|::MachineEnvelopeSlot { present: true, machine_id: 5u64 }
+    ];
+    let cleared: u64 = |wit|::clear_abstract_requirement_envelopes(@sorted_requirements[..], @mutable slots[..]);
+    require_true(cleared == 2u64);
+    require_true(slots[0u64].present);
+    require_true(!slots[1u64].present);
+    require_true(!slots[2u64].present);
+    require_true(!slots[3u64].present);
+
+    let relocations: [|wit|::RelocatedProgramPoint; 2] = [
+        |wit|::RelocatedProgramPoint { before_point: 10u64, after_move_point: 100u64 },
+        |wit|::RelocatedProgramPoint { before_point: 30u64, after_move_point: 300u64 }
+    ];
+    mutable obligations: [|wit|::ObligationPointRow; 3] = [
+        |wit|::ObligationPointRow { precedes_execution: true, created_at_point: 10u64 },
+        |wit|::ObligationPointRow { precedes_execution: false, created_at_point: 30u64 },
+        |wit|::ObligationPointRow { precedes_execution: true, created_at_point: 20u64 }
+    ];
+    mutable contracts: [u64; 2] = [30u64, 40u64];
+    let summary: |wit|::RelocationSummary = |wit|::remap_relocated_program_points(@relocations[..], @mutable obligations[..], @mutable contracts[..]);
+    require_true(summary.updated_obligations == 1u64);
+    require_true(summary.updated_contracts == 1u64);
+    require_true(obligations[0u64].created_at_point == 100u64);
+    require_true(obligations[1u64].created_at_point == 30u64);
+    require_true(obligations[2u64].created_at_point == 20u64);
+    require_true(contracts[0u64] == 300u64);
+    require_true(contracts[1u64] == 40u64);
 }

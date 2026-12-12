@@ -659,7 +659,7 @@ fn expand_displaced_stores(
                     .with_max_len(1)
                     .filter_map(filter_machine)
                     .collect();
-                if found.len() > 1 {
+                if found.len() > 1 && !found.is_sorted_by_key(|(machine_index, _)| *machine_index) {
                     found.sort_unstable_by_key(|(machine_index, _)| *machine_index);
                 }
                 found
@@ -674,7 +674,7 @@ fn expand_displaced_stores(
 
     let mut dirty = Vec::new();
     for (machine_index, mut displacements) in per_machine {
-        if displacements.len() > 1 {
+        if displacements.len() > 1 && !displacements.is_sorted_by_key(|(op_id, ..)| *op_id) {
             displacements.sort_unstable_by_key(|(op_id, ..)| *op_id);
         }
         let machine = &mut module.machines[machine_index];
@@ -768,7 +768,7 @@ fn expand_displaced_stores(
             block.operations = operations;
         }
         if !relocated.is_empty() {
-            if relocated.len() > 1 {
+            if relocated.len() > 1 && !relocated.is_sorted_by_key(|(before, _)| *before) {
                 relocated.sort_unstable_by_key(|(before, _)| *before);
             }
             for (_, row) in machine_tables.obligations.iter_mut() {

@@ -238,17 +238,41 @@ impl CompletedOperators {
     }
 
     pub(crate) fn finish(&mut self) {
-        if self.reads.len() > 1 {
-            self.reads.sort_unstable_by_key(CompletedOperatorRead::key);
+        if self.reads.len() > 1
+            && !self
+                .reads
+                .windows(2)
+                .all(|pair| pair[0].key() < pair[1].key())
+        {
+            if !self.reads.is_sorted_by_key(CompletedOperatorRead::key) {
+                self.reads.sort_unstable_by_key(CompletedOperatorRead::key);
+            }
             self.reads.dedup();
         }
-        if self.calls.len() > 1 {
-            self.calls.sort_unstable_by_key(CompletedCall::key);
+        if self.calls.len() > 1
+            && !self
+                .calls
+                .windows(2)
+                .all(|pair| pair[0].key() < pair[1].key())
+        {
+            if !self.calls.is_sorted_by_key(CompletedCall::key) {
+                self.calls.sort_unstable_by_key(CompletedCall::key);
+            }
             self.calls.dedup();
         }
-        if self.vacuous.len() > 1 {
-            self.vacuous
-                .sort_unstable_by_key(|&(owner, expression)| source_location(owner, expression));
+        if self.vacuous.len() > 1
+            && !self.vacuous.windows(2).all(|pair| {
+                source_location(pair[0].0, pair[0].1) < source_location(pair[1].0, pair[1].1)
+            })
+        {
+            if !self
+                .vacuous
+                .is_sorted_by_key(|&(owner, expression)| source_location(owner, expression))
+            {
+                self.vacuous.sort_unstable_by_key(|&(owner, expression)| {
+                    source_location(owner, expression)
+                });
+            }
             self.vacuous.dedup();
         }
         if self.transition_reads.is_empty() {
@@ -259,11 +283,22 @@ impl CompletedOperators {
             .iter()
             .any(|&(_, _, read)| read != TransitionRead::GuardAndTarget)
         {
-            if self.transition_reads.len() > 1 {
-                self.transition_reads
-                    .sort_unstable_by_key(|&(owner, statement, read)| {
+            if self.transition_reads.len() > 1
+                && !self.transition_reads.windows(2).all(|pair| {
+                    source_location(pair[0].0, pair[0].1) < source_location(pair[1].0, pair[1].1)
+                })
+            {
+                if !self
+                    .transition_reads
+                    .is_sorted_by_key(|&(owner, statement, read)| {
                         (source_location(owner, statement), std::cmp::Reverse(read))
-                    });
+                    })
+                {
+                    self.transition_reads
+                        .sort_unstable_by_key(|&(owner, statement, read)| {
+                            (source_location(owner, statement), std::cmp::Reverse(read))
+                        });
+                }
                 self.transition_reads
                     .dedup_by_key(|&mut (owner, statement, _)| source_location(owner, statement));
             }
