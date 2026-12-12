@@ -108,6 +108,112 @@ public machine test_sorted_page_merge_and_intersect()
     assert_true(output[2u64].key == 5u64 && output[2u64].value == 50u64);
 }
 
+machine subtree_result(
+    write: |smr|::SubtreeWrite,
+    expected: u64
+) -> |smr|::SubtreeCoverage
+    crashes? Trap
+{
+    match write {
+        |smr|::SubtreeWrite::Written { count as written, coverage as next } -> {
+            transition written == expected {
+                true -> next,
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_replacement_coverage_crosses_chunks()
+    satisfies DescriptorDataflowLocationMapTests::run
+    crashes? Trap
+{
+    let rows: [|smr|::RowEntry; 8] = [
+        |smr|::row_entry(1u64, 10u64),
+        |smr|::row_entry(2u64, 20u64),
+        |smr|::row_entry(3u64, 30u64),
+        |smr|::row_entry(5u64, 50u64),
+        |smr|::row_entry(6u64, 60u64),
+        |smr|::row_entry(7u64, 70u64),
+        |smr|::row_entry(8u64, 80u64),
+        |smr|::row_entry(9u64, 90u64)
+    ];
+    let replacements: [|smr|::SubtreeReplacement; 2] = [
+        |smr|::SubtreeReplacement { row: |smr|::row_entry(2u64, 200u64), last_key: 8u64 },
+        |smr|::SubtreeReplacement { row: |smr|::row_entry(4u64, 400u64), last_key: 5u64 }
+    ];
+    mutable empty: |smr|::SubtreeCoverage;
+    mutable output: [|smr|::RowEntry; 4];
+    let first: |smr|::SubtreeCoverage = subtree_result(
+        |smr|::replace_sorted_subtrees(@rows[..3u64], @replacements[..1u64], empty, @mutable output[..2u64]),
+        2u64
+    );
+    let nested: |smr|::SubtreeCoverage = subtree_result(
+        |smr|::replace_sorted_subtrees(@rows[3u64..4u64], @replacements[1u64..], first, @mutable output[2u64..3u64]),
+        1u64
+    );
+    let skipped: |smr|::SubtreeCoverage = subtree_result(
+        |smr|::replace_sorted_subtrees(@rows[4u64..6u64], @replacements[..0u64], nested, @mutable output[..0u64]),
+        0u64
+    );
+    let last: |smr|::SubtreeCoverage = subtree_result(
+        |smr|::replace_sorted_subtrees(@rows[6u64..], @replacements[..0u64], skipped, @mutable output[3u64..]),
+        1u64
+    );
+    assert_true(
+        match last {
+            |smr|::SubtreeCoverage::None -> true,
+            _ -> false
+        }
+    );
+    assert_true(output[0u64].key == 1u64 && output[0u64].value == 10u64);
+    assert_true(output[1u64].key == 2u64 && output[1u64].value == 200u64);
+    assert_true(output[2u64].key == 4u64 && output[2u64].value == 400u64);
+    assert_true(output[3u64].key == 9u64 && output[3u64].value == 90u64);
+
+    mutable whole: [|smr|::RowEntry; 4];
+    _ = subtree_result(|smr|::replace_sorted_subtrees(@rows[..], @replacements[..], empty, @mutable whole[..]), 4u64);
+    assert_true(whole[0u64].key == output[0u64].key && whole[1u64].key == output[1u64].key);
+    assert_true(whole[2u64].key == output[2u64].key && whole[3u64].key == output[3u64].key);
+    assert_true(whole[0u64].value == output[0u64].value && whole[1u64].value == output[1u64].value);
+    assert_true(whole[2u64].value == output[2u64].value && whole[3u64].value == output[3u64].value);
+    let short: |smr|::SubtreeWrite = |smr|::replace_sorted_subtrees(@rows[..], @replacements[..], empty, @mutable whole[..3u64]);
+    assert_true(
+        match short {
+            |smr|::SubtreeWrite::InsufficientSpace -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_replacement_bounds_and_zero_key()
+    satisfies DescriptorDataflowLocationMapTests::run
+    crashes? Trap
+{
+    let rows: [|smr|::RowEntry; 2] = [|smr|::row_entry(0u64, 7u64), |smr|::row_entry(1u64, 8u64)];
+    mutable replacements: [|smr|::SubtreeReplacement; 1] = [|smr|::SubtreeReplacement { row: |smr|::row_entry(0u64, 99u64), last_key: 18446744073709551615u64 }];
+    mutable empty: |smr|::SubtreeCoverage;
+    mutable output: [|smr|::RowEntry; 2];
+    _ = subtree_result(|smr|::replace_sorted_subtrees(@rows[..], @replacements[..0u64], empty, @mutable output[..]), 2u64);
+    assert_true(output[0u64].key == 0u64 && output[0u64].value == 7u64);
+    _ = subtree_result(|smr|::replace_sorted_subtrees(@rows[..], @replacements[..], empty, @mutable output[..1u64]), 1u64);
+    assert_true(output[0u64].key == 0u64 && output[0u64].value == 99u64);
+    replacements[0u64].row.key = 1u64;
+    replacements[0u64].last_key = 0u64;
+    let invalid: |smr|::SubtreeWrite = |smr|::replace_sorted_subtrees(@rows[..], @replacements[..], empty, @mutable output[..]);
+    assert_true(
+        match invalid {
+            |smr|::SubtreeWrite::InvalidRange -> true,
+            _ -> false
+        }
+    );
+}
+
 public machine test_sixteen_distinct_rows()
     satisfies DescriptorDataflowLocationMapTests::run
     crashes? Trap

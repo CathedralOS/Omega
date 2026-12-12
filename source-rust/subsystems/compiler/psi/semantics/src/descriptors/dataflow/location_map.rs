@@ -1817,336 +1817,198 @@ fn extend_sorted_page<Value: Clone + PartialEq>(
     }
 }
 
+/// A replacement can extend into the next chunk only if it covers that
+/// chunk's first key. Borrow the prefix from that key on the next step.
+/// Depth zero is a whole-root replacement, distinct from no coverage.
+#[derive(Default)]
+struct SubtreeCoverage {
+    depth: Option<usize>,
+}
+
+impl SubtreeCoverage {
+    fn advance<Value>(
+        &mut self,
+        chunk: &[(DescriptorLocation, Value)],
+        replacements: &[(DescriptorLocation, Value)],
+        next_first: Option<&DescriptorLocation>,
+    ) -> usize {
+        let mut skipped = 0;
+        if let Some(depth) = self.depth {
+            let first = &chunk[0].0;
+            let prefix = &first.path[..depth];
+            let covered =
+                |key: &DescriptorLocation| key.root == first.root && key.path.starts_with(prefix);
+            // An outer replacement still spans the boundary even if this
+            // chunk restores a more deeply nested key.
+            if next_first.is_some_and(covered) {
+                return chunk.len();
+            }
+            skipped = chunk.partition_point(|(key, _)| covered(key));
+        }
+        self.depth = next_first.and_then(|next| {
+            replacements
+                .iter()
+                .find(|(key, _)| key.contains(next))
+                .map(|(key, _)| key.path.len())
+        });
+        skipped
+    }
+}
+
 fn replace_subtrees_page<Value: Clone + PartialEq>(
     page: &mut Arc<PageData<Value>>,
     incoming: ChunkRows<Value>,
 ) {
-    if incoming.is_empty() {
+    let Some((first, _)) = incoming.first() else {
         return;
-    }
-    if matches!(page.as_ref(), PageData::Flat(_)) {
-        if let PageData::Flat(existing) = page.as_ref()
-            && Arc::strong_count(page) > 1
-            && replace_slice_already_matches(existing.as_slice(), &incoming, None)
-        {
-            return;
-        }
-        let mut active_prefixes = Vec::new();
-        let merged = if let Some(PageData::Flat(rows)) = Arc::get_mut(page) {
-            replace_subtrees_owned(
-                std::mem::take(rows),
-                incoming.into_iter(),
-                &mut active_prefixes,
-            )
-        } else {
-            let PageData::Flat(existing) = page.as_ref() else {
-                unreachable!();
-            };
-            replace_subtrees_cloned(
-                existing.as_slice(),
-                incoming.into_iter(),
-                &mut active_prefixes,
-            )
-        };
-        *page = Arc::new(PageData::from_sorted_rows(merged));
-        return;
-    }
-    let start_ci = {
-        let PageData::Chunked(chunks) = page.as_ref() else {
-            unreachable!();
-        };
-        chunk_index_for(chunks, &incoming[0].0)
     };
-    let mut inc = incoming.into_iter();
-    let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
-    if Arc::strong_count(page) == 1 {
-        let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
-            unreachable!();
-        };
-        let tail = chunks_mut.split_off(start_ci);
-        let mut tail_iter = tail.into_iter().peekable();
-        while let Some(mut chunk) = tail_iter.next() {
-            while active_prefixes
-                .last()
-                .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
-            {
-                active_prefixes.pop();
+    let start = match page.as_ref() {
+        PageData::Flat(rows) => {
+            if Arc::strong_count(page) > 1 && replace_slice_already_matches(rows, &incoming, None) {
+                return;
             }
-            let rest = inc.as_slice();
-            if rest.is_empty() && active_prefixes.is_empty() {
-                chunks_mut.push(chunk);
-                chunks_mut.extend(tail_iter);
-                break;
-            }
-            let next_first = tail_iter.peek().map(|c| &c[0].0);
-            let count = chunk_incoming_count(rest, next_first);
-            if active_prefixes.is_empty() && count == 0 {
-                chunks_mut.push(chunk);
-                continue;
-            }
-            if !active_prefixes.is_empty()
-                && count == 0
-                && active_prefixes
-                    .last()
-                    .is_some_and(|prefix| prefix.contains(&chunk[chunk.len() - 1].0))
-            {
-                continue;
-            }
-            if active_prefixes.is_empty()
-                && Arc::strong_count(&chunk) > 1
-                && replace_slice_already_matches(chunk.as_slice(), &rest[..count], next_first)
-            {
-                if count > 0 {
-                    let _ = inc.nth(count - 1);
-                }
-                chunks_mut.push(chunk);
-                continue;
-            }
-            let merged = if let Some(existing) = Arc::get_mut(&mut chunk) {
-                replace_subtrees_owned(
-                    std::mem::take(existing),
-                    inc.by_ref().take(count),
-                    &mut active_prefixes,
+            let merged = if let Some(PageData::Flat(owned)) = Arc::get_mut(page) {
+                replace_subtree_rows(
+                    std::mem::take(owned).into_iter(),
+                    incoming.into_iter(),
+                    std::convert::identity,
                 )
             } else {
-                replace_subtrees_cloned(
-                    chunk.as_slice(),
-                    inc.by_ref().take(count),
-                    &mut active_prefixes,
-                )
+                let PageData::Flat(shared) = page.as_ref() else {
+                    unreachable!();
+                };
+                replace_subtree_rows(shared.iter(), incoming.into_iter(), Clone::clone)
             };
-            push_split_chunks(chunks_mut, merged);
+            *page = Arc::new(PageData::from_sorted_rows(merged));
+            return;
+        }
+        PageData::Chunked(chunks) => chunk_index_for(chunks, first),
+    };
+
+    let mut replacements = incoming.into_iter();
+    let mut coverage = SubtreeCoverage::default();
+    if let Some(PageData::Chunked(chunks)) = Arc::get_mut(page) {
+        let mut tail = chunks.split_off(start).into_iter().peekable();
+        while let Some(chunk) = tail.next() {
+            let remaining = replacements.as_slice();
+            if remaining.is_empty() && coverage.depth.is_none() {
+                chunks.push(chunk);
+                chunks.extend(tail);
+                break;
+            }
+            let next_first = tail.peek().map(|next| &next[0].0);
+            let count = chunk_incoming_count(remaining, next_first);
+            let batch = &remaining[..count];
+            let skipped = coverage.advance(&chunk, batch, next_first);
+            if skipped == 0
+                && (count == 0
+                    || (Arc::strong_count(&chunk) > 1
+                        && replace_slice_already_matches(&chunk, batch, next_first)))
+            {
+                if count > 0 {
+                    replacements.nth(count - 1);
+                }
+                chunks.push(chunk);
+                continue;
+            }
+            let updates = replacements.by_ref().take(count);
+            let merged = match Arc::try_unwrap(chunk) {
+                Ok(owned) => replace_subtree_rows(
+                    owned.into_iter().skip(skipped),
+                    updates,
+                    std::convert::identity,
+                ),
+                Err(shared) => {
+                    replace_subtree_rows(shared[skipped..].iter(), updates, Clone::clone)
+                }
+            };
+            push_split_chunks(chunks, merged);
         }
         return;
     }
+
     let PageData::Chunked(chunks) = page.as_ref() else {
         unreachable!();
     };
     let mut new_chunks: Option<Vec<Arc<ChunkRows<Value>>>> = None;
-    for ci in start_ci..chunks.len() {
-        let chunk = &chunks[ci];
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
-        {
-            active_prefixes.pop();
-        }
-        let rest = inc.as_slice();
-        if rest.is_empty() && active_prefixes.is_empty() {
-            if let Some(ref mut out) = new_chunks {
-                out.extend(chunks[ci..].iter().map(Arc::clone));
+    for index in start..chunks.len() {
+        let remaining = replacements.as_slice();
+        if remaining.is_empty() && coverage.depth.is_none() {
+            if let Some(output) = &mut new_chunks {
+                output.extend_from_slice(&chunks[index..]);
             }
             break;
         }
-        let next_first = chunks.get(ci + 1).map(|c| &c[0].0);
-        let count = chunk_incoming_count(rest, next_first);
-        if active_prefixes.is_empty() && count == 0 {
-            if let Some(ref mut out) = new_chunks {
-                out.push(Arc::clone(chunk));
-            }
-            continue;
-        }
-        if !active_prefixes.is_empty()
-            && count == 0
-            && active_prefixes
-                .last()
-                .is_some_and(|prefix| prefix.contains(&chunk[chunk.len() - 1].0))
-        {
-            let _ = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
-            continue;
-        }
-        if active_prefixes.is_empty()
-            && replace_slice_already_matches(chunk.as_slice(), &rest[..count], next_first)
-        {
+        let chunk = &chunks[index];
+        let next_first = chunks.get(index + 1).map(|next| &next[0].0);
+        let count = chunk_incoming_count(remaining, next_first);
+        let batch = &remaining[..count];
+        let skipped = coverage.advance(chunk, batch, next_first);
+        if skipped == 0 && replace_slice_already_matches(chunk, batch, next_first) {
             if count > 0 {
-                let _ = inc.nth(count - 1);
+                replacements.nth(count - 1);
             }
-            if let Some(ref mut out) = new_chunks {
-                out.push(Arc::clone(chunk));
+            if let Some(output) = &mut new_chunks {
+                output.push(Arc::clone(chunk));
             }
             continue;
         }
-        let out = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
-        let merged = replace_subtrees_cloned(
-            chunk.as_slice(),
-            inc.by_ref().take(count),
-            &mut active_prefixes,
+        let output = new_chunks.get_or_insert_with(|| {
+            let mut output = Vec::with_capacity(chunks.len());
+            output.extend_from_slice(&chunks[..index]);
+            output
+        });
+        let merged = replace_subtree_rows(
+            chunk[skipped..].iter(),
+            replacements.by_ref().take(count),
+            Clone::clone,
         );
-        push_split_chunks(out, merged);
+        push_split_chunks(output, merged);
     }
-    if let Some(out) = new_chunks {
-        *page = Arc::new(PageData::Chunked(out));
+    if let Some(output) = new_chunks {
+        *page = Arc::new(PageData::Chunked(output));
     }
 }
 
-/// True when every `(k, v)` in `incoming` already exists in `existing` with an
-/// equal value AND has no strict descendants in `existing` (nor at the start of
-/// the following chunk, if any).
+/// An exact value match is unchanged only if the next key, even across
+/// a chunk boundary, is outside the replaced subtree.
 fn replace_slice_already_matches<Value: PartialEq>(
     existing: &[(DescriptorLocation, Value)],
     incoming: &[(DescriptorLocation, Value)],
     next_chunk_first: Option<&DescriptorLocation>,
 ) -> bool {
-    let mut ei = 0usize;
-    for (inc_loc, inc_val) in incoming {
-        while ei < existing.len() && existing[ei].0 < *inc_loc {
-            ei += 1;
-        }
-        if ei >= existing.len() || existing[ei].0 != *inc_loc || existing[ei].1 != *inc_val {
-            return false;
-        }
-        if let Some((next_loc, _)) = existing.get(ei + 1) {
-            if inc_loc.contains(next_loc) {
-                return false;
-            }
-        } else if next_chunk_first.is_some_and(|next_loc| inc_loc.contains(next_loc)) {
-            return false;
-        }
-        ei += 1;
-    }
-    true
+    let mut rows = existing.iter();
+    incoming.iter().all(|update| {
+        rows.find(|(key, _)| *key >= update.0) == Some(update)
+            && rows
+                .as_slice()
+                .first()
+                .map(|(key, _)| key)
+                .or(next_chunk_first)
+                .is_none_or(|next| !update.0.contains(next))
+    })
 }
 
-fn replace_subtrees_owned<Value>(
-    existing: Vec<(DescriptorLocation, Value)>,
-    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
-    active_prefixes: &mut Vec<DescriptorLocation>,
-) -> Vec<(DescriptorLocation, Value)> {
-    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
-    let mut left = existing.into_iter().peekable();
-    let mut right = incoming.peekable();
-    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(lk))
-        {
-            active_prefixes.pop();
+/// Consume only the old rows in each replacement's subtree. Later incoming
+/// rows always survive, including writes nested under an earlier replacement.
+fn replace_subtree_rows<Value, Row: Borrow<(DescriptorLocation, Value)>>(
+    existing: impl ExactSizeIterator<Item = Row>,
+    replacements: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
+    retain: impl Fn(Row) -> (DescriptorLocation, Value),
+) -> ChunkRows<Value> {
+    let mut merged = Vec::with_capacity(existing.len() + replacements.len());
+    let mut existing = existing.peekable();
+    for replacement in replacements {
+        while let Some(row) = existing.next_if(|row| row.borrow().0 < replacement.0) {
+            merged.push(retain(row));
         }
-        if !active_prefixes.is_empty() {
-            let _ = left.next();
-            continue;
-        }
-        match lk.cmp(rk) {
-            Ordering::Less => merged.push(left.next().expect("peeked")),
-            Ordering::Greater => {
-                let (k, v) = right.next().expect("peeked");
-                while active_prefixes
-                    .last()
-                    .is_some_and(|prefix| !prefix.contains(&k))
-                {
-                    active_prefixes.pop();
-                }
-                active_prefixes.push(k.clone());
-                merged.push((k, v));
-            }
-            Ordering::Equal => {
-                let _ = left.next();
-                let (k, v) = right.next().expect("peeked");
-                while active_prefixes
-                    .last()
-                    .is_some_and(|prefix| !prefix.contains(&k))
-                {
-                    active_prefixes.pop();
-                }
-                active_prefixes.push(k.clone());
-                merged.push((k, v));
-            }
-        }
+        while existing
+            .next_if(|row| replacement.0.contains(&row.borrow().0))
+            .is_some()
+        {}
+        merged.push(replacement);
     }
-    for (lk, lv) in left {
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(&lk))
-        {
-            active_prefixes.pop();
-        }
-        if active_prefixes.is_empty() {
-            merged.push((lk, lv));
-        }
-    }
-    for (k, v) in right {
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(&k))
-        {
-            active_prefixes.pop();
-        }
-        active_prefixes.push(k.clone());
-        merged.push((k, v));
-    }
-    merged
-}
-
-fn replace_subtrees_cloned<Value: Clone>(
-    existing: &[(DescriptorLocation, Value)],
-    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
-    active_prefixes: &mut Vec<DescriptorLocation>,
-) -> Vec<(DescriptorLocation, Value)> {
-    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
-    let mut left = existing.iter().peekable();
-    let mut right = incoming.peekable();
-    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(lk))
-        {
-            active_prefixes.pop();
-        }
-        if !active_prefixes.is_empty() {
-            let _ = left.next();
-            continue;
-        }
-        match lk.cmp(rk) {
-            Ordering::Less => {
-                let (k, v) = left.next().expect("peeked");
-                merged.push((k.clone(), v.clone()));
-            }
-            Ordering::Greater => {
-                let (k, v) = right.next().expect("peeked");
-                while active_prefixes
-                    .last()
-                    .is_some_and(|prefix| !prefix.contains(&k))
-                {
-                    active_prefixes.pop();
-                }
-                active_prefixes.push(k.clone());
-                merged.push((k, v));
-            }
-            Ordering::Equal => {
-                let _ = left.next();
-                let (k, v) = right.next().expect("peeked");
-                while active_prefixes
-                    .last()
-                    .is_some_and(|prefix| !prefix.contains(&k))
-                {
-                    active_prefixes.pop();
-                }
-                active_prefixes.push(k.clone());
-                merged.push((k, v));
-            }
-        }
-    }
-    for (lk, lv) in left {
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(lk))
-        {
-            active_prefixes.pop();
-        }
-        if active_prefixes.is_empty() {
-            merged.push((lk.clone(), lv.clone()));
-        }
-    }
-    for (k, v) in right {
-        while active_prefixes
-            .last()
-            .is_some_and(|prefix| !prefix.contains(&k))
-        {
-            active_prefixes.pop();
-        }
-        active_prefixes.push(k.clone());
-        merged.push((k, v));
-    }
+    merged.extend(existing.map(retain));
     merged
 }
 
@@ -2863,6 +2725,51 @@ mod tests {
         );
         assert_eq!(before.descendants(root(2)).count(), 201);
         assert_eq!(before.projected_rows(p1).count(), 0);
+    }
+
+    #[test]
+    fn subtree_coverage_crosses_chunks_and_expires_at_siblings_and_new_roots() {
+        let indexed = |place, index| {
+            let mut key = field(place, 1);
+            key.path.push(DescriptorPathSegment::FixedIndex(index));
+            key
+        };
+        let make_map = || {
+            let mut map = LocationMap::new();
+            for place in 1..=3 {
+                for index in 0..96 {
+                    map.insert(indexed(place, index), index);
+                }
+                map.insert(field(place, 2), 100);
+            }
+            map
+        };
+        let replacements = vec![
+            (field(1, 1), 200),
+            (indexed(1, 25), 201),
+            (indexed(1, 78), 202),
+            (root(2), 300),
+            (indexed(2, 36), 301),
+            (indexed(3, 2), 400),
+        ];
+        let mut expected = make_map();
+        for (key, value) in &replacements {
+            expected.replace_subtree(key.clone(), *value, |_| {});
+        }
+        for shared in [false, true] {
+            let mut actual = make_map();
+            let saved = shared.then(|| actual.clone());
+            actual.replace_subtrees_sorted(replacements.clone());
+            assert_eq!(actual, expected);
+            assert_eq!(actual.get(&indexed(1, 25)), Some(&201));
+            assert_eq!(actual.get(&indexed(1, 77)), None);
+            assert_eq!(actual.get(&field(1, 2)), Some(&100));
+            assert_eq!(actual.get(&field(2, 2)), None);
+            assert_eq!(actual.get(&indexed(3, 0)), Some(&0));
+            if let Some(snapshot) = saved {
+                assert_eq!(snapshot, make_map());
+            }
+        }
     }
 
     #[test]
