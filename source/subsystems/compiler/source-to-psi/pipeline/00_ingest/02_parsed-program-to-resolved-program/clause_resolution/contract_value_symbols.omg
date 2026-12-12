@@ -1,0 +1,171 @@
+// Stage 02 contract clause symbol resolution: type-reference value-resolution
+// eligibility, callable contract fast paths, expression action classification,
+// zero-clone call target / unresolved-call gating, and reserved `result` checks.
+//
+// Mirrors `names/clauses/contracts.rs` and `names/types/type_references/value_expressions.rs`.
+
+public const TYPE_REF_UNIT: u8 = 0u8;
+public const TYPE_REF_CALLABLE: u8 = 1u8;
+public const TYPE_REF_NAMED: u8 = 2u8;
+public const TYPE_REF_GENERIC: u8 = 3u8;
+public const TYPE_REF_REFERENCE: u8 = 4u8;
+public const TYPE_REF_FIXED_ARRAY: u8 = 5u8;
+public const TYPE_REF_SLICE: u8 = 6u8;
+public const TYPE_REF_CONSTRAINED: u8 = 7u8;
+public const TYPE_REF_OTHER: u8 = 8u8;
+
+public const EXPR_LITERAL_OR_BLOCK: u8 = 0u8;
+public const EXPR_ATOMIC_BORROW_UNARY: u8 = 1u8;
+public const EXPR_BINARY_INDEXED_RANGE: u8 = 2u8;
+public const EXPR_MATCH: u8 = 3u8;
+public const EXPR_ARRAY_LITERAL: u8 = 4u8;
+public const EXPR_CAST: u8 = 5u8;
+public const EXPR_CALL: u8 = 6u8;
+public const EXPR_MEMBER: u8 = 7u8;
+public const EXPR_MEMBERSHIP: u8 = 8u8;
+public const EXPR_STRUCT_LITERAL: u8 = 9u8;
+public const EXPR_REQUIREMENT_BINDING: u8 = 10u8;
+public const EXPR_TYPE_OR_ZERO: u8 = 11u8;
+public const EXPR_NAME: u8 = 12u8;
+
+public const ACTION_DONE: u8 = 0u8;
+public const ACTION_ONE_CHILD: u8 = 1u8;
+public const ACTION_TWO_CHILDREN: u8 = 2u8;
+public const ACTION_MATCH: u8 = 3u8;
+public const ACTION_ARRAY_LITERAL: u8 = 4u8;
+public const ACTION_CAST: u8 = 5u8;
+public const ACTION_CALL_BY_HANDLES: u8 = 6u8;
+public const ACTION_MEMBER: u8 = 7u8;
+public const ACTION_MEMBERSHIP: u8 = 8u8;
+public const ACTION_STRUCT_LITERAL: u8 = 9u8;
+public const ACTION_REQUIREMENT_BINDING: u8 = 10u8;
+public const ACTION_TYPE_REF: u8 = 11u8;
+public const ACTION_NAME: u8 = 12u8;
+
+public const UNRESOLVED_CLEAR: u8 = 0u8;
+public const UNRESOLVED_FREE_CALL: u8 = 1u8;
+public const UNRESOLVED_RECEIVER_PATH: u8 = 2u8;
+public const UNRESOLVED_EMPTY_OTHER: u8 = 3u8;
+
+// Whether a type reference can contain value expressions or supplied operand
+// scopes that require symbol resolution; Unit, Callable, and plain Named
+// references without a supplied operand owner skip resolution and cloning.
+public machine type_reference_needs_value_resolution(
+    type_ref_kind: u8,
+    has_valid_supplied_operand_owner: bool
+) -> bool {
+    match type_ref_kind == TYPE_REF_UNIT || type_ref_kind == TYPE_REF_CALLABLE {
+        true -> false,
+        false ->
+            match type_ref_kind == TYPE_REF_NAMED {
+                true -> has_valid_supplied_operand_owner,
+                false -> true
+            }
+    }
+}
+
+// Fast-path skip when a callable has no bounds, generic params, value params,
+// return type, or signature contracts.
+public machine should_skip_callable_value_symbols(
+    evidence_bound_count: u64,
+    sig_type_param_count: u64,
+    param_count: u64,
+    has_return_type: bool,
+    contract_count: u64
+) -> bool {
+    evidence_bound_count == 0u64 && sig_type_param_count == 0u64 && param_count == 0u64 && !has_return_type && contract_count == 0u64
+}
+
+// Contract result nominal data only needs resolution when contracts or evidence
+// bounds are present on the signature.
+public machine should_resolve_contract_result_data(
+    contract_count: u64,
+    evidence_bound_count: u64
+) -> bool {
+    contract_count > 0u64 || evidence_bound_count > 0u64
+}
+
+// Classify a contract expression node into its traversal action.
+public machine classify_contract_expr_action(
+    expr_kind: u8
+) -> u8 {
+    match expr_kind == EXPR_LITERAL_OR_BLOCK {
+        true -> ACTION_DONE,
+        false ->
+            match expr_kind == EXPR_ATOMIC_BORROW_UNARY {
+                true -> ACTION_ONE_CHILD,
+                false ->
+                    match expr_kind == EXPR_BINARY_INDEXED_RANGE {
+                        true -> ACTION_TWO_CHILDREN,
+                        false ->
+                            match expr_kind == EXPR_MATCH {
+                                true -> ACTION_MATCH,
+                                false ->
+                                    match expr_kind == EXPR_ARRAY_LITERAL {
+                                        true -> ACTION_ARRAY_LITERAL,
+                                        false ->
+                                            match expr_kind == EXPR_CAST {
+                                                true -> ACTION_CAST,
+                                                false ->
+                                                    match expr_kind == EXPR_CALL {
+                                                        true -> ACTION_CALL_BY_HANDLES,
+                                                        false ->
+                                                            match expr_kind == EXPR_MEMBER {
+                                                                true -> ACTION_MEMBER,
+                                                                false ->
+                                                                    match expr_kind == EXPR_MEMBERSHIP {
+                                                                        true -> ACTION_MEMBERSHIP,
+                                                                        false ->
+                                                                            match expr_kind == EXPR_STRUCT_LITERAL {
+                                                                                true -> ACTION_STRUCT_LITERAL,
+                                                                                false ->
+                                                                                    match expr_kind == EXPR_REQUIREMENT_BINDING {
+                                                                                        true -> ACTION_REQUIREMENT_BINDING,
+                                                                                        false ->
+                                                                                            match expr_kind == EXPR_TYPE_OR_ZERO {
+                                                                                                true -> ACTION_TYPE_REF,
+                                                                                                false -> ACTION_NAME
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Decide unresolved-call diagnostic retention for a contract call: valid
+// targets clear the unresolved slot directly without cloning the call node.
+public machine classify_unresolved_contract_call(
+    target_symbol_valid: bool,
+    receiver_valid: bool,
+    receiver_is_name_path: bool
+) -> u8 {
+    match target_symbol_valid {
+        true -> UNRESOLVED_CLEAR,
+        false ->
+            match !receiver_valid {
+                true -> UNRESOLVED_FREE_CALL,
+                false ->
+                    match receiver_is_name_path {
+                        true -> UNRESOLVED_RECEIVER_PATH,
+                        false -> UNRESOLVED_EMPTY_OTHER
+                    }
+            }
+    }
+}
+
+// Single-segment `result` in a contract binds to the owner state's reserved
+// result only when no formal parameter shadows `result`.
+public machine should_mark_reserved_result(
+    member_count: u64,
+    first_is_result_spelling: bool,
+    params_reserve_result: bool
+) -> bool {
+    member_count == 1u64 && first_is_result_spelling && params_reserve_result
+}

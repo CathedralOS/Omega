@@ -1,6 +1,7 @@
 use domain_zero_gates.omg;
 use mathematical_binders_and_clauses.omg;
 use contract_and_case_guards.omg;
+use contract_value_symbols.omg;
 use proposition_and_math_scope.omg;
 
 public trait Stage02ClauseResolutionTests {
@@ -923,4 +924,76 @@ public machine test_mathematical_type_enter_leave_arrow_scoping()
     assert_equal_u32(types[3u64].resolved_symbol, 20u32);
     assert_equal_u32(types[5u64].resolved_symbol, 10u32);
     assert_equal_u32(types[6u64].resolved_symbol, 300u32);
+}
+
+// Type-reference value-resolution fast path skips Unit, Callable, and plain Named references.
+public machine test_type_reference_needs_value_resolution_and_callable_gates()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_UNIT, false), false);
+    assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_CALLABLE, true), false);
+    assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_NAMED, false), false);
+    assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_NAMED, true), true);
+    assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_GENERIC, false), true);
+    assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_REFERENCE, false), true);
+
+    assert_equal_bool(|contract_value_symbols|::should_skip_callable_value_symbols(0u64, 0u64, 0u64, false, 0u64), true);
+    assert_equal_bool(|contract_value_symbols|::should_skip_callable_value_symbols(0u64, 0u64, 1u64, false, 0u64), false);
+    assert_equal_bool(|contract_value_symbols|::should_skip_callable_value_symbols(0u64, 0u64, 0u64, true, 0u64), false);
+
+    assert_equal_bool(|contract_value_symbols|::should_resolve_contract_result_data(0u64, 0u64), false);
+    assert_equal_bool(|contract_value_symbols|::should_resolve_contract_result_data(1u64, 0u64), true);
+    assert_equal_bool(|contract_value_symbols|::should_resolve_contract_result_data(0u64, 1u64), true);
+}
+
+// Contract expression traversal action classification and zero-clone call handling.
+public machine test_contract_expr_action_and_unresolved_call_classification()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |contract_value_symbols|::classify_contract_expr_action(|contract_value_symbols|::EXPR_LITERAL_OR_BLOCK) as u32,
+        |contract_value_symbols|::ACTION_DONE as u32
+    );
+    assert_equal_u32(
+        |contract_value_symbols|::classify_contract_expr_action(|contract_value_symbols|::EXPR_CALL) as u32,
+        |contract_value_symbols|::ACTION_CALL_BY_HANDLES as u32
+    );
+    assert_equal_u32(
+        |contract_value_symbols|::classify_contract_expr_action(|contract_value_symbols|::EXPR_STRUCT_LITERAL) as u32,
+        |contract_value_symbols|::ACTION_STRUCT_LITERAL as u32
+    );
+    assert_equal_u32(
+        |contract_value_symbols|::classify_contract_expr_action(|contract_value_symbols|::EXPR_ARRAY_LITERAL) as u32,
+        |contract_value_symbols|::ACTION_ARRAY_LITERAL as u32
+    );
+
+    assert_equal_u32(|contract_value_symbols|::classify_unresolved_contract_call(true, true, true) as u32, |contract_value_symbols|::UNRESOLVED_CLEAR as u32);
+    assert_equal_u32(
+        |contract_value_symbols|::classify_unresolved_contract_call(false, false, false) as u32,
+        |contract_value_symbols|::UNRESOLVED_FREE_CALL as u32
+    );
+    assert_equal_u32(
+        |contract_value_symbols|::classify_unresolved_contract_call(false, true, true) as u32,
+        |contract_value_symbols|::UNRESOLVED_RECEIVER_PATH as u32
+    );
+    assert_equal_u32(
+        |contract_value_symbols|::classify_unresolved_contract_call(false, true, false) as u32,
+        |contract_value_symbols|::UNRESOLVED_EMPTY_OTHER as u32
+    );
+}
+
+// Reserved `result` binding in contract expressions requires a single-segment name and unshadowed signature.
+public machine test_contract_reserved_result_marking()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, true, true), true);
+    assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(2u64, true, true), false);
+    assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, false, true), false);
+    assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, true, false), false);
 }
