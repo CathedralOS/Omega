@@ -231,25 +231,24 @@ machine partition_point_regions_loop(
     regions: @[NativeCodeRegion],
     entry: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= regions.length
-    ensures result <= hi
-    terminates by fuel
+    requires lo <= regions.length && span <= regions.length - lo
+    ensures result <= regions.length
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let size: u64 = hi - lo;
-            let half: u64 = size / 2u64;
-            match half >= size {
-                true -> lo,
-                false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < regions.length - lo {
+                false -> lo,
+                true -> {
                     let mid: u64 = lo + half;
                     match regions[mid].section_offset <= entry {
-                        true -> partition_point_regions_loop(regions, entry, mid + 1u64, hi, fuel - 1u64),
-                        false -> partition_point_regions_loop(regions, entry, lo, mid, fuel - 1u64)
+                        true -> partition_point_regions_loop(regions, entry, mid + 1u64, span_m1 - half),
+                        false -> partition_point_regions_loop(regions, entry, lo, half)
                     }
                 }
             }
@@ -265,7 +264,7 @@ public machine has_entry_instruction(
     match count <= regions.length {
         false -> false,
         true -> {
-            let pp: u64 = partition_point_regions_loop(regions, entry, 0u64, count, 64u64);
+            let pp: u64 = partition_point_regions_loop(regions, entry, 0u64, count);
             match pp == 0u64 {
                 true -> false,
                 false -> {

@@ -63,27 +63,32 @@ public data BSearchResult [copy] {
 machine bsearch_u64_loop(
     arr: @[u64; 16],
     lo: u64,
-    hi: u64,
-    needle: u64,
-    fuel: u64
+    span: u64,
+    needle: u64
 ) -> BSearchResult
     requires lo <= MAX_ITEMS
-    requires hi <= MAX_ITEMS
-    requires lo <= hi
-    terminates by fuel
+    requires span <= MAX_ITEMS - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo == hi {
+    match span == 0u64 {
         true -> BSearchResult { found: false, idx: 0u64 },
         _ -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let v: u64 = arr[mid];
-            match v == needle {
-                true -> BSearchResult { found: true, idx: mid },
-                _ ->
-                    match v < needle {
-                        true -> bsearch_u64_loop(arr, mid + 1u64, hi, needle, fuel - 1u64),
-                        _ -> bsearch_u64_loop(arr, lo, mid, needle, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 {
+                false -> BSearchResult { found: false, idx: 0u64 },
+                _ -> {
+                    let mid: u64 = lo + half;
+                    let v: u64 = arr[mid];
+                    match v == needle {
+                        true -> BSearchResult { found: true, idx: mid },
+                        _ ->
+                            match v < needle {
+                                true -> bsearch_u64_loop(arr, mid + 1u64, span_m1 - half, needle),
+                                _ -> bsearch_u64_loop(arr, lo, half, needle)
+                            }
                     }
+                }
             }
         }
     }
@@ -104,7 +109,7 @@ machine count_ops_single_pass_loop(
         true -> ERR_OK,
         _ -> {
             let op_idx: u64 = op_remaining - 1u64;
-            let hit: BSearchResult = bsearch_u64_loop(sorted_targets, 0u64, target_count, module_ops[op_idx], 6u64);
+            let hit: BSearchResult = bsearch_u64_loop(sorted_targets, 0u64, target_count, module_ops[op_idx]);
             match hit.found && hit.idx < target_count {
                 true -> {
                     let prev: u8 = counts[hit.idx];
@@ -273,7 +278,7 @@ machine validate_ext_reqs_loop(
         true -> ERR_OK,
         _ -> {
             let r: ExternalRequirementRow = rows[idx];
-            let in_roster: BSearchResult = bsearch_u64_loop(sorted_req_ids, 0u64, req_id_count, r.requirement_id, 6u64);
+            let in_roster: BSearchResult = bsearch_u64_loop(sorted_req_ids, 0u64, req_id_count, r.requirement_id);
             match (r.requirement_id == 0u64 || r.selected_id == 0u64 || (has_prev && prev_req >= r.requirement_id) || r.requirement_id == r.selected_id
                     || r.plan_report_id != plan_report_id || r.plan_digest != plan_digest || !in_roster.found || closed_row_conflicts_loop(
                     closed_rows,

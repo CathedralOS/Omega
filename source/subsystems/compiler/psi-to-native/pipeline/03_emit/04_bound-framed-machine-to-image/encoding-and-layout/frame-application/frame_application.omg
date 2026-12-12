@@ -440,11 +440,13 @@ machine relax_widths_fixpoint(
     widths: @mutable [u64],
     block_offsets: @mutable [BlockOffsetEntry],
     row_offsets: @mutable [u64],
-    fuel: u64
+    round: u64,
+    max_rounds: u64
 ) -> u8
-    terminates by fuel
+    requires round <= max_rounds
+    terminates by max_rounds - round
 {
-    transition (fuel == 0u64) {
+    transition (round >= max_rounds) {
         true -> FRAME_ERR_ARTIFACT_MISMATCH,
         false -> {
             let end_cursor: u64 = compute_layout_pass_blocks(blocks, block_count, rows, widths, epilogue_len, block_offsets, row_offsets, 0u64, prologue_len);
@@ -471,7 +473,8 @@ machine relax_widths_fixpoint(
                                                 widths,
                                                 block_offsets,
                                                 row_offsets,
-                                                fuel - 1u64
+                                                round + 1u64,
+                                                max_rounds
                                             ),
                                         false -> FRAME_OK
                                     }
@@ -695,7 +698,7 @@ public machine apply_frame_layout(
             },
         false -> {
             init_row_widths(rows, widths, row_count, 0u64);
-            let fuel: u64 = match row_count < 1000000u64 {
+            let max_rounds: u64 = match row_count < 1000000u64 {
                 true -> row_count + 2u64,
                 false -> 1000002u64
             };
@@ -709,7 +712,8 @@ public machine apply_frame_layout(
                 widths,
                 block_offsets,
                 row_offsets,
-                fuel
+                0u64,
+                max_rounds
             );
             match relax_status != FRAME_OK {
                 true -> FrameLayoutSummary {
@@ -832,42 +836,37 @@ public machine lookup_import_symbol(
 ) -> u64 {
     match count == 0u64 || count > keys.length {
         true -> 18446744073709551615u64,
-        false -> lookup_import_symbol_bs(keys, 0u64, count, boundary, ordinal, count)
+        false -> lookup_import_symbol_bs(keys, 0u64, count, boundary, ordinal)
     }
 }
 
 machine lookup_import_symbol_bs(
     keys: @[ImportKey],
     lo: u64,
-    hi: u64,
+    span: u64,
     boundary: u32,
-    ordinal: u32,
-    fuel: u64
+    ordinal: u32
 ) -> u64
-    requires lo <= hi && hi <= keys.length
-    terminates by fuel
+    requires lo <= keys.length && span <= keys.length - lo
+    terminates by span
 {
-    transition (lo < hi && fuel > 0u64) {
+    transition (span > 0u64) {
         false -> 18446744073709551615u64,
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            match half < hi - lo && lo <= 1000000000u64 && half <= 1000000000u64 {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < keys.length - lo {
                 false -> 18446744073709551615u64,
                 true -> {
                     let mid: u64 = lo + half;
-                    match mid >= lo && mid < hi {
-                        false -> 18446744073709551615u64,
-                        true -> {
-                            let cur: ImportKey = keys[mid];
-                            match cur.boundary == boundary && cur.ordinal == ordinal {
-                                true -> cur.symbol_id,
-                                false ->
-                                    match cur.boundary < boundary || (cur.boundary == boundary && cur.ordinal < ordinal) {
-                                        true -> lookup_import_symbol_bs(keys, mid + 1u64, hi, boundary, ordinal, fuel - 1u64),
-                                        false -> lookup_import_symbol_bs(keys, lo, mid, boundary, ordinal, fuel - 1u64)
-                                    }
+                    let cur: ImportKey = keys[mid];
+                    match cur.boundary == boundary && cur.ordinal == ordinal {
+                        true -> cur.symbol_id,
+                        false ->
+                            match cur.boundary < boundary || (cur.boundary == boundary && cur.ordinal < ordinal) {
+                                true -> lookup_import_symbol_bs(keys, mid + 1u64, span_m1 - half, boundary, ordinal),
+                                false -> lookup_import_symbol_bs(keys, lo, half, boundary, ordinal)
                             }
-                        }
                     }
                 }
             }

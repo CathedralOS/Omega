@@ -62,20 +62,19 @@ public machine write_uleb128(
     ensures result <= out.length
     reaches none
 {
-    loop (out, pos, value, 10u64)
+    loop (out, pos, value)
 
     machine loop(
         out: @mutable [u8],
         pos: u64,
-        val: u64,
-        fuel: u64
+        val: u64
     ) -> u64
         requires pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates by fuel
+        terminates by out.length - pos
     {
-        transition fuel > 0u64 && pos < out.length {
+        transition pos < out.length {
             false -> pos,
             true -> {
                 let low: u8 = (val & 0x7fu64) as u8;
@@ -87,7 +86,7 @@ public machine write_uleb128(
                     },
                     false -> {
                         out[pos] = low | 0x80u8;
-                        loop (out, pos + 1u64, rest, fuel - 1u64)
+                        loop (out, pos + 1u64, rest)
                     }
                 }
             }
