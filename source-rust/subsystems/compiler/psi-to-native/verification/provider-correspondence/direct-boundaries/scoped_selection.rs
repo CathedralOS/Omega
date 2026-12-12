@@ -47,7 +47,9 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
                 unbound.push(name);
             }
         }
-        unbound.sort_unstable();
+        if unbound.len() > 1 && !unbound.is_sorted() {
+            unbound.sort_unstable();
+        }
         unbound.dedup();
         check_nominees(
             nominees,

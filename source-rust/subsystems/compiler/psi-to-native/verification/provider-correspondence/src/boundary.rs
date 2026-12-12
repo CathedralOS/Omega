@@ -91,7 +91,7 @@ pub fn select_boundary_applications(
                 },
             )
             .collect::<Vec<_>>();
-        if index.len() > 1 {
+        if index.len() > 1 && !index.is_sorted_by_key(|&(key, pos)| (key, pos)) {
             index.sort_unstable_by_key(|&(key, pos)| (key, pos));
         }
         index

@@ -109,7 +109,7 @@ pub fn selected_provider_grants<'grant, 'native>(
                 Some(((declaration, callable), pos, checked))
             })
             .collect::<Vec<_>>();
-        if index.len() > 1 {
+        if index.len() > 1 && !index.is_sorted_by_key(|&(key, pos, _)| (key, pos)) {
             index.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
         }
         index

@@ -108,7 +108,7 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
                 })
             })
             .collect::<Vec<_>>();
-        if bodies.len() > 1 {
+        if bodies.len() > 1 && !bodies.is_sorted_by_key(|(contract, _, _)| *contract) {
             bodies.sort_unstable_by_key(|(contract, _, _)| *contract);
         }
         let mut applications = module
@@ -116,7 +116,15 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
             .callback_applications
             .iter()
             .collect::<Vec<_>>();
-        if applications.len() > 1 {
+        if applications.len() > 1
+            && !applications.is_sorted_by_key(|application| {
+                (
+                    application.registrar_machine,
+                    application.registrar,
+                    application.static_machine_ordinal,
+                )
+            })
+        {
             applications.sort_unstable_by_key(|application| {
                 (
                     application.registrar_machine,
@@ -184,8 +192,10 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
             })();
             result.push(((registration.machine, registration.operation), roots));
         }
-        if result.len() > 1 {
-            result.sort_unstable_by_key(|(operation, _)| *operation);
+        if result.len() > 1 && !result.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !result.is_sorted_by_key(|(operation, _)| *operation) {
+                result.sort_unstable_by_key(|(operation, _)| *operation);
+            }
             let mut first = 0;
             while first < result.len() {
                 let end = result.partition_point(|(operation, _)| *operation <= result[first].0);
@@ -222,6 +232,51 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
     }
 }
 
+enum CallingRequirementLookup<'a> {
+    Linear(&'a [terminal_psi::CallbackRequirementId]),
+    SortedBorrowed(&'a [terminal_psi::CallbackRequirementId]),
+    SortedOwned(Vec<(u32, u32)>),
+}
+
+impl<'a> CallingRequirementLookup<'a> {
+    fn new(
+        use_count: usize,
+        calling_requirements: &'a [terminal_psi::CallbackRequirementId],
+    ) -> Self {
+        if use_count <= 1 || calling_requirements.len() <= 8 {
+            return Self::Linear(calling_requirements);
+        }
+        if calling_requirements
+            .is_sorted_by_key(|requirement| (requirement.arena_index(), requirement.generation()))
+        {
+            return Self::SortedBorrowed(calling_requirements);
+        }
+        let mut sorted = calling_requirements
+            .iter()
+            .map(|requirement| (requirement.arena_index(), requirement.generation()))
+            .collect::<Vec<_>>();
+        sorted.sort_unstable();
+        Self::SortedOwned(sorted)
+    }
+
+    fn count(&self, requirement: terminal_psi::CallbackRequirementId) -> usize {
+        let key = (requirement.arena_index(), requirement.generation());
+        match self {
+            Self::Linear(slice) => slice.iter().filter(|entry| **entry == requirement).count(),
+            Self::SortedBorrowed(slice) => {
+                let start =
+                    slice.partition_point(|entry| (entry.arena_index(), entry.generation()) < key);
+                slice[start..]
+                    .partition_point(|entry| (entry.arena_index(), entry.generation()) == key)
+            }
+            Self::SortedOwned(sorted) => {
+                let start = sorted.partition_point(|entry| *entry < key);
+                sorted[start..].partition_point(|entry| *entry == key)
+            }
+        }
+    }
+}
+
 pub fn select_callback_declarations(
     declarations: &terminal_psi::CallbackDeclarationRoster,
     calling_requirements: &[terminal_psi::CallbackRequirementId],
@@ -238,15 +293,8 @@ pub fn select_callback_declarations(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid),
         ]);
     }
-    let sorted_calling =
-        (declarations.uses.len() > 1 && calling_requirements.len() > 8).then(|| {
-            let mut sorted = calling_requirements
-                .iter()
-                .map(|requirement| (requirement.arena_index(), requirement.generation()))
-                .collect::<Vec<_>>();
-            sorted.sort_unstable();
-            sorted
-        });
+    let calling_lookup =
+        CallingRequirementLookup::new(declarations.uses.len(), calling_requirements);
     let mut roots = Vec::new();
     let mut diagnostics = Vec::new();
     for (usage_id, usage) in declarations.uses.iter() {
@@ -267,19 +315,7 @@ pub fn select_callback_declarations(
                 continue;
             }
         };
-        let calling_plan_matches = if let Some(sorted) = &sorted_calling {
-            let key = (
-                usage.requirement.arena_index(),
-                usage.requirement.generation(),
-            );
-            let start = sorted.partition_point(|requirement| *requirement < key);
-            sorted[start..].partition_point(|requirement| *requirement == key)
-        } else {
-            calling_requirements
-                .iter()
-                .filter(|requirement| **requirement == usage.requirement)
-                .count()
-        };
+        let calling_plan_matches = calling_lookup.count(usage.requirement);
         if !declaration.has_checked_entry {
             if foreign_registration && declaration.satisfaction_is_boundary {
                 diagnostics.push(Diagnostic::error(
