@@ -1,0 +1,247 @@
+use data_lowering.omg as dl;
+
+public trait Stage02DeclarationLoweringTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Single-pass data member partitioning separates active fields/variants from retired identities.
+public machine test_single_pass_data_member_partition()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable members: [|dl|::DataMemberEntry; 5];
+    members[0u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_FIELD,
+        identity: 1u32,
+        has_authored_type: true
+    };
+    members[1u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_RETIRED,
+        identity: 77u32,
+        has_authored_type: false
+    };
+    members[2u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_VARIANT,
+        identity: 2u32,
+        has_authored_type: false
+    };
+    members[3u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_RETIRED,
+        identity: 88u32,
+        has_authored_type: false
+    };
+    members[4u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_FIELD,
+        identity: 3u32,
+        has_authored_type: true
+    };
+
+    mutable retired: [u32; 4];
+    retired[0u64] = 0u32;
+    retired[1u64] = 0u32;
+    retired[2u64] = 0u32;
+    retired[3u64] = 0u32;
+
+    let summary: |dl|::MemberPartitionSummary = |dl|::partition_data_members(@members[..], true, @mutable retired[..]);
+    assert_equal_u32(summary.active_count, 3u32);
+    assert_equal_u32(summary.retired_count, 2u32);
+    assert_equal_u32(summary.field_origin_count, 2u32);
+    assert_equal_u32(retired[0u64], 77u32);
+    assert_equal_u32(retired[1u64], 88u32);
+
+    let no_eq: |dl|::MemberPartitionSummary = |dl|::partition_data_members(@members[..], false, @mutable retired[..]);
+    assert_equal_u32(no_eq.field_origin_count, 0u32);
+}
+
+// 2. Type-parameter lowering validates mandatory contracts and records sparse pending service reaches.
+public machine test_type_parameter_lowering_and_sparse_reaches()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable params: [|dl|::TypeParamEntry; 5];
+    params[0u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_TYPE, has_contract: false };
+    params[1u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROOF, has_contract: true };
+    params[2u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_MACHINE_INFERRED, has_contract: true };
+    params[3u64] = |dl|::TypeParamEntry {
+        kind: |dl|::TYPE_PARAM_MACHINE_STRUCTURAL,
+        has_contract: true
+    };
+    params[4u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROPOSITION, has_contract: true };
+
+    mutable reach_ordinals: [u32; 4];
+    reach_ordinals[0u64] = 0u32;
+    reach_ordinals[1u64] = 0u32;
+    reach_ordinals[2u64] = 0u32;
+    reach_ordinals[3u64] = 0u32;
+
+    let ok: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
+    assert_equal_u8(ok.status, |dl|::TYPE_PARAM_STATUS_OK);
+    assert_equal_u32(ok.lowered_count, 5u32);
+    assert_equal_u32(ok.pending_service_reach_count, 2u32);
+    assert_equal_u32(ok.pending_callable_type_count, 1u32);
+    assert_equal_u32(reach_ordinals[0u64], 1u32);
+    assert_equal_u32(reach_ordinals[1u64], 3u32);
+
+    // Empty fast path returns cleanly.
+    let empty: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[0u64..0u64], @mutable reach_ordinals[..]);
+    assert_equal_u8(empty.status, |dl|::TYPE_PARAM_STATUS_OK);
+    assert_equal_u32(empty.lowered_count, 0u32);
+
+    // Missing mandatory machine or proposition contract is refused.
+    params[2u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_MACHINE_INFERRED, has_contract: false };
+    let bad_machine: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
+    assert_equal_u8(bad_machine.status, |dl|::TYPE_PARAM_ERR_MISSING_MACHINE_CONTRACT);
+
+    params[2u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_MACHINE_INFERRED, has_contract: true };
+    params[4u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROPOSITION, has_contract: false };
+    let bad_prop: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
+    assert_equal_u8(bad_prop.status, |dl|::TYPE_PARAM_ERR_MISSING_PROPOSITION_CONTRACT);
+}
+
+// 3. Derived const-argument origin walk deduplicates DAG nodes and collects normalization metadata.
+public machine test_derived_const_arg_origin_collection()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|dl|::TypeRefOriginNode; 4];
+    // Node 0: generic application pointing to child_a=1, child_b=2, authored_origin=3
+    nodes[0u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_BINARY,
+        child_a: 1u32,
+        child_b: 2u32,
+        has_authored_origin: true,
+        authored_origin: 3u32,
+        has_const_norm: true,
+        authored_expr_valid: true,
+        selection_count: 2u32,
+        operator_count: 1u32
+    };
+    // Node 1: unary pointing to shared leaf 2
+    nodes[1u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_UNARY,
+        child_a: 2u32,
+        child_b: 0u32,
+        has_authored_origin: false,
+        authored_origin: 0u32,
+        has_const_norm: false,
+        authored_expr_valid: false,
+        selection_count: 0u32,
+        operator_count: 0u32
+    };
+    // Node 2: shared leaf (reached from both node 0 and node 1 — must be counted once!)
+    nodes[2u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_LEAF,
+        child_a: 0u32,
+        child_b: 0u32,
+        has_authored_origin: false,
+        authored_origin: 0u32,
+        has_const_norm: true,
+        authored_expr_valid: false,
+        selection_count: 3u32,
+        operator_count: 2u32
+    };
+    // Node 3: authored origin leaf
+    nodes[3u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_LEAF,
+        child_a: 0u32,
+        child_b: 0u32,
+        has_authored_origin: false,
+        authored_origin: 0u32,
+        has_const_norm: true,
+        authored_expr_valid: true,
+        selection_count: 1u32,
+        operator_count: 0u32
+    };
+
+    mutable visited: [u8; 4];
+    visited[0u64] = 0u8;
+    visited[1u64] = 0u8;
+    visited[2u64] = 0u8;
+    visited[3u64] = 0u8;
+
+    mutable worklist: [u32; 16];
+    worklist[0u64] = 0u32;
+    worklist[1u64] = 0u32;
+    worklist[2u64] = 0u32;
+    worklist[3u64] = 0u32;
+    worklist[4u64] = 0u32;
+    worklist[5u64] = 0u32;
+    worklist[6u64] = 0u32;
+    worklist[7u64] = 0u32;
+    worklist[8u64] = 0u32;
+    worklist[9u64] = 0u32;
+    worklist[10u64] = 0u32;
+    worklist[11u64] = 0u32;
+    worklist[12u64] = 0u32;
+    worklist[13u64] = 0u32;
+    worklist[14u64] = 0u32;
+    worklist[15u64] = 0u32;
+
+    let counts: |dl|::DerivedOriginCounts = |dl|::collect_derived_const_arg_origins(@nodes[..], 0u32, @mutable visited[..], @mutable worklist[..]);
+    assert_equal_u32(counts.visited_nodes, 4u32);
+    assert_equal_u32(counts.authored_expr_count, 2u32);
+    assert_equal_u32(counts.selection_origin_count, 6u32);
+    assert_equal_u32(counts.builtin_operator_count, 3u32);
+}
+
+// 4. Data zero-gating and missing field type unit default.
+public machine test_zero_gating_and_field_unit_default()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|dl|::classify_data_zero_gated(0u32), false);
+    assert_equal_bool(|dl|::classify_data_zero_gated(2u32), true);
+    assert_equal_bool(|dl|::field_uses_unit_default(false), true);
+    assert_equal_bool(|dl|::field_uses_unit_default(true), false);
+}
