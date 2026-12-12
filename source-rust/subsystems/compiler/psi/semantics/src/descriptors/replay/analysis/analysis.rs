@@ -117,8 +117,13 @@ pub struct DescriptorAnalysis<'a> {
     )>,
 }
 
-pub type DescriptorSourceObservations =
-    BTreeMap<DescriptorPosition, BTreeMap<DescriptorLocation, DescriptorSourceObservation>>;
+pub type DescriptorSourceObservations = crate::descriptors::descriptor_results::FlatIdMap<
+    DescriptorPosition,
+    crate::descriptors::descriptor_results::FlatIdMap<
+        DescriptorLocation,
+        DescriptorSourceObservation,
+    >,
+>;
 
 #[derive(Debug)]
 pub struct DescriptorSourceObservation {
@@ -165,7 +170,7 @@ impl<'a> DescriptorAnalysis<'a> {
 
     pub fn source_observations(&mut self, identity: MachineId) -> DescriptorSourceObservations {
         let Some(machine) = self.replay.machine(identity) else {
-            return BTreeMap::new();
+            return DescriptorSourceObservations::new();
         };
         let slots = machine
             .place_types
@@ -241,7 +246,7 @@ impl<'a> DescriptorAnalysis<'a> {
                             },
                         )
                     })
-                    .collect::<BTreeMap<_, _>>();
+                    .collect::<crate::descriptors::descriptor_results::FlatIdMap<_, _>>();
                 (!current.is_empty()).then_some((*position, current))
             })
             .collect()
