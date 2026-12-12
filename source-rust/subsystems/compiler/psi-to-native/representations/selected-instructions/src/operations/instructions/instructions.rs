@@ -1221,6 +1221,15 @@ pub enum SelectedInstructionKind {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
+    /// The multiplier is sign-extended to 64 bits by the instruction.
+    ExactMultiplyI64Immediate {
+        immediate: i32,
+        obligation: ObligationId,
+        accepted_fact: AcceptedObligationFactIdentity,
+    },
+    WrappingMultiplyI64Immediate {
+        immediate: i32,
+    },
     ExactSubtractI64Immediate {
         immediate: IntegerValue,
         obligation: ObligationId,

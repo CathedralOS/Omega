@@ -593,6 +593,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ExactSubtractI64 { .. }
         | SelectedInstructionKind::ExactMultiplyI64 { .. }
         | SelectedInstructionKind::ExactAddI64Immediate { .. }
+        | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
+        | SelectedInstructionKind::WrappingMultiplyI64Immediate { .. }
         | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
         | SelectedInstructionKind::WrappingAddI64Immediate { .. }
         | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }

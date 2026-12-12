@@ -890,6 +890,8 @@ impl SelectedInstructionKind {
             | Self::ExactAddI64 { .. }
             | Self::ExactSubtractI64 { .. }
             | Self::ExactAddI64Immediate { .. }
+            | Self::ExactMultiplyI64Immediate { .. }
+            | Self::WrappingMultiplyI64Immediate { .. }
             | Self::ExactSubtractI64Immediate { .. }
             | Self::WrappingAddI64Immediate { .. }
             | Self::WrappingSubtractI64Immediate { .. }
@@ -1737,6 +1739,8 @@ impl SelectedInstructionKind {
             | Self::ExactSubtractI64 { .. }
             | Self::ExactMultiplyI64 { .. }
             | Self::ExactAddI64Immediate { .. }
+            | Self::ExactMultiplyI64Immediate { .. }
+            | Self::WrappingMultiplyI64Immediate { .. }
             | Self::ExactSubtractI64Immediate { .. }
             | Self::WrappingAddI64Immediate { .. }
             | Self::WrappingSubtractI64Immediate { .. }

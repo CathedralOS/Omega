@@ -188,6 +188,8 @@ public const MSEM_PACKED_LOAD_128: u16 = 42u16;
 public const MSEM_PACKED_STORE_128: u16 = 43u16;
 public const MSEM_PACKED_LOAD_256: u16 = 44u16;
 public const MSEM_PACKED_STORE_256: u16 = 45u16;
+public const MSEM_EXACT_MULTIPLY_I64_IMMEDIATE: u16 = 46u16;
+public const MSEM_WRAPPING_MULTIPLY_I64_IMMEDIATE: u16 = 47u16;
 
 // Core x86-64 RegisterConstraintKey instruction indices (`constraint_catalog.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
@@ -1586,7 +1588,40 @@ public machine x86_64_machine_effect_decl(
         43u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 9u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
         44u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 10u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
         45u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 10u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        46u16 -> immediate_product(semantic, variant),
+        47u16 -> immediate_product(semantic, variant),
         _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+
+    machine immediate_product(
+        product: u16,
+        alternative: u32
+    ) -> X86MachineEffectDecl {
+        match alternative {
+            0u32 ->
+                make_decl(
+                    product,
+                    0u32,
+                    1u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_ENCODER_RESOLVED,
+                    4u16,
+                    true,
+                    7u16,
+                    1u16,
+                    2u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            _ -> fail_decl(product, alternative, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+        }
     }
 
     machine subtract_ladder(

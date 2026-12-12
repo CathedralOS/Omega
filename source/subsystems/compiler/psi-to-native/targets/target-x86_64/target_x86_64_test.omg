@@ -1085,6 +1085,12 @@ machine test_catalog_and_machine_effects(
     let mul3: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_MULTIPLY_I64, 3u32);
     assert_true(mul3.ok && mul3.alt_count == 4u8 && mul3.min_bytes == 7u16 && mul3.clobbers_cond_flags);
 
+    let exact_product: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_MULTIPLY_I64_IMMEDIATE, 0u32);
+    let wrapping_product: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_WRAPPING_MULTIPLY_I64_IMMEDIATE, 0u32);
+    assert_true(exact_product.ok && exact_product.min_bytes == 4u16 && exact_product.max_bytes == 7u16 && exact_product.clobbers_cond_flags);
+    assert_true(wrapping_product.ok && wrapping_product.read_mask == 1u16 && wrapping_product.write_mask == 2u16 && wrapping_product.clobber_count == 1u8);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_WRAPPING_MULTIPLY_I64_IMMEDIATE, 1u32).ok);
+
     let divu: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_DIVIDE_U64, 0u32);
     assert_true(divu.ok && divu.read_mask == 11u16 && divu.write_mask == 4u16 && divu.clobber_count == 5u8 && divu.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
 
