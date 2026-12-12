@@ -32,45 +32,13 @@ impl ByteSliceArrayAliasPlan {
         place_aliasing: &PlaceAliasingFacts,
         publication: Option<&NativeFunctionPublication>,
     ) -> Self {
-        let has_u8_array = function.blocks.iter().any(|block| {
-            block.instructions.iter().any(|row| {
-                matches!(
-                    &row.kind,
-                    Kind::EstablishScalarArray { elements, .. } if !elements.is_empty()
-                )
-            })
-        });
-        if !has_u8_array {
-            return Self::default();
-        }
         let Some(structural) = function.structural.as_ref() else {
             return Self::default();
         };
-        let Ok(u8_int) = ClosedIntegerType::new(IntegerSign::Unsigned, 8) else {
-            return Self::default();
-        };
-        let u8_ty = ClosedScalarType::Integer(u8_int);
 
-        // Collect all unsigned 64-bit constant values defined in the function.
-        let mut constants: Vec<(ValueId, u64)> = Vec::new();
-        for block in &function.blocks {
-            for row in &block.instructions {
-                if let Kind::Constant(IntegerValue::Unsigned(raw)) = row.kind
-                    && let Some(result) = row.result
-                    && let Ok(val) = u64::try_from(raw)
-                {
-                    constants.push((result.value, val));
-                }
-            }
-        }
-        if constants.is_empty() {
-            return Self::default();
-        }
-        constants.sort_unstable_by_key(|(v, _)| *v);
-
-        // Collect places backed by an immutable shared `@[u8]` parameter (or
-        // copies / subslices thereof). Omega's borrow checker forbids any live
-        // mutable alias to a shared-borrow parameter for the whole function.
+        // Collect places backed by an immutable shared `@[u8]` parameter first
+        // (O(params)) so functions without shared byte slices bail immediately
+        // without scanning `function.blocks`.
         let mut immutable_byte_seqs: Vec<PlaceId> = Vec::new();
         for param in &structural.parameters {
             let is_shared_byte_slice = structural
@@ -99,68 +67,101 @@ impl ByteSliceArrayAliasPlan {
         if immutable_byte_seqs.is_empty() {
             return Self::default();
         }
-        immutable_byte_seqs.sort_unstable();
+        let Ok(u8_int) = ClosedIntegerType::new(IntegerSign::Unsigned, 8) else {
+            return Self::default();
+        };
+        let u8_ty = ClosedScalarType::Integer(u8_int);
+
+        // Single pass over instructions to detect candidate scalar arrays,
+        // collect u64 constants, gather subslice/copy derivation edges, and
+        // record any byte-sequence writes.
+        let mut has_u8_array = false;
+        let mut constants: Vec<(ValueId, u64)> = Vec::new();
+        let mut derived_edges: Vec<(PlaceId, PlaceId)> = Vec::new();
+        let mut written_byte_seqs: Vec<PlaceId> = Vec::new();
+        for block in &function.blocks {
+            for row in &block.instructions {
+                match &row.kind {
+                    Kind::EstablishScalarArray { elements, .. } if !elements.is_empty() => {
+                        has_u8_array = true;
+                    }
+                    Kind::Constant(IntegerValue::Unsigned(raw)) => {
+                        if let Some(result) = row.result
+                            && let Ok(val) = u64::try_from(*raw)
+                        {
+                            constants.push((result.value, val));
+                        }
+                    }
+                    Kind::ByteSequenceSubslice {
+                        result,
+                        source,
+                        indices,
+                        ..
+                    } if source.path.is_empty() && indices.is_empty() => {
+                        derived_edges.push((source.place, result.place));
+                    }
+                    Kind::StructuralLeafCopy {
+                        result,
+                        source,
+                        path:
+                            operation_operands::structural_stores::StructuralCopyPath::Ordinary(
+                                segments,
+                            ),
+                        byte_offset: 0,
+                        indices,
+                        ..
+                    } if segments.is_empty() && indices.is_empty() => {
+                        derived_edges.push((*source, result.place));
+                    }
+                    Kind::ByteSequenceWrite { destination, .. } => {
+                        written_byte_seqs.push(destination.place);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !has_u8_array || constants.is_empty() {
+            return Self::default();
+        }
+        if !constants.is_sorted_by_key(|(v, _)| *v) {
+            constants.sort_unstable_by_key(|(v, _)| *v);
+        }
+
+        if !immutable_byte_seqs.is_sorted() {
+            immutable_byte_seqs.sort_unstable();
+        }
         immutable_byte_seqs.dedup();
-        loop {
-            let mut added = false;
-            for block in &function.blocks {
-                for row in &block.instructions {
-                    let derived = match &row.kind {
-                        Kind::ByteSequenceSubslice {
-                            result,
-                            source,
-                            indices,
-                            ..
-                        } if source.path.is_empty() && indices.is_empty() => {
-                            Some((source.place, result.place))
-                        }
-                        Kind::StructuralLeafCopy {
-                            result,
-                            source,
-                            path:
-                                operation_operands::structural_stores::StructuralCopyPath::Ordinary(
-                                    segments,
-                                ),
-                            byte_offset: 0,
-                            indices,
-                            ..
-                        } if segments.is_empty() && indices.is_empty() => {
-                            Some((*source, result.place))
-                        }
-                        _ => None,
-                    };
-                    if let Some((src_place, dst_place)) = derived
-                        && immutable_byte_seqs.binary_search(&src_place).is_ok()
-                        && immutable_byte_seqs.binary_search(&dst_place).is_err()
+        if !derived_edges.is_empty() {
+            loop {
+                let mut added = false;
+                for &(src_place, dst_place) in &derived_edges {
+                    if immutable_byte_seqs.binary_search(&src_place).is_ok()
+                        && let Err(insert_pos) = immutable_byte_seqs.binary_search(&dst_place)
                     {
-                        immutable_byte_seqs.push(dst_place);
-                        immutable_byte_seqs.sort_unstable();
+                        immutable_byte_seqs.insert(insert_pos, dst_place);
                         added = true;
                     }
                 }
-            }
-            if !added {
-                break;
+                if !added {
+                    break;
+                }
             }
         }
         // Fail closed if any instruction writes through a tracked byte sequence.
-        for block in &function.blocks {
-            for row in &block.instructions {
-                if let Kind::ByteSequenceWrite { destination, .. } = &row.kind
-                    && immutable_byte_seqs
-                        .binary_search(&destination.place)
-                        .is_ok()
-                {
-                    return Self::default();
-                }
-            }
+        if written_byte_seqs
+            .iter()
+            .any(|place| immutable_byte_seqs.binary_search(place).is_ok())
+        {
+            return Self::default();
         }
 
         let mut aliases = Vec::new();
         let mut elidable_reads = Vec::new();
+        // Reads in the current block: (result ValueId, read op, seq place, const byte offset).
+        let mut block_reads: Vec<(ValueId, OperationId, PlaceId, u64)> = Vec::new();
+        let mut read_ops: Vec<OperationId> = Vec::new();
         for block in &function.blocks {
-            // Reads in the current block: (result ValueId, read op, seq place, const byte offset).
-            let mut block_reads: Vec<(ValueId, OperationId, PlaceId, u64)> = Vec::new();
+            block_reads.clear();
             for row in &block.instructions {
                 match &row.kind {
                     Kind::ByteSequenceRead {
@@ -210,7 +211,7 @@ impl ByteSliceArrayAliasPlan {
                         }
                         let mut matched_seq: Option<PlaceId> = None;
                         let mut base_offset: Option<u64> = None;
-                        let mut read_ops = Vec::with_capacity(elements.len());
+                        read_ops.clear();
                         let mut ok = true;
                         for (ordinal, element) in elements.iter().enumerate() {
                             let Some(&(_, read_op, seq, offset)) =
@@ -249,15 +250,19 @@ impl ByteSliceArrayAliasPlan {
                                 sequence,
                                 base_offset,
                             });
-                            elidable_reads.extend(read_ops);
+                            elidable_reads.extend_from_slice(&read_ops);
                         }
                     }
                     _ => {}
                 }
             }
         }
-        aliases.sort_unstable_by_key(|a| a.operation);
-        elidable_reads.sort_unstable();
+        if !aliases.is_sorted_by_key(|a| a.operation) {
+            aliases.sort_unstable_by_key(|a| a.operation);
+        }
+        if !elidable_reads.is_sorted() {
+            elidable_reads.sort_unstable();
+        }
         elidable_reads.dedup();
         Self {
             aliases,

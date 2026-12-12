@@ -1,0 +1,8 @@
+use scalar_array_and_value_transport_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "scalar_array_and_value_transport" };
+    _ = builder.tests.group::<|tests|::ScalarArrayAndValueTransportTests::run>();
+}
