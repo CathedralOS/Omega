@@ -47,14 +47,25 @@ pub(super) fn refresh_evaluated_requests(typed: &mut TypedTrees) -> Result<(), V
             DeferredRequest::TypeExpressionEvaluation | DeferredRequest::ArrayExtentEvaluation
         )
     };
-    let current = jobs
+    let key = |declaration: symbols::SymbolHandle, request| {
+        (
+            (declaration.arena_index(), declaration.generation()),
+            request,
+        )
+    };
+    let mut current = jobs
         .iter()
         .filter(|(_, request)| written(*request))
-        .map(|&(declaration, request)| (typed.refusal_declaration(declaration), request))
+        .map(|&(declaration, request)| key(typed.refusal_declaration(declaration), request))
         .collect::<Vec<_>>();
+    current.sort_unstable();
+    current.dedup();
     typed.deferred_refusals.retain(|row| {
         row.request != DeferredRequest::LayoutPolicyStorage
-            && (!written(row.request) || current.contains(&(row.declaration, row.request)))
+            && (!written(row.request)
+                || current
+                    .binary_search(&key(row.declaration, row.request))
+                    .is_ok())
     });
     record_jobs(
         typed,

@@ -1,0 +1,8 @@
+use demand_order_test.omg as demand_order_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_demand_order" };
+    _ = builder.tests.group::<|demand_order_tests|::CompileTimeDemandOrderTests::run>();
+}
