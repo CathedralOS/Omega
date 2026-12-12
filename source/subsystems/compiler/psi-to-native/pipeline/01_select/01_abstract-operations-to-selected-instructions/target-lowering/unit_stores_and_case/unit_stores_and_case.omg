@@ -1,0 +1,1537 @@
+// Target-lowering unit structural argument roots, projected call-result
+// fragment checks, scalar/write-only primitive store destination validation,
+// structural-case terminator lowering, and borrowed-arrival source merging.
+//
+// 1:1 port of:
+//   - target-lowering/src/target_lowering/unit/argument_roots.rs
+//   - target-lowering/src/target_lowering/unit/owned_store_home.rs
+//   - target-lowering/src/target_lowering/unit/projected_result.rs
+//   - target-lowering/src/target_lowering/unit/structural_scalar.rs
+//   - target-lowering/src/target_lowering/unit/write_only_primitive_store.rs
+//   - target-lowering/src/target_lowering/control_flow/blocks/structural_case.rs
+//   - target-lowering/src/target_lowering/control_flow/references/borrowed_arrivals.rs
+
+public const MAX_PARAMS: u64 = 16u64;
+public const MAX_HOMES: u64 = 16u64;
+public const MAX_BLOCKS: u64 = 16u64;
+public const MAX_LOCATIONS: u64 = 8u64;
+public const MAX_CALLS: u64 = 16u64;
+public const MAX_SLOTS: u64 = 16u64;
+public const MAX_CASES: u64 = 16u64;
+public const MAX_FIELDS: u64 = 16u64;
+public const MAX_PAYLOADS: u64 = 16u64;
+public const MAX_ARRIVAL_KEYS: u64 = 16u64;
+public const MAX_SOURCES_PER_KEY: u64 = 8u64;
+
+public const U32_MAX: u64 = 4294967295u64;
+
+// StructuralAccess tags
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// StructuralMultiplicity tags
+public const MULT_AFFINE: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+
+// TargetStructuralArgumentSource tags
+public const SRC_NONE: u8 = 0u8;
+public const SRC_PLACEMENT: u8 = 1u8;
+public const SRC_STRUCTURAL_HOME: u8 = 2u8;
+public const SRC_BLOCK_PARAM: u8 = 3u8;
+
+// StructuralScalarStoreDestination tags
+public const DEST_PARAMETER: u8 = 0u8;
+public const DEST_OWNED_RESULT: u8 = 1u8;
+public const DEST_OWNED_BLOCK_PARAM: u8 = 2u8;
+
+// Error codes
+public const ERR_OK: u8 = 0u8;
+public const ERR_UNKNOWN_PLACE: u8 = 1u8;
+public const ERR_ACCESS_MISMATCH: u8 = 2u8;
+public const ERR_NO_NATIVE_PLACEMENT: u8 = 3u8;
+public const ERR_NO_BLOCK_DECL: u8 = 4u8;
+public const ERR_NO_HOME: u8 = 5u8;
+public const ERR_CARRIER_MISMATCH: u8 = 6u8;
+public const ERR_PATH_OVERFLOW_OR_OOB: u8 = 7u8;
+public const ERR_CUSTODY_VIOLATION: u8 = 8u8;
+public const ERR_SHAPE_MISMATCH: u8 = 9u8;
+public const ERR_SOURCE_MISMATCH: u8 = 10u8;
+public const ERR_UNREADABLE_OR_SCALAR_DESC: u8 = 11u8;
+public const ERR_CASE_COUNT_MISMATCH: u8 = 12u8;
+public const ERR_CASE_DECL_MISMATCH: u8 = 13u8;
+public const ERR_FIELD_COUNT_MISMATCH: u8 = 14u8;
+public const ERR_PAYLOAD_MISMATCH: u8 = 15u8;
+public const ERR_REGION_BOUNDS: u8 = 16u8;
+
+// ---------------------------------------------------------------------------
+// 1. Argument roots & owned block home matching
+// ---------------------------------------------------------------------------
+
+public data ParamDecl [copy] {
+    place: u64;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    placement_id: u64;
+    backing_size: u64;
+    is_address_join_type: bool;
+}
+
+public data HomeEntry [copy] {
+    place: u64;
+    is_block_param: bool;
+    owner_block: u64;
+    producer_op: u64;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    has_claims: bool;
+    backing_size: u64;
+}
+
+public data BlockParamEntry [copy] {
+    block: u64;
+    place: u64;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    backing_size: u64;
+    is_address_join_type: bool;
+    in_address_joins: bool;
+    in_block_views: bool;
+}
+
+public data FunctionRootContext [copy] {
+    params: [ParamDecl; 16];
+    param_count: u64;
+    homes: [HomeEntry; 16];
+    home_count: u64;
+    block_params: [BlockParamEntry; 16];
+    block_param_count: u64;
+}
+
+public data ResolvedRoot [copy] {
+    error: u8;
+    source_kind: u8;
+    source_id: u64;
+    source_block: u64;
+    structural_type: u64;
+    access: u8;
+    backing_size: u64;
+}
+
+machine find_param_loop(
+    ctx: @FunctionRootContext,
+    place: u64,
+    idx: u64
+) -> u64
+    requires ctx.param_count <= MAX_PARAMS
+    requires idx <= ctx.param_count
+    terminates by ctx.param_count - idx
+{
+    match idx == ctx.param_count {
+        true -> MAX_PARAMS,
+        _ ->
+            match ctx.params[idx].place == place {
+                true -> idx,
+                _ -> find_param_loop(ctx, place, idx + 1u64)
+            }
+    }
+}
+
+machine find_home_loop(
+    ctx: @FunctionRootContext,
+    place: u64,
+    idx: u64
+) -> u64
+    requires ctx.home_count <= MAX_HOMES
+    requires idx <= ctx.home_count
+    terminates by ctx.home_count - idx
+{
+    match idx == ctx.home_count {
+        true -> MAX_HOMES,
+        _ ->
+            match ctx.homes[idx].place == place {
+                true -> idx,
+                _ -> find_home_loop(ctx, place, idx + 1u64)
+            }
+    }
+}
+
+machine find_block_param_loop(
+    ctx: @FunctionRootContext,
+    place: u64,
+    idx: u64
+) -> u64
+    requires ctx.block_param_count <= MAX_BLOCKS
+    requires idx <= ctx.block_param_count
+    terminates by ctx.block_param_count - idx
+{
+    match idx == ctx.block_param_count {
+        true -> MAX_BLOCKS,
+        _ ->
+            match ctx.block_params[idx].place == place {
+                true -> idx,
+                _ -> find_block_param_loop(ctx, place, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
+public machine resolve_argument_root(
+    ctx: @FunctionRootContext,
+    place: u64,
+    expected_type: u64,
+    expected_access: u8
+) -> ResolvedRoot
+    requires ctx.param_count <= MAX_PARAMS
+    requires ctx.home_count <= MAX_HOMES
+    requires ctx.block_param_count <= MAX_BLOCKS
+{
+    let pidx: u64 = find_param_loop(ctx, place, 0u64);
+    match pidx < ctx.param_count {
+        true -> {
+            let p: ParamDecl = ctx.params[pidx];
+            match p.structural_type == expected_type && p.access == expected_access {
+                true ->
+                    ResolvedRoot {
+                        error: ERR_OK,
+                        source_kind: SRC_PLACEMENT,
+                        source_id: p.placement_id,
+                        source_block: 0u64,
+                        structural_type: p.structural_type,
+                        access: p.access,
+                        backing_size: p.backing_size
+                    },
+                _ ->
+                    ResolvedRoot {
+                        error: ERR_UNKNOWN_PLACE,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    }
+            }
+        },
+        _ -> {
+            let hidx: u64 = find_home_loop(ctx, place, 0u64);
+            match hidx < ctx.home_count {
+                true -> {
+                    let h: HomeEntry = ctx.homes[hidx];
+                    match h.is_block_param {
+                        true ->
+                            ResolvedRoot {
+                                error: ERR_OK,
+                                source_kind: SRC_BLOCK_PARAM,
+                                source_id: h.place,
+                                source_block: h.owner_block,
+                                structural_type: h.structural_type,
+                                access: h.access,
+                                backing_size: h.backing_size
+                            },
+                        _ ->
+                            ResolvedRoot {
+                                error: ERR_OK,
+                                source_kind: SRC_STRUCTURAL_HOME,
+                                source_id: h.producer_op,
+                                source_block: 0u64,
+                                structural_type: h.structural_type,
+                                access: ACCESS_OWNED,
+                                backing_size: h.backing_size
+                            }
+                    }
+                },
+                _ -> {
+                    let bidx: u64 = find_block_param_loop(ctx, place, 0u64);
+                    match bidx < ctx.block_param_count {
+                        true -> {
+                            let bp: BlockParamEntry = ctx.block_params[bidx];
+                            let is_join: bool = bp.in_address_joins;
+                            match is_join || bp.in_block_views {
+                                true ->
+                                    match is_join && !bp.is_address_join_type {
+                                        true ->
+                                            ResolvedRoot {
+                                                error: ERR_UNKNOWN_PLACE,
+                                                source_kind: SRC_NONE,
+                                                source_id: 0u64,
+                                                source_block: 0u64,
+                                                structural_type: 0u64,
+                                                access: 0u8,
+                                                backing_size: 0u64
+                                            },
+                                        _ ->
+                                            ResolvedRoot {
+                                                error: ERR_OK,
+                                                source_kind: SRC_BLOCK_PARAM,
+                                                source_id: bp.place,
+                                                source_block: bp.block,
+                                                structural_type: bp.structural_type,
+                                                access: bp.access,
+                                                backing_size: bp.backing_size
+                                            }
+                                    },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_UNKNOWN_PLACE,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            }
+                        },
+                        _ ->
+                            ResolvedRoot {
+                                error: ERR_UNKNOWN_PLACE,
+                                source_kind: SRC_NONE,
+                                source_id: 0u64,
+                                source_block: 0u64,
+                                structural_type: 0u64,
+                                access: 0u8,
+                                backing_size: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `unit/owned_store_home.rs::block_home`.
+public machine match_owned_block_home(
+    ctx: @FunctionRootContext,
+    block: u64,
+    place: u64,
+    structural_type: u64,
+    access: u8
+) -> u64
+    requires ctx.home_count <= MAX_HOMES
+{
+    match access != ACCESS_OWNED {
+        true -> MAX_HOMES,
+        _ -> {
+            let hidx: u64 = find_home_loop(ctx, place, 0u64);
+            match hidx < ctx.home_count {
+                true -> {
+                    let h: HomeEntry = ctx.homes[hidx];
+                    match (h.is_block_param && h.owner_block == block && h.structural_type == structural_type && h.access == ACCESS_OWNED) {
+                        true -> hidx,
+                        _ -> MAX_HOMES
+                    }
+                },
+                _ -> MAX_HOMES
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Projected call-result store fragments (`unit/projected_result.rs`)
+// ---------------------------------------------------------------------------
+
+public data PlacementLocation [copy] {
+    is_register: bool;
+    value_byte_offset: u64;
+    byte_size: u64;
+}
+
+public data CallResultRow [copy] {
+    psi_operation: u64;
+    place: u64;
+    home_producer: u64;
+    is_aggregate: bool;
+    shape_byte_size: u64;
+    placement_byte_size: u64;
+    is_integer_class: bool;
+    multiplicity: u8;
+    has_qualifications: bool;
+    has_claims: bool;
+    locations: [PlacementLocation; 8];
+    location_count: u64;
+}
+
+machine fold_fragments_loop(
+    locs: @[PlacementLocation; 8],
+    count: u64,
+    idx: u64,
+    cursor: u64,
+    target_size: u64
+) -> bool
+    requires count <= MAX_LOCATIONS
+    requires idx <= count
+    requires cursor <= target_size
+    requires target_size <= U32_MAX
+    terminates by count - idx
+{
+    match idx == count {
+        true -> cursor == target_size,
+        _ -> {
+            let loc: PlacementLocation = locs[idx];
+            match (!loc.is_register || loc.value_byte_offset != cursor || loc.byte_size < 1u64 || loc.byte_size > 8u64 || loc.byte_size > target_size - cursor) {
+                true -> false,
+                _ -> fold_fragments_loop(locs, count, idx + 1u64, cursor + loc.byte_size, target_size)
+            }
+        }
+    }
+}
+
+public machine has_store_fragments(
+    row: @CallResultRow
+) -> bool
+    requires row.location_count <= MAX_LOCATIONS
+{
+    match (!row.is_integer_class || row.placement_byte_size == 0u64 || row.placement_byte_size > U32_MAX) {
+        true -> false,
+        _ -> fold_fragments_loop(@row.locations, row.location_count, 0u64, 0u64, row.placement_byte_size)
+    }
+}
+
+machine call_row_matches_projected(
+    row: @CallResultRow,
+    place: u64
+) -> bool
+    requires row.location_count <= MAX_LOCATIONS
+{
+    match (row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size
+            && row.multiplicity == MULT_AFFINE && !row.has_qualifications && !row.has_claims) {
+        true -> has_store_fragments(row),
+        _ -> false
+    }
+}
+
+machine unique_projected_loop(
+    rows: @[CallResultRow; 16],
+    count: u64,
+    place: u64,
+    idx: u64,
+    matched_idx: u64,
+    match_count: u64
+) -> u64
+    requires count <= MAX_CALLS
+    requires idx <= count
+    requires match_count <= idx
+    terminates by count - idx
+{
+    match idx == count {
+        true ->
+            match match_count == 1u64 {
+                true -> matched_idx,
+                _ -> MAX_CALLS
+            },
+        _ ->
+            match rows[idx].location_count <= MAX_LOCATIONS {
+                true ->
+                    match call_row_matches_projected(@rows[idx], place) {
+                        true ->
+                            match match_count == 0u64 {
+                                true -> unique_projected_loop(rows, count, place, idx + 1u64, idx, 1u64),
+                                _ -> MAX_CALLS
+                            },
+                        _ -> unique_projected_loop(rows, count, place, idx + 1u64, matched_idx, match_count)
+                    },
+                _ -> unique_projected_loop(rows, count, place, idx + 1u64, matched_idx, match_count)
+            }
+    }
+}
+
+// Returns the unique matching CallResultRow index, or MAX_CALLS if none or ambiguous.
+public machine find_unique_projected_result_source(
+    rows: @[CallResultRow; 16],
+    count: u64,
+    place: u64
+) -> u64
+    requires count <= MAX_CALLS
+{
+    unique_projected_loop(rows, count, place, 0u64, MAX_CALLS, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Scalar field store & write-only primitive store destination validation
+//    (`unit/structural_scalar.rs`, `unit/write_only_primitive_store.rs`)
+// ---------------------------------------------------------------------------
+
+public data FieldStoreRequest [copy] {
+    dest_kind: u8;
+    place: u64;
+    producer_op: u64;
+    owner_block: u64;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    has_ref_dest: bool;
+    ref_carrier_type: u64;
+    dest_is_view: bool;
+    dest_shape_size: u64;
+    carrier_byte_offset: u64;
+    scalar_byte_offset: u64;
+    field_byte_size: u64;
+    source_matches_exact: bool;
+}
+
+public data FieldStoreResult [copy] {
+    error: u8;
+    dest_storage_kind: u8;
+    dest_storage_id: u64;
+    dest_storage_block: u64;
+    field_byte_offset: u64;
+}
+
+machine is_writable_access(
+    access: u8
+) -> bool {
+    access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
+}
+
+public machine validate_scalar_field_store(
+    ctx: @FunctionRootContext,
+    req: @FieldStoreRequest
+) -> FieldStoreResult
+    requires ctx.param_count <= MAX_PARAMS
+    requires ctx.home_count <= MAX_HOMES
+    requires ctx.block_param_count <= MAX_BLOCKS
+{
+    let storage: ResolvedRoot = match req.dest_kind {
+        0u8 ->
+            match !is_writable_access(req.access) {
+                true ->
+                    ResolvedRoot {
+                        error: ERR_ACCESS_MISMATCH,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    },
+                _ -> {
+                    let pidx: u64 = find_param_loop(ctx, req.place, 0u64);
+                    match pidx < ctx.param_count {
+                        true -> {
+                            let p: ParamDecl = ctx.params[pidx];
+                            match (p.structural_type == req.structural_type && p.multiplicity == req.multiplicity && p.access == req.access) {
+                                true ->
+                                    ResolvedRoot {
+                                        error: ERR_OK,
+                                        source_kind: SRC_PLACEMENT,
+                                        source_id: p.placement_id,
+                                        source_block: 0u64,
+                                        structural_type: p.structural_type,
+                                        access: p.access,
+                                        backing_size: p.backing_size
+                                    },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_NO_NATIVE_PLACEMENT,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            }
+                        },
+                        _ -> {
+                            let bidx: u64 = find_block_param_loop(ctx, req.place, 0u64);
+                            match bidx < ctx.block_param_count {
+                                true -> {
+                                    let bp: BlockParamEntry = ctx.block_params[bidx];
+                                    match (bp.structural_type == req.structural_type && bp.multiplicity == req.multiplicity && bp.access == req.access) {
+                                        true ->
+                                            ResolvedRoot {
+                                                error: ERR_OK,
+                                                source_kind: SRC_BLOCK_PARAM,
+                                                source_id: bp.place,
+                                                source_block: bp.block,
+                                                structural_type: bp.structural_type,
+                                                access: bp.access,
+                                                backing_size: bp.backing_size
+                                            },
+                                        _ ->
+                                            ResolvedRoot {
+                                                error: ERR_NO_BLOCK_DECL,
+                                                source_kind: SRC_NONE,
+                                                source_id: 0u64,
+                                                source_block: 0u64,
+                                                structural_type: 0u64,
+                                                access: 0u8,
+                                                backing_size: 0u64
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_NO_BLOCK_DECL,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
+        1u8 -> {
+            let hidx: u64 = find_home_loop(ctx, req.place, 0u64);
+            match hidx < ctx.home_count {
+                true -> {
+                    let h: HomeEntry = ctx.homes[hidx];
+                    let matches_prod: bool = !h.is_block_param && h.producer_op == req.producer_op && h.structural_type == req.structural_type;
+                    match req.has_ref_dest {
+                        true ->
+                            match matches_prod && req.ref_carrier_type == req.structural_type {
+                                true ->
+                                    ResolvedRoot {
+                                        error: ERR_OK,
+                                        source_kind: SRC_STRUCTURAL_HOME,
+                                        source_id: req.producer_op,
+                                        source_block: 0u64,
+                                        structural_type: req.structural_type,
+                                        access: ACCESS_OWNED,
+                                        backing_size: h.backing_size
+                                    },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_CARRIER_MISMATCH,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            },
+                        _ ->
+                            match matches_prod {
+                                true ->
+                                    ResolvedRoot {
+                                        error: ERR_OK,
+                                        source_kind: SRC_STRUCTURAL_HOME,
+                                        source_id: req.producer_op,
+                                        source_block: 0u64,
+                                        structural_type: req.structural_type,
+                                        access: ACCESS_OWNED,
+                                        backing_size: h.backing_size
+                                    },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_NO_HOME,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            }
+                    }
+                },
+                _ ->
+                    ResolvedRoot {
+                        error: ERR_NO_HOME,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    }
+            }
+        },
+        _ -> {
+            let hidx: u64 = match_owned_block_home(ctx, req.owner_block, req.place, req.structural_type, req.access);
+            match hidx < ctx.home_count {
+                true ->
+                    ResolvedRoot {
+                        error: ERR_OK,
+                        source_kind: SRC_BLOCK_PARAM,
+                        source_id: req.place,
+                        source_block: req.owner_block,
+                        structural_type: req.structural_type,
+                        access: ACCESS_OWNED,
+                        backing_size: ctx.homes[hidx].backing_size
+                    },
+                _ ->
+                    ResolvedRoot {
+                        error: ERR_NO_HOME,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    }
+            }
+        }
+    };
+    match storage.error != ERR_OK {
+        true -> FieldStoreResult {
+                error: storage.error,
+                dest_storage_kind: SRC_NONE,
+                dest_storage_id: 0u64,
+                dest_storage_block: 0u64,
+                field_byte_offset: 0u64
+            },
+        _ ->
+            match !req.source_matches_exact {
+                true ->
+                    FieldStoreResult {
+                        error: ERR_SOURCE_MISMATCH,
+                        dest_storage_kind: SRC_NONE,
+                        dest_storage_id: 0u64,
+                        dest_storage_block: 0u64,
+                        field_byte_offset: 0u64
+                    },
+                _ ->
+                    match (req.carrier_byte_offset > U32_MAX || req.scalar_byte_offset > U32_MAX || req.field_byte_size > U32_MAX) {
+                        true ->
+                            FieldStoreResult {
+                                error: ERR_PATH_OVERFLOW_OR_OOB,
+                                dest_storage_kind: SRC_NONE,
+                                dest_storage_id: 0u64,
+                                dest_storage_block: 0u64,
+                                field_byte_offset: 0u64
+                            },
+                        _ -> {
+                            let field_off: u64 = req.carrier_byte_offset + req.scalar_byte_offset;
+                            let end_off: u64 = field_off + req.field_byte_size;
+                            match !req.dest_is_view && end_off > req.dest_shape_size {
+                                true ->
+                                    FieldStoreResult {
+                                        error: ERR_PATH_OVERFLOW_OR_OOB,
+                                        dest_storage_kind: SRC_NONE,
+                                        dest_storage_id: 0u64,
+                                        dest_storage_block: 0u64,
+                                        field_byte_offset: 0u64
+                                    },
+                                _ ->
+                                    FieldStoreResult {
+                                        error: ERR_OK,
+                                        dest_storage_kind: storage.source_kind,
+                                        dest_storage_id: storage.source_id,
+                                        dest_storage_block: storage.source_block,
+                                        field_byte_offset: field_off
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `unit/write_only_primitive_store.rs` destination resolution:
+// skips block-parameter scan for Owned access and probes parameter table first.
+public machine validate_write_only_primitive_dest(
+    ctx: @FunctionRootContext,
+    dest_kind: u8,
+    place: u64,
+    producer_op: u64,
+    owner_block: u64,
+    structural_type: u64,
+    access: u8,
+    multiplicity: u8,
+    expected_shape_size: u64,
+    path_empty: bool
+) -> ResolvedRoot
+    requires ctx.param_count <= MAX_PARAMS
+    requires ctx.home_count <= MAX_HOMES
+    requires ctx.block_param_count <= MAX_BLOCKS
+{
+    match dest_kind {
+        0u8 -> {
+            // Custody is preserved unless affine/claims whole-root overwrite is forbidden.
+            match !is_writable_access(access) {
+                true ->
+                    ResolvedRoot {
+                        error: ERR_ACCESS_MISMATCH,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    },
+                _ -> {
+                    let check_blocks: bool = access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
+                    let bidx: u64 = match check_blocks {
+                        true -> find_block_param_loop(ctx, place, 0u64),
+                        _ -> MAX_BLOCKS
+                    };
+                    match bidx < ctx.block_param_count {
+                        true -> {
+                            let bp: BlockParamEntry = ctx.block_params[bidx];
+                            match (bp.structural_type == structural_type && bp.multiplicity == multiplicity && bp.access == access) {
+                                true ->
+                                    ResolvedRoot {
+                                        error: ERR_OK,
+                                        source_kind: SRC_BLOCK_PARAM,
+                                        source_id: bp.place,
+                                        source_block: bp.block,
+                                        structural_type: bp.structural_type,
+                                        access: bp.access,
+                                        backing_size: bp.backing_size
+                                    },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_NO_BLOCK_DECL,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            }
+                        },
+                        _ -> {
+                            let pidx: u64 = find_param_loop(ctx, place, 0u64);
+                            match pidx < ctx.param_count {
+                                true -> {
+                                    let p: ParamDecl = ctx.params[pidx];
+                                    match (p.structural_type == structural_type && p.multiplicity == multiplicity && p.access == access) {
+                                        true ->
+                                            match p.backing_size == expected_shape_size {
+                                                true ->
+                                                    ResolvedRoot {
+                                                        error: ERR_OK,
+                                                        source_kind: SRC_PLACEMENT,
+                                                        source_id: p.placement_id,
+                                                        source_block: 0u64,
+                                                        structural_type: p.structural_type,
+                                                        access: p.access,
+                                                        backing_size: p.backing_size
+                                                    },
+                                                _ ->
+                                                    ResolvedRoot {
+                                                        error: ERR_SHAPE_MISMATCH,
+                                                        source_kind: SRC_NONE,
+                                                        source_id: 0u64,
+                                                        source_block: 0u64,
+                                                        structural_type: 0u64,
+                                                        access: 0u8,
+                                                        backing_size: 0u64
+                                                    }
+                                            },
+                                        _ ->
+                                            ResolvedRoot {
+                                                error: ERR_NO_NATIVE_PLACEMENT,
+                                                source_kind: SRC_NONE,
+                                                source_id: 0u64,
+                                                source_block: 0u64,
+                                                structural_type: 0u64,
+                                                access: 0u8,
+                                                backing_size: 0u64
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_NO_NATIVE_PLACEMENT,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let hidx: u64 = find_home_loop(ctx, place, 0u64);
+            match hidx < ctx.home_count {
+                true -> {
+                    let h: HomeEntry = ctx.homes[hidx];
+                    match !h.is_block_param && h.producer_op == producer_op && h.structural_type == structural_type {
+                        true ->
+                            match h.has_claims && path_empty {
+                                true ->
+                                    ResolvedRoot {
+                                        error: ERR_CUSTODY_VIOLATION,
+                                        source_kind: SRC_NONE,
+                                        source_id: 0u64,
+                                        source_block: 0u64,
+                                        structural_type: 0u64,
+                                        access: 0u8,
+                                        backing_size: 0u64
+                                    },
+                                _ ->
+                                    ResolvedRoot {
+                                        error: ERR_OK,
+                                        source_kind: SRC_STRUCTURAL_HOME,
+                                        source_id: producer_op,
+                                        source_block: 0u64,
+                                        structural_type: h.structural_type,
+                                        access: ACCESS_OWNED,
+                                        backing_size: h.backing_size
+                                    }
+                            },
+                        _ ->
+                            ResolvedRoot {
+                                error: ERR_NO_HOME,
+                                source_kind: SRC_NONE,
+                                source_id: 0u64,
+                                source_block: 0u64,
+                                structural_type: 0u64,
+                                access: 0u8,
+                                backing_size: 0u64
+                            }
+                    }
+                },
+                _ ->
+                    ResolvedRoot {
+                        error: ERR_NO_HOME,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    }
+            }
+        },
+        _ -> {
+            let hidx: u64 = match_owned_block_home(ctx, owner_block, place, structural_type, access);
+            match hidx < ctx.home_count {
+                true -> {
+                    let h: HomeEntry = ctx.homes[hidx];
+                    match h.has_claims && path_empty {
+                        true ->
+                            ResolvedRoot {
+                                error: ERR_CUSTODY_VIOLATION,
+                                source_kind: SRC_NONE,
+                                source_id: 0u64,
+                                source_block: 0u64,
+                                structural_type: 0u64,
+                                access: 0u8,
+                                backing_size: 0u64
+                            },
+                        _ ->
+                            ResolvedRoot {
+                                error: ERR_OK,
+                                source_kind: SRC_BLOCK_PARAM,
+                                source_id: place,
+                                source_block: owner_block,
+                                structural_type: h.structural_type,
+                                access: ACCESS_OWNED,
+                                backing_size: h.backing_size
+                            }
+                    }
+                },
+                _ ->
+                    ResolvedRoot {
+                        error: ERR_NO_HOME,
+                        source_kind: SRC_NONE,
+                        source_id: 0u64,
+                        source_block: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8,
+                        backing_size: 0u64
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Structural case terminator lowering (`control_flow/blocks/structural_case.rs`)
+// ---------------------------------------------------------------------------
+
+public data RawPointerSlot [copy] {
+    byte_offset: u64;
+    index_count: u64;
+    scalar_descriptor: bool;
+}
+
+public data PreparedPointerSlot [copy] {
+    byte_offset: u64;
+    index_start: u64;
+    index_end: u64;
+    scalar_descriptor: bool;
+}
+
+public data PointerSlotPlan [copy] {
+    error: u8;
+    slots: [PreparedPointerSlot; 16];
+    count: u64;
+}
+
+machine prepare_slots_loop(
+    raw: @[RawPointerSlot; 16],
+    count: u64,
+    idx: u64,
+    cursor: u64,
+    out: @mutable [PreparedPointerSlot; 16]
+) -> u8
+    requires count <= MAX_SLOTS
+    requires idx <= count
+    requires cursor <= U32_MAX
+    terminates by count - idx
+{
+    match idx == count {
+        true -> ERR_OK,
+        _ -> {
+            let s: RawPointerSlot = raw[idx];
+            match s.scalar_descriptor {
+                true -> ERR_UNREADABLE_OR_SCALAR_DESC,
+                _ ->
+                    match s.index_count > U32_MAX - cursor {
+                        true -> ERR_PATH_OVERFLOW_OR_OOB,
+                        _ -> {
+                            let next_end: u64 = cursor + s.index_count;
+                            out[idx] = PreparedPointerSlot {
+                                byte_offset: s.byte_offset,
+                                index_start: cursor,
+                                index_end: next_end,
+                                scalar_descriptor: false
+                            };
+                            prepare_slots_loop(raw, count, idx + 1u64, next_end, out)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine prepare_pointer_slots(
+    readable: bool,
+    raw: @[RawPointerSlot; 16],
+    count: u64
+) -> PointerSlotPlan
+    requires count <= MAX_SLOTS
+{
+    mutable out: [PreparedPointerSlot; 16];
+    match !readable {
+        true -> PointerSlotPlan {
+                error: ERR_UNREADABLE_OR_SCALAR_DESC,
+                slots: out,
+                count: 0u64
+            },
+        _ -> {
+            let err: u8 = prepare_slots_loop(raw, count, 0u64, 0u64, @mutable out);
+            match err == ERR_OK {
+                true -> PointerSlotPlan { error: ERR_OK, slots: out, count: count },
+                _ -> PointerSlotPlan { error: err, slots: out, count: 0u64 }
+            }
+        }
+    }
+}
+
+public data DeclaredCaseField [copy] {
+    field_id: u64;
+    is_erased: bool;
+    scalar_type: u64;
+}
+
+public data LayoutCaseField [copy] {
+    byte_offset: u64;
+    shape_size: u64;
+}
+
+public data CasePayloadBinding [copy] {
+    field_id: u64;
+    scalar_type: u64;
+    shape_size: u64;
+    param_value: u64;
+    param_scalar_type: u64;
+}
+
+public data CaseArmSpec [copy] {
+    case_id: u64;
+    declared_case_id: u64;
+    target_structural_params: u64;
+    structural_bindings: u64;
+    cleanup_actions: u64;
+    target_scalar_params: u64;
+    declared_fields: [DeclaredCaseField; 16];
+    declared_field_count: u64;
+    layout_fields: [LayoutCaseField; 16];
+    layout_field_count: u64;
+    payloads: [CasePayloadBinding; 16];
+    payload_count: u64;
+}
+
+public data CaseLoweringSummary [copy] {
+    error: u8;
+    edge_clones_skipped: u64;
+    total_payloads: u64;
+    payload_offset_checksum: u64;
+}
+
+machine count_non_erased_fields(
+    fields: @[DeclaredCaseField; 16],
+    count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= MAX_FIELDS
+    requires idx <= count
+    requires acc <= idx
+    terminates by count - idx
+{
+    match idx == count {
+        true -> acc,
+        _ ->
+            match fields[idx].is_erased {
+                true -> count_non_erased_fields(fields, count, idx + 1u64, acc),
+                _ -> count_non_erased_fields(fields, count, idx + 1u64, acc + 1u64)
+            }
+    }
+}
+
+// Find non-erased ordinal & field type for `field_id` in one allocation-free scan.
+public data FieldLookup [copy] {
+    found: bool;
+    non_erased_ordinal: u64;
+    scalar_type: u64;
+}
+
+machine find_non_erased_field_loop(
+    fields: @[DeclaredCaseField; 16],
+    count: u64,
+    target_field_id: u64,
+    idx: u64,
+    ordinal: u64
+) -> FieldLookup
+    requires count <= MAX_FIELDS
+    requires idx <= count
+    requires ordinal <= idx
+    terminates by count - idx
+{
+    match idx == count {
+        true -> FieldLookup { found: false, non_erased_ordinal: 0u64, scalar_type: 0u64 },
+        _ -> {
+            let f: DeclaredCaseField = fields[idx];
+            match f.is_erased {
+                true -> find_non_erased_field_loop(fields, count, target_field_id, idx + 1u64, ordinal),
+                _ ->
+                    match f.field_id == target_field_id {
+                        true -> FieldLookup {
+                                found: true,
+                                non_erased_ordinal: ordinal,
+                                scalar_type: f.scalar_type
+                            },
+                        _ -> find_non_erased_field_loop(fields, count, target_field_id, idx + 1u64, ordinal + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_payloads_loop(
+    arm: @CaseArmSpec,
+    base_offset: u64,
+    idx: u64,
+    checksum: u64
+) -> CaseLoweringSummary
+    requires arm.declared_field_count <= MAX_FIELDS
+    requires arm.layout_field_count <= MAX_FIELDS
+    requires arm.payload_count <= MAX_PAYLOADS
+    requires idx <= arm.payload_count
+    requires base_offset <= U32_MAX
+    terminates by arm.payload_count - idx
+{
+    match idx == arm.payload_count {
+        true -> CaseLoweringSummary {
+                error: ERR_OK,
+                edge_clones_skipped: 0u64,
+                total_payloads: arm.payload_count,
+                payload_offset_checksum: checksum
+            },
+        _ -> {
+            let p: CasePayloadBinding = arm.payloads[idx];
+            let found: FieldLookup = find_non_erased_field_loop(@arm.declared_fields, arm.declared_field_count, p.field_id, 0u64, 0u64);
+            match !found.found || found.non_erased_ordinal >= arm.layout_field_count {
+                true -> CaseLoweringSummary {
+                        error: ERR_PAYLOAD_MISMATCH,
+                        edge_clones_skipped: 0u64,
+                        total_payloads: 0u64,
+                        payload_offset_checksum: 0u64
+                    },
+                _ -> {
+                    let lf: LayoutCaseField = arm.layout_fields[found.non_erased_ordinal];
+                    match (found.scalar_type != p.scalar_type || lf.shape_size != p.shape_size || p.param_scalar_type != p.scalar_type || lf.byte_offset > U32_MAX) {
+                        true ->
+                            CaseLoweringSummary {
+                                error: ERR_PAYLOAD_MISMATCH,
+                                edge_clones_skipped: 0u64,
+                                total_payloads: 0u64,
+                                payload_offset_checksum: 0u64
+                            },
+                        _ -> {
+                            let field_off: u64 = base_offset + lf.byte_offset;
+                            validate_payloads_loop(arm, base_offset, idx + 1u64, checksum ^ field_off)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_cases_loop(
+    arms: @[CaseArmSpec; 16],
+    count: u64,
+    base_offset: u64,
+    idx: u64,
+    skipped: u64,
+    total_payloads: u64,
+    checksum: u64
+) -> CaseLoweringSummary
+    requires count <= MAX_CASES
+    requires idx <= count
+    requires skipped <= idx
+    requires total_payloads <= idx * MAX_PAYLOADS
+    requires base_offset <= U32_MAX
+    terminates by count - idx
+{
+    match idx == count {
+        true -> CaseLoweringSummary {
+                error: ERR_OK,
+                edge_clones_skipped: skipped,
+                total_payloads: total_payloads,
+                payload_offset_checksum: checksum
+            },
+        _ -> {
+            let arm: CaseArmSpec = arms[idx];
+            match (arm.case_id != arm.declared_case_id || arm.target_structural_params != arm.structural_bindings || arm.payload_count != arm.target_scalar_params
+                    || arm.declared_field_count > MAX_FIELDS || arm.layout_field_count > MAX_FIELDS || arm.payload_count > MAX_PAYLOADS) {
+                true -> CaseLoweringSummary {
+                        error: ERR_CASE_DECL_MISMATCH,
+                        edge_clones_skipped: 0u64,
+                        total_payloads: 0u64,
+                        payload_offset_checksum: 0u64
+                    },
+                _ -> {
+                    let non_erased: u64 = count_non_erased_fields(@arm.declared_fields, arm.declared_field_count, 0u64, 0u64);
+                    match non_erased != arm.layout_field_count {
+                        true ->
+                            CaseLoweringSummary {
+                                error: ERR_FIELD_COUNT_MISMATCH,
+                                edge_clones_skipped: 0u64,
+                                total_payloads: 0u64,
+                                payload_offset_checksum: 0u64
+                            },
+                        _ -> {
+                            let next_skipped: u64 = match arm.structural_bindings == 0u64 && arm.cleanup_actions == 0u64 {
+                                true -> skipped + 1u64,
+                                _ -> skipped
+                            };
+                            match arm.payload_count == 0u64 {
+                                true -> validate_cases_loop(arms, count, base_offset, idx + 1u64, next_skipped, total_payloads, checksum),
+                                _ -> {
+                                    let psum: CaseLoweringSummary = validate_payloads_loop(@arm, base_offset, 0u64, checksum);
+                                    match psum.error != ERR_OK {
+                                        true -> psum,
+                                        _ ->
+                                            validate_cases_loop(
+                                                arms,
+                                                count,
+                                                base_offset,
+                                                idx + 1u64,
+                                                next_skipped,
+                                                total_payloads + arm.payload_count,
+                                                psum.payload_offset_checksum
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_case_terminator(
+    base_offset: u64,
+    sum_byte_size: u64,
+    region_byte_size: u64,
+    declared_case_count: u64,
+    layout_case_count: u64,
+    arms: @[CaseArmSpec; 16],
+    arm_count: u64
+) -> CaseLoweringSummary
+    requires arm_count <= MAX_CASES
+{
+    match (base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size) {
+        true -> CaseLoweringSummary {
+                error: ERR_REGION_BOUNDS,
+                edge_clones_skipped: 0u64,
+                total_payloads: 0u64,
+                payload_offset_checksum: 0u64
+            },
+        _ ->
+            match arm_count != declared_case_count || arm_count != layout_case_count {
+                true -> CaseLoweringSummary {
+                        error: ERR_CASE_COUNT_MISMATCH,
+                        edge_clones_skipped: 0u64,
+                        total_payloads: 0u64,
+                        payload_offset_checksum: 0u64
+                    },
+                _ -> validate_cases_loop(arms, arm_count, base_offset, 0u64, 0u64, 0u64, 0u64)
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Borrowed arrival source merging (`control_flow/references/borrowed_arrivals.rs`)
+// ---------------------------------------------------------------------------
+
+public data BorrowedOrigin [copy] {
+    root_id: u64;
+    access: u8;
+}
+
+public data BorrowedArrivalSlot [copy] {
+    place: u64;
+    has_sources: bool;
+    sources: [BorrowedOrigin; 8];
+    source_count: u64;
+}
+
+public data BorrowedArrivalTable [copy] {
+    identity_tag: u64;
+    slots: [BorrowedArrivalSlot; 16];
+    count: u64;
+}
+
+machine origin_less(
+    a: BorrowedOrigin,
+    b: BorrowedOrigin
+) -> bool {
+    a.root_id < b.root_id || (a.root_id == b.root_id && a.access < b.access)
+}
+
+machine origin_eq(
+    a: BorrowedOrigin,
+    b: BorrowedOrigin
+) -> bool {
+    a.root_id == b.root_id && a.access == b.access
+}
+
+machine contains_origin_loop(
+    arr: @[BorrowedOrigin; 8],
+    count: u64,
+    target: BorrowedOrigin,
+    idx: u64
+) -> bool
+    requires count <= MAX_SOURCES_PER_KEY
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        _ ->
+            match origin_eq(arr[idx], target) {
+                true -> true,
+                _ -> contains_origin_loop(arr, count, target, idx + 1u64)
+            }
+    }
+}
+
+machine is_sorted_origins_loop(
+    arr: @[BorrowedOrigin; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_SOURCES_PER_KEY
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx + 1u64 >= count {
+        true -> true,
+        _ ->
+            match origin_less(arr[idx + 1u64], arr[idx]) {
+                true -> false,
+                _ -> is_sorted_origins_loop(arr, count, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_origin(
+    arr: @mutable [BorrowedOrigin; 8],
+    pos: u64
+) -> u8
+    requires pos < MAX_SOURCES_PER_KEY
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> 0u8,
+        _ ->
+            match origin_less(arr[pos], arr[pos - 1u64]) {
+                true -> {
+                    let tmp: BorrowedOrigin = arr[pos - 1u64];
+                    arr[pos - 1u64] = arr[pos];
+                    arr[pos] = tmp;
+                    sift_down_origin(arr, pos - 1u64)
+                },
+                _ -> 0u8
+            }
+    }
+}
+
+machine insertion_sort_origins(
+    arr: @mutable [BorrowedOrigin; 8],
+    count: u64,
+    idx: u64
+) -> u8
+    requires count <= MAX_SOURCES_PER_KEY
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> 0u8,
+        _ -> {
+            _ = sift_down_origin(arr, idx);
+            insertion_sort_origins(arr, count, idx + 1u64)
+        }
+    }
+}
+
+machine append_unique_origins(
+    dst: @mutable [BorrowedOrigin; 8],
+    dst_count: u64,
+    incoming: @[BorrowedOrigin; 8],
+    inc_count: u64,
+    idx: u64,
+    added: bool
+) -> u64
+    requires dst_count <= MAX_SOURCES_PER_KEY
+    requires inc_count <= MAX_SOURCES_PER_KEY
+    requires idx <= inc_count
+    terminates by inc_count - idx
+{
+    match idx == inc_count {
+        true -> {
+            match added && dst_count > 1u64 && !is_sorted_origins_loop(dst, dst_count, 0u64) {
+                true -> {
+                    _ = insertion_sort_origins(dst, dst_count, 1u64);
+                },
+                _ -> {
+                }
+            };
+            dst_count
+        },
+        _ -> {
+            let cand: BorrowedOrigin = incoming[idx];
+            match contains_origin_loop(dst, dst_count, cand, 0u64) {
+                true -> append_unique_origins(dst, dst_count, incoming, inc_count, idx + 1u64, added),
+                _ ->
+                    match dst_count < MAX_SOURCES_PER_KEY {
+                        true -> {
+                            dst[dst_count] = cand;
+                            append_unique_origins(dst, dst_count + 1u64, incoming, inc_count, idx + 1u64, true)
+                        },
+                        _ -> append_unique_origins(dst, dst_count, incoming, inc_count, idx + 1u64, added)
+                    }
+            }
+        }
+    }
+}
+
+machine find_arrival_slot(
+    table: @BorrowedArrivalTable,
+    place: u64,
+    idx: u64
+) -> u64
+    requires table.count <= MAX_ARRIVAL_KEYS
+    requires idx <= table.count
+    terminates by table.count - idx
+{
+    match idx == table.count {
+        true -> MAX_ARRIVAL_KEYS,
+        _ ->
+            match table.slots[idx].place == place {
+                true -> idx,
+                _ -> find_arrival_slot(table, place, idx + 1u64)
+            }
+    }
+}
+
+machine merge_arrivals_loop(
+    left_slots: @mutable [BorrowedArrivalSlot; 16],
+    left_count: u64,
+    right: @BorrowedArrivalTable,
+    idx: u64
+) -> u8
+    requires left_count <= MAX_ARRIVAL_KEYS
+    requires right.count <= MAX_ARRIVAL_KEYS
+    requires idx <= left_count
+    terminates by left_count - idx
+{
+    match idx == left_count {
+        true -> 0u8,
+        _ -> {
+            let slot_place: u64 = left_slots[idx].place;
+            let ridx: u64 = find_arrival_slot(right, slot_place, 0u64);
+            match ridx >= right.count {
+                true -> {
+                    left_slots[idx].has_sources = false;
+                    left_slots[idx].source_count = 0u64;
+                },
+                _ ->
+                    match !right.slots[ridx].has_sources {
+                        true -> {
+                            left_slots[idx].has_sources = false;
+                            left_slots[idx].source_count = 0u64;
+                        },
+                        _ ->
+                            match left_slots[idx].has_sources {
+                                true -> {
+                                    let lc: u64 = left_slots[idx].source_count;
+                                    let rc: u64 = right.slots[ridx].source_count;
+                                    match lc <= MAX_SOURCES_PER_KEY && rc <= MAX_SOURCES_PER_KEY {
+                                        true -> {
+                                            mutable buf: [BorrowedOrigin; 8] = left_slots[idx].sources;
+                                            let new_count: u64 = append_unique_origins(@mutable buf, lc, @right.slots[ridx].sources, rc, 0u64, false);
+                                            left_slots[idx].sources = buf;
+                                            left_slots[idx].source_count = new_count;
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                },
+                                _ -> {
+                                }
+                            }
+                    }
+            };
+            merge_arrivals_loop(left_slots, left_count, right, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `borrowed_arrivals::merge` with O(1) identity-tag / empty fast path
+// and guarded sort on newly inserted origins.
+public machine merge_borrowed_arrivals(
+    left: @mutable BorrowedArrivalTable,
+    right: @BorrowedArrivalTable
+) -> bool
+    requires left.count <= MAX_ARRIVAL_KEYS
+    requires right.count <= MAX_ARRIVAL_KEYS
+    ensures left.count <= MAX_ARRIVAL_KEYS
+{
+    let lcount: u64 = left.count;
+    match (left.identity_tag != 0u64 && left.identity_tag == right.identity_tag) || lcount == 0u64 {
+        true -> false,
+        _ -> {
+            _ = merge_arrivals_loop(@mutable left.slots, lcount, right, 0u64);
+            true
+        }
+    }
+}

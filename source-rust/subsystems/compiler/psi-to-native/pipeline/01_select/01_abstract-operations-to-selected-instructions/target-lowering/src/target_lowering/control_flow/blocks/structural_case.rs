@@ -300,6 +300,7 @@ pub(crate) fn lower(
     }
     let mut lowered = Vec::with_capacity(cases.len());
     let mut reference_exits = Vec::with_capacity(cases.len());
+    let mut fields = Vec::new();
     for (case_ordinal, (case, declared)) in cases.iter().zip(declared_cases).enumerate() {
         let target = function
             .block(case.target)
@@ -317,70 +318,88 @@ pub(crate) fn lower(
             prepared,
             live,
         )?;
-        let mut edge_live = live.clone();
-        super::transfers::re_home_bound_references(
-            function,
-            structural_types,
-            &case.structural_bindings,
-            &target.structural_parameters,
-            &mut edge_live,
-        )?;
-        plain_home_cleanup(
-            function,
-            &mut edge_live,
-            structural_types,
-            &case.cleanup_actions,
-        )?;
-        reference_exits.push(edge_live.reference_edge_exit(case.target));
-        let fields = declared
-            .fields
-            .iter()
-            .filter(|field| !field.relevance.is_erased())
-            .collect::<Vec<_>>();
-        if fields.len() != layout.cases[case_ordinal].fields.len() {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
+        if case.structural_bindings.is_empty() && case.cleanup_actions.is_empty() {
+            reference_exits.push(live.reference_edge_exit(case.target));
+        } else {
+            let mut edge_live = live.clone();
+            super::transfers::re_home_bound_references(
+                function,
+                structural_types,
+                &case.structural_bindings,
+                &target.structural_parameters,
+                &mut edge_live,
+            )?;
+            plain_home_cleanup(
+                function,
+                &mut edge_live,
+                structural_types,
+                &case.cleanup_actions,
+            )?;
+            reference_exits.push(edge_live.reference_edge_exit(case.target));
         }
         let mut payloads = Vec::with_capacity(case.payloads.len());
-        for (payload, parameter) in case.payloads.iter().zip(&target.parameters) {
-            let field_ordinal = fields
+        if case.payloads.is_empty() {
+            let non_erased_count = declared
+                .fields
                 .iter()
-                .position(|field| field.id == payload.field)
-                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            let field = fields[field_ordinal];
-            let shape =
-                crate::target_lowering::scalar_abi::fixed_native_scalar_shape(payload.scalar_type)
-                    .or_else(|| {
-                        match semantic_vocabulary::ClosedScalarType::try_from(payload.scalar_type)
-                            .ok()?
-                        {
-                            semantic_vocabulary::ClosedScalarType::Integer(integer)
-                                if integer.bits() == 128 && !integer.is_address() =>
-                            {
-                                Some(calling_conventions::ValueShape::field_integer(integer))
-                            }
-                            _ => None,
-                        }
-                    })
-                    .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            let field_layout = layout.cases[case_ordinal].fields[field_ordinal];
-            if field.field_type.scalar_type() != Some(payload.scalar_type)
-                || field_layout.shape != shape
-                || parameter.value != payload.parameter
-                || parameter.scalar_type != payload.scalar_type
-            {
+                .filter(|field| !field.relevance.is_erased())
+                .count();
+            if non_erased_count != layout.cases[case_ordinal].fields.len() {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            payloads.push(TargetControlCasePayload {
-                field: payload.field,
-                field_byte_offset: byte_offset
-                    .checked_add(field_layout.byte_offset)
-                    .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
-                parameter: TargetScalarBlockValue {
-                    block: target.block,
-                    value: parameter.value,
-                    scalar_type: parameter.scalar_type,
-                },
-            });
+        } else {
+            fields.clear();
+            fields.extend(
+                declared
+                    .fields
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased()),
+            );
+            if fields.len() != layout.cases[case_ordinal].fields.len() {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
+            for (payload, parameter) in case.payloads.iter().zip(&target.parameters) {
+                let field_ordinal = fields
+                    .iter()
+                    .position(|field| field.id == payload.field)
+                    .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                let field = fields[field_ordinal];
+                let shape = crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
+                    payload.scalar_type,
+                )
+                .or_else(|| {
+                    match semantic_vocabulary::ClosedScalarType::try_from(payload.scalar_type)
+                        .ok()?
+                    {
+                        semantic_vocabulary::ClosedScalarType::Integer(integer)
+                            if integer.bits() == 128 && !integer.is_address() =>
+                        {
+                            Some(calling_conventions::ValueShape::field_integer(integer))
+                        }
+                        _ => None,
+                    }
+                })
+                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                let field_layout = layout.cases[case_ordinal].fields[field_ordinal];
+                if field.field_type.scalar_type() != Some(payload.scalar_type)
+                    || field_layout.shape != shape
+                    || parameter.value != payload.parameter
+                    || parameter.scalar_type != payload.scalar_type
+                {
+                    return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
+                payloads.push(TargetControlCasePayload {
+                    field: payload.field,
+                    field_byte_offset: byte_offset
+                        .checked_add(field_layout.byte_offset)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
+                    parameter: TargetScalarBlockValue {
+                        block: target.block,
+                        value: parameter.value,
+                        scalar_type: parameter.scalar_type,
+                    },
+                });
+            }
         }
         lowered.push(TargetControlCaseSuccessor {
             psi_edge: case.psi_edge,

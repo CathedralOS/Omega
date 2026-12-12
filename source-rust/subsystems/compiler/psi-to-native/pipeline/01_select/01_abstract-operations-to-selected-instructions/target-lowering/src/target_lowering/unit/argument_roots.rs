@@ -65,7 +65,8 @@ pub(crate) fn resolve<'parameter>(
             source: home.argument_source(),
         });
     }
-    if live.address_joins.contains(place) || live.block_views.contains(place) {
+    let is_join_place = live.address_joins.contains(place);
+    if is_join_place || live.block_views.contains(place) {
         let (block, declaration) = function
             .blocks
             .iter()
@@ -75,9 +76,7 @@ pub(crate) fn resolve<'parameter>(
                     .map(|parameter| (entry.block, parameter))
             })
             .ok_or_else(unknown)?;
-        if live.address_joins.contains(place)
-            && !is_address_join(declaration, |identity| types.get(identity).copied())
-        {
+        if is_join_place && !is_address_join(declaration, |identity| types.get(identity).copied()) {
             return Err(unknown());
         }
         return Ok(StructuralArgumentRoot {
