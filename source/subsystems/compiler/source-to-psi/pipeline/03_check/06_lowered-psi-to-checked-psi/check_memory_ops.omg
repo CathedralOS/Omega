@@ -2051,6 +2051,39 @@ public machine check_float_bin_inst(
     }
 }
 
+// Square root is total on plain floats. A finite input alone cannot
+// establish a finite result because negative operands produce NaN.
+public machine check_fsqrt_inst(
+    ir: @|psi|::TerminalMachine,
+    ins: |psi|::Inst,
+    idx: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool {
+    let source: u64 = ins.arg0;
+    let destination: u64 = ins.dst;
+    transition {
+        source == 0 || source >= |psi|::MAX_VALS || destination == 0 || destination >= |psi|::MAX_VALS || ins.arg1 != 0 || ins.imm != 0 ->
+            |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+        source < |psi|::MAX_VALS && destination < |psi|::MAX_VALS -> {
+            transition {
+                cs.val_known[source] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+                !|psi|::is_float_type(ins.type_id) || ins.type_id != ir.vals[source].type_id || ins.type_id != ir.vals[destination].type_id ->
+                    |cint|::reject(cs, |cst|::CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
+                _ -> {
+                    cs.val_lo[destination] = 0;
+                    cs.val_hi[destination] = 0;
+                    cs.val_lo_neg[destination] = 0;
+                    cs.val_hi_neg[destination] = 0;
+                    cs.val_flt_flags[destination] = cs.val_flt_flags[source] & |cst|::FLT_KNOWN_NAN;
+                    cs.val_known[destination] = 1;
+                    true
+                }
+            }
+        },
+        _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+    }
+}
+
 public machine check_fneg_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2252,11 +2285,15 @@ public machine check_fcmp_inst(
                         }
                 }
         };
-        let blo: u64 = match always_t {
+        let guard: u64 = match always_t || always_f {
+            true -> 2,
+            _ -> |crel|::known_float_guard(ir, cs, ins, idx, ir.block_count)
+        };
+        let blo: u64 = match always_t || guard == 1 {
             true -> 1,
             _ -> 0
         };
-        let bhi: u64 = match always_f {
+        let bhi: u64 = match always_f || guard == 0 {
             true -> 0,
             _ -> 1
         };

@@ -2,7 +2,7 @@
 Mechanism (Notes Last Updated: 2026-12-08)
 
 Exhaustive `TerminalMachine` opcode shape and operand introspection for `psi-to-native`.
-Every defined `TerminalMachine` opcode (`0..=179`) is classified explicitly in
+Every defined `TerminalMachine` opcode (`0..=180`) is classified explicitly in
 `op_shape(op: u8)` with zero silent wildcard fallbacks: unassigned opcode
 numbers return `known = false` and are refused fail-closed by `01_select/01`
 and `verify_plan.omg`.
@@ -126,7 +126,7 @@ machine unknown_shape(
     }
 }
 
-// Exhaustive classification of every `TerminalMachine` opcode (`0..=179`).
+// Exhaustive classification of every `TerminalMachine` opcode (`0..=180`).
 // Unassigned opcode numbers return `known = false` and `effect = EFF_BARRIER` (fail-closed).
 public machine op_shape(
     op: u8
@@ -306,6 +306,7 @@ public machine op_shape(
         177 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_BYTE_OBS
         178 -> mk_shape(true, false, EFF_PURE, DST_META, OPD_META, OPD_META, IMM_META), // OP_MATH_APP
         179 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_INT_BIT_OP
+        180 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_NONE), // OP_FSQRT
         // Unassigned opcode numbers (`107..109`, `139`, `158..159`, `180..255`): fail-closed to EFF_BARRIER!
         _ -> unknown_shape()
     }

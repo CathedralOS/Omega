@@ -202,6 +202,7 @@ machine dispatch_check_inst(
             91 -> |cmem|::check_float_bin_inst(prog, ir, ins, idx, cs), // OP_FMUL
             92 -> |cmem|::check_float_bin_inst(prog, ir, ins, idx, cs), // OP_FDIV
             93 -> |cmem|::check_fneg_inst(prog, ir, ins, idx, cs), // OP_FNEG
+            180 -> |cmem|::check_fsqrt_inst(ir, ins, idx, cs), // OP_FSQRT
             94 -> |cmem|::check_ffma_inst(prog, ir, ins, idx, cs), // OP_FFMA
             95 -> |cmem|::check_fcmp_inst(prog, ir, ins, idx, cs), // OP_FCMP
             96 -> |cmem|::check_fcvt_inst(prog, ir, ins, idx, cs), // OP_FCVT

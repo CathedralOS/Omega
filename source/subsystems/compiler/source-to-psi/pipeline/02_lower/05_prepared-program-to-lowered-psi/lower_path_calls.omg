@@ -370,6 +370,7 @@ public machine lower_named_float_call(
     };
     let conversion: bool = integer_type != |psi|::TY_NONE && float_type == |psi|::TY_F64;
     let negate: bool = |lcor|::span_eq(src, operation_start, operation_length, "negate");
+    let square_root: bool = |lcor|::span_eq(src, operation_start, operation_length, "square_root");
     let classify_nan: bool = |lcor|::span_eq(src, operation_start, operation_length, "is_nan");
     let fused: bool = |lcor|::span_eq(src, operation_start, operation_length, "fused_multiply_add");
     let separate: bool = |lcor|::span_eq(src, operation_start, operation_length, "multiply_then_add");
@@ -386,12 +387,13 @@ public machine lower_named_float_call(
     transition {
         expected_type != |psi|::TY_NONE && expected_type != result_type -> |lcor|::err_expr_d(ir, 156, position),
         fused || separate -> lower_product_sum(src, prog, ts, float_type, argument, position, base, fused, ir),
-        conversion || negate || classify_nan -> {
+        conversion || negate || square_root || classify_nan -> {
             let value: |lcor|::ExprResult = |lcal|::lower_acyclic_val_expr(src, prog, ts, argument, base, source_type, ir);
             let complete: bool = value.val_id > 0 && value.type_id == source_type && value.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, value.next_tok) == |lex|::TOK_RPAREN;
             let result: u64 = match {
                 !complete -> 0,
                 conversion -> |lcor|::emit_val_inst_local(|psi|::OP_FCVT, result_type, value.val_id, 0, |psi|::FCVT_I2F << 4, position, ir),
+                square_root -> |lcor|::emit_val_inst_local(|psi|::OP_FSQRT, result_type, value.val_id, 0, 0, position, ir),
                 negate -> |lcor|::emit_val_inst_local(|psi|::OP_FNEG, result_type, value.val_id, 0, 0, position, ir),
                 _ -> |lcor|::emit_val_inst_local(|psi|::OP_FCLASS, result_type, value.val_id, 0, |psi|::FCLASS_IS_NAN, position, ir)
             };

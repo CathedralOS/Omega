@@ -3941,6 +3941,128 @@ ensures embed(destination.base) == 4096 && destination.length == 64
 }
 
 #[test]
+fn shared_byte_view_elements_cross_a_boundary_under_a_live_run() {
+    let source = r#"use {omega}/language/core/memory/run.omg;
+
+public domain<T> T::WorkPlacement;
+
+public data WorkState {
+    name: [u8; 4];
+}
+
+public boundary trait WorkSink {
+    machine run(first: @u8) -> bool reaches none;
+}
+
+machine relay(work: @mutable WorkState) -> bool
+reaches WorkSink {
+    send(@work.name[..])
+}
+
+machine send(bytes: @[u8]) -> bool
+reaches WorkSink {
+    transition bytes.length > 0 {
+        true -> WorkSink::run(@bytes[0]),
+        false -> false
+    }
+}
+
+public machine launch(work: @mutable |run|::Run<WorkState in WorkPlacement, WorkState> in |run|::Run::Live<WorkState in WorkPlacement, WorkState>) -> bool
+reaches WorkSink {
+    let slice: @mutable [WorkState] = |run|::Run::as_mut_slice(work);
+    step(slice)
+}
+
+machine step(slice: @mutable [WorkState]) -> bool
+reaches WorkSink {
+    transition slice.length >= 1u64 {
+        true -> relay(@mutable slice[0]),
+        _ -> false
+    }
+}
+"#;
+    judge_activation_with_layouts(source, &["launch"])
+        .expect("a read-only call can receive a byte of the run element's inline array");
+    let indexed = source
+        .replace("send(@work.name[..])", "send(@work.name[..], 2u64)")
+        .replace("send(bytes: @[u8])", "send(bytes: @[u8], index: u64)")
+        .replace("bytes.length > 0", "index < bytes.length")
+        .replace("run(@bytes[0])", "run(@bytes[index])");
+    judge_activation_with_layouts(&indexed, &["launch"])
+        .expect("a checked runtime index has the same read policy");
+    let literal = source.replace("send(@work.name[..])", "send(\"data\")");
+    judge_activation_with_layouts(&literal, &["launch"])
+        .expect("a read-only call can receive a literal element");
+
+    // The checked cast in the second argument creates a block edge after
+    // the first argument is borrowed. The boundary sees the arriving place.
+    let capture = |source: &str| {
+        format!("use {{omega}}/language/core/memory/unsafe.omg as trust;\n{source}")
+            .replace(
+                "run(first: @u8) -> bool reaches none;",
+                "run(first: @u8, count: i32) -> bool reaches |trust|::ForeignCodeExecution;",
+            )
+            .replace(
+                "reaches WorkSink {",
+                "reaches WorkSink + |trust|::ForeignCodeExecution {",
+            )
+            .replace(
+                "bytes.length > 0",
+                "bytes.length > 0 && bytes.length <= 2147483647",
+            )
+            .replace(
+                "WorkSink::run(@bytes[0])",
+                "{ let ok: bool = WorkSink::run(@bytes[0], bytes.length as i32); (ok) }",
+            )
+    };
+    let captured = capture(source);
+    judge_activation_with_layouts(&captured, &["launch"])
+        .expect("a checked cast must preserve the preceding byte borrow");
+
+    let restricted = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data WorkState { name: [u8; 4]; }
+public domain WorkState::Guarded access ReadPolicy;
+public ReadPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(launch)]);
+        plan
+    }
+}
+public boundary trait WorkSink {
+    machine run(first: @u8) -> bool reaches none;
+}
+
+machine send(bytes: @[u8]) -> bool
+reaches WorkSink {
+    transition bytes.length > 0 {
+        true -> WorkSink::run(@bytes[0]),
+        false -> false
+    }
+}
+
+public machine launch() -> bool
+reaches WorkSink {
+    let work: WorkState in WorkState::Guarded = WorkState { name: [1, 2, 3, 4] } as +WorkState::Guarded;
+    send(@work.name[..])
+}
+"#;
+    let unrestricted = restricted.replace("send(@work.name[..])", "send(\"ok\")");
+    judge_activation_with_layouts(&unrestricted, &["launch"])
+        .expect("the owner restriction does not apply to a literal");
+    judge_activation_with_layouts(restricted, &["launch"])
+        .expect_err("a shared view must not erase the array owner's read policy");
+    judge_activation_with_layouts(&capture(&unrestricted), &["launch"])
+        .expect("a literal element can be captured across the checked cast");
+    judge_activation_with_layouts(&capture(restricted), &["launch"])
+        .expect_err("a captured byte must preserve its array owner's read policy");
+}
+
+#[test]
 fn ungoverned_run_slice_element_can_cross_boundary_call_but_governed_storage_cannot() {
     // Positive: a caller owns a `Run::Live` (which has `RunLiveAccess`
     // `allow_writers([])`), borrows an element from `Run::as_mut_slice`, and

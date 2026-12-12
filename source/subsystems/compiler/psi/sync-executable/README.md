@@ -8,7 +8,7 @@ before interpreting any worker.
 
 ## Certified production entry
 
-Use the [PSISYNC v3 host](https://github.com/CathedralOS/omega-proofs/blob/dc5c93ca7b21f48e667ac16db56e9e760a3e9934/soundness/synchronization/PSISYNC-V3.md)
+Use the [PSISYNC v3 host](https://github.com/CathedralOS/omega-proofs/blob/6d12b9e2b1f4649cae08212172648676c3630194/soundness/synchronization/PSISYNC-V3.md)
 for a production claim. It accepts the unchanged v1 and v2 images from
 both producers and the ordinary saved synchronization image. The 15
 ranks are a proposal. Production requires the complete certificate and
@@ -104,6 +104,12 @@ record and subslice construction. [The codec](../../../interpreter/psi_wire_code
 keeps format 321 and chooses vocabulary 144 for these modules. Unaffected
 modules retain vocabulary 143. Readers reject an operation and vocabulary
 mismatch, invalid resource IDs, erased effects and unsupported mixtures.
+
+Wire tag 188 in vocabulary 143 denotes a scalar square root with a
+floating-point destination. The reader maps it to internal tag 192.
+A lock acquisition in vocabulary 144 has no destination and remains 188.
+Both formats keep their original wire bytes. The reader rejects 192 on
+the wire and checks the vocabulary against the complete decoded table.
 
 The independent saved validator accepts entry 1, one unit machine, one
 block, 1–63 synchronization instructions and a unit return. It checks

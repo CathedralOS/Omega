@@ -2223,7 +2223,8 @@ public machine lower_wasm_function(
             90 -> |wops|::emit_float_binop(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, inst.arg1, 0), 1, inst.imm, ov, ob), // OP_FSUB
             91 -> |wops|::emit_float_binop(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, inst.arg1, 0), 2, inst.imm, ov, ob), // OP_FMUL
             92 -> |wops|::emit_float_binop(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, inst.arg1, 0), 3, inst.imm, ov, ob), // OP_FDIV
-            93 -> |wops|::emit_float_neg(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, 0, 0), ov, ob), // OP_FNEG
+            93 -> |wops|::emit_float_unary(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, 0, 0), inst.op, ov, ob), // OP_FNEG
+            180 -> |wops|::emit_float_unary(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, 0, 0), inst.op, ov, ob), // OP_FSQRT
             94 -> |wops|::emit_float_fma(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, inst.arg1, inst.imm), ov, ob), // OP_FFMA
             95 -> |wops|::emit_float_cmp(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, inst.arg1, 0), inst.imm, ov, ob), // OP_FCMP
             96 -> |wops|::emit_float_cvt(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, 0, 0), inst.imm, ov, ob), // OP_FCVT

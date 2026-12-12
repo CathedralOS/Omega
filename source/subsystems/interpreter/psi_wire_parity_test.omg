@@ -300,6 +300,83 @@ machine saved_integer_policies(
     }
 }
 
+machine square_root_executes_at_declared_precision(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    require_true(check_root(prog, ir, cs, module, state, |psi|::TY_F32, 0x40000000, 0x3FB504F3, false));
+    require_true(check_root(prog, ir, cs, module, state, |psi|::TY_F64, 0x4000000000000000, 0x3FF6A09E667F3BCD, false));
+    require_true(check_root(prog, ir, cs, module, state, |psi|::TY_F32, 0x80000000, 0x80000000, false));
+    require_true(check_root(prog, ir, cs, module, state, |psi|::TY_F64, 1, 0x1E60000000000000, false));
+    require_true(check_root(prog, ir, cs, module, state, |psi|::TY_F32, 0xBF800000, 1, true));
+    require_true(check_root(prog, ir, cs, module, state, |psi|::TY_F64, 0x7FF0000000000001, 1, true));
+
+    machine check_root(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        module: @mutable |pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        carrier: u16,
+        payload: u64,
+        expected: u64,
+        check_nan: bool
+    ) -> bool {
+        let observation: u16 = match {
+            check_nan -> |psi|::TY_BOOL,
+            carrier == |psi|::TY_F32 -> |psi|::TY_U32,
+            _ -> |psi|::TY_U64
+        };
+        reset_clean(prog, ir, cs, module, 1, observation);
+        let source: u64 = add_v(ir, |psi|::VAL_OP_RESULT, carrier);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_FLOAT, type_id: carrier, dst: source, arg0: 0, arg1: 0, imm: payload, src_tok: 0 }, 0);
+        let root: u64 = add_v(ir, |psi|::VAL_OP_RESULT, carrier);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FSQRT, type_id: carrier, dst: root, arg0: source, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        let result: u64 = add_v(ir, |psi|::VAL_OP_RESULT, observation);
+        let operation: u8 = match check_nan {
+            true -> |psi|::OP_FCLASS,
+            _ -> |psi|::OP_FCVT
+        };
+        let selector: u64 = match check_nan {
+            true -> |psi|::FCLASS_IS_NAN,
+            _ -> |psi|::FCVT_TO_BITS << 4
+        };
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: operation, type_id: observation, dst: result, arg0: root, arg1: 0, imm: selector, src_tok: 0 }, 0);
+        let terminal: u64 = |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_RETURN,
+                type_id: observation,
+                dst: 0,
+                arg0: result,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0
+        );
+        _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+        module.entry_machine_id = 1;
+        let published: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module);
+        mutable bytes: |pw_cod|::PsiBuffer;
+        require_true(published && module.op_tag[2] == |pw_cod|::P_OP_FSQRT);
+        require_true(|psi_wire|::encode_psi_module(prog, module, @mutable bytes) && bytes.bytes[10] == 143);
+        bytes.bytes[10] = 144;
+        require_true(!|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+        bytes.bytes[10] = 143;
+        require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+        require_true(module.op_tag[2] == |pw_cod|::P_OP_FSQRT);
+        let observed: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+        published && observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == expected
+    }
+}
+
 machine signed_integer_float_conversion(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -509,6 +586,10 @@ machine saved_sync_effects(
     buf.bytes[10] = 143;
     require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
     buf.bytes[10] = 144;
+    // The internal scalar tag is never a legal saved operation.
+    buf.bytes[91] = |pw_cod|::P_OP_FSQRT;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[91] = 188;
     // Resource width, reserved operands, row identity, reach and suspend.
     buf.bytes[93] = 1;
     require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
@@ -602,7 +683,7 @@ machine reject_raw_sync(
     // An unknown tag after a live host call is not an ordinary vocabulary.
     m.op_tag[2] = |pw_cod|::P_OP_INT_CONST;
     m.op_tag[3] = |pw_cod|::P_OP_INT_CONST;
-    m.op_tag[4] = 192;
+    m.op_tag[4] = 255;
     require_true(!|sync_wire|::supported(m));
     let unknown: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
     require_true(unknown.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);

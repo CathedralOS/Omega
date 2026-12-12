@@ -2021,15 +2021,46 @@ impl RootDestinations {
     }
 }
 
+struct WriteDestination {
+    location: DescriptorLocation,
+    strong: bool,
+    parameter: usize,
+}
+
+impl WriteDestination {
+    fn conflicts_with(
+        &self,
+        location: &DescriptorLocation,
+        strong: bool,
+        parameter: usize,
+    ) -> bool {
+        if !(self.strong || strong) || self.location.root != location.root {
+            return false;
+        }
+        // A formal may write both an unconditional value and a selected
+        // alternative to the same slot. Their origins join at that slot.
+        if self.strong != strong && self.parameter == parameter && self.location == *location {
+            return false;
+        }
+        self.location.contains(location) || location.contains(&self.location)
+    }
+}
+
 enum DestinationOverlapTracker {
-    Small(Vec<(DescriptorLocation, bool, usize)>),
-    /// Sorted by `PlaceId` (a single call writes at most a few distinct roots).
+    Small {
+        first: Option<WriteDestination>,
+        remaining: Vec<WriteDestination>,
+    },
+    /// Sorted by place. Each root indexes the paths written through its arguments.
     Indexed(Vec<(PlaceId, RootDestinations)>),
 }
 
 impl DestinationOverlapTracker {
     fn new() -> Self {
-        Self::Small(Vec::new())
+        Self::Small {
+            first: None,
+            remaining: Vec::new(),
+        }
     }
 
     fn check_and_insert(
@@ -2039,57 +2070,70 @@ impl DestinationOverlapTracker {
         parameter: usize,
     ) -> Result<(), &'static str> {
         match self {
-            Self::Small(entries) => {
-                if entries.iter().any(|(previous, definite, prev_param)| {
-                    // One formal can hold an unconditional value and a
-                    // later selected replacement. Dataflow joins both
-                    // possible origins at their common storage slot.
-                    let selected_alternative =
-                        strong != *definite && *prev_param == parameter && previous == location;
-                    !selected_alternative
-                        && (strong || *definite)
-                        && (location.contains(previous) || previous.contains(location))
-                }) {
+            Self::Small { first, remaining } => {
+                if first
+                    .iter()
+                    .chain(remaining.iter())
+                    .any(|previous| previous.conflicts_with(location, strong, parameter))
+                {
                     return Err("two call writes overlap in the caller");
                 }
-                entries.push((location.clone(), strong, parameter));
-                if entries.len() > OVERLAP_INDEX_THRESHOLD {
-                    let prev = std::mem::take(entries);
-                    let mut roots: Vec<(PlaceId, RootDestinations)> = Vec::new();
-                    for (loc, is_strong, param) in prev {
-                        let slot = match roots.binary_search_by_key(&loc.root, |(id, _)| *id) {
-                            Ok(idx) => &mut roots[idx].1,
-                            Err(idx) => {
-                                roots.insert(idx, (loc.root, RootDestinations::default()));
-                                &mut roots[idx].1
-                            }
-                        };
-                        slot.insert(loc.path, is_strong, param);
+                let destination = WriteDestination {
+                    location: location.clone(),
+                    strong,
+                    parameter,
+                };
+                if first.is_none() {
+                    *first = Some(destination);
+                } else if remaining.len() + 1 < OVERLAP_INDEX_THRESHOLD {
+                    if remaining.is_empty() {
+                        remaining.reserve_exact(OVERLAP_INDEX_THRESHOLD - 1);
+                    }
+                    remaining.push(destination);
+                } else {
+                    // Move the accepted writes into the index without growing
+                    // the small table to hold the write that triggered the switch.
+                    let mut roots = Vec::new();
+                    for write in first
+                        .take()
+                        .into_iter()
+                        .chain(remaining.drain(..))
+                        .chain(std::iter::once(destination))
+                    {
+                        Self::root_destinations(&mut roots, write.location.root).insert(
+                            write.location.path,
+                            write.strong,
+                            write.parameter,
+                        );
                     }
                     *self = Self::Indexed(roots);
                 }
-                Ok(())
             }
             Self::Indexed(roots) => {
-                let path = location.path.as_slice();
-                match roots.binary_search_by_key(&location.root, |(id, _)| *id) {
-                    Ok(idx) => {
-                        if !roots[idx].1.accepts(path, strong, parameter) {
-                            return Err("two call writes overlap in the caller");
-                        }
-                        roots[idx]
-                            .1
-                            .insert(location.path.clone(), strong, parameter);
-                    }
-                    Err(idx) => {
-                        let mut bucket = RootDestinations::default();
-                        bucket.insert(location.path.clone(), strong, parameter);
-                        roots.insert(idx, (location.root, bucket));
-                    }
+                let destinations = Self::root_destinations(roots, location.root);
+                if !destinations.all.is_empty()
+                    && !destinations.accepts(&location.path, strong, parameter)
+                {
+                    return Err("two call writes overlap in the caller");
                 }
-                Ok(())
+                destinations.insert(location.path.clone(), strong, parameter);
             }
         }
+        Ok(())
+    }
+
+    fn root_destinations(
+        roots: &mut Vec<(PlaceId, RootDestinations)>,
+        root: PlaceId,
+    ) -> &mut RootDestinations {
+        let index = match roots.binary_search_by_key(&root, |(place, _)| *place) {
+            Ok(index) => index,
+            Err(index) => {
+                roots.insert(index, (root, RootDestinations::default()));
+                index
+            }
+        };
+        &mut roots[index].1
     }
 }
 
@@ -2125,6 +2169,40 @@ mod overlap_tracker_tests {
                 && (strong || *definite)
                 && (location.contains(previous) || previous.contains(location))
         })
+    }
+
+    #[test]
+    fn rejected_destination_keeps_the_small_table_until_the_ninth_accepted_write() {
+        let mut tracker = DestinationOverlapTracker::new();
+        let first = loc(1, &[1]);
+        tracker.check_and_insert(&first, true, 0).unwrap();
+        assert!(matches!(&tracker, DestinationOverlapTracker::Small {
+            first: Some(_), remaining
+        } if remaining.capacity() == 0));
+        assert!(tracker.check_and_insert(&first, true, 0).is_err());
+
+        for field in 2..=OVERLAP_INDEX_THRESHOLD as u64 {
+            tracker
+                .check_and_insert(&loc(1, &[field]), true, 0)
+                .unwrap();
+        }
+        assert!(tracker.check_and_insert(&loc(1, &[]), false, 0).is_err());
+        assert!(matches!(&tracker, DestinationOverlapTracker::Small {
+            first: Some(_), remaining
+        } if remaining.len() == OVERLAP_INDEX_THRESHOLD - 1));
+
+        let ninth = loc(1, &[9]);
+        tracker.check_and_insert(&ninth, true, 0).unwrap();
+        assert!(matches!(tracker, DestinationOverlapTracker::Indexed(_)));
+        for field in 1..=9 {
+            assert!(
+                tracker
+                    .check_and_insert(&loc(1, &[field]), true, 0)
+                    .is_err()
+            );
+        }
+        tracker.check_and_insert(&ninth, false, 0).unwrap();
+        assert!(tracker.check_and_insert(&ninth, false, 1).is_err());
     }
 
     #[test]

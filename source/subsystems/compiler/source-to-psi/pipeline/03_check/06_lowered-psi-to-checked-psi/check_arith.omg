@@ -3329,7 +3329,14 @@ public machine check_cmp_inst(
                         excludes_zero || |cint|::sm_lt(hi0, lo1) || |cint|::sm_lt(hi1, lo0) || (has_rel && (|crel|::has_rel_lt(ir, cs, a0, a1)
                             || |crel|::has_rel_lt(ir, cs, a1, a0))), // OP_CMP_NEQ
                     28 -> (cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 && cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1), // OP_LOG_AND
-                    29 -> ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1)), // OP_LOG_OR
+                    29 ->
+                        ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1) || |crel|::float_meanings_equal(
+                            ir,
+                            cs,
+                            a0,
+                            a1,
+                            idx
+                        )), // OP_LOG_OR
                     _ -> false
                 }
         };

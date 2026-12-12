@@ -234,8 +234,12 @@ impl<'a> Storage<'a> {
             })
             .map(|write| write.at)
             .collect::<Vec<_>>();
-        targets.sort_unstable();
-        targets.dedup();
+        if targets.len() > 1 {
+            if !targets.is_sorted() {
+                targets.sort_unstable();
+            }
+            targets.dedup();
+        }
         let possible = if targets.is_empty() {
             Vec::new()
         } else {
@@ -380,11 +384,12 @@ impl<'a> Storage<'a> {
         if writes.is_empty() {
             return Ok(());
         }
-        self.forming().log.extend(writes);
+        let log = &mut self.forming().log;
+        log.extend(writes);
         // Reaching walks choose the latest write in reverse operation order.
-        self.forming()
-            .log
-            .sort_by_key(|row| (row.block, row.position));
+        if log.len() > 1 && !log.is_sorted_by_key(|row| (row.block, row.position)) {
+            log.sort_by_key(|row| (row.block, row.position));
+        }
         Ok(())
     }
 
@@ -398,23 +403,62 @@ impl<'a> Storage<'a> {
         let flow = references
             .flow_arc(self.machine)
             .map_err(|error| self.foreign(concerns, &error.in_module(self.module)))?;
-        let mut predecessors: Vec<(DescriptorPosition, Vec<DescriptorPosition>)> = Vec::new();
-        for (position, step) in flow.as_ref() {
+        let flow_count = flow.len();
+        let mut positions: Vec<DescriptorPosition> = Vec::with_capacity(flow_count);
+        let mut steps = Vec::with_capacity(flow_count);
+        for (&position, step) in flow.as_ref() {
+            positions.push(position);
+            steps.push(step);
+        }
+        let mut pred_counts = vec![0u32; flow_count];
+        let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+        let mut missing_target_predecessors: Vec<usize> = Vec::new();
+        for (source_index, step) in steps.iter().enumerate() {
             for edge in &step.successors {
-                match predecessors.binary_search_by_key(&edge.target, |(key, _)| *key) {
-                    Ok(pos) => predecessors[pos].1.push(*position),
-                    Err(pos) => predecessors.insert(pos, (edge.target, vec![*position])),
+                if let Ok(target_index) = positions.binary_search(&edge.target) {
+                    pred_counts[target_index] += 1;
+                    raw_edges.push((target_index, source_index));
+                } else if targets.binary_search(&edge.target).is_ok() {
+                    missing_target_predecessors.push(source_index);
                 }
             }
         }
-        let mut relevant: Vec<DescriptorPosition> = Vec::new();
-        let mut pending = targets.to_vec();
-        while let Some(position) = pending.pop() {
-            if let Err(pos) = relevant.binary_search(&position) {
-                relevant.insert(pos, position);
-                if let Ok(pred_pos) = predecessors.binary_search_by_key(&position, |(key, _)| *key)
-                {
-                    pending.extend(predecessors[pred_pos].1.iter().copied());
+        let mut pred_offsets = vec![0u32; flow_count + 1];
+        for position_index in 0..flow_count {
+            pred_offsets[position_index + 1] =
+                pred_offsets[position_index] + pred_counts[position_index];
+        }
+        let mut pred_cursor = pred_offsets[..flow_count].to_vec();
+        let mut pred_sources = vec![0usize; raw_edges.len()];
+        for (target_index, source_index) in raw_edges {
+            let write_slot = pred_cursor[target_index] as usize;
+            pred_cursor[target_index] += 1;
+            pred_sources[write_slot] = source_index;
+        }
+        let mut relevant = vec![false; flow_count];
+        let mut pending_indices: Vec<usize> =
+            Vec::with_capacity(targets.len() + missing_target_predecessors.len());
+        for &target in targets {
+            if let Ok(target_index) = positions.binary_search(&target)
+                && !relevant[target_index]
+            {
+                relevant[target_index] = true;
+                pending_indices.push(target_index);
+            }
+        }
+        for source_index in missing_target_predecessors {
+            if !relevant[source_index] {
+                relevant[source_index] = true;
+                pending_indices.push(source_index);
+            }
+        }
+        while let Some(position_index) = pending_indices.pop() {
+            let start = pred_offsets[position_index] as usize;
+            let end = pred_offsets[position_index + 1] as usize;
+            for &pred_index in &pred_sources[start..end] {
+                if !relevant[pred_index] {
+                    relevant[pred_index] = true;
+                    pending_indices.push(pred_index);
                 }
             }
         }
@@ -470,64 +514,81 @@ impl<'a> Storage<'a> {
                 incoming.extend(backing.possible_regions().cloned());
             }
         }
-        incoming.sort();
-        incoming.dedup();
-        let mut invocations = tables
-            .invocations
-            .iter()
-            .filter_map(|(id, row)| match row.site {
-                semantic_vocabulary::InvocationSite::Operation(operation) => {
-                    Some((operation, id, row))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        invocations.sort_by_key(|(operation, _, _)| *operation);
-        let mut exposed: Vec<(Lineage, Vec<DescriptorPosition>)> = Vec::new();
-        for (at, step) in flow.as_ref() {
-            if !step.may_escape || relevant.binary_search(at).is_err() {
+        if incoming.len() > 1 {
+            if !incoming.is_sorted() {
+                incoming.sort();
+            }
+            incoming.dedup();
+        }
+        let invocations = std::cell::OnceCell::new();
+        let mut exposed: Vec<(Lineage, Vec<usize>)> = Vec::new();
+        for (position_index, &step) in steps.iter().enumerate() {
+            if !step.may_escape || !relevant[position_index] {
                 continue;
             }
+            let at = &positions[position_index];
             let mut backings = Vec::new();
-            if let Some(operation) = self.block(at.0)?.operations.get(at.1 as usize)
-                && let Ok(position) =
-                    invocations.binary_search_by_key(&operation.id, |(id, _, _)| *id)
-            {
-                let (_, id, row) = invocations[position];
-                let call =
-                    crate::call_contracts::invocation(self.module, self.lowered, tables, id, row)?;
-                // Borrowing inline storage exposes its address. Passing an
-                // owned descriptor exposes its captured backing instead; it
-                // does not hand out the address of the descriptor's home.
-                for (actual, formal) in call
-                    .inputs
-                    .structural_arguments
-                    .iter()
-                    .zip(call.contract.structural_parameters)
+            if let Some(operation) = self.block(at.0)?.operations.get(at.1 as usize) {
+                let ordered_invocations = invocations.get_or_init(|| {
+                    let mut rows = tables
+                        .invocations
+                        .iter()
+                        .filter_map(|(id, row)| match row.site {
+                            semantic_vocabulary::InvocationSite::Operation(operation) => {
+                                Some((operation, id, row))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if rows.len() > 1 && !rows.is_sorted_by_key(|(operation, _, _)| *operation) {
+                        rows.sort_unstable_by_key(|(operation, _, _)| *operation);
+                    }
+                    rows
+                });
+                if let Ok(position) =
+                    ordered_invocations.binary_search_by_key(&operation.id, |(id, _, _)| *id)
                 {
-                    let scoped_address = actual.path.is_empty()
-                        && step
-                            .invocation_addresses
-                            .contains(&DescriptorLocation::whole(actual.place));
-                    if !scoped_address
-                        && formal.access != StructuralAccess::Owned
-                        && matches!(
-                            self.borrowed_resource(formal),
-                            super::super::loans::BorrowedResource::Storage
-                        )
+                    let (_, id, row) = ordered_invocations[position];
+                    let call = crate::call_contracts::invocation(
+                        self.module,
+                        self.lowered,
+                        tables,
+                        id,
+                        row,
+                    )?;
+                    // Borrowing inline storage exposes its address. Passing an
+                    // owned descriptor exposes its captured backing instead; it
+                    // does not hand out the address of the descriptor's home.
+                    for (actual, formal) in call
+                        .inputs
+                        .structural_arguments
+                        .iter()
+                        .zip(call.contract.structural_parameters)
                     {
-                        let raw = self.argument(actual, concerns)?;
-                        if self
-                            .provider_referent(references, &raw, *at, concerns)?
-                            .is_none()
+                        let scoped_address = actual.path.is_empty()
+                            && step
+                                .invocation_addresses
+                                .contains(&DescriptorLocation::whole(actual.place));
+                        if !scoped_address
+                            && formal.access != StructuralAccess::Owned
+                            && matches!(
+                                self.borrowed_resource(formal),
+                                super::super::loans::BorrowedResource::Storage
+                            )
                         {
-                            backings.push(self.backing(
-                                references,
-                                &raw,
-                                at.0,
-                                at.1 as usize,
-                                concerns,
-                            )?);
+                            let raw = self.argument(actual, concerns)?;
+                            if self
+                                .provider_referent(references, &raw, *at, concerns)?
+                                .is_none()
+                            {
+                                backings.push(self.backing(
+                                    references,
+                                    &raw,
+                                    at.0,
+                                    at.1 as usize,
+                                    concerns,
+                                )?);
+                            }
                         }
                     }
                 }
@@ -579,8 +640,12 @@ impl<'a> Storage<'a> {
                         carriers.push((slot, true));
                     }
                 }
-                carriers.sort();
-                carriers.dedup();
+                if carriers.len() > 1 {
+                    if !carriers.is_sorted() {
+                        carriers.sort();
+                    }
+                    carriers.dedup();
+                }
                 // A pointer field exposes its captured backing just as a
                 // pointer passed alone does. The record's inline home is
                 // not a substitute for the loans its fields retain.
@@ -623,8 +688,8 @@ impl<'a> Storage<'a> {
                 // no equality between independently selected references.
                 for region in backing.possible_regions() {
                     match exposed.binary_search_by(|(key, _)| key.cmp(region)) {
-                        Ok(pos) => exposed[pos].1.push(*at),
-                        Err(pos) => exposed.insert(pos, (region.clone(), vec![*at])),
+                        Ok(pos) => exposed[pos].1.push(position_index),
+                        Err(pos) => exposed.insert(pos, (region.clone(), vec![position_index])),
                     }
                 }
             }
@@ -635,31 +700,53 @@ impl<'a> Storage<'a> {
         // pending effects and loans remain in descriptor replay.
         let mut possible: Vec<(DescriptorPosition, Vec<Lineage>)> =
             targets.iter().map(|at| (*at, incoming.clone())).collect();
-        for (backing, mut pending) in exposed {
-            let mut visited: Vec<DescriptorPosition> = Vec::new();
-            while let Some(position) = pending.pop() {
-                if relevant.binary_search(&position).is_err() {
-                    continue;
+        if !exposed.is_empty() {
+            let mut target_slot = vec![u32::MAX; flow_count];
+            for (slot, &target) in targets.iter().enumerate() {
+                if let Ok(position_index) = positions.binary_search(&target) {
+                    target_slot[position_index] = slot as u32;
                 }
-                match visited.binary_search(&position) {
-                    Ok(_) => continue,
-                    Err(pos) => visited.insert(pos, position),
+            }
+            let mut visited_stamp = vec![0u32; flow_count];
+            let mut stamp = 0u32;
+            for (backing, mut pending_indices) in exposed {
+                if stamp == u32::MAX {
+                    visited_stamp.fill(0);
+                    stamp = 1;
+                } else {
+                    stamp += 1;
                 }
-                if let Ok(pos) = possible.binary_search_by_key(&position, |(at, _)| *at) {
-                    possible[pos].1.push(backing.clone());
+                while let Some(position_index) = pending_indices.pop() {
+                    if !relevant[position_index] || visited_stamp[position_index] == stamp {
+                        continue;
+                    }
+                    visited_stamp[position_index] = stamp;
+                    let slot = target_slot[position_index];
+                    if slot != u32::MAX {
+                        possible[slot as usize].1.push(backing.clone());
+                    }
+                    for edge in &steps[position_index].successors {
+                        if let Ok(next_index) = positions.binary_search(&edge.target) {
+                            if relevant[next_index] && visited_stamp[next_index] != stamp {
+                                pending_indices.push(next_index);
+                            }
+                        } else if targets.binary_search(&edge.target).is_ok() {
+                            return Err(self.foreign(
+                                concerns,
+                                "pending payload effect has an incomplete flow position",
+                            ));
+                        }
+                    }
                 }
-                let step = flow.get(&position).ok_or_else(|| {
-                    self.foreign(
-                        concerns,
-                        "pending payload effect has an incomplete flow position",
-                    )
-                })?;
-                pending.extend(step.successors.iter().map(|edge| edge.target));
             }
         }
         for (_, backings) in &mut possible {
-            backings.sort();
-            backings.dedup();
+            if backings.len() > 1 {
+                if !backings.is_sorted() {
+                    backings.sort();
+                }
+                backings.dedup();
+            }
         }
         Ok(possible)
     }

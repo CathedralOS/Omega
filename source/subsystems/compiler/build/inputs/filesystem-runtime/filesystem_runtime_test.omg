@@ -1,5 +1,6 @@
 use obligations_and_custody.omg as obl;
 use descriptors_mapped_and_staging.omg as dms;
+use runtime_ledger_and_attempts.omg as rla;
 
 public trait FilesystemRuntimeTests {
     machine run()
@@ -251,4 +252,183 @@ public machine test_descriptors_mapped_readers_and_staging()
     require_true(!st_exists.is_fatal && st_exists.errno == 17i32 && st_exists.io_kind == |dms|::IO_ERR_ALREADY_EXISTS);
     let st_fatal: |dms|::ErrnoMapping = |dms|::map_staging_create_error(|dms|::SPONSOR_ERR_OTHER);
     require_true(st_fatal.is_fatal);
+}
+
+public machine test_runtime_ledger_resolution_forwarding_and_attempts()
+    satisfies FilesystemRuntimeTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    let p_good: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
+    let p_empty: PoolWrite = append_literal(@mutable pool[..], p_good.next_len, "");
+    let p_dotdot: PoolWrite = append_literal(@mutable pool[..], p_empty.next_len, "src/../lib.omg");
+    let p_drive_top: PoolWrite = append_literal(@mutable pool[..], p_dotdot.next_len, "C:file.omg");
+    let p_drive_nested: PoolWrite = append_literal(@mutable pool[..], p_drive_top.next_len, "dir/C:file.omg");
+    let p_backslash: PoolWrite = append_literal(@mutable pool[..], p_drive_nested.next_len, "src\\lib.omg");
+    let bad_utf8_bytes: [u8; 2] = [255u8, 97u8];
+    let p_bad_utf8_w: PoolWrite = append_literal(@mutable pool[..], p_backslash.next_len, @bad_utf8_bytes[..]);
+    let p_bad_utf8: |obl|::TextSpan = p_bad_utf8_w.span;
+
+    // 1. Runtime startup preconditions (captured/live backing & private staging).
+    let base_account: |rla|::InvocationBudgetAccount = |rla|::InvocationBudgetAccount {
+        attempts_used: 0u64,
+        attempt_limit: 4u64,
+        storage_rows_used: 0u64,
+        storage_row_limit: 20u64,
+        storage_bytes_used: 0u64,
+        storage_byte_limit: 256u64
+    };
+    let no_backing: |rla|::BeginRuntimeOutcome = |rla|::begin_filesystem_runtime(
+        |rla|::RuntimeScopeConfig {
+            has_captured_source: false,
+            has_live_source: false,
+            has_private_staging: true,
+            captured_snapshot_id: 0u64
+        },
+        base_account
+    );
+    require_true(no_backing.status == |rla|::LEDGER_ERR_MISSING_SOURCE_BACKING);
+
+    let no_staging: |rla|::BeginRuntimeOutcome = |rla|::begin_filesystem_runtime(
+        |rla|::RuntimeScopeConfig {
+            has_captured_source: true,
+            has_live_source: false,
+            has_private_staging: false,
+            captured_snapshot_id: 77u64
+        },
+        base_account
+    );
+    require_true(no_staging.status == |rla|::LEDGER_ERR_NO_PRIVATE_STAGING);
+
+    let captured_scope: |rla|::RuntimeScopeConfig = |rla|::RuntimeScopeConfig {
+        has_captured_source: true,
+        has_live_source: false,
+        has_private_staging: true,
+        captured_snapshot_id: 77u64
+    };
+    let live_scope: |rla|::RuntimeScopeConfig = |rla|::RuntimeScopeConfig {
+        has_captured_source: false,
+        has_live_source: true,
+        has_private_staging: true,
+        captured_snapshot_id: 0u64
+    };
+    let started: |rla|::BeginRuntimeOutcome = |rla|::begin_filesystem_runtime(captured_scope, base_account);
+    require_true(started.status == |rla|::LEDGER_OK && started.state.attempt_count == 0u64);
+
+    // 2. Canonical relative checks: snapshot rejects nested drive prefixes; host-backed only rejects leading drive prefix; both reject `..`, `\`, invalid UTF-8.
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_good.span) == |rla|::LEDGER_OK);
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_dotdot.span) == |rla|::LEDGER_ERR_NON_CANONICAL_RELATIVE);
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_backslash.span) == |rla|::LEDGER_ERR_NON_CANONICAL_RELATIVE);
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_drive_top.span) == |rla|::LEDGER_ERR_NON_CANONICAL_RELATIVE);
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_drive_nested.span) == |rla|::LEDGER_ERR_NON_CANONICAL_RELATIVE);
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_OUTPUT_ROOT_IDENTITY, @pool[..], p_drive_nested.span) == |rla|::LEDGER_OK);
+    require_true(|rla|::resolve_relative(captured_scope, |obl|::BUILD_OUTPUT_ROOT_IDENTITY, @pool[..], p_bad_utf8) == |rla|::LEDGER_ERR_NON_CANONICAL_RELATIVE);
+    require_true(|rla|::resolve_view(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_empty.span) == |rla|::LEDGER_OK);
+    require_true(|rla|::resolve_view(captured_scope, 99u64, @pool[..], p_empty.span) == |rla|::LEDGER_ERR_UNKNOWN_INPUT_ROOT);
+
+    // 3. Successor & runtime directory rules.
+    let succ_out: |rla|::SuccessorDirOutcome = |rla|::successor_directory(captured_scope, |obl|::BUILD_OUTPUT_ROOT_IDENTITY, @pool[..], p_good.span);
+    require_true(succ_out.status == |rla|::LEDGER_OK && !succ_out.has_captured);
+    let succ_src: |rla|::SuccessorDirOutcome = |rla|::successor_directory(captured_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_empty.span);
+    require_true(succ_src.status == |rla|::LEDGER_OK && succ_src.has_captured && succ_src.captured_snapshot_id == 77u64);
+    let succ_live_no_snap: |rla|::SuccessorDirOutcome = |rla|::successor_directory(live_scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], p_good.span);
+    require_true(succ_live_no_snap.status == |rla|::LEDGER_ERR_SOURCE_CAPTURE_ABSENT);
+
+    let rdir_out: |rla|::RuntimeDirOutcome = |rla|::runtime_directory(
+        captured_scope,
+        |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+        @pool[..],
+        p_good.span,
+        |rla|::DIR_ACCESS_READ_WRITE
+    );
+    require_true(rdir_out.status == |rla|::LEDGER_OK && rdir_out.kind == |rla|::RT_DIR_OUTPUT && rdir_out.clears_delegated_dirs);
+    let rdir_rw_refused: |rla|::RuntimeDirOutcome = |rla|::runtime_directory(
+        captured_scope,
+        |obl|::BUILD_SOURCE_ROOT_IDENTITY,
+        @pool[..],
+        p_good.span,
+        |rla|::DIR_ACCESS_READ_WRITE
+    );
+    require_true(rdir_rw_refused.status == |rla|::LEDGER_ERR_CAPTURED_READ_WRITE);
+    let rdir_ro: |rla|::RuntimeDirOutcome = |rla|::runtime_directory(
+        captured_scope,
+        |obl|::BUILD_SOURCE_ROOT_IDENTITY,
+        @pool[..],
+        p_good.span,
+        |rla|::DIR_ACCESS_READ_ONLY
+    );
+    require_true(rdir_ro.status == |rla|::LEDGER_OK && rdir_ro.kind == |rla|::RT_DIR_CAPTURED && rdir_ro.captured_snapshot_id == 77u64);
+
+    // 4. Forward directory accounting (`row = size + guest`, `init = row + from`, each descendant `+= row + 1 + suffix`).
+    let suffixes: [u64; 2] = [3u64, 5u64];
+    let fwd: |rla|::ForwardAccountingOutcome = |rla|::forward_directory_reserve(base_account, 16u64, 4u64, 6u64, @suffixes[..], 2u64);
+    // row = 22; init_bytes = 26; + (22+1+3=26) + (22+1+5=28) = 80 bytes across 3 rows.
+    require_true(fwd.status == |rla|::LEDGER_OK && fwd.reserved_rows == 3u64 && fwd.reserved_bytes == 80u64);
+    require_true(fwd.account.storage_rows_used == 3u64 && fwd.account.storage_bytes_used == 80u64);
+
+    let fwd_over: |rla|::ForwardAccountingOutcome = |rla|::forward_directory_reserve(base_account, 18446744073709551610u64, 4u64, 10u64, @suffixes[..], 0u64);
+    require_true(fwd_over.status == |rla|::LEDGER_ERR_SIZE_OVERFLOW);
+
+    // 5. Observation attempt lifecycle: begin -> incomplete-attempt lock -> complete_logical_handle -> refuse_write -> negative descriptor refusal.
+    mutable attempts: [|rla|::OperationAttemptRow; 4];
+    let a0: |rla|::BeginAttemptOutcome = |rla|::begin_attempt(
+        started.state,
+        @mutable attempts[..],
+        1u8,
+        |obl|::BUILD_SOURCE_ROOT_IDENTITY,
+        p_good.span,
+        |rla|::GRANT_ACCESS_READ,
+        false,
+        0i32
+    );
+    require_true(a0.status == |rla|::LEDGER_OK && a0.ordinal == 0u64 && a0.state.has_incomplete_attempt);
+    require_true(attempts[0].provider == |rla|::OBS_PROVIDER_CAPTURED && attempts[0].reserved_rows == 3u64 && attempts[0].reserved_bytes == 11u64);
+
+    // Nested attempt while previous is incomplete must fail with ALREADY_FAILED.
+    let nested: |rla|::BeginAttemptOutcome = |rla|::begin_attempt(
+        a0.state,
+        @mutable attempts[..],
+        2u8,
+        |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+        p_good.span,
+        |rla|::GRANT_ACCESS_WRITE,
+        false,
+        0i32
+    );
+    require_true(nested.status == |rla|::LEDGER_ERR_ALREADY_FAILED);
+
+    // Complete attempt 0 with descriptor 3 -> logical handle 4.
+    let ch0: |rla|::CompleteHandleOutcome = |rla|::complete_logical_handle(a0.state, @mutable attempts[..], 0u64, 3i32);
+    require_true(ch0.status == |rla|::LEDGER_OK && ch0.handle == 4u64 && !ch0.state.has_incomplete_attempt);
+    require_true(attempts[0].result_kind == |rla|::RESULT_KIND_LOGICAL_HANDLE && attempts[0].result_handle == 4u64 && attempts[0].has_handle_output);
+
+    // Negative descriptor fails cleanly.
+    let neg_attempt: |rla|::BeginAttemptOutcome = |rla|::begin_attempt(
+        ch0.state,
+        @mutable attempts[..],
+        3u8,
+        |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+        p_good.span,
+        |rla|::GRANT_ACCESS_WRITE,
+        true,
+        -1i32
+    );
+    require_true(neg_attempt.status == |rla|::LEDGER_ERR_NEGATIVE_DESCRIPTOR);
+
+    // Attempt 1 with descriptor 3 -> reserves 5 rows (`3 + 2`), then refuse_write clears authorized_paths and sets EACCES (13).
+    let a1: |rla|::BeginAttemptOutcome = |rla|::begin_attempt(
+        ch0.state,
+        @mutable attempts[..],
+        4u8,
+        |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+        p_good.span,
+        |rla|::GRANT_ACCESS_WRITE,
+        true,
+        3i32
+    );
+    require_true(a1.status == |rla|::LEDGER_OK && a1.ordinal == 1u64);
+    require_true(attempts[1].provider == |rla|::OBS_PROVIDER_REAL_SCOPED && attempts[1].has_handle_input && attempts[1].handle_input == 4u64 && attempts[1].reserved_rows == 5u64);
+    let rw1: |rla|::CompleteAttemptOutcome = |rla|::refuse_write(a1.state, @mutable attempts[..], 1u64);
+    require_true(rw1.status == |rla|::LEDGER_OK && rw1.result_scalar == -1i64 && !rw1.state.has_incomplete_attempt);
+    require_true(!attempts[1].has_authorized && attempts[1].has_grant_refusal && attempts[1].refusal_access == |rla|::GRANT_ACCESS_WRITE && attempts[1].post_error == 13i32);
 }

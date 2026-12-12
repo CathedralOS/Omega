@@ -1383,7 +1383,11 @@ machine encode_op_row(
             },
         _ -> false
     };
-    let hdr_ok: bool = h1_ok && |pw_cod|::w_u8(out, tag);
+    let wire_tag: u8 = match tag == |pw_cod|::P_OP_FSQRT {
+        true -> |pw_cod|::WIRE_FSQRT,
+        _ -> tag
+    };
+    let hdr_ok: bool = h1_ok && |pw_cod|::w_u8(out, wire_tag);
     transition hdr_ok {
         true -> emit_payload(m, tag, rty, a0, a1, imm, out),
         _ -> false
@@ -1752,6 +1756,10 @@ public machine decode_op_row(
         let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition {
             !t.ok -> false,
+            t.val == |pw_cod|::P_OP_FSQRT -> fail_tag(buf),
+            // The enclosing decoder also checks the vocabulary against the
+            // complete decoded table. A lock can never have a scalar result.
+            t.val == |pw_cod|::WIRE_FSQRT && dst > 0 && |psi|::is_float_type(rty) -> validate_op_tag(buf, m, dst, rty, |pw_cod|::P_OP_FSQRT),
             !sync_header && |pw_cod|::is_sync_op(t.val) -> fail_tag(buf),
             _ -> validate_op_tag(buf, m, dst, rty, t.val)
         }
@@ -2213,6 +2221,8 @@ public machine decode_op_row(
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
             |pw_cod|::is_sync_op(tag) && (susp.val != 0 || !|pw_cod|::valid_sync_payload(dst, rty, a0.val, a1.val, imm.val)) -> fail_tag(buf),
             bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),
+            tag == |pw_cod|::P_OP_FSQRT && (!|psi|::is_float_type(rty) || dst == 0 || dst >= |psi|::MAX_VALS || a0.val == 0 || a0.val >= |psi|::MAX_VALS || a1.val != 0 || imm.val != 0) ->
+                fail_tag(buf),
             _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }
     }

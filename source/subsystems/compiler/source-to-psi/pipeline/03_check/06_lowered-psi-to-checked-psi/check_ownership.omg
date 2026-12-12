@@ -3081,6 +3081,7 @@ public machine compute_nll_uses(
             177 -> bump_val_use(uses, ins.arg0, idx), // OP_BYTE_OBS
             178 -> bump_call_arg_uses(ir, ins.arg1, ins.imm, idx, uses), // OP_MATH_APP
             179 -> bump_val_use(uses, ins.arg0, idx), // OP_INT_BIT_OP
+            180 -> bump_val_use(uses, ins.arg0, idx), // OP_FSQRT
             85 -> bump_val_use(uses, ins.arg0, idx),
             86 -> {
                 bump_place_use(uses, ins.dst, idx);

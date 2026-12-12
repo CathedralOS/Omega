@@ -315,13 +315,24 @@ impl Backing {
         mut regions: Vec<CapturedRegion>,
         owner: Option<BlockId>,
     ) -> Result<Self, &'static str> {
-        regions.sort_by(|left, right| {
-            (left.place.root, left.native_storage, &left.place.segments).cmp(&(
-                right.place.root,
-                right.native_storage,
-                &right.place.segments,
-            ))
-        });
+        if regions.len() > 1
+            && !regions.is_sorted_by(|left, right| {
+                (left.place.root, left.native_storage, &left.place.segments)
+                    <= (
+                        right.place.root,
+                        right.native_storage,
+                        &right.place.segments,
+                    )
+            })
+        {
+            regions.sort_by(|left, right| {
+                (left.place.root, left.native_storage, &left.place.segments).cmp(&(
+                    right.place.root,
+                    right.native_storage,
+                    &right.place.segments,
+                ))
+            });
+        }
         let first = regions
             .first()
             .ok_or("captured storage has no actual address")?;
@@ -390,25 +401,30 @@ impl Backing {
         for part in parts {
             regions.extend(part.regions);
         }
-        regions.sort_by(|left, right| {
-            (
-                left.place.root,
-                left.native_storage,
-                &left.place.segments,
-                left.place_is_exact,
-                left.index_can_change_on_reentry,
-                &left.origin,
-            )
-                .cmp(&(
-                    right.place.root,
-                    right.native_storage,
-                    &right.place.segments,
-                    right.place_is_exact,
-                    right.index_can_change_on_reentry,
-                    &right.origin,
-                ))
-        });
-        regions.dedup();
+        if regions.len() > 1 {
+            let order = |left: &CapturedRegion, right: &CapturedRegion| {
+                (
+                    left.place.root,
+                    left.native_storage,
+                    &left.place.segments,
+                    left.place_is_exact,
+                    left.index_can_change_on_reentry,
+                    &left.origin,
+                )
+                    .cmp(&(
+                        right.place.root,
+                        right.native_storage,
+                        &right.place.segments,
+                        right.place_is_exact,
+                        right.index_can_change_on_reentry,
+                        &right.origin,
+                    ))
+            };
+            if !regions.is_sorted_by(|left, right| order(left, right).is_le()) {
+                regions.sort_by(order);
+            }
+            regions.dedup();
+        }
         let mut backing = Self::captured(subject, regions, None)?;
         backing.native_operand = shared_native_operand;
         Ok(backing)
@@ -1323,22 +1339,32 @@ impl<'a> Storage<'a> {
             }
             entries.push(self.graph.locate(definition)?.0);
         }
-        entries.sort_unstable();
-        entries.dedup();
-        // A capture may predate the store or read at the ends of this
-        // walk. Comparing it to a fresh selection is sound when the root
-        // and selectors each have one evaluation per invocation.
-        let compares_capture_to_direct = parent.origin.is_some() != child.origin.is_some();
-        for owner in &entries {
-            if trace.crossed_entries.get(index(owner.get())) != Some(&false)
-                || (compares_capture_to_direct && self.graph.in_cycle(*owner)?)
-            {
-                return Ok(None);
+        if !entries.is_empty() {
+            if entries.len() > 1 {
+                if !entries.is_sorted() {
+                    entries.sort_unstable();
+                }
+                entries.dedup();
+            }
+            // A capture may predate the store or read at the ends of this
+            // walk. Comparing it to a fresh selection is sound when the root
+            // and selectors each have one evaluation per invocation.
+            let compares_capture_to_direct = parent.origin.is_some() != child.origin.is_some();
+            for owner in &entries {
+                if trace.crossed_entries.get(index(owner.get())) != Some(&false)
+                    || (compares_capture_to_direct && self.graph.in_cycle(*owner)?)
+                {
+                    return Ok(None);
+                }
+            }
+            trace.selector_entries.extend(entries);
+            if trace.selector_entries.len() > 1 {
+                if !trace.selector_entries.is_sorted() {
+                    trace.selector_entries.sort_unstable();
+                }
+                trace.selector_entries.dedup();
             }
         }
-        trace.selector_entries.extend(entries);
-        trace.selector_entries.sort_unstable();
-        trace.selector_entries.dedup();
         Ok(child
             .place
             .segments

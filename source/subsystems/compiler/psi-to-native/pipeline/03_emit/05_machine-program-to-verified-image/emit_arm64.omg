@@ -2501,7 +2501,8 @@ machine emit_a64_inst(
         90 -> emit_fbin(plan, pc, inst, 1, out), // OP_FSUB
         91 -> emit_fbin(plan, pc, inst, 2, out), // OP_FMUL
         92 -> emit_fbin(plan, pc, inst, 3, out), // OP_FDIV
-        93 -> emit_fneg(plan, pc, inst, out), // OP_FNEG
+        93 -> emit_float_unary(plan, pc, inst, out), // OP_FNEG
+        180 -> emit_float_unary(plan, pc, inst, out), // OP_FSQRT
         94 -> emit_ffma(plan, pc, inst, out), // OP_FFMA
         95 -> emit_fcmp(ir, plan, pc, inst, out), // OP_FCMP
         96 -> emit_fcvt(ir, plan, pc, inst, out), // OP_FCVT
@@ -4979,7 +4980,7 @@ machine emit_a64_inst(
             _ -> |enc|::a64_store_fp_val(plan, pc, REG_V0, inst.dst, is_f64, out)
         }
     }
-    machine emit_fneg(
+    machine emit_float_unary(
         plan: @|ra|::RegAllocPlan,
         pc: u64,
         inst: |psi|::Inst,
@@ -5002,8 +5003,9 @@ machine emit_a64_inst(
         };
         ok0 && emit_word(
             out,
-            match is_f64 {
-                true -> enc_fneg_d(vd, vn),
+            match {
+                inst.op == |psi|::OP_FSQRT -> |enc|::enc_fsqrt(vd, vn, is_f64),
+                is_f64 -> enc_fneg_d(vd, vn),
                 _ -> enc_fneg_s(vd, vn)
             }
         ) && match dr != |ra|::REG_NONE {

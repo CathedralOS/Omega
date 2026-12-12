@@ -367,9 +367,16 @@ impl<'a> Storage<'a> {
                 });
             }
         }
-        owners
-            .sort_by(|left, right| (left.root, &left.segments).cmp(&(right.root, &right.segments)));
-        owners.dedup();
+        if owners.len() > 1 {
+            if !owners.is_sorted_by(|left, right| {
+                (left.root, &left.segments) <= (right.root, &right.segments)
+            }) {
+                owners.sort_by(|left, right| {
+                    (left.root, &left.segments).cmp(&(right.root, &right.segments))
+                });
+            }
+            owners.dedup();
+        }
         let (block, up_to) = self
             .graph
             .locate(ProgramPoint::AfterOperation(operation.id))?;
@@ -625,10 +632,16 @@ impl<'a> Storage<'a> {
                 )?;
             }
         }
-        owners.sort_by(|(_, left), (_, right)| {
-            (left.root, &left.segments).cmp(&(right.root, &right.segments))
-        });
-        owners.dedup();
+        if owners.len() > 1 {
+            if !owners.is_sorted_by(|(_, left), (_, right)| {
+                (left.root, &left.segments) <= (right.root, &right.segments)
+            }) {
+                owners.sort_by(|(_, left), (_, right)| {
+                    (left.root, &left.segments).cmp(&(right.root, &right.segments))
+                });
+            }
+            owners.dedup();
+        }
         for (block, owner) in owners {
             let Shape::Typed(data) = self.shape(&owner, concerns)? else {
                 continue;
@@ -667,8 +680,12 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        premises.sort();
-        premises.dedup();
+        if premises.len() > 1 {
+            if !premises.is_sorted() {
+                premises.sort();
+            }
+            premises.dedup();
+        }
         Ok(premises)
     }
 

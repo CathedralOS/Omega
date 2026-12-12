@@ -202,18 +202,30 @@ machine zero_bool_buf(
     }
 }
 
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
 machine push_incoming_edges(
     incoming_edges: @[u64],
     start: u64,
     count: u64,
     offset: u64,
     node_count: u64,
+    seen: @[bool],
     worklist: @mutable [u64],
     work_len: u64
 ) -> u64
     requires start <= incoming_edges.length
     requires count <= incoming_edges.length - start
     requires offset <= count
+    requires node_count <= seen.length
     requires work_len <= worklist.length
     ensures result <= worklist.length
     terminates by count - offset
@@ -222,12 +234,16 @@ machine push_incoming_edges(
         false -> work_len,
         true -> {
             let next_node: u64 = incoming_edges[start + offset];
-            match next_node < node_count && work_len < worklist.length {
-                true -> {
-                    worklist[work_len] = next_node;
-                    push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, worklist, work_len + 1u64)
-                },
-                false -> push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, worklist, work_len)
+            match next_node < node_count && next_node < seen.length && work_len < worklist.length {
+                true ->
+                    match seen[next_node] {
+                        true -> push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len),
+                        false -> {
+                            worklist[work_len] = next_node;
+                            push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len + 1u64)
+                        }
+                    },
+                false -> push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len)
             }
         }
     }
@@ -307,6 +323,7 @@ machine view_arrival_dfs_step(
                                                                                 node.incoming_count,
                                                                                 0u64,
                                                                                 node_count,
+                                                                                seen,
                                                                                 worklist,
                                                                                 top_pos
                                                                             );
@@ -336,7 +353,13 @@ machine view_arrival_dfs_step(
                                                                                     match src.has_element_view_type && src.element_type_id == node.element_type_id {
                                                                                         false -> false,
                                                                                         true -> {
-                                                                                            worklist[top_pos] = node.op_source_node;
+                                                                                            let next_len: u64 = match seen[node.op_source_node] {
+                                                                                                true -> top_pos,
+                                                                                                false -> {
+                                                                                                    worklist[top_pos] = node.op_source_node;
+                                                                                                    top_pos + 1u64
+                                                                                                }
+                                                                                            };
                                                                                             view_arrival_dfs_step(
                                                                                                 nodes,
                                                                                                 node_count,
@@ -344,7 +367,7 @@ machine view_arrival_dfs_step(
                                                                                                 target_element,
                                                                                                 seen,
                                                                                                 worklist,
-                                                                                                top_pos + 1u64,
+                                                                                                next_len,
                                                                                                 entered,
                                                                                                 steps_left - 1u64
                                                                                             )
@@ -387,7 +410,8 @@ public machine view_arrives_with_element(
         true -> {
             let _z: u64 = zero_bool_buf(seen, node_count, 0u64);
             worklist[0u64] = start_node;
-            view_arrival_dfs_step(nodes, node_count, incoming_edges, target_element, seen, worklist, 1u64, false, 1000u64)
+            let step_limit: u64 = saturating_add_u64(saturating_add_u64(node_count, node_count), saturating_add_u64(incoming_edges.length, 1u64));
+            view_arrival_dfs_step(nodes, node_count, incoming_edges, target_element, seen, worklist, 1u64, false, step_limit)
         }
     }
 }
