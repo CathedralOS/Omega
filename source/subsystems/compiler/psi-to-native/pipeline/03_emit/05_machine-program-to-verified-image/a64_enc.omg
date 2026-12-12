@@ -244,6 +244,30 @@ public machine enc_mul(
     w as - |numeric_policy|::Wrapping
 }
 
+// SMULH/UMULH share MUL's operand fields. The operation bits select
+// the signed or unsigned high word of the full product.
+public machine enc_mul_high(
+    destination: u32,
+    left: u32,
+    right: u32,
+    signed: bool
+) -> u32 {
+    let operation: u32 = match signed {
+        true -> 0x00400000u32,
+        _ -> 0x00C00000u32
+    };
+    enc_mul(destination, left, right) | operation
+}
+
+// CMP high, low, ASR #63 compares the high word with the sign extension
+// of the low word. Equal means the signed product fits in one word.
+public machine enc_cmp_sign_extension(
+    high: u32,
+    low: u32
+) -> u32 {
+    enc_cmp(high, low) | 0x0080FC00u32
+}
+
 public machine enc_madd(
     rd: u32,
     rn: u32,

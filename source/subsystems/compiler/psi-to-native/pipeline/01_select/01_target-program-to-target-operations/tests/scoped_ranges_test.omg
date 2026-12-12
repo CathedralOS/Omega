@@ -239,6 +239,23 @@ machine t1_value_range_transfer_algebra(
     ) && div_ok.some && |vr|::value_range_eq(div_ok.value, vr_of(0i64, 31i64)) && rem_ok.some && |vr|::value_range_eq(rem_ok.value, vr_of(0i64, 7i64))
         && |vr|::value_range_eq(shl_ok, vr_of(0i64, 1020i64)) && |vr|::value_range_eq(shl_ovf, uc);
 
+    let signed_byte: |vr|::ValueRange = vr_of(-128i64, 127i64);
+    let minus_one: |vr|::ValueRange = vr_of(-1i64, -1i64);
+    let minimum: |vr|::ValueRange = vr_of(-128i64, -128i64);
+    let maximum: |vr|::ValueRange = vr_of(127i64, 127i64);
+    let upper: |vr|::ValueRange = |vr|::ValueRange { min: uc.max, max: uc.max };
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_mul(upper, upper, uc), upper));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_mul(vr_of(-32i64, 10i64), vr_of(2i64, 5i64), signed_byte), vr_of(-128i64, 50i64)));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_div(minimum, minus_one, signed_byte), maximum));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_rem(minimum, minus_one, signed_byte), vr_of(0i64, 0i64)));
+    let negative: |vr|::ValueRange = vr_of(-4i64, -2i64);
+    let mixed: |vr|::ValueRange = vr_of(-20i64, 13i64);
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_div(mixed, negative, signed_byte), vr_of(-6i64, 10i64)));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_rem(mixed, negative, signed_byte), vr_of(-3i64, 3i64)));
+    let unknown: |vr|::ValueRange = vr_of(-1i64, 1i64);
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_div(mixed, unknown, signed_byte), signed_byte));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_rem(mixed, unknown, signed_byte), signed_byte));
+
     // Branch-guard refinements.
     let c0: |vr|::ValueRange = vr_of(0i64, 0i64);
     let c255: |vr|::ValueRange = vr_of(255i64, 255i64);
@@ -255,6 +272,48 @@ machine t1_value_range_transfer_algebra(
     );
 
     require_true(union_ok && widen_ok && and_ok && or_xor_ok && shr_ok && arith_ok && refine_ok);
+}
+
+machine saturating_arithmetic_from_psi(
+    ir: @mutable |psi|::TerminalMachine,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |vr|::machine_ranges_init(ranges);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_I64;
+
+    let minimum: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 9223372036854775808u64);
+    let minus_one: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 18446744073709551615u64);
+    let product: u64 = emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_I64, minimum, minus_one, |psi|::ARITH_SAT);
+    let wrapped: u64 = emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_I64, minimum, minus_one, |psi|::ARITH_WRAP);
+    let quotient: u64 = emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, minimum, minus_one, |psi|::ARITH_SAT);
+    let remainder: u64 = emit_val(ir, |psi|::OP_MOD_TRAP, |psi|::TY_I64, minimum, minus_one, |psi|::ARITH_SAT);
+    let last: u64 = emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: remainder, arg1: 0, imm: 0, src_tok: 0 });
+    set_block(ir, 1, 1, last);
+    |sel01|::analyze_scoped_ranges(ir, ranges, scoped);
+    let maximum: |vr|::ValueRange = vr_of(9223372036854775807i64, 9223372036854775807i64);
+    let carrier: |vr|::OptValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8);
+    require_true(carrier.some);
+    expect_range(scoped, product, maximum);
+    expect_range(scoped, wrapped, carrier.value);
+    expect_range(scoped, quotient, maximum);
+    expect_range(scoped, remainder, vr_of(0i64, 0i64));
+
+    machine expect_range(
+        scoped: @|sr|::ScopedValueRanges,
+        value_id: u64,
+        expected: |vr|::ValueRange
+    )
+        crashes? Trap
+    {
+        let result: |vr|::OptValueRange = |sr|::scoped_def_range(scoped, value_id);
+        require_true(result.some && |vr|::value_range_eq(result.value, expected));
+    }
 }
 
 // Test 2: Masked & shifted SSA locals unlock `sdiv`/`srem` strength reduction,

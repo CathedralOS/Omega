@@ -3742,15 +3742,62 @@ machine emit_a64_inst(
         let sig: bool = |psi|::is_signed_type(bty);
         let ok0a: bool = |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out);
         let ok0: bool = ok0a && |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out);
+        transition {
+            !ok0 -> false,
+            kind == 3 && w == 64 && inst.imm == |psi|::ARITH_SAT -> emit_saturating_product(plan, pc, inst.dst, dr, sig, out),
+            _ -> emit_scalar_policy(plan, pc, inst, kind, dr, w, sig, out)
+        }
+    }
+
+    machine emit_saturating_product(
+        plan: @|ra|::RegAllocPlan,
+        pc: u64,
+        destination: u64,
+        assigned: u8,
+        signed: bool,
+        out: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        // Both operands are already in x16 and x17. A spilled result needs
+        // another scratch register. Save allocatable x9 in reserved d31.
+        let spilled: bool = assigned == |ra|::REG_NONE;
+        let low: u32 = match spilled {
+            true -> REG_X9,
+            _ -> assigned as u32
+        };
+        let saved: bool = !spilled || emit_word(out, enc_fmov_x_to_d(REG_V31, REG_X9));
+        let product: bool = saved && emit_word(out, enc_mul(low, REG_X16, REG_X17)) && emit_word(out, |enc|::enc_mul_high(REG_X16, REG_X16, REG_X17, signed));
+        let bounds: bool = product && match signed {
+            true ->
+                // Sign of the high word chooses MAX or MIN on overflow.
+                emit_word(out, |enc|::enc_cmp_sign_extension(REG_X16, low)) && emit_word(out, enc_sbfm(REG_X16, REG_X16, 63, 63)) && emit_word(
+                    out,
+                    enc_movn(REG_X17, 32768, 3)
+                ) && emit_word(out, |enc|::enc_eor(REG_X16, REG_X16, REG_X17)),
+            _ -> emit_word(out, enc_cmp_imm(REG_X16, 0)) && emit_word(out, enc_movn(REG_X16, 0, 0))
+        };
+        let selected: bool = bounds && emit_word(out, enc_csel(low, low, REG_X16, COND_EQ));
+        selected && match spilled {
+            true -> |enc|::a64_store_gpr_val(plan, pc, low, destination, out) && emit_word(out, enc_fmov_d_to_x(REG_X9, REG_V31)),
+            _ -> true
+        }
+    }
+
+    machine emit_scalar_policy(
+        plan: @|ra|::RegAllocPlan,
+        pc: u64,
+        inst: |psi|::Inst,
+        kind: u8,
+        dr: u8,
+        w: u64,
+        sig: bool,
+        out: @mutable |obuf|::OutputBuffer
+    ) -> bool {
         let alu: u32 = match kind {
             1 -> enc_add_reg(REG_X9, REG_X16, REG_X17),
             2 -> enc_sub_reg(REG_X9, REG_X16, REG_X17),
             _ -> enc_mul(REG_X9, REG_X16, REG_X17)
         };
-        let ok_alu: bool = match ok0 {
-            true -> emit_word(out, alu),
-            _ -> false
-        };
+        let ok_alu: bool = emit_word(out, alu);
         let ok_pol: bool = match ok_alu {
             true ->
                 match inst.imm == |psi|::ARITH_WRAP {
