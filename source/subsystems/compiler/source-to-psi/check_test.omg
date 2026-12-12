@@ -4503,6 +4503,30 @@ machine check_ws_loop_nested_bounds(
     require_true(!compile_and_check_mono(invalid_upper, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_skip_line_comment_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine skip_line_comment(src: @[u8], idx: u64) -> u64 requires idx <= src.length ensures result >= idx && result <= src.length terminates by src.length - idx { transition { idx < 1000000000 && idx + 16 <= src.length -> { let mask: u32 = mask_stub(src, idx); transition mask != 0u32 { true -> { let off: u64 = ((tz_stub(mask)) as u64) & 15; transition off < 16 && idx + off + 1 <= src.length { true -> { idx + off + 1 }, _ -> src.length } }, _ -> skip_line_comment(src, idx + 16) } }, idx < src.length -> { transition src[idx] == 10 { true -> { idx + 1 }, _ -> skip_line_comment(src, idx + 1) } }, _ -> idx } } machine mask_stub(src: @[u8], idx: u64) -> u32 requires idx < 1000000000, idx + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(compile_and_check_mono(valid, ts, prog, mono, ir, cs) && cs.ok);
+
+    let invalid_lower: @[u8] = "machine skip_line_comment(src: @[u8], idx: u64) -> u64 requires idx <= src.length ensures result > idx && result <= src.length terminates by src.length - idx { transition { idx < 1000000000 && idx + 16 <= src.length -> { let mask: u32 = mask_stub(src, idx); transition mask != 0u32 { true -> { let off: u64 = ((tz_stub(mask)) as u64) & 15; transition off < 16 && idx + off + 1 <= src.length { true -> { idx + off + 1 }, _ -> src.length } }, _ -> skip_line_comment(src, idx + 16) } }, idx < src.length -> { transition src[idx] == 10 { true -> { idx + 1 }, _ -> skip_line_comment(src, idx + 1) } }, _ -> idx } } machine mask_stub(src: @[u8], idx: u64) -> u32 requires idx < 1000000000, idx + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(!compile_and_check_mono(invalid_lower, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+
+    let invalid_upper: @[u8] = "machine skip_line_comment(src: @[u8], idx: u64) -> u64 requires idx <= src.length ensures result >= idx && result < src.length terminates by src.length - idx { transition { idx < 1000000000 && idx + 16 <= src.length -> { let mask: u32 = mask_stub(src, idx); transition mask != 0u32 { true -> { let off: u64 = ((tz_stub(mask)) as u64) & 15; transition off < 16 && idx + off + 1 <= src.length { true -> { idx + off + 1 }, _ -> src.length } }, _ -> skip_line_comment(src, idx + 16) } }, idx < src.length -> { transition src[idx] == 10 { true -> { idx + 1 }, _ -> skip_line_comment(src, idx + 1) } }, _ -> idx } } machine mask_stub(src: @[u8], idx: u64) -> u32 requires idx < 1000000000, idx + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(!compile_and_check_mono(invalid_upper, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+
+    let invalid_sub: @[u8] = "machine skip_line_comment(src: @[u8], idx: u64) -> u64 requires idx <= src.length ensures result >= idx && result <= src.length terminates by src.length - idx { transition { idx < 1000000000 && idx + 16 <= src.length -> { let mask: u32 = mask_stub(src, idx); transition mask != 0u32 { true -> { let off: u64 = ((tz_stub(mask)) as u64) & 15; transition off < 16 && idx + off >= 1 && idx + off <= src.length { true -> { idx + off - 1 }, _ -> src.length } }, _ -> skip_line_comment(src, idx + 16) } }, idx < src.length -> { transition src[idx] == 10 { true -> { idx + 1 }, _ -> skip_line_comment(src, idx + 1) } }, _ -> idx } } machine mask_stub(src: @[u8], idx: u64) -> u32 requires idx < 1000000000, idx + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(!compile_and_check_mono(invalid_sub, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_pos_const_add(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

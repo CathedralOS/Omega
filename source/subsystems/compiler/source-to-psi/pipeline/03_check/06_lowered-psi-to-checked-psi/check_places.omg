@@ -1409,10 +1409,7 @@ public machine check_store_inst(
         cs.slice_len_val[pid] = stored_slice_length(ir, cs, vid, idx);
         let ple_rhs: u64 = find_store_le_rhs(ir, cs, pid, vid);
         cs.place_le_val[slot] = (ple_rhs & 65535) as u16;
-        let pge_lhs: u64 = match cs.rel_le_count > 0 || cs.rel_count > 0 {
-            true -> find_store_ge_lhs(ir, cs, pid, vid),
-            _ -> 0
-        };
+        let pge_lhs: u64 = find_store_ge_lhs(ir, cs, pid, vid);
         cs.place_ge_val[slot] = (pge_lhs & 65535) as u16;
         match cs.elem_cnt > 0 {
             true -> |crel|::invalidate_elem_cache_place(pid, cs),
@@ -1818,7 +1815,55 @@ public machine check_store_inst(
         requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
         terminates?
     {
-        scan_ge_le(ir, cs, pid, vid, 0)
+        let direct: u64 = find_rel_ge_lhs(ir, cs, pid, vid);
+        transition direct > 0 {
+            true -> direct,
+            _ -> find_decomposed_ge_lhs(ir, cs, pid, vid)
+        }
+        machine find_decomposed_ge_lhs(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            pid: u64,
+            vid: u64
+        ) -> u64
+            requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
+            terminates?
+        {
+            let decomposed: |crel|::DecomposedOff = |crel|::decompose_add_const(ir, cs, vid);
+            let base: u64 = decomposed.base;
+            let has_nonneg_offset: bool = base > 0 && base < |psi|::MAX_VALS && base != vid && decomposed.off.neg == 0;
+            transition has_nonneg_offset {
+                true -> from_base(ir, cs, pid, base),
+                _ -> 0
+            }
+        }
+        machine from_base(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            pid: u64,
+            base: u64
+        ) -> u64
+            requires pid < |psi|::MAX_PLACES, base < |psi|::MAX_VALS
+            terminates?
+        {
+            let rel_bound: u64 = find_rel_ge_lhs(ir, cs, pid, base);
+            transition {
+                rel_bound > 0 -> rel_bound,
+                !is_const_int_bound(ir, base) && !|crel|::val_reads_place(ir, base, pid) -> base,
+                _ -> 0
+            }
+        }
+        machine find_rel_ge_lhs(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            pid: u64,
+            target: u64
+        ) -> u64
+            requires pid < |psi|::MAX_PLACES, target < |psi|::MAX_VALS
+            terminates?
+        {
+            scan_ge_le(ir, cs, pid, target, 0)
+        }
         machine scan_ge_le(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
