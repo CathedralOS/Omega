@@ -3,8 +3,7 @@ use components.omg as cp;
 
 public trait Stage05MachineShapeAndComponentsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -24,7 +23,6 @@ machine require_ok(
 public machine test_served_and_declaration()
     satisfies Stage05MachineShapeAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|sh|::DeferredRefusalRow; 4] = [
         |sh|::DeferredRefusalRow {
@@ -118,7 +116,6 @@ public machine test_served_and_declaration()
 public machine test_machine_shape_modes()
     satisfies Stage05MachineShapeAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let params: [|sh|::TypeParamRow; 3] = [
         |sh|::TypeParamRow {
@@ -269,7 +266,6 @@ public machine test_machine_shape_modes()
 public machine test_generic_scope_and_maps()
     satisfies Stage05MachineShapeAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let map_a: |cp|::ConformanceMapRow = |cp|::ConformanceMapRow {
         owner_symbol: 50u64,
@@ -332,7 +328,6 @@ public machine test_generic_scope_and_maps()
 public machine test_private_contracts_and_outcomes()
     satisfies Stage05MachineShapeAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|cp|::MachineComponentRow; 4] = [
         |cp|::MachineComponentRow {

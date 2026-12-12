@@ -3,8 +3,7 @@ use provider_selection_validation.omg;
 
 public trait Stage05SumDisposalAndSelectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_case_cleanup_transitive_propagation()
     satisfies Stage05SumDisposalAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Type 1: Sum needing component cleanup.
     // Type 2: Record holding a non-erased field of Type 1.
@@ -119,7 +117,6 @@ public machine test_case_cleanup_transitive_propagation()
 public machine test_subset_filtered_machine_eligibility()
     satisfies Stage05SumDisposalAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable machines: [|sum_disposal_reachability|::MachinePlaceSpan; 3];
     machines[0u64] = |sum_disposal_reachability|::MachinePlaceSpan { place_start: 0u32, place_count: 1u32 };
@@ -158,7 +155,6 @@ public machine test_subset_filtered_machine_eligibility()
 public machine test_provider_selection_validation()
     satisfies Stage05SumDisposalAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|provider_selection_validation|::SourceProviderRow; 2];
     rows[0u64] = |provider_selection_validation|::SourceProviderRow {
@@ -206,7 +202,6 @@ public machine test_provider_selection_validation()
 public machine test_realization_symbol_binary_lookup()
     satisfies Stage05SumDisposalAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|provider_selection_validation|::RealizationMachineEntry; 3];
     entries[0u64] = |provider_selection_validation|::RealizationMachineEntry { realization_symbol: 100u32, machine_identifier: 7u32 };

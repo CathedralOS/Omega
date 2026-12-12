@@ -122,7 +122,7 @@ machine select_served_loop(
     first_non_violation_code: u64
 ) -> ServedResult
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     match idx >= rows.length {
         true ->
@@ -156,9 +156,7 @@ public machine select_served_refusal(
     rows: @[DeferredRefusalRow],
     decl_symbol: u64,
     has_alternative: bool
-) -> ServedResult
-    terminates?
-{
+) -> ServedResult {
     select_served_loop(rows, decl_symbol, has_alternative, 0u64, false, 0u64)
 }
 
@@ -197,7 +195,7 @@ machine scan_params_range_loop(
 ) -> ParamScanResult
     requires cur <= end && end <= params.length
     requires type_count <= 1000000u64
-    terminates?
+    terminates by end - cur
 {
     match cur >= end {
         true -> ParamScanResult {
@@ -227,7 +225,7 @@ machine check_enclosing_eligible_loop(
     end: u64
 ) -> bool
     requires cur <= end && end <= params.length
-    terminates?
+    terminates by end - cur
 {
     match cur >= end {
         true -> true,
@@ -243,9 +241,7 @@ machine check_shape_parameters(
     params: @[TypeParamRow],
     input: MachineShapeInput,
     effective_reading: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let own_bad: bool = input.own_param_start > params.length || input.own_param_len > params.length - input.own_param_start || ((input.own_param_len == 0u64) != input.own_param_span_empty);
     match own_bad {
         true -> STATUS_FOREIGN,
@@ -324,9 +320,7 @@ machine check_shape_parameters(
 public machine validate_machine_shape(
     params: @[TypeParamRow],
     input: MachineShapeInput
-) -> u64
-    terminates?
-{
+) -> u64 {
     let effective_reading: u64 = match input.rigid_mode && input.reading_kind == READING_IMPLEMENTATION {
         true -> READING_GENERIC_ENTRY,
         false -> input.reading_kind
