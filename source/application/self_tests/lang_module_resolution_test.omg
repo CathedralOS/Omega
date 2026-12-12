@@ -34,6 +34,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_stream.omg as pl_stm;
@@ -760,15 +761,15 @@ machine g5_build_parsing(
     // 1. Multi-token bind receiver, 6-target (windows_arm64/macos_x86_64), {dep}/api.omg in build.omg, select_provider, let-bound Package name
     let b1: @[u8] = "use {dep}/api.omg as api; machine build(builder: @mutable BuildPlan) { let pkg_name: @[u8] = \"my_pkg\"; builder.product = BuildProduct::Package { name: pkg_name }; Build::select_provider::<|api|::Slot, |api|::Prov>(builder, linux_x86_64, CompositionMode::Independent); Build::bind(cfg.builder, windows_arm64::ProgramEntry, |api|::main); Build::bind(cfg.builder, macos_x86_64::ProgramEntry, |api|::main); }";
     let w1: bool = write_pool_src(@mutable pool, b1) && |lex|::lex_slice(@pool.buf[0..b1.length], ts);
-    |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable info);
     let want_tgts: u8 = |cli|::target_bit(|cli|::TGT_WINDOWS_ARM64) | |cli|::target_bit(|cli|::TGT_MACOS_X86_64);
-    let ok_b1: bool = w1 && ts.ok && buses.count == 1 && buses.pkg_l[0] == 3 && !info.has_bad_build_pkg_use && info.is_package && info.has_pkg_name
-        && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
+    let ok_b1: bool = w1 && ts.ok && buses.imports.count == 1 && buses.imports.entries[0].root_len == 3 && !info.has_bad_build_pkg_use && info.is_package
+        && info.has_pkg_name && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
 
     // 2. SharedLibrary + Workspace non-app products
     let b2: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::SharedLibrary { name: \"lib\" }; }";
     let w2: bool = write_pool_src(@mutable pool, b2) && |lex|::lex_slice(@pool.buf[0..b2.length], ts);
-    |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable info);
     let ok_sh: bool = w2 && ts.ok && info.is_non_app_product;
 
     // 3. Source::Path + with_alias positive; Source::Git { repository, commit } arbitrary field order; positional Source::Git(...) negative
@@ -816,7 +817,7 @@ machine g5_build_parsing_b(
     // 5. Bug 1: All 6 hosted targets store distinct per-target (alias, fn) bindings without Windows overwrite
     let b_all6: @[u8] = "use lx.omg as lx; use la.omg as la; use ma.omg as ma; use mx.omg as mx; use wx.omg as wx; use wa.omg as wa; machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"app\" }; Build::bind(b, linux_x86_64::ProgramEntry, |lx|::f1); Build::bind(b, linux_arm64::ProgramEntry, |la|::f2); Build::bind(b, macos_arm64::ProgramEntry, |ma|::f3); Build::bind(b, macos_x86_64::ProgramEntry, |mx|::f4); Build::bind(b, windows_x86_64::ProgramEntry, |wx|::f5); Build::bind(b, windows_arm64::ProgramEntry, |wa|::f6); }";
     let wa6: bool = write_pool_src(@mutable pool, b_all6) && |lex|::lex_slice(@pool.buf[0..b_all6.length], ts);
-    |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable info);
     let t_lx: u64 = |cli|::TGT_LINUX_X86_64 as u64;
     let t_la: u64 = |cli|::TGT_LINUX_ARM64 as u64;
     let t_ma: u64 = |cli|::TGT_MACOS_ARM64 as u64;
@@ -1144,6 +1145,31 @@ machine modres_g5_build_parsing(
     terminates?
 {
     |fix|::require_true(g5_build_parsing(ts));
+}
+
+machine build_imports_preserve_late_qualifiers(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable uses: |pl_pool|::BuildUseMap;
+    mutable info: |pl_pool|::BuildParseInfo;
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    let src: @[u8] = "use p0.omg; use p1.omg; use p2.omg; use p3.omg; use p4.omg; use p5.omg; use p6.omg; use p7.omg; use p8.omg; use p9.omg; use p10.omg; use p11.omg; use p12.omg; use p13.omg; use p14.omg; use p15.omg; use {omega}/language/core/memory/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); }";
+    |fix|::require_true(|lex|::lex_slice(src, ts));
+    |pl_deps|::inspect_build_tokens(src, ts, @mutable uses, @mutable info);
+    |fix|::require_true(!info.has_bad_build_pkg_use && uses.imports.count == 17 && uses.imports.entries[16].effective_len == 5);
+    |fix|::require_true(|cli|::parse_build_file(src, ts, @mutable cfg, @mutable providers) && cfg.imports.count == 17 && providers.admitted_unsafe_mask == 64);
+
+    // A bundled import still reserves its name before dependency filtering.
+    let duplicate: @[u8] = "use {system}/time_host.omg; use local.omg as time_host; machine build(builder: @mutable BuildPlan) {}";
+    |fix|::require_true(|lex|::lex_slice(duplicate, ts));
+    |pl_deps|::inspect_build_tokens(duplicate, ts, @mutable uses, @mutable info);
+    |fix|::require_true(info.has_bad_build_pkg_use);
+    |fix|::require_true(!|cli|::parse_build_file(duplicate, ts, @mutable cfg, @mutable providers) && cfg.err_code == |arena|::CHK_IMPORT_DUP_ALIAS);
 }
 
 machine modres_g5_build_parsing_b(

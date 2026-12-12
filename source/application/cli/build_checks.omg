@@ -1,3 +1,4 @@
+use cli/build_imports.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 // Focused build-time and check-time enforcement helpers for the Omega CLI.
 // Keeps `standalone.omg` and `standalone_build.omg` below the 3,000-line ratchet.
@@ -1350,37 +1351,6 @@ public machine pol_resolve_all_nat(
         }
     }
 
-    machine find_use_alias(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        as0: u64,
-        al0: u64,
-        k: u64
-    ) -> u64
-        terminates?
-    {
-        transition k < cfg.use_count && k < 16 {
-            true -> chk_ua(bsrc, cfg, as0, al0, k),
-            _ -> 16
-        }
-        machine chk_ua(
-            bsrc: @[u8],
-            cfg: @|sa_cor|::BuildConfig,
-            as0: u64,
-            al0: u64,
-            k: u64
-        ) -> u64
-            requires k < 16
-            terminates?
-        {
-            let u: |sa_cor|::BuildUseEntry = cfg.uses[k];
-            transition u.alias_len > 0 && |sa_cor|::spans_eq2(bsrc, u.alias_start, u.alias_len, bsrc, as0, al0) {
-                true -> k,
-                _ -> find_use_alias(bsrc, cfg, as0, al0, k + 1)
-            }
-        }
-    }
-
     machine active_entry_did(
         bsrc: @[u8],
         cfg: @|sa_cor|::BuildConfig,
@@ -1532,10 +1502,7 @@ public machine pol_resolve_all_nat(
     {
         let as0: u64 = cfg.nat_slot_alias_start[k];
         let al0: u64 = cfg.nat_slot_alias_len[k];
-        let uidx: u64 = match al0 > 0 {
-            true -> find_use_alias(bsrc, cfg, as0, al0, 0),
-            _ -> 16
-        };
+        let uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, as0, al0);
         let slot_did: u64 = find_bnd_decl(bsrc, cfg, k, uidx, psrc, prog, 1);
         let req_did: u64 = match slot_did > 0 {
             true -> find_req_op(bsrc, cfg, k, psrc, prog, slot_did, 1),
@@ -2390,20 +2357,14 @@ public machine pol_check_provider_cycles_cfg(
                 match |sa_cor|::is_m_reachable(cfg, cfg.sel_owner_m[k]) && (bt == 0 || bt == tgt) {
                     true -> {
                         let s_al: u64 = cfg.sel_slot_alias_len[k];
-                        let s_u: u64 = match s_al > 0 {
-                            true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.sel_slot_alias_start[k], s_al, 0),
-                            _ -> 16
-                        };
+                        let s_u: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_slot_alias_start[k], s_al);
                         let i_al: u64 = cfg.sel_impl_alias_len[k];
-                        let i_u: u64 = match i_al > 0 {
-                            true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.sel_impl_alias_start[k], i_al, 0),
-                            _ -> 16
-                        };
-                        let s_did: u64 = match s_al == 0 || s_u < 16 {
+                        let i_u: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_impl_alias_start[k], i_al);
+                        let s_did: u64 = match s_al == 0 || s_u < |arena|::MAX_IMPORTS {
                             true -> |sa_bld|::pol_find_slot_decl(bsrc, cfg, s_al, s_u, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1),
                             _ -> 0
                         };
-                        let i_did: u64 = match s_did > 0 && (i_al == 0 || i_u < 16) {
+                        let i_did: u64 = match s_did > 0 && (i_al == 0 || i_u < |arena|::MAX_IMPORTS) {
                             true -> find_sat_for_slot(bsrc, cfg, i_al, i_u, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], s_did, psrc, prog, 1),
                             _ -> 0
                         };

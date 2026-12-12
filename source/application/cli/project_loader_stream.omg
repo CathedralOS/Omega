@@ -1358,7 +1358,7 @@ public machine register_build_deps(
                     true -> {
                         |pl_pool|::shift_toks(ts, bsrc_s);
                         |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable pinfo);
-                        dep_parse_ok = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable sub_deps);
+                        dep_parse_ok = !pinfo.has_bad_build_pkg_use && |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable sub_deps);
                     },
                     _ -> {
                         dep_parse_ok = false;

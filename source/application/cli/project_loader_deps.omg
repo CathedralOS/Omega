@@ -1,3 +1,5 @@
+use cli/build_imports.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
 // Project loader dependency discovery and disk loading.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -363,7 +365,7 @@ public machine inspect_build_tokens(
 )
     terminates?
 {
-    uses.count = 0;
+    uses.imports.count = 0;
     info.has_interp_entry = false;
     info.interp_s = 0;
     info.interp_l = 0;
@@ -389,6 +391,7 @@ public machine inspect_build_tokens(
     info.sp_count = 0;
     clear_tgt_binds(info, 0);
     walk(buf, ts, 1, uses, info);
+    retain_dependencies(buf, @mutable uses.imports, 0, 0);
 
     machine clear_tgt_binds(
         info: @mutable |pl_pool|::BuildParseInfo,
@@ -437,7 +440,7 @@ public machine inspect_build_tokens(
     {
         let t: |lex|::Token = ts.tokens[i];
         transition {
-            |pl_pool|::is_import_use_tok(ts, i) -> parse_buse(buf, ts, i + 1, uses, info),
+            |pl_pool|::is_import_use_tok(ts, i) -> parse_buse(buf, ts, i, uses, info),
             t.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, t.start, t.len, "Build") -> check_bind(buf, ts, i, uses, info),
             t.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, t.start, t.len, "BuildProduct") -> check_product(buf, ts, i, uses, info),
             _ -> walk(buf, ts, i + 1, uses, info)
@@ -450,192 +453,56 @@ public machine inspect_build_tokens(
         uses: @mutable |pl_pool|::BuildUseMap,
         info: @mutable |pl_pool|::BuildParseInfo
     )
-        requires i < 4091
-        terminates?
-    {
-        transition ts.tokens[i].kind == |lex|::TOK_LBRACE {
-            true -> check_buse_pkg(buf, ts, i + 1, uses, info),
-            _ -> scan_brel_pkg(buf, ts, i, 0, 0, ts.tokens[i].start, i, uses, info)
-        }
-    }
-    machine check_buse_pkg(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
-        requires i < 4092
-        terminates?
-    {
-        let shape_ok: bool = i < 4086 && i + 3 <= ts.count && ts.tokens[i].kind == |lex|::TOK_IDENT && ts.tokens[i + 1].kind == |lex|::TOK_RBRACE
-            && ts.tokens[i + 2].kind == |lex|::TOK_SLASH;
-        let is_omega: bool = shape_ok && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i].start, ts.tokens[i].len, "omega");
-        let is_omega_lang: bool = is_omega && i + 3 < ts.count && ts.tokens[i + 3].kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(
-            buf,
-            ts.tokens[i + 3].start,
-            ts.tokens[i + 3].len,
-            "language"
-        );
-        let is_bundled: bool = shape_ok && ((is_omega && !is_omega_lang) || |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i].start, ts.tokens[i].len, "system"));
-        transition {
-            is_bundled -> skip_semi(buf, ts, i, uses, info),
-            shape_ok -> scan_brel_pkg(buf, ts, i + 3, ts.tokens[i].start, ts.tokens[i].len, ts.tokens[i + 3].start, i + 3, uses, info),
-            _ -> {
-                info.has_bad_build_pkg_use = true;
-                skip_semi(buf, ts, i, uses, info)
-            }
-        }
-    }
-    machine skip_semi(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
-        terminates?
-    {
-        transition i <= ts.count && i < 4090 {
-            true -> step_ss(buf, ts, i, uses, info),
-            _ -> walk(buf, ts, i, uses, info)
-        }
-    }
-    machine step_ss(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
         requires i < 4090
         terminates?
     {
-        transition ts.tokens[i].kind == |lex|::TOK_SEMI {
-            true -> walk(buf, ts, i + 1, uses, info),
-            _ -> skip_semi(buf, ts, i + 1, uses, info)
-        }
-    }
-    machine scan_brel_pkg(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pkg_s: u64,
-        pkg_l: u64,
-        rel_s: u64,
-        last_i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
-        terminates?
-    {
-        transition cur <= ts.count && cur < 4090 {
-            true -> step_br(buf, ts, cur, pkg_s, pkg_l, rel_s, last_i, uses, info),
-            _ -> walk(buf, ts, cur, uses, info)
-        }
-    }
-    machine step_br(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pkg_s: u64,
-        pkg_l: u64,
-        rel_s: u64,
-        last_i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
-        requires cur < 4090
-        terminates?
-    {
-        let k: u16 = ts.tokens[cur].kind;
-        transition {
-            k == |lex|::TOK_SEMI -> rec_buse(buf, ts, cur + 1, pkg_s, pkg_l, rel_s, last_i, 0, 0, uses, info),
-            k == |lex|::TOK_AS && cur < 4088 && ts.tokens[cur + 1].kind == |lex|::TOK_IDENT ->
-                rec_buse(buf, ts, cur + 3, pkg_s, pkg_l, rel_s, last_i, ts.tokens[cur + 1].start, ts.tokens[cur + 1].len, uses, info),
-            _ -> scan_brel_pkg(buf, ts, cur + 1, pkg_s, pkg_l, rel_s, cur, uses, info)
-        }
-    }
-    machine rec_buse(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        next_i: u64,
-        pkg_s: u64,
-        pkg_l: u64,
-        rel_s: u64,
-        last_i: u64,
-        as_s: u64,
-        as_l: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
-        terminates?
-    {
-        match last_i < 4096 && uses.count < 16 {
-            true -> push_bu(buf, ts, pkg_s, pkg_l, rel_s, last_i, as_s, as_l, uses),
+        let parsed: |index_core|::ParsedImport = |build_imports|::read(buf, ts, i, @mutable uses.imports);
+        transition parsed.error == 0 {
+            true -> walk(buf, ts, parsed.next, uses, info),
             _ -> {
+                info.has_bad_build_pkg_use = true;
             }
-        };
-        transition {
-            _ -> walk(buf, ts, next_i, uses, info)
         }
     }
-    machine push_bu(
+
+    // Filter after alias validation so host-supplied modules participate in
+    // duplicate detection. Language imports still provide declarations.
+    machine retain_dependencies(
         buf: @[u8],
-        ts: @|lex|::TokenStream,
-        pkg_s: u64,
-        pkg_l: u64,
-        rel_s: u64,
-        last_i: u64,
-        as_s: u64,
-        as_l: u64,
-        uses: @mutable |pl_pool|::BuildUseMap
+        imports: @mutable |build_imports|::Imports,
+        i: u64,
+        kept: u64
     )
-        requires last_i < 4096, uses.count < 16
-        terminates?
+        requires kept <= i, i <= |arena|::MAX_IMPORTS
+        terminates by |arena|::MAX_IMPORTS - i
     {
-        let lt: |lex|::Token = ts.tokens[last_i];
-        let rel_e: u64 = match lt.start <= |pl_pool|::POOL_CAP && lt.len <= |pl_pool|::POOL_CAP - lt.start {
-            true -> lt.start + lt.len,
-            _ -> rel_s
-        };
-        let rel_l: u64 = match rel_e >= rel_s {
-            true -> rel_e - rel_s,
-            _ -> 0
-        };
-        let stem_s: u64 = |pl_pool|::filename_stem_in_buf(buf, rel_s, rel_l);
-        let stem_e: u64 = match rel_e >= 4 {
-            true -> rel_e - 4,
-            _ -> stem_s
-        };
-        let stem_l: u64 = match stem_e >= stem_s {
-            true -> stem_e - stem_s,
-            _ -> 0
-        };
-        let eff_s: u64 = match as_l > 0 {
-            true -> as_s,
-            _ -> stem_s
-        };
-        let eff_l: u64 = match as_l > 0 {
-            true -> as_l,
-            _ -> stem_l
-        };
-        let idx: u64 = uses.count;
-        match rel_l >= 5 && eff_l > 0 {
+        transition i < imports.count && i < |arena|::MAX_IMPORTS {
             true -> {
-                uses.pkg_s[idx] = pkg_s;
-                uses.pkg_l[idx] = pkg_l;
-                uses.alias_s[idx] = eff_s;
-                uses.alias_l[idx] = eff_l;
-                uses.rel_s[idx] = rel_s;
-                uses.rel_l[idx] = rel_l;
-                uses.count = idx + 1;
+                let binding: |index_core|::ImportBinding = imports.entries[i];
+                transition bundled(buf, binding) {
+                    true -> retain_dependencies(buf, imports, i + 1, kept),
+                    _ -> {
+                        imports.entries[kept] = binding;
+                        retain_dependencies(buf, imports, i + 1, kept + 1)
+                    }
+                }
             },
             _ -> {
+                imports.count = kept;
             }
-        };
+        }
     }
-    // Build::bind / Build::artifact_only / Build::bind_native / Build::select_provider / Build::await_provider
+
+    machine bundled(
+        buf: @[u8],
+        binding: |index_core|::ImportBinding
+    ) -> bool {
+        let system: bool = |index_core|::span_eq_lit(buf, binding.root_start, binding.root_len, "system");
+        let omega: bool = |index_core|::span_eq_lit(buf, binding.root_start, binding.root_len, "omega");
+        let language: bool = binding.rel_len >= 9 && |index_core|::span_eq_lit(buf, binding.rel_start, 9, "language/");
+        system || (omega && !language)
+    }
+
     machine check_bind(
         buf: @[u8],
         ts: @|lex|::TokenStream,

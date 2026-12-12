@@ -1,0 +1,72 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
+
+// Keep the file's import bindings intact. Loader package IDs are resolved
+// later and policy queries use the source spelling of the same binding.
+public data Imports {
+    count: u64;
+    entries: [|index_core|::ImportBinding; |arena|::MAX_IMPORTS];
+}
+
+public machine read(
+    src: @[u8],
+    tokens: @|lex|::TokenStream,
+    i: u64,
+    imports: @mutable Imports
+) -> |index_core|::ParsedImport
+    requires i < |lex|::TOK_CAP
+{
+    let parsed: |index_core|::ParsedImport = |index_core|::parse_import(src, tokens, i);
+    let binding: |index_core|::ImportBinding = parsed.binding;
+    let slot: u64 = imports.count;
+    transition {
+        parsed.error != 0 -> parsed,
+        find(src, imports, binding.effective_start, binding.effective_len) < |arena|::MAX_IMPORTS ->
+            |index_core|::ParsedImport {
+                error: |arena|::CHK_IMPORT_DUP_ALIAS,
+                position: binding.effective_start,
+                ..
+            },
+        slot < |arena|::MAX_IMPORTS -> {
+            imports.entries[slot] = binding;
+            imports.count = slot + 1;
+            parsed
+        },
+        _ -> |index_core|::ParsedImport {
+                error: |arena|::CHK_SLAB_CAPACITY,
+                position: binding.path_start,
+                ..
+            }
+    }
+}
+
+public machine find(
+    src: @[u8],
+    imports: @Imports,
+    start: u64,
+    length: u64
+) -> u64 {
+    walk(src, imports, start, length, 0)
+    machine walk(
+        src: @[u8],
+        imports: @Imports,
+        start: u64,
+        length: u64,
+        i: u64
+    ) -> u64
+        requires i <= |arena|::MAX_IMPORTS
+        terminates by |arena|::MAX_IMPORTS - i
+    {
+        transition i < imports.count && i < |arena|::MAX_IMPORTS {
+            true -> {
+                let binding: |index_core|::ImportBinding = imports.entries[i];
+                transition |index_core|::spans_eq(src, binding.effective_start, binding.effective_len, start, length) {
+                    true -> i,
+                    _ -> walk(src, imports, start, length, i + 1)
+                }
+            },
+            _ -> |arena|::MAX_IMPORTS
+        }
+    }
+}

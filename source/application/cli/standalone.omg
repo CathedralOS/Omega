@@ -1,3 +1,4 @@
+use cli/build_imports.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -195,17 +196,11 @@ machine pol_bind_one_sel(
         terminates?
     {
         let s_al: u64 = cfg.sel_slot_alias_len[k];
-        let s_uidx: u64 = match s_al > 0 {
-            true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.sel_slot_alias_start[k], s_al, 0),
-            _ -> 16
-        };
+        let s_uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_slot_alias_start[k], s_al);
         let i_al: u64 = cfg.sel_impl_alias_len[k];
-        let i_uidx: u64 = match i_al > 0 {
-            true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.sel_impl_alias_start[k], i_al, 0),
-            _ -> 16
-        };
-        let s_alias_ok: bool = s_al == 0 || s_uidx < 16;
-        let i_alias_ok: bool = i_al == 0 || i_uidx < 16;
+        let i_uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_impl_alias_start[k], i_al);
+        let s_alias_ok: bool = s_al == 0 || s_uidx < |arena|::MAX_IMPORTS;
+        let i_alias_ok: bool = i_al == 0 || i_uidx < |arena|::MAX_IMPORTS;
         let slot_cnt: u64 = match s_alias_ok {
             true -> |sa_bld|::pol_count_slot_matches(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1, 0),
             _ -> 0
@@ -218,12 +213,12 @@ machine pol_bind_one_sel(
             true -> |sa_bld|::pol_count_sidx_slot_matches(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], sidx),
             _ -> 0
         };
-        let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < 16 && slot_cnt == 0 && sidx_slot_cnt == 0 && |sa_cor|::pol_is_sys_use_path(
+        let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && slot_cnt == 0 && sidx_slot_cnt == 0 && |sa_cor|::pol_is_sys_use_path(
             bsrc,
-            cfg.uses[s_uidx]
-        ) && !|sa_bld|::pol_any_prog_file_matches_use(bsrc, cfg.uses[s_uidx], psrc, prog, 1) && (sidx.active == 0 || !|sa_bld|::pol_any_sidx_file_matches_use(
+            cfg.imports.entries[s_uidx]
+        ) && !|sa_bld|::pol_any_prog_file_matches_use(bsrc, cfg.imports.entries[s_uidx], psrc, prog, 1) && (sidx.active == 0 || !|sa_bld|::pol_any_sidx_file_matches_use(
             bsrc,
-            cfg.uses[s_uidx],
+            cfg.imports.entries[s_uidx],
             sidx,
             1
         ));
@@ -479,11 +474,8 @@ machine pol_resolve_one_excl(
     let nl: u64 = cfg.excl_svc_name_len[k];
     let as0: u64 = cfg.excl_svc_alias_start[k];
     let al0: u64 = cfg.excl_svc_alias_len[k];
-    let use_idx: u64 = match al0 > 0 {
-        true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, as0, al0, 0),
-        _ -> 16
-    };
-    transition al0 > 0 && use_idx >= 16 {
+    let use_idx: u64 = |build_imports|::find(bsrc, @cfg.imports, as0, al0);
+    transition al0 > 0 && use_idx >= |arena|::MAX_IMPORTS {
         true -> {
             $out_pos = ns;
             |arena|::CHK_BEHAVIOR_EXCLUDED

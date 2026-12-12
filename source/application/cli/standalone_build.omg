@@ -1,3 +1,5 @@
+use cli/build_imports.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
 // Standalone CLI build plan evaluation, DAG scheduling, and package waves.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -1253,7 +1255,7 @@ machine parse_build_file_ex(
                 };
                 i + 1
             },
-            t.kind == |lex|::TOK_USE && st.brace_depth == 0 && i < 4095 && i + 1 <= ts.count -> rec_use(src, ts, i, cfg, st),
+            t.kind == |lex|::TOK_USE && st.brace_depth == 0 && i < 4095 && i + 1 <= ts.count -> rec_use(src, ts, i, cfg),
             t.kind == |lex|::TOK_MACHINE && i < 4095 && i + 1 <= ts.count -> rec_machine(src, ts, i, cfg, st),
             t.kind == |lex|::TOK_DOT && i < 4095 && i + 1 <= ts.count -> check_dot_tok(src, ts, i, cfg, prov, st),
             t.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, t.start, t.len, @s_build[..]) && i < 4095 && i + 1 <= ts.count ->
@@ -1502,194 +1504,20 @@ machine parse_build_file_ex(
         src: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig,
-        st: @mutable |sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig
     ) -> u64
         requires i < 4095
         terminates?
     {
-        let nt: |lex|::Token = ts.tokens[i + 1];
-        match cfg.entry_src_len == 0 {
-            true -> {
-                cfg.entry_src_start = nt.start;
-                cfg.entry_src_len = nt.len;
-            },
+        let parsed: |index_core|::ParsedImport = |build_imports|::read(src, ts, i, @mutable cfg.imports);
+        transition parsed.error == 0 {
+            true -> parsed.next,
             _ -> {
+                cfg.ok = false;
+                cfg.err_code = parsed.error;
+                cfg.err_pos = parsed.position;
+                0
             }
-        };
-        scan_use_stmt(src, ts, i + 1, nt.start, 0, 0, 0, 0, cfg, st)
-    }
-    machine scan_use_stmt(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        k: u64,
-        p_s: u64,
-        p_end: u64,
-        as_s: u64,
-        as_l: u64,
-        steps: u64,
-        cfg: @mutable |sa_cor|::BuildConfig,
-        st: @mutable |sa_cor|::BuildScanState
-    ) -> u64
-        terminates?
-    {
-        transition k <= ts.count && k < 4096 && steps < 24 {
-            true -> step_use(src, ts, k, p_s, p_end, as_s, as_l, steps, cfg, st),
-            _ -> k
-        }
-        machine step_use(
-            src: @[u8],
-            ts: @|lex|::TokenStream,
-            k: u64,
-            p_s: u64,
-            p_end: u64,
-            as_s: u64,
-            as_l: u64,
-            steps: u64,
-            cfg: @mutable |sa_cor|::BuildConfig,
-            st: @mutable |sa_cor|::BuildScanState
-        ) -> u64
-            requires k < 4096, steps < 24
-            terminates?
-        {
-            let tk: |lex|::Token = ts.tokens[k];
-            transition {
-                tk.kind == |lex|::TOK_SEMI -> commit_use(src, p_s, p_end, as_s, as_l, k + 1, cfg, st),
-                tk.kind == |lex|::TOK_AS && k < 4095 && k + 1 <= ts.count && ts.tokens[k + 1].kind == |lex|::TOK_IDENT ->
-                    scan_use_stmt(src, ts, k + 2, p_s, p_end, ts.tokens[k + 1].start, ts.tokens[k + 1].len, steps + 2, cfg, st),
-                _ -> {
-                    let next_end: u64 = match as_l == 0 && tk.start <= src.length && tk.len <= src.length - tk.start {
-                        true -> tk.start + tk.len,
-                        _ -> p_end
-                    };
-                    scan_use_stmt(src, ts, k + 1, p_s, next_end, as_s, as_l, steps + 1, cfg, st)
-                }
-            }
-        }
-        machine derive_default_alias_start(
-            src: @[u8],
-            p_s: u64,
-            p_end: u64
-        ) -> u64
-            terminates?
-        {
-            walk_sep(src, p_s, p_end)
-            machine walk_sep(
-                src: @[u8],
-                p_s: u64,
-                i: u64
-            ) -> u64
-                terminates?
-            {
-                transition i > p_s && i <= src.length {
-                    true -> chk_sep(src, p_s, i - 1),
-                    _ -> p_s
-                }
-            }
-            machine chk_sep(
-                src: @[u8],
-                p_s: u64,
-                j: u64
-            ) -> u64
-                requires j < src.length
-                terminates?
-            {
-                let b: u8 = src[j];
-                transition b == 47 || b == 92 {
-                    true -> (j + 1),
-                    _ -> walk_sep(src, p_s, j)
-                }
-            }
-        }
-        machine derive_default_alias_len(
-            src: @[u8],
-            stem_s: u64,
-            p_end: u64
-        ) -> u64
-            terminates?
-        {
-            let s_omg: [u8; 4] = ".omg";
-            let stem_e: u64 = match p_end >= 4 && p_end - 4 >= stem_s && p_end <= src.length && |sa_cor|::span_eq(src, p_end - 4, 4, @s_omg[..]) {
-                true -> p_end - 4,
-                _ -> p_end
-            };
-            match stem_e >= stem_s {
-                true -> stem_e - stem_s,
-                _ -> 0
-            }
-        }
-        machine commit_use(
-            src: @[u8],
-            p_s: u64,
-            p_end: u64,
-            as_s: u64,
-            as_l: u64,
-            next_i: u64,
-            cfg: @mutable |sa_cor|::BuildConfig,
-            st: @mutable |sa_cor|::BuildScanState
-        ) -> u64
-            terminates?
-        {
-            let p_l: u64 = match p_end >= p_s {
-                true -> p_end - p_s,
-                _ -> 0
-            };
-            let eff_as_s: u64 = match as_l > 0 {
-                true -> as_s,
-                _ -> derive_default_alias_start(src, p_s, p_end)
-            };
-            let eff_as_l: u64 = match as_l > 0 {
-                true -> as_l,
-                _ -> derive_default_alias_len(src, eff_as_s, p_end)
-            };
-            let s_core_un: [u8; 39] = "{omega}/language/core/memory/unsafe.omg";
-            let is_cu: bool = |sa_cor|::span_eq(src, p_s, p_l, @s_core_un[..]);
-            let is_ca: bool = (p_l >= 7 && |sa_cor|::span_eq(src, p_s, 7, "{omega}")) || (p_l >= 8 && |sa_cor|::span_eq(src, p_s, 8, "{system}"));
-            match is_cu {
-                true -> {
-                    cfg.has_unsafe_core_use = true;
-                    match eff_as_l > 0 {
-                        true -> {
-                            cfg.unsafe_alias_start = eff_as_s;
-                            cfg.unsafe_alias_len = eff_as_l;
-                        },
-                        _ -> {
-                        }
-                    };
-                },
-                _ -> {
-                }
-            };
-            let idx: u64 = cfg.use_count;
-            match idx < 16 {
-                true -> write_use(cfg, idx, eff_as_s, eff_as_l, p_s, p_l, is_cu, is_ca),
-                _ -> {
-                }
-            };
-            next_i
-        }
-        machine write_use(
-            cfg: @mutable |sa_cor|::BuildConfig,
-            idx: u64,
-            as_s: u64,
-            as_l: u64,
-            p_s: u64,
-            p_l: u64,
-            is_cu: bool,
-            is_ca: bool
-        )
-            requires idx < 16
-            terminates?
-        {
-            cfg.uses[idx] = |sa_cor|::BuildUseEntry {
-                alias_start: as_s,
-                alias_len: as_l,
-                path_start: p_s,
-                path_len: p_l,
-                is_core_unsafe: is_cu,
-                is_core_any: is_ca
-            };
-            cfg.use_count = idx + 1;
         }
     }
     machine rec_machine(
@@ -2560,51 +2388,26 @@ machine pol_span_ends_with_norm(
     }
 }
 
-machine find_pkg_brace_rel_off(
+// Package scope is the same for resident declarations and streamed summaries.
+// Their file identities differ only in the representation of the relative path.
+machine package_matches(
     bsrc: @[u8],
-    ups: u64,
-    upl: u64
-) -> u64
-    requires ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups
+    u: |index_core|::ImportBinding,
+    owner_pkg: u16,
+    file_pkg: u16
+) -> bool
     terminates?
 {
-    transition upl >= 4 && ups < bsrc.length && bsrc[ups] == 123 {
-        true -> walk(bsrc, ups, upl, 1),
-        _ -> 0
-    }
-    machine walk(
-        bsrc: @[u8],
-        ups: u64,
-        upl: u64,
-        k: u64
-    ) -> u64
-        requires ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups
-        terminates?
-    {
-        transition k < 64 && k + 1 < upl {
-            true -> step(bsrc, ups, upl, k),
-            _ -> 0
-        }
-    }
-    machine step(
-        bsrc: @[u8],
-        ups: u64,
-        upl: u64,
-        k: u64
-    ) -> u64
-        requires ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups, k < 64, k + 1 < upl
-        terminates?
-    {
-        transition ups + k + 1 < bsrc.length && bsrc[ups + k] == 125 && bsrc[ups + k + 1] == 47 {
-            true -> (k + 2),
-            _ -> walk(bsrc, ups, upl, k + 1)
-        }
+    let bundled: bool = |sa_cor|::span_eq(bsrc, u.root_start, u.root_len, "omega") || |sa_cor|::span_eq(bsrc, u.root_start, u.root_len, "system");
+    match bundled {
+        true -> file_pkg == |arena|::PKG_OMEGA,
+        _ -> file_pkg != |arena|::PKG_OMEGA && (u.root_len > 0 || owner_pkg == 0 || file_pkg == owner_pkg)
     }
 }
 
 machine pol_file_matches_use(
     bsrc: @[u8],
-    u: |sa_cor|::BuildUseEntry,
+    u: |index_core|::ImportBinding,
     owner_pkg: u16,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2613,111 +2416,21 @@ machine pol_file_matches_use(
     terminates?
 {
     transition fid > 0 && fid <= prog.file_count && fid < |arena|::MAX_FILES {
-        true -> chk_fid(bsrc, u, owner_pkg, psrc, prog, fid),
+        true -> {
+            let start: u64 = prog.files[fid].path_start;
+            let length: u64 = prog.files[fid].path_len;
+            package_matches(bsrc, u, owner_pkg, prog.mods.file_pkg_id[fid]) && (|sa_cor|::pol_norm_paths_eq(bsrc, u.rel_start, u.rel_len, psrc, start, length)
+                || (|sa_cor|::span_eq(bsrc, u.root_start, u.root_len, "system") && pol_norm_prefixed_eq(
+                "system/",
+                bsrc,
+                u.rel_start,
+                u.rel_len,
+                psrc,
+                start,
+                length
+            )))
+        },
         _ -> false
-    }
-    machine chk_fid(
-        bsrc: @[u8],
-        u: |sa_cor|::BuildUseEntry,
-        owner_pkg: u16,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        fid: u64
-    ) -> bool
-        requires fid < |arena|::MAX_FILES
-        terminates?
-    {
-        let u_ok: bool = u.path_start <= 1000000000 && u.path_len <= 1000000000 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start;
-        transition u_ok {
-            true -> do_chk_fid(bsrc, u.path_start, u.path_len, owner_pkg, psrc, prog, fid),
-            _ -> false
-        }
-    }
-    machine do_chk_fid(
-        bsrc: @[u8],
-        ups: u64,
-        upl: u64,
-        owner_pkg: u16,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        fid: u64
-    ) -> bool
-        requires fid < |arena|::MAX_FILES, ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups
-        terminates?
-    {
-        let sf_s: u64 = prog.files[fid].path_start;
-        let sf_l: u64 = prog.files[fid].path_len;
-        let fpkg: u16 = prog.mods.file_pkg_id[fid];
-        let is_omega_pkg: bool = fpkg == |arena|::PKG_OMEGA;
-        match upl >= 8 && |sa_cor|::span_eq(bsrc, ups, 8, "{omega}/") {
-            true -> is_omega_pkg && |sa_cor|::pol_norm_paths_eq(bsrc, ups + 8, upl - 8, psrc, sf_s, sf_l),
-            _ ->
-                match upl >= 9 && |sa_cor|::span_eq(bsrc, ups, 9, "{system}/") {
-                    true ->
-                        is_omega_pkg && (pol_norm_prefixed_eq("system/", bsrc, ups + 9, upl - 9, psrc, sf_s, sf_l) || |sa_cor|::pol_norm_paths_eq(
-                            bsrc,
-                            ups + 9,
-                            upl - 9,
-                            psrc,
-                            sf_s,
-                            sf_l
-                        )),
-                    _ -> chk_dep_or_rel(bsrc, ups, upl, owner_pkg, fpkg, psrc, sf_s, sf_l)
-                }
-        }
-        machine chk_dep_or_rel(
-            bsrc: @[u8],
-            ups: u64,
-            upl: u64,
-            owner_pkg: u16,
-            fpkg: u16,
-            psrc: @[u8],
-            sf_s: u64,
-            sf_l: u64
-        ) -> bool
-            requires ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups
-            terminates?
-        {
-            let is_omega_pkg: bool = fpkg == |arena|::PKG_OMEGA;
-            let dep_off: u64 = find_pkg_brace_rel_off(bsrc, ups, upl);
-            match dep_off > 0 && dep_off <= upl {
-                true -> !is_omega_pkg && |sa_cor|::pol_norm_paths_eq(bsrc, ups + dep_off, upl - dep_off, psrc, sf_s, sf_l),
-                _ -> !is_omega_pkg && (owner_pkg == 0 || fpkg == owner_pkg) && |sa_cor|::pol_norm_paths_eq(bsrc, ups, upl, psrc, sf_s, sf_l)
-            }
-        }
-    }
-}
-
-machine pol_has_unqual_matching_fid(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    psrc: @[u8],
-    prog: @|pops|::ProgramArena,
-    fid: u64,
-    k: u64
-) -> bool
-    terminates?
-{
-    transition k < cfg.use_count && k < 16 {
-        true -> step_uq(bsrc, cfg, psrc, prog, fid, k),
-        _ -> false
-    }
-    machine step_uq(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        fid: u64,
-        k: u64
-    ) -> bool
-        requires k < 16
-        terminates?
-    {
-        let u: |sa_cor|::BuildUseEntry = cfg.uses[k];
-        transition u.alias_len == 0 && pol_file_matches_use(bsrc, u, cfg.owner_pkg_id, psrc, prog, fid) {
-            true -> true,
-            _ -> pol_has_unqual_matching_fid(bsrc, cfg, psrc, prog, fid, k + 1)
-        }
     }
 }
 
@@ -2733,104 +2446,29 @@ public machine pol_decl_in_ref_scope(
     terminates?
 {
     transition {
-        al0 > 0 -> (use_idx < 16 && pol_file_matches_use(bsrc, cfg.uses[use_idx], cfg.owner_pkg_id, psrc, prog, fid)),
-        cfg.use_count == 0 -> true,
+        al0 > 0 -> (use_idx < |arena|::MAX_IMPORTS && pol_file_matches_use(bsrc, cfg.imports.entries[use_idx], cfg.owner_pkg_id, psrc, prog, fid)),
+        cfg.imports.count == 0 -> true,
         fid == 0 -> true,
         fid < |arena|::MAX_FILES && |sa_cor|::span_eq(psrc, prog.files[fid].path_start, prog.files[fid].path_len, "build.omg") -> true,
-        _ -> pol_has_unqual_matching_fid(bsrc, cfg, psrc, prog, fid, 0)
+        _ -> false
     }
 }
 
 machine pol_sidx_file_matches_use(
     bsrc: @[u8],
-    u: |sa_cor|::BuildUseEntry,
+    u: |index_core|::ImportBinding,
     owner_pkg: u16,
     spkg: u16,
     sfh: u32
 ) -> bool
     terminates?
 {
-    let u_ok: bool = u.path_start <= 1000000000 && u.path_len <= 1000000000 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start;
-    transition u_ok {
-        true -> chk(bsrc, u.path_start, u.path_len, owner_pkg, spkg, sfh),
-        _ -> false
-    }
-    machine chk(
-        bsrc: @[u8],
-        ups: u64,
-        upl: u64,
-        owner_pkg: u16,
-        spkg: u16,
-        sfh: u32
-    ) -> bool
-        requires ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups
-        terminates?
-    {
-        let is_omega_pkg: bool = spkg == |arena|::PKG_OMEGA;
-        match upl >= 8 && |sa_cor|::span_eq(bsrc, ups, 8, "{omega}/") {
-            true -> is_omega_pkg && sfh == |sa_cor|::pol_norm_path_fnv32("", bsrc, ups + 8, upl - 8),
-            _ ->
-                match upl >= 9 && |sa_cor|::span_eq(bsrc, ups, 9, "{system}/") {
-                    true ->
-                        is_omega_pkg && (sfh == |sa_cor|::pol_norm_path_fnv32("system/", bsrc, ups + 9, upl - 9) || sfh == |sa_cor|::pol_norm_path_fnv32(
-                            "",
-                            bsrc,
-                            ups + 9,
-                            upl - 9
-                        )),
-                    _ -> chk_sidx_dep_or_rel(bsrc, ups, upl, owner_pkg, spkg, sfh)
-                }
-        }
-        machine chk_sidx_dep_or_rel(
-            bsrc: @[u8],
-            ups: u64,
-            upl: u64,
-            owner_pkg: u16,
-            spkg: u16,
-            sfh: u32
-        ) -> bool
-            requires ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups
-            terminates?
-        {
-            let is_omega_pkg: bool = spkg == |arena|::PKG_OMEGA;
-            let dep_off: u64 = find_pkg_brace_rel_off(bsrc, ups, upl);
-            match dep_off > 0 && dep_off <= upl {
-                true -> !is_omega_pkg && sfh == |sa_cor|::pol_norm_path_fnv32("", bsrc, ups + dep_off, upl - dep_off),
-                _ -> !is_omega_pkg && (owner_pkg == 0 || spkg == owner_pkg) && sfh == |sa_cor|::pol_norm_path_fnv32("", bsrc, ups, upl)
-            }
-        }
-    }
-}
-
-machine pol_has_unqual_matching_sidx(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    spkg: u16,
-    sfh: u32,
-    k: u64
-) -> bool
-    terminates?
-{
-    transition k < (cfg.use_count as u64) && k < 16 {
-        true -> step_uq(bsrc, cfg, spkg, sfh, k),
-        _ -> false
-    }
-    machine step_uq(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        spkg: u16,
-        sfh: u32,
-        k: u64
-    ) -> bool
-        requires k < 16
-        terminates?
-    {
-        let u: |sa_cor|::BuildUseEntry = cfg.uses[k];
-        transition u.alias_len == 0 && pol_sidx_file_matches_use(bsrc, u, cfg.owner_pkg_id, spkg, sfh) {
-            true -> true,
-            _ -> pol_has_unqual_matching_sidx(bsrc, cfg, spkg, sfh, k + 1)
-        }
-    }
+    package_matches(bsrc, u, owner_pkg, spkg) && (sfh == |sa_cor|::pol_norm_path_fnv32("", bsrc, u.rel_start, u.rel_len) || (|sa_cor|::span_eq(
+        bsrc,
+        u.root_start,
+        u.root_len,
+        "system"
+    ) && sfh == |sa_cor|::pol_norm_path_fnv32("system/", bsrc, u.rel_start, u.rel_len)))
 }
 
 machine pol_sidx_decl_in_ref_scope(
@@ -2844,15 +2482,15 @@ machine pol_sidx_decl_in_ref_scope(
     terminates?
 {
     transition {
-        al0 > 0 -> (use_idx < 16 && pol_sidx_file_matches_use(bsrc, cfg.uses[use_idx], cfg.owner_pkg_id, spkg, sfh)),
-        cfg.use_count == 0 -> true,
-        _ -> ((spkg != |arena|::PKG_OMEGA && sfh == |arena|::fnv1a_span32("build.omg", 0, 9)) || pol_has_unqual_matching_sidx(bsrc, cfg, spkg, sfh, 0))
+        al0 > 0 -> (use_idx < |arena|::MAX_IMPORTS && pol_sidx_file_matches_use(bsrc, cfg.imports.entries[use_idx], cfg.owner_pkg_id, spkg, sfh)),
+        cfg.imports.count == 0 -> true,
+        _ -> ((spkg != |arena|::PKG_OMEGA && sfh == |arena|::fnv1a_span32("build.omg", 0, 9)))
     }
 }
 
 public machine pol_any_prog_file_matches_use(
     bsrc: @[u8],
-    u: |sa_cor|::BuildUseEntry,
+    u: |index_core|::ImportBinding,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
     fid: u64
@@ -2871,7 +2509,7 @@ public machine pol_any_prog_file_matches_use(
 
 public machine pol_any_sidx_file_matches_use(
     bsrc: @[u8],
-    u: |sa_cor|::BuildUseEntry,
+    u: |index_core|::ImportBinding,
     sidx: @|pops|::StreamDeclIndex,
     i: u64
 ) -> bool
@@ -2883,7 +2521,7 @@ public machine pol_any_sidx_file_matches_use(
     }
     machine step_af(
         bsrc: @[u8],
-        u: |sa_cor|::BuildUseEntry,
+        u: |index_core|::ImportBinding,
         sidx: @|pops|::StreamDeclIndex,
         i: u64
     ) -> bool
@@ -3458,15 +3096,11 @@ machine pol_std_bnd_core_matches(
 ) -> bool
     terminates?
 {
-    transition al0 > 0 && use_idx < 16 {
+    transition al0 > 0 && use_idx < |arena|::MAX_IMPORTS {
         true -> {
-            let u: |sa_cor|::BuildUseEntry = cfg.uses[use_idx];
-            u.is_core_any && u.path_len >= 8 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start && |sa_cor|::span_eq(
-                bsrc,
-                u.path_start,
-                8,
-                "{omega}/"
-            ) && pol_span_ends_with_norm(bsrc, u.path_start, u.path_len, fname)
+            let u: |index_core|::ImportBinding = cfg.imports.entries[use_idx];
+            u.path_len >= 8 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start && |sa_cor|::span_eq(bsrc, u.path_start, 8, "{omega}/")
+                && pol_span_ends_with_norm(bsrc, u.path_start, u.path_len, fname)
         },
         _ -> false
     }
@@ -3481,12 +3115,12 @@ machine pol_std_bnd_sys_matches(
 ) -> bool
     terminates?
 {
-    transition al0 > 0 && use_idx < 16 {
+    transition al0 > 0 && use_idx < |arena|::MAX_IMPORTS {
         true -> {
-            let u: |sa_cor|::BuildUseEntry = cfg.uses[use_idx];
-            u.is_core_any && pol_span_ends_with_norm(bsrc, u.path_start, u.path_len, fname) && ((u.path_len >= 9 && u.path_start <= bsrc.length
-                && u.path_len <= bsrc.length - u.path_start && |sa_cor|::span_eq(bsrc, u.path_start, 9, "{system}/")) || (u.path_len >= 15 && u.path_start <= bsrc.length
-                && u.path_len <= bsrc.length - u.path_start && |sa_cor|::span_eq(bsrc, u.path_start, 15, "{omega}/system/")))
+            let u: |index_core|::ImportBinding = cfg.imports.entries[use_idx];
+            pol_span_ends_with_norm(bsrc, u.path_start, u.path_len, fname) && ((u.path_len >= 9 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start
+                && |sa_cor|::span_eq(bsrc, u.path_start, 9, "{system}/")) || (u.path_len >= 15 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start
+                && |sa_cor|::span_eq(bsrc, u.path_start, 15, "{omega}/system/")))
         },
         _ -> false
     }
@@ -3522,8 +3156,8 @@ public machine pol_std_excl_mask_for_ref(
     ) -> u64
         terminates?
     {
-        let inline_test_legacy: bool = al0 == 0 && cfg.use_count == 0 && (prog.file_count == 0 || (prog.file_count == 1 && prog.files[1].path_len == 0));
-        let sys_vis_ok: bool = in_prog || cfg.use_count == 0 || cfg.has_system_dep;
+        let inline_test_legacy: bool = al0 == 0 && cfg.imports.count == 0 && (prog.file_count == 0 || (prog.file_count == 1 && prog.files[1].path_len == 0));
+        let sys_vis_ok: bool = in_prog || cfg.imports.count == 0 || cfg.has_system_dep;
         let ok: bool = std_ref_file_ok_a(bsrc, cfg, al0, use_idx, inline_test_legacy, m) || std_ref_file_ok_b(bsrc, cfg, al0, use_idx, m) || (sys_vis_ok
             && std_ref_file_ok_sys(bsrc, cfg, al0, use_idx, m));
         match ok {

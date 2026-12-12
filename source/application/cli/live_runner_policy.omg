@@ -1,3 +1,4 @@
+use cli/build_imports.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 // CLI live runner build-policy and streaming exclusion verification.
@@ -1249,10 +1250,7 @@ public machine load_build_policies_leaf(
                     match rc == 0 && target_index < 16 && (cfg.hosted_entry_targets & |sa_cor|::target_bit16(active_target)) != 0 {
                         true -> {
                             let alias_length: u64 = cfg.target_entry_alias_len[target_index];
-                            let use_index: u64 = match alias_length > 0 {
-                                true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.target_entry_alias_start[target_index], alias_length, 0),
-                                _ -> 16
-                            };
+                            let use_index: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.target_entry_alias_start[target_index], alias_length);
                             pol.prov.entry_decl = find_hosted_entry(
                                 bsrc,
                                 cfg,
