@@ -7,8 +7,7 @@ use outcome.omg as out;
 
 public trait Stage05LoweringBodyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -96,7 +95,6 @@ machine empty_field_edge(
 public machine test_signatures_formal_numbering_and_relaxation()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
-    terminates?
 {
     let formals: [|sig|::FormalDescriptor; 8] = [
         |sig|::FormalDescriptor {
@@ -209,7 +207,6 @@ public machine test_signatures_formal_numbering_and_relaxation()
 public machine test_inhabitation_incremental_cycles_and_errors()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
-    terminates?
 {
     let zc: |inh|::TypeContractRow = empty_contract_row();
     mutable contracts: [|inh|::TypeContractRow; 8] = [zc, zc, zc, zc, zc, zc, zc, zc];
@@ -455,7 +452,6 @@ public machine test_inhabitation_incremental_cycles_and_errors()
 public machine test_case_progress_and_outcome_scc_vs_rounds()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
-    terminates?
 {
     let raw: [u32; 5] = [7u32, 2u32, 7u32, 5u32, 2u32];
     mutable cases: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
@@ -697,7 +693,6 @@ public machine test_case_progress_and_outcome_scc_vs_rounds()
 public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
-    terminates?
 {
     let ds: |out|::MachineOutcomeSpec = default_spec();
     mutable specs: [|out|::MachineOutcomeSpec; 3] = [ds, ds, ds];

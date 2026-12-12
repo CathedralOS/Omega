@@ -3,8 +3,7 @@ use layout_and_borrows.omg as lb;
 
 public trait Stage05CallPrimitivesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -59,7 +58,6 @@ machine base_collection_input(
 public machine test_collection_primitive_views_and_ranges()
     satisfies Stage05CallPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     // Arity, mutability, and array-op classification helpers.
     assert_true(|col|::primitive_expected_arity(|col|::COLL_ARRAY_VIEW) == 1u64);
@@ -100,7 +98,6 @@ public machine test_collection_primitive_views_and_ranges()
 public machine test_collection_primitive_indexing_borrows_and_writes()
     satisfies Stage05CallPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     // Read on byte view emits ByteElement; Read on non-byte slice emits Index.
     mutable byte_rd: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_READ, 2u64);
@@ -143,7 +140,6 @@ public machine test_collection_primitive_indexing_borrows_and_writes()
 public machine test_storage_location_layout_and_machine_address_queries()
     satisfies Stage05CallPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     // alignment_view_element maps ElementView -> elem, ByteView -> u8, others -> 0.
     assert_true(|lb|::alignment_view_element(|lb|::SHAPE_ELEMENT_VIEW, 11u64, 8u64) == 11u64);
@@ -251,7 +247,6 @@ public machine test_storage_location_layout_and_machine_address_queries()
 public machine test_borrow_factory_resident_placed_ram_and_identity()
     satisfies Stage05CallPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     let base_bf: |lb|::BorrowFactoryInput = |lb|::BorrowFactoryInput {
         is_borrow_factory: true,

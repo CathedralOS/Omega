@@ -4,8 +4,7 @@ use constant_inputs.omg as ci;
 
 public trait Stage05LoweringComponentsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -184,7 +183,6 @@ machine verify_three_node_graph(
 public machine test_all_512_three_machine_graphs()
     satisfies Stage05LoweringComponentsTests::run
     crashes? Trap
-    terminates?
 {
     sweep_graphs(0u64)
 
@@ -209,7 +207,6 @@ public machine test_all_512_three_machine_graphs()
 public machine test_missing_rankings_propagation_and_unranked_witness()
     satisfies Stage05LoweringComponentsTests::run
     crashes? Trap
-    terminates?
 {
     // Exact 7-machine graph from `graph.rs::missing_rankings_propagate_through_shared_callees_and_whole_components`:
     // 0 -> [1, 2], 1 -> [3], 2 -> [3, 4], 3 -> [3], 4 -> [5], 5 -> [4], 6 -> [6].
@@ -309,7 +306,6 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
 public machine test_forwarded_rank_inputs_and_reborrowed_views()
     satisfies Stage05LoweringComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let bool_param: |rk|::ParamShape = |rk|::ParamShape {
         kind: |rk|::VAL_SCALAR,
@@ -402,7 +398,6 @@ public machine test_forwarded_rank_inputs_and_reborrowed_views()
 public machine test_cycle_invariant_const_inputs()
     satisfies Stage05LoweringComponentsTests::run
     crashes? Trap
-    terminates?
 {
     // 2-machine cycle: 0 -> 1 (edge 0), 1 -> 0 (edge 1).
     let members: [u32; 2] = [0u32, 1u32];

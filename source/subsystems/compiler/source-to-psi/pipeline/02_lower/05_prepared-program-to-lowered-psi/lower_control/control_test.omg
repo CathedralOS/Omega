@@ -7,8 +7,7 @@ use machine_order.omg as mo;
 
 public trait Stage05LoweringControlTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -45,7 +44,6 @@ machine default_blk(
 public machine test_assembly_graph_reachability_and_unranked_loop_detection()
     satisfies Stage05LoweringControlTests::run
     crashes? Trap
-    terminates?
 {
     // CFG with 5 blocks:
     //   0: Fallthrough -> 1
@@ -197,7 +195,6 @@ public machine test_assembly_graph_reachability_and_unranked_loop_detection()
 public machine test_assembly_graph_must_init_dataflow_diamonds_and_loops()
     satisfies Stage05LoweringControlTests::run
     crashes? Trap
-    terminates?
 {
     // Scratch slots: bits 0, 1, 2 (mask = 7).
     // Diamond CFG (4 blocks):
@@ -299,7 +296,6 @@ public machine test_assembly_graph_must_init_dataflow_diamonds_and_loops()
 public machine test_assembly_graph_block_param_planning_and_rejections()
     satisfies Stage05LoweringControlTests::run
     crashes? Trap
-    terminates?
 {
     // Scratch slots: bits 0, 1 (mask = 3).
     // Outer scalars: bits 2, 3 (mask = 12), bit 2 immutable param (mask = 4), bit 3 mutable.
@@ -378,7 +374,6 @@ public machine test_assembly_graph_block_param_planning_and_rejections()
 public machine test_machine_order_scc_condensation_and_callee_first_waves()
     satisfies Stage05LoweringControlTests::run
     crashes? Trap
-    terminates?
 {
     // Call graph with 6 machines:
     //   0 -> 1, 2
