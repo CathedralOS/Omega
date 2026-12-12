@@ -1,0 +1,714 @@
+// Stage 04 (`04_typed-trees-to-prepared-typed-trees`) mathematical-definition specialization.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/mathematical_definitions.rs`.
+
+public const ORDER_LESS: u64 = 0u64;
+public const ORDER_EQUAL: u64 = 1u64;
+public const ORDER_GREATER: u64 = 2u64;
+
+public data SymbolKey [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+public data GeneratedDefinitionEntry [copy] {
+    template: SymbolKey;
+    actual_start: u64;
+    actual_count: u64;
+    instance: SymbolKey;
+    has_deferred_formula: bool;
+    deferred_formula: u64;
+}
+
+public data InstanceIndexRow [copy] {
+    instance: SymbolKey;
+    entry_index: u64;
+}
+
+public data DefinitionLookupOutcome [copy] {
+    found: bool;
+    key_slot: u64;
+    entry_index: u64;
+    instance: SymbolKey;
+    has_formula: bool;
+    formula: u64;
+}
+
+public data BinderArgumentCheckRow [copy] {
+    is_type_binder: bool;
+    is_type_argument: bool;
+    has_evidence_projection: bool;
+    is_closed_named_type: bool;
+    meets_bounds: bool;
+}
+
+public data NameSegmentSpan [copy] {
+    start_offset: u64;
+    byte_length: u64;
+}
+
+public machine symbol_key_equals(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine compare_symbol_keys(
+    left: SymbolKey,
+    right: SymbolKey
+) -> u64 {
+    match left.arena_index < right.arena_index {
+        true -> ORDER_LESS,
+        false ->
+            match left.arena_index > right.arena_index {
+                true -> ORDER_GREATER,
+                false ->
+                    match left.generation < right.generation {
+                        true -> ORDER_LESS,
+                        false ->
+                            match left.generation > right.generation {
+                                true -> ORDER_GREATER,
+                                false -> ORDER_EQUAL
+                            }
+                    }
+            }
+    }
+}
+
+machine compare_actual_slices_loop(
+    actual_pool: @[SymbolKey],
+    left_start: u64,
+    query_actuals: @[SymbolKey],
+    query_count: u64,
+    offset: u64
+) -> u64
+    requires left_start <= actual_pool.length
+    requires query_count <= actual_pool.length - left_start
+    requires query_count <= query_actuals.length
+    requires offset <= query_count
+    terminates by query_count - offset
+{
+    match offset < query_count {
+        false -> ORDER_EQUAL,
+        true -> {
+            let cmp: u64 = compare_symbol_keys(actual_pool[left_start + offset], query_actuals[offset]);
+            match cmp == ORDER_EQUAL {
+                false -> cmp,
+                true -> compare_actual_slices_loop(actual_pool, left_start, query_actuals, query_count, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine compare_entry_with_query(
+    entry: GeneratedDefinitionEntry,
+    actual_pool: @[SymbolKey],
+    query_template: SymbolKey,
+    query_actuals: @[SymbolKey],
+    query_count: u64
+) -> u64
+    requires query_count <= query_actuals.length
+{
+    let template_cmp: u64 = compare_symbol_keys(entry.template, query_template);
+    match template_cmp != ORDER_EQUAL {
+        true -> template_cmp,
+        false ->
+            match entry.actual_count < query_count {
+                true -> ORDER_LESS,
+                false ->
+                    match entry.actual_count > query_count {
+                        true -> ORDER_GREATER,
+                        false ->
+                            match entry.actual_start <= actual_pool.length && query_count <= actual_pool.length - entry.actual_start {
+                                false -> ORDER_LESS,
+                                true -> compare_actual_slices_loop(actual_pool, entry.actual_start, query_actuals, query_count, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+machine definition_key_partition_point_loop(
+    entries: @[GeneratedDefinitionEntry],
+    entry_count: u64,
+    actual_pool: @[SymbolKey],
+    by_key: @[u64],
+    low_index: u64,
+    remaining_span: u64,
+    query_template: SymbolKey,
+    query_actuals: @[SymbolKey],
+    query_count: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires entry_count <= by_key.length
+    requires low_index <= entry_count
+    requires remaining_span <= entry_count - low_index
+    requires query_count <= query_actuals.length
+    ensures result <= entry_count
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < entry_count - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let entry_index: u64 = by_key[mid_index];
+                    let is_less: bool = match entry_index < entry_count && entry_index < entries.length {
+                        false -> false,
+                        true -> compare_entry_with_query(entries[entry_index], actual_pool, query_template, query_actuals, query_count) == ORDER_LESS
+                    };
+                    match is_less {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= entry_count && right_span <= entry_count - next_low {
+                                true ->
+                                    definition_key_partition_point_loop(
+                                        entries,
+                                        entry_count,
+                                        actual_pool,
+                                        by_key,
+                                        next_low,
+                                        right_span,
+                                        query_template,
+                                        query_actuals,
+                                        query_count
+                                    ),
+                                false -> low_index
+                            }
+                        },
+                        false ->
+                            definition_key_partition_point_loop(
+                                entries,
+                                entry_count,
+                                actual_pool,
+                                by_key,
+                                low_index,
+                                half_span,
+                                query_template,
+                                query_actuals,
+                                query_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_and_take_definition_formula(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    actual_pool: @[SymbolKey],
+    by_key: @[u64],
+    query_template: SymbolKey,
+    query_actuals: @[SymbolKey],
+    query_count: u64
+) -> DefinitionLookupOutcome
+    requires entry_count <= entries.length
+    requires entry_count <= by_key.length
+    requires query_count <= query_actuals.length
+    ensures result.key_slot <= entry_count
+{
+    let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
+    let key_slot: u64 = definition_key_partition_point_loop(
+        entries,
+        entry_count,
+        actual_pool,
+        by_key,
+        0u64,
+        entry_count,
+        query_template,
+        query_actuals,
+        query_count
+    );
+    match key_slot < entry_count {
+        false -> DefinitionLookupOutcome {
+                found: false,
+                key_slot: key_slot,
+                entry_index: 0u64,
+                instance: empty_key,
+                has_formula: false,
+                formula: 0u64
+            },
+        true -> {
+            let entry_index: u64 = by_key[key_slot];
+            match entry_index < entry_count && entry_index < entries.length {
+                false -> DefinitionLookupOutcome {
+                        found: false,
+                        key_slot: key_slot,
+                        entry_index: 0u64,
+                        instance: empty_key,
+                        has_formula: false,
+                        formula: 0u64
+                    },
+                true -> {
+                    let entry: GeneratedDefinitionEntry = entries[entry_index];
+                    match compare_entry_with_query(entry, actual_pool, query_template, query_actuals, query_count) == ORDER_EQUAL {
+                        false ->
+                            DefinitionLookupOutcome {
+                                found: false,
+                                key_slot: key_slot,
+                                entry_index: 0u64,
+                                instance: empty_key,
+                                has_formula: false,
+                                formula: 0u64
+                            },
+                        true -> {
+                            entries[entry_index] = GeneratedDefinitionEntry {
+                                template: entry.template,
+                                actual_start: entry.actual_start,
+                                actual_count: entry.actual_count,
+                                instance: entry.instance,
+                                has_deferred_formula: false,
+                                deferred_formula: 0u64
+                            };
+                            DefinitionLookupOutcome {
+                                found: true,
+                                key_slot: key_slot,
+                                entry_index: entry_index,
+                                instance: entry.instance,
+                                has_formula: entry.has_deferred_formula,
+                                formula: entry.deferred_formula
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_u64_right_loop(
+    values: @mutable [u64],
+    insert_slot: u64,
+    cursor_index: u64
+)
+    requires cursor_index < values.length
+    requires insert_slot <= cursor_index
+    terminates by cursor_index - insert_slot
+{
+    match cursor_index > insert_slot {
+        false -> {
+        },
+        true -> {
+            values[cursor_index] = values[cursor_index - 1u64];
+            shift_u64_right_loop(values, insert_slot, cursor_index - 1u64)
+        }
+    }
+}
+
+machine shift_instance_rows_right_loop(
+    rows: @mutable [InstanceIndexRow],
+    insert_slot: u64,
+    cursor_index: u64
+)
+    requires cursor_index < rows.length
+    requires insert_slot <= cursor_index
+    terminates by cursor_index - insert_slot
+{
+    match cursor_index > insert_slot {
+        false -> {
+        },
+        true -> {
+            rows[cursor_index] = rows[cursor_index - 1u64];
+            shift_instance_rows_right_loop(rows, insert_slot, cursor_index - 1u64)
+        }
+    }
+}
+
+machine instance_partition_point_loop(
+    by_instance: @[InstanceIndexRow],
+    low_index: u64,
+    remaining_span: u64,
+    target_instance: SymbolKey
+) -> u64
+    requires low_index <= by_instance.length
+    requires remaining_span <= by_instance.length - low_index
+    ensures result <= by_instance.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < by_instance.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match compare_symbol_keys(by_instance[mid_index].instance, target_instance) == ORDER_LESS {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= by_instance.length && right_span <= by_instance.length - next_low {
+                                true -> instance_partition_point_loop(by_instance, next_low, right_span, target_instance),
+                                false -> low_index
+                            }
+                        },
+                        false -> instance_partition_point_loop(by_instance, low_index, half_span, target_instance)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_actuals_to_pool_loop(
+    query_actuals: @[SymbolKey],
+    query_count: u64,
+    offset: u64,
+    actual_pool: @mutable [SymbolKey],
+    pool_start: u64
+)
+    requires query_count <= query_actuals.length
+    requires offset <= query_count
+    requires pool_start <= actual_pool.length
+    requires query_count <= actual_pool.length - pool_start
+    terminates by query_count - offset
+{
+    match offset < query_count {
+        false -> {
+        },
+        true -> {
+            actual_pool[pool_start + offset] = query_actuals[offset];
+            copy_actuals_to_pool_loop(query_actuals, query_count, offset + 1u64, actual_pool, pool_start)
+        }
+    }
+}
+
+public machine insert_generated_definition(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    actual_pool: @mutable [SymbolKey],
+    pool_used: u64,
+    by_key: @mutable [u64],
+    by_instance: @mutable [InstanceIndexRow],
+    key_slot: u64,
+    template: SymbolKey,
+    query_actuals: @[SymbolKey],
+    query_count: u64,
+    instance: SymbolKey
+) -> u64
+    requires entry_count < entries.length
+    requires entry_count < by_key.length
+    requires entry_count < by_instance.length
+    requires key_slot <= entry_count
+    requires query_count <= query_actuals.length
+    requires pool_used <= actual_pool.length
+    requires query_count <= actual_pool.length - pool_used
+    ensures result == entry_count + 1u64
+{
+    copy_actuals_to_pool_loop(query_actuals, query_count, 0u64, actual_pool, pool_used);
+    entries[entry_count] = GeneratedDefinitionEntry {
+        template: template,
+        actual_start: pool_used,
+        actual_count: query_count,
+        instance: instance,
+        has_deferred_formula: false,
+        deferred_formula: 0u64
+    };
+    shift_u64_right_loop(by_key, key_slot, entry_count);
+    by_key[key_slot] = entry_count;
+    let instance_slot: u64 = instance_partition_point_loop(by_instance, 0u64, entry_count, instance);
+    match instance_slot <= entry_count {
+        true -> {
+            shift_instance_rows_right_loop(by_instance, instance_slot, entry_count);
+            by_instance[instance_slot] = InstanceIndexRow { instance: instance, entry_index: entry_count };
+        },
+        false -> {
+        }
+    };
+    entry_count + 1u64
+}
+
+public machine defer_generated_formula(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    by_instance: @[InstanceIndexRow],
+    target_instance: SymbolKey,
+    formula: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires entry_count <= by_instance.length
+{
+    match entry_count == 0u64 {
+        true -> false,
+        false -> {
+            let last_index: u64 = entry_count - 1u64;
+            let last_entry: GeneratedDefinitionEntry = entries[last_index];
+            match symbol_key_equals(last_entry.instance, target_instance) {
+                true -> {
+                    entries[last_index] = GeneratedDefinitionEntry {
+                        template: last_entry.template,
+                        actual_start: last_entry.actual_start,
+                        actual_count: last_entry.actual_count,
+                        instance: last_entry.instance,
+                        has_deferred_formula: true,
+                        deferred_formula: formula
+                    };
+                    true
+                },
+                false -> {
+                    let slot: u64 = instance_partition_point_loop(by_instance, 0u64, entry_count, target_instance);
+                    match slot < entry_count {
+                        false -> false,
+                        true -> {
+                            let row: InstanceIndexRow = by_instance[slot];
+                            match symbol_key_equals(row.instance, target_instance) && row.entry_index < entry_count {
+                                false -> false,
+                                true -> {
+                                    let existing: GeneratedDefinitionEntry = entries[row.entry_index];
+                                    entries[row.entry_index] = GeneratedDefinitionEntry {
+                                        template: existing.template,
+                                        actual_start: existing.actual_start,
+                                        actual_count: existing.actual_count,
+                                        instance: existing.instance,
+                                        has_deferred_formula: true,
+                                        deferred_formula: formula
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_binder_checks_loop(
+    checks: @[BinderArgumentCheckRow],
+    check_count: u64,
+    check_index: u64
+) -> u64
+    requires check_count <= checks.length
+    requires check_index <= check_count
+    terminates by check_count - check_index
+{
+    match check_index < check_count {
+        false -> 0u64,
+        true -> {
+            let row: BinderArgumentCheckRow = checks[check_index];
+            match !row.is_type_binder || !row.is_type_argument || row.has_evidence_projection {
+                true -> 2u64,
+                false ->
+                    match !row.is_closed_named_type {
+                        true -> 3u64,
+                        false ->
+                            match !row.meets_bounds {
+                                true -> 4u64,
+                                false -> validate_binder_checks_loop(checks, check_count, check_index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_binder_application(
+    expected_binder_count: u64,
+    argument_count: u64,
+    checks: @[BinderArgumentCheckRow]
+) -> u64
+    requires argument_count <= checks.length
+{
+    match expected_binder_count != argument_count {
+        true -> 1u64,
+        false -> validate_binder_checks_loop(checks, argument_count, 0u64)
+    }
+}
+
+machine append_bytes_slice_loop(
+    source: @[u8],
+    source_start: u64,
+    source_length: u64,
+    offset: u64,
+    destination: @mutable [u8],
+    write_offset: u64
+) -> u64
+    requires source_start <= source.length
+    requires source_length <= source.length - source_start
+    requires offset <= source_length
+    requires write_offset <= destination.length
+    ensures result <= destination.length
+    terminates by source_length - offset
+{
+    match offset < source_length {
+        false -> write_offset,
+        true ->
+            match write_offset < destination.length {
+                false -> write_offset,
+                true -> {
+                    destination[write_offset] = source[source_start + offset];
+                    append_bytes_slice_loop(source, source_start, source_length, offset + 1u64, destination, write_offset + 1u64)
+                }
+            }
+    }
+}
+
+machine append_byte_single(
+    destination: @mutable [u8],
+    write_offset: u64,
+    value: u8
+) -> u64
+    requires write_offset <= destination.length
+    ensures result <= destination.length
+{
+    match write_offset < destination.length {
+        false -> write_offset,
+        true -> {
+            destination[write_offset] = value;
+            write_offset + 1u64
+        }
+    }
+}
+
+machine collect_decimal_digits_loop(
+    remaining: u64,
+    digits: @mutable [u8],
+    digit_count: u64
+) -> u64
+    requires digit_count <= digits.length
+    ensures result <= digits.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> digit_count,
+        false ->
+            match digit_count < digits.length {
+                false -> digit_count,
+                true -> {
+                    let digit_u64: u64 = remaining % 10u64;
+                    let digit_byte: u8 = match digit_u64 {
+                        0u64 -> 48u8,
+                        1u64 -> 49u8,
+                        2u64 -> 50u8,
+                        3u64 -> 51u8,
+                        4u64 -> 52u8,
+                        5u64 -> 53u8,
+                        6u64 -> 54u8,
+                        7u64 -> 55u8,
+                        8u64 -> 56u8,
+                        _ -> 57u8
+                    };
+                    digits[digit_count] = digit_byte;
+                    collect_decimal_digits_loop(remaining / 10u64, digits, digit_count + 1u64)
+                }
+            }
+    }
+}
+
+machine write_reversed_digits_loop(
+    digits: @[u8],
+    remaining_digits: u64,
+    destination: @mutable [u8],
+    write_offset: u64
+) -> u64
+    requires remaining_digits <= digits.length
+    requires write_offset <= destination.length
+    ensures result <= destination.length
+    terminates by remaining_digits
+{
+    match remaining_digits == 0u64 {
+        true -> write_offset,
+        false ->
+            match write_offset < destination.length {
+                false -> write_offset,
+                true -> {
+                    let next_remaining: u64 = remaining_digits - 1u64;
+                    destination[write_offset] = digits[next_remaining];
+                    write_reversed_digits_loop(digits, next_remaining, destination, write_offset + 1u64)
+                }
+            }
+    }
+}
+
+public machine append_decimal_u64(
+    destination: @mutable [u8],
+    write_offset: u64,
+    value: u64
+) -> u64
+    requires write_offset <= destination.length
+    ensures result <= destination.length
+{
+    match value == 0u64 {
+        true -> append_byte_single(destination, write_offset, 48u8),
+        false -> {
+            mutable reversed_digits: [u8; 24];
+            let digit_count: u64 = collect_decimal_digits_loop(value, @mutable reversed_digits[..], 0u64);
+            write_reversed_digits_loop(@reversed_digits[..], digit_count, destination, write_offset)
+        }
+    }
+}
+
+machine append_arguments_loop(
+    text_pool: @[u8],
+    argument_spans: @[NameSegmentSpan],
+    argument_count: u64,
+    argument_index: u64,
+    destination: @mutable [u8],
+    write_offset: u64
+) -> u64
+    requires argument_count <= argument_spans.length
+    requires argument_index <= argument_count
+    requires write_offset <= destination.length
+    ensures result <= destination.length
+    terminates by argument_count - argument_index
+{
+    match argument_index < argument_count {
+        false -> write_offset,
+        true -> {
+            let after_separator: u64 = match argument_index > 0u64 {
+                true -> append_byte_single(destination, write_offset, 36u8),
+                false -> write_offset
+            };
+            let span: NameSegmentSpan = argument_spans[argument_index];
+            let after_argument: u64 = match span.start_offset <= text_pool.length && span.byte_length <= text_pool.length - span.start_offset {
+                false -> after_separator,
+                true -> append_bytes_slice_loop(text_pool, span.start_offset, span.byte_length, 0u64, destination, after_separator)
+            };
+            append_arguments_loop(text_pool, argument_spans, argument_count, argument_index + 1u64, destination, after_argument)
+        }
+    }
+}
+
+public machine format_specialized_definition_name(
+    text_pool: @[u8],
+    base_name: NameSegmentSpan,
+    argument_spans: @[NameSegmentSpan],
+    argument_count: u64,
+    ordinal: u64,
+    destination: @mutable [u8]
+) -> u64
+    requires argument_count <= argument_spans.length
+    ensures result <= destination.length
+{
+    let after_base: u64 = match base_name.start_offset <= text_pool.length && base_name.byte_length <= text_pool.length - base_name.start_offset {
+        false -> 0u64,
+        true -> append_bytes_slice_loop(text_pool, base_name.start_offset, base_name.byte_length, 0u64, destination, 0u64)
+    };
+    mutable marker: [u8; 13];
+    marker[0u64] = 36u8;
+    marker[1u64] = 115u8;
+    marker[2u64] = 112u8;
+    marker[3u64] = 101u8;
+    marker[4u64] = 99u8;
+    marker[5u64] = 105u8;
+    marker[6u64] = 97u8;
+    marker[7u64] = 108u8;
+    marker[8u64] = 105u8;
+    marker[9u64] = 122u8;
+    marker[10u64] = 101u8;
+    marker[11u64] = 100u8;
+    marker[12u64] = 36u8;
+    let after_marker: u64 = append_bytes_slice_loop(@marker[..], 0u64, 13u64, 0u64, destination, after_base);
+    let after_args: u64 = append_arguments_loop(text_pool, argument_spans, argument_count, 0u64, destination, after_marker);
+    let after_dollar: u64 = append_byte_single(destination, after_args, 36u8);
+    append_decimal_u64(destination, after_dollar, ordinal)
+}

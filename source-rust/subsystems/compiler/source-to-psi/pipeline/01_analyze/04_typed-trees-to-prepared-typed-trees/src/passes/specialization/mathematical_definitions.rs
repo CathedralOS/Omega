@@ -15,24 +15,103 @@ use source_text::SourceSpan;
 use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::static_operand_binding::{Served, Stop, unserved};
 
+use std::cmp::Ordering;
+
+fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+fn compare_definition_key(
+    left_template: SymbolHandle,
+    left_actuals: &[SymbolHandle],
+    right_template: SymbolHandle,
+    right_actuals: &[SymbolHandle],
+) -> Ordering {
+    symbol_key(left_template)
+        .cmp(&symbol_key(right_template))
+        .then_with(|| left_actuals.len().cmp(&right_actuals.len()))
+        .then_with(|| {
+            left_actuals
+                .iter()
+                .map(|symbol| symbol_key(*symbol))
+                .cmp(right_actuals.iter().map(|symbol| symbol_key(*symbol)))
+        })
+}
+
+struct GeneratedDefinitionEntry {
+    template: SymbolHandle,
+    actuals: Vec<SymbolHandle>,
+    instance: SymbolHandle,
+    formula: Option<ExpressionHandle>,
+}
+
 /// Each proposition generated so far: the generic declaration, the symbol
 /// of each type it was applied at, the proposition it selects, and that
 /// proposition's formula until some machine's clause serves its calls.
 #[derive(Default)]
 pub(super) struct GeneratedDefinitions {
-    made: Vec<(
-        SymbolHandle,
-        Vec<SymbolHandle>,
-        SymbolHandle,
-        Option<ExpressionHandle>,
-    )>,
+    entries: Vec<GeneratedDefinitionEntry>,
+    by_key: Vec<usize>,
+    by_instance: Vec<((u32, u32), usize)>,
 }
 
 impl GeneratedDefinitions {
+    fn lookup_and_take_formula(
+        &mut self,
+        template: SymbolHandle,
+        actuals: &[SymbolHandle],
+    ) -> Result<(SymbolHandle, Option<ExpressionHandle>), usize> {
+        let slot = self.by_key.binary_search_by(|&entry_index| {
+            let entry = &self.entries[entry_index];
+            compare_definition_key(entry.template, &entry.actuals, template, actuals)
+        });
+        match slot {
+            Ok(key_slot) => {
+                let entry = &mut self.entries[self.by_key[key_slot]];
+                Ok((entry.instance, entry.formula.take()))
+            }
+            Err(insert_slot) => Err(insert_slot),
+        }
+    }
+
+    fn insert_at(
+        &mut self,
+        key_slot: usize,
+        template: SymbolHandle,
+        actuals: Vec<SymbolHandle>,
+        instance: SymbolHandle,
+    ) {
+        let entry_index = self.entries.len();
+        self.entries.push(GeneratedDefinitionEntry {
+            template,
+            actuals,
+            instance,
+            formula: None,
+        });
+        self.by_key.insert(key_slot, entry_index);
+        let instance_key = symbol_key(instance);
+        let instance_slot = self
+            .by_instance
+            .partition_point(|(existing_key, _)| *existing_key < instance_key);
+        self.by_instance
+            .insert(instance_slot, (instance_key, entry_index));
+    }
+
     /// Keeps `formula` for the first clause that applies `instance`.
     pub(super) fn defer(&mut self, instance: SymbolHandle, formula: ExpressionHandle) {
-        if let Some(made) = self.made.iter_mut().find(|made| made.2 == instance) {
-            made.3 = Some(formula);
+        if let Some(last) = self.entries.last_mut()
+            && last.instance == instance
+        {
+            last.formula = Some(formula);
+            return;
+        }
+        let instance_key = symbol_key(instance);
+        if let Ok(slot) = self
+            .by_instance
+            .binary_search_by_key(&instance_key, |(existing_key, _)| *existing_key)
+        {
+            let entry_index = self.by_instance[slot].1;
+            self.entries[entry_index].formula = Some(formula);
         }
     }
 }
@@ -163,13 +242,10 @@ fn select_parts(
         actuals.push(argument.symbol);
         substitutions.push((binder.symbol, actual));
     }
-    if let Some((_, _, instance, formula)) = generated
-        .made
-        .iter_mut()
-        .find(|(template, at, _, _)| *template == definition_symbol && *at == actuals)
-    {
-        return Ok((*instance, formula.take()));
-    }
+    let key_slot = match generated.lookup_and_take_formula(definition_symbol, &actuals) {
+        Ok(found) => return Ok(found),
+        Err(insert_slot) => insert_slot,
+    };
     let definition = program
         .mathematical_definition_by_symbol(proposition)
         .cloned()
@@ -211,9 +287,7 @@ fn select_parts(
         }
     };
     program.push_mathematical_definition(copied);
-    generated
-        .made
-        .push((definition.symbol, actuals, instance, None));
+    generated.insert_at(key_slot, definition.symbol, actuals, instance);
     Ok((instance, Some(formula)))
 }
 
@@ -342,4 +416,51 @@ pub(super) fn relation(
         generated.defer(instance, formula);
     }
     Ok(instance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GeneratedDefinitions;
+    use crate::source_state::expression::ExpressionHandle;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn generated_definitions_deduplicate_by_key_and_defer_by_instance() {
+        let mut generated = GeneratedDefinitions::default();
+        let template_a = SymbolHandle::from_parts(4, 1);
+        let template_b = SymbolHandle::from_parts(2, 1);
+        let arg_x = SymbolHandle::from_parts(10, 1);
+        let arg_y = SymbolHandle::from_parts(11, 1);
+        let instance_a = SymbolHandle::from_parts(20, 1);
+        let instance_b = SymbolHandle::from_parts(21, 1);
+        let formula_a = ExpressionHandle::from_parts(30, 1);
+        let formula_b = ExpressionHandle::from_parts(31, 1);
+
+        let slot_a = generated
+            .lookup_and_take_formula(template_a, &[arg_x, arg_y])
+            .unwrap_err();
+        generated.insert_at(slot_a, template_a, vec![arg_x, arg_y], instance_a);
+
+        let slot_b = generated
+            .lookup_and_take_formula(template_b, &[arg_x])
+            .unwrap_err();
+        generated.insert_at(slot_b, template_b, vec![arg_x], instance_b);
+
+        generated.defer(instance_b, formula_b);
+        generated.defer(instance_a, formula_a);
+        generated.defer(SymbolHandle::from_parts(99, 1), formula_a);
+
+        assert_eq!(
+            generated.lookup_and_take_formula(template_a, &[arg_x, arg_y]),
+            Ok((instance_a, Some(formula_a)))
+        );
+        assert_eq!(
+            generated.lookup_and_take_formula(template_a, &[arg_x, arg_y]),
+            Ok((instance_a, None))
+        );
+        assert_eq!(
+            generated.lookup_and_take_formula(template_b, &[arg_x]),
+            Ok((instance_b, Some(formula_b)))
+        );
+    }
 }
