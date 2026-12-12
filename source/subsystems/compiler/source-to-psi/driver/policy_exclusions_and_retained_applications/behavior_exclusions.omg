@@ -1,0 +1,431 @@
+/*
+source-to-psi/driver/policy_exclusions_and_retained_applications/behavior_exclusions.omg:
+1:1 Omega port of Build behavior exclusion admission from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/behavior_exclusions.rs`
+
+Zero `terminates?`: every binary search and traversal uses a proved `terminates by` bound.
+*/
+
+public const VOCABULARY_CRASH_CAUSE: u8 = 0u8;
+public const VOCABULARY_PHYSICAL_AUTHORITY_CLASS: u8 = 1u8;
+
+public const CRASH_CAUSE_CASE_COUNT: u64 = 2u64;
+public const PHYSICAL_AUTHORITY_CLASS_CASE_COUNT: u64 = 16u64;
+
+public const EXCLUSION_KIND_CRASH_CAUSE: u8 = 0u8;
+public const EXCLUSION_KIND_PHYSICAL_AUTHORITY_CLASS: u8 = 1u8;
+public const EXCLUSION_KIND_SERVICE: u8 = 2u8;
+
+public const ADMISSION_OK: u8 = 0u8;
+public const ADMISSION_ACTIVATION_MISSING: u8 = 1u8;
+public const ADMISSION_AUTHOR_INVALID: u8 = 2u8;
+public const ADMISSION_OCCURRENCE_MISSING: u8 = 3u8;
+public const ADMISSION_OPERAND_INVALID: u8 = 4u8;
+public const ADMISSION_CAPACITY_EXCEEDED: u8 = 5u8;
+
+public const MAX_ADMITTED_EXCLUSIONS: u64 = 32u64;
+
+public data EnumExclusionOccurrenceKey [copy] {
+    author_symbol_id: u64;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    vocabulary_tag: u8;
+}
+
+public data ExecutedEnumExclusionEvent [copy] {
+    has_valid_author: bool;
+    author_symbol_id: u64;
+    author_in_build_scope: bool;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    vocabulary_tag: u8;
+    case_code: u64;
+    exact_toolchain_enum_count: u64;
+    exact_variant_count: u64;
+    variant_parent_matches: bool;
+    variant_payload_field_count: u64;
+    case_symbol_id: u64;
+}
+
+public data ServiceExclusionCandidate [copy] {
+    shape_valid: bool;
+    operand_count: u64;
+    has_application_argument: bool;
+    resolved_visible_trait: bool;
+    is_boundary_trait: bool;
+    lifetime_parameter_count: u64;
+    type_parameter_count: u64;
+    has_complete_portable_identity: bool;
+    service_symbol_id: u64;
+    service_identity_id: u64;
+}
+
+public data ExecutedServiceExclusionEvent [copy] {
+    has_target_argument: bool;
+    has_composition_argument: bool;
+    has_valid_activation: bool;
+    has_valid_author: bool;
+    author_symbol_id: u64;
+    has_matching_occurrence: bool;
+    resolved_candidate_index: u64;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data AdmittedBehaviorExclusion [copy] {
+    kind: u8;
+    value_code: u64;
+    subject_symbol_id: u64;
+    selecting_machine_id: u64;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data BehaviorExclusionSet [copy] {
+    status: u8;
+    count: u64;
+    entries: [AdmittedBehaviorExclusion; 32];
+}
+
+public machine enum_exclusion_occurrence_key_equal(
+    left: EnumExclusionOccurrenceKey,
+    right: EnumExclusionOccurrenceKey
+) -> bool
+    reaches none
+{
+    left.author_symbol_id == right.author_symbol_id && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+        && left.vocabulary_tag == right.vocabulary_tag
+}
+
+public machine enum_exclusion_occurrence_key_less(
+    left: EnumExclusionOccurrenceKey,
+    right: EnumExclusionOccurrenceKey
+) -> bool
+    reaches none
+{
+    match left.author_symbol_id != right.author_symbol_id {
+        true -> left.author_symbol_id < right.author_symbol_id,
+        false ->
+            match left.source_id != right.source_id {
+                true -> left.source_id < right.source_id,
+                false ->
+                    match left.span_start != right.span_start {
+                        true -> left.span_start < right.span_start,
+                        false ->
+                            match left.span_end != right.span_end {
+                                true -> left.span_end < right.span_end,
+                                false -> left.vocabulary_tag < right.vocabulary_tag
+                            }
+                    }
+            }
+    }
+}
+
+public machine has_enum_exclusion_occurrence(
+    sorted_occurrences: @[EnumExclusionOccurrenceKey],
+    target_key: EnumExclusionOccurrenceKey
+) -> bool
+    reaches none
+{
+    search(sorted_occurrences, 0u64, sorted_occurrences.length, target_key)
+
+    machine search(
+        sorted_occurrences: @[EnumExclusionOccurrenceKey],
+        low_index: u64,
+        high_index: u64,
+        target_key: EnumExclusionOccurrenceKey
+    ) -> bool
+        reaches none
+        requires high_index <= sorted_occurrences.length
+        requires low_index <= high_index
+        terminates by high_index - low_index
+    {
+        match low_index == high_index {
+            true -> false,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
+                        && midpoint - low_index < high_index - low_index {
+                    false -> false,
+                    true ->
+                        match enum_exclusion_occurrence_key_equal(sorted_occurrences[midpoint], target_key) {
+                            true -> true,
+                            false ->
+                                match enum_exclusion_occurrence_key_less(sorted_occurrences[midpoint], target_key) {
+                                    true -> search(sorted_occurrences, next_low, high_index, target_key),
+                                    false -> search(sorted_occurrences, low_index, midpoint, target_key)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine vocabulary_case_count(
+    vocabulary_tag: u8
+) -> u64
+    reaches none
+{
+    match vocabulary_tag {
+        0u8 -> CRASH_CAUSE_CASE_COUNT,
+        1u8 -> PHYSICAL_AUTHORITY_CLASS_CASE_COUNT,
+        _ -> 0u64
+    }
+}
+
+public machine validate_evaluated_case(
+    event: ExecutedEnumExclusionEvent
+) -> u8
+    reaches none
+{
+    let allowed_cases: u64 = vocabulary_case_count(event.vocabulary_tag);
+    match event.case_code < allowed_cases && event.exact_toolchain_enum_count == 1u64 && event.exact_variant_count == 1u64 && event.variant_parent_matches
+            && event.variant_payload_field_count == 0u64 {
+        true -> ADMISSION_OK,
+        false -> ADMISSION_OPERAND_INVALID
+    }
+}
+
+public machine validate_service_exclusion_candidate(
+    candidate: ServiceExclusionCandidate
+) -> u8
+    reaches none
+{
+    match candidate.shape_valid && candidate.operand_count == 1u64 && !candidate.has_application_argument && candidate.resolved_visible_trait
+            && candidate.is_boundary_trait && candidate.lifetime_parameter_count == 0u64 && candidate.type_parameter_count == 0u64 && candidate.has_complete_portable_identity {
+        true -> ADMISSION_OK,
+        false -> ADMISSION_OPERAND_INVALID
+    }
+}
+
+public machine admitted_exclusion_equal(
+    left: AdmittedBehaviorExclusion,
+    right: AdmittedBehaviorExclusion
+) -> bool
+    reaches none
+{
+    left.kind == right.kind && left.value_code == right.value_code && left.subject_symbol_id == right.subject_symbol_id && left.selecting_machine_id == right.selecting_machine_id
+        && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+}
+
+machine contains_admitted_exclusion(
+    result_set: @BehaviorExclusionSet,
+    target_entry: AdmittedBehaviorExclusion
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match result_set.count <= MAX_ADMITTED_EXCLUSIONS {
+        true -> result_set.count,
+        false -> MAX_ADMITTED_EXCLUSIONS
+    };
+    scan(result_set, target_entry, 0u64, bounded_count)
+
+    machine scan(
+        result_set: @BehaviorExclusionSet,
+        target_entry: AdmittedBehaviorExclusion,
+        entry_index: u64,
+        bounded_count: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_ADMITTED_EXCLUSIONS
+        requires entry_index <= bounded_count
+        terminates by bounded_count - entry_index
+    {
+        match entry_index == bounded_count {
+            true -> false,
+            false ->
+                match admitted_exclusion_equal(result_set.entries[entry_index], target_entry) {
+                    true -> true,
+                    false -> scan(result_set, target_entry, entry_index + 1u64, bounded_count)
+                }
+        }
+    }
+}
+
+public machine append_unique_exclusion(
+    result_set: @mutable BehaviorExclusionSet,
+    entry: AdmittedBehaviorExclusion
+) -> u8
+    reaches none
+{
+    match contains_admitted_exclusion(result_set, entry) {
+        true -> ADMISSION_OK,
+        false ->
+            match result_set.count < MAX_ADMITTED_EXCLUSIONS {
+                false -> ADMISSION_CAPACITY_EXCEEDED,
+                true -> {
+                    let write_index: u64 = result_set.count;
+                    result_set.entries[write_index] = entry;
+                    result_set.count = write_index + 1u64;
+                    ADMISSION_OK
+                }
+            }
+    }
+}
+
+public machine admit_service_exclusions(
+    declared_candidates: @[ServiceExclusionCandidate],
+    executed_events: @[ExecutedServiceExclusionEvent],
+    result_set: @mutable BehaviorExclusionSet
+) -> u8
+    reaches none
+{
+    let validation_status: u8 = validate_all_candidates(declared_candidates, 0u64);
+    match validation_status != ADMISSION_OK {
+        true -> validation_status,
+        false -> walk_events(declared_candidates, executed_events, 0u64, result_set)
+    }
+
+    machine validate_all_candidates(
+        declared_candidates: @[ServiceExclusionCandidate],
+        candidate_index: u64
+    ) -> u8
+        reaches none
+        requires candidate_index <= declared_candidates.length
+        terminates by declared_candidates.length - candidate_index
+    {
+        match candidate_index == declared_candidates.length {
+            true -> ADMISSION_OK,
+            false -> {
+                let candidate_status: u8 = validate_service_exclusion_candidate(declared_candidates[candidate_index]);
+                match candidate_status != ADMISSION_OK {
+                    true -> candidate_status,
+                    false -> validate_all_candidates(declared_candidates, candidate_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine walk_events(
+        declared_candidates: @[ServiceExclusionCandidate],
+        executed_events: @[ExecutedServiceExclusionEvent],
+        event_index: u64,
+        result_set: @mutable BehaviorExclusionSet
+    ) -> u8
+        reaches none
+        requires event_index <= executed_events.length
+        terminates by executed_events.length - event_index
+    {
+        match event_index == executed_events.length {
+            true -> ADMISSION_OK,
+            false -> {
+                let event: ExecutedServiceExclusionEvent = executed_events[event_index];
+                match event.has_target_argument || event.has_composition_argument {
+                    true -> ADMISSION_OPERAND_INVALID,
+                    false ->
+                        match !event.has_valid_activation {
+                            true -> ADMISSION_ACTIVATION_MISSING,
+                            false ->
+                                match !event.has_valid_author {
+                                    true -> ADMISSION_AUTHOR_INVALID,
+                                    false ->
+                                        match !event.has_matching_occurrence || event.resolved_candidate_index >= declared_candidates.length {
+                                            true -> ADMISSION_OCCURRENCE_MISSING,
+                                            false -> {
+                                                let candidate: ServiceExclusionCandidate = declared_candidates[event.resolved_candidate_index];
+                                                let entry: AdmittedBehaviorExclusion = AdmittedBehaviorExclusion {
+                                                    kind: EXCLUSION_KIND_SERVICE,
+                                                    value_code: candidate.service_identity_id,
+                                                    subject_symbol_id: candidate.service_symbol_id,
+                                                    selecting_machine_id: event.author_symbol_id,
+                                                    source_id: event.source_id,
+                                                    span_start: event.span_start,
+                                                    span_end: event.span_end
+                                                };
+                                                let append_status: u8 = append_unique_exclusion(result_set, entry);
+                                                match append_status != ADMISSION_OK {
+                                                    true -> append_status,
+                                                    false -> walk_events(declared_candidates, executed_events, event_index + 1u64, result_set)
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine admit_enum_exclusions(
+    has_valid_build_activation: bool,
+    sorted_occurrences: @[EnumExclusionOccurrenceKey],
+    executed_enum_events: @[ExecutedEnumExclusionEvent],
+    result_set: @mutable BehaviorExclusionSet
+) -> u8
+    reaches none
+{
+    match executed_enum_events.length == 0u64 {
+        true -> ADMISSION_OK,
+        false ->
+            match !has_valid_build_activation {
+                true -> ADMISSION_ACTIVATION_MISSING,
+                false -> walk_enum_events(sorted_occurrences, executed_enum_events, 0u64, result_set)
+            }
+    }
+
+    machine walk_enum_events(
+        sorted_occurrences: @[EnumExclusionOccurrenceKey],
+        executed_enum_events: @[ExecutedEnumExclusionEvent],
+        event_index: u64,
+        result_set: @mutable BehaviorExclusionSet
+    ) -> u8
+        reaches none
+        requires event_index <= executed_enum_events.length
+        terminates by executed_enum_events.length - event_index
+    {
+        match event_index == executed_enum_events.length {
+            true -> ADMISSION_OK,
+            false -> {
+                let event: ExecutedEnumExclusionEvent = executed_enum_events[event_index];
+                match !event.has_valid_author {
+                    true -> ADMISSION_AUTHOR_INVALID,
+                    false -> {
+                        let occurrence_key: EnumExclusionOccurrenceKey = EnumExclusionOccurrenceKey {
+                            author_symbol_id: event.author_symbol_id,
+                            source_id: event.source_id,
+                            span_start: event.span_start,
+                            span_end: event.span_end,
+                            vocabulary_tag: event.vocabulary_tag
+                        };
+                        match !event.author_in_build_scope || !has_enum_exclusion_occurrence(sorted_occurrences, occurrence_key) {
+                            true -> ADMISSION_OCCURRENCE_MISSING,
+                            false -> {
+                                let case_status: u8 = validate_evaluated_case(event);
+                                match case_status != ADMISSION_OK {
+                                    true -> case_status,
+                                    false -> {
+                                        let exclusion_kind: u8 = match event.vocabulary_tag {
+                                            0u8 -> EXCLUSION_KIND_CRASH_CAUSE,
+                                            _ -> EXCLUSION_KIND_PHYSICAL_AUTHORITY_CLASS
+                                        };
+                                        let entry: AdmittedBehaviorExclusion = AdmittedBehaviorExclusion {
+                                            kind: exclusion_kind,
+                                            value_code: event.case_code,
+                                            subject_symbol_id: event.case_symbol_id,
+                                            selecting_machine_id: event.author_symbol_id,
+                                            source_id: event.source_id,
+                                            span_start: event.span_start,
+                                            span_end: event.span_end
+                                        };
+                                        let append_status: u8 = append_unique_exclusion(result_set, entry);
+                                        match append_status != ADMISSION_OK {
+                                            true -> append_status,
+                                            false -> walk_enum_events(sorted_occurrences, executed_enum_events, event_index + 1u64, result_set)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

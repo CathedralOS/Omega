@@ -1,0 +1,300 @@
+use behavior_exclusions.omg as exclusions;
+use retained_application.omg as retained;
+
+public trait CompilerDriverPolicyExclusionsAndRetainedApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_enum_exclusion_binary_search_admission_and_refusals()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap
+{
+    let occurrences: [|exclusions|::EnumExclusionOccurrenceKey; 3] = [
+        |exclusions|::EnumExclusionOccurrenceKey {
+            author_symbol_id: 10u64,
+            source_id: 0u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
+        },
+        |exclusions|::EnumExclusionOccurrenceKey {
+            author_symbol_id: 10u64,
+            source_id: 0u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS
+        },
+        |exclusions|::EnumExclusionOccurrenceKey {
+            author_symbol_id: 20u64,
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 45u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS
+        }
+    ];
+
+    // Valid events with duplicate deduplication
+    let valid_events: [|exclusions|::ExecutedEnumExclusionEvent; 3] = [
+        |exclusions|::ExecutedEnumExclusionEvent {
+            has_valid_author: true,
+            author_symbol_id: 10u64,
+            author_in_build_scope: true,
+            source_id: 0u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE,
+            case_code: 0u64,
+            exact_toolchain_enum_count: 1u64,
+            exact_variant_count: 1u64,
+            variant_parent_matches: true,
+            variant_payload_field_count: 0u64,
+            case_symbol_id: 101u64
+        },
+        |exclusions|::ExecutedEnumExclusionEvent {
+            has_valid_author: true,
+            author_symbol_id: 10u64,
+            author_in_build_scope: true,
+            source_id: 0u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE,
+            case_code: 0u64,
+            exact_toolchain_enum_count: 1u64,
+            exact_variant_count: 1u64,
+            variant_parent_matches: true,
+            variant_payload_field_count: 0u64,
+            case_symbol_id: 101u64
+        },
+        |exclusions|::ExecutedEnumExclusionEvent {
+            has_valid_author: true,
+            author_symbol_id: 20u64,
+            author_in_build_scope: true,
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 45u64,
+            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS,
+            case_code: 15u64,
+            exact_toolchain_enum_count: 1u64,
+            exact_variant_count: 1u64,
+            variant_parent_matches: true,
+            variant_payload_field_count: 0u64,
+            case_symbol_id: 215u64
+        }
+    ];
+
+    mutable admitted: |exclusions|::BehaviorExclusionSet;
+    let ok_status: u8 = |exclusions|::admit_enum_exclusions(true, occurrences[0u64..3u64], valid_events[0u64..3u64], @mutable admitted);
+    require_true(ok_status == |exclusions|::ADMISSION_OK);
+    require_true(admitted.count == 2u64);
+    require_true(admitted.entries[0u64].kind == |exclusions|::EXCLUSION_KIND_CRASH_CAUSE);
+    require_true(admitted.entries[0u64].value_code == 0u64);
+    require_true(admitted.entries[1u64].kind == |exclusions|::EXCLUSION_KIND_PHYSICAL_AUTHORITY_CLASS);
+    require_true(admitted.entries[1u64].value_code == 15u64);
+
+    // Negative twin 1: missing Build activation refuses
+    mutable refused_activation: |exclusions|::BehaviorExclusionSet;
+    let no_activation: u8 = |exclusions|::admit_enum_exclusions(false, occurrences[0u64..3u64], valid_events[0u64..1u64], @mutable refused_activation);
+    require_true(no_activation == |exclusions|::ADMISSION_ACTIVATION_MISSING);
+
+    // Negative twin 2: out-of-range CrashCause code (2) refuses
+    let bad_case: [|exclusions|::ExecutedEnumExclusionEvent; 1] = [|exclusions|::ExecutedEnumExclusionEvent { has_valid_author: true, author_symbol_id: 10u64, author_in_build_scope: true, source_id: 0u64, span_start: 10u64, span_end: 20u64, vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE, case_code: 2u64, exact_toolchain_enum_count: 1u64, exact_variant_count: 1u64, variant_parent_matches: true, variant_payload_field_count: 0u64, case_symbol_id: 102u64 }];
+    mutable refused_case: |exclusions|::BehaviorExclusionSet;
+    let bad_case_status: u8 = |exclusions|::admit_enum_exclusions(true, occurrences[0u64..3u64], bad_case[0u64..1u64], @mutable refused_case);
+    require_true(bad_case_status == |exclusions|::ADMISSION_OPERAND_INVALID);
+
+    // Negative twin 3: missing authored occurrence refuses
+    let unauthored: [|exclusions|::ExecutedEnumExclusionEvent; 1] = [|exclusions|::ExecutedEnumExclusionEvent { has_valid_author: true, author_symbol_id: 20u64, author_in_build_scope: true, source_id: 0u64, span_start: 10u64, span_end: 20u64, vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE, case_code: 1u64, exact_toolchain_enum_count: 1u64, exact_variant_count: 1u64, variant_parent_matches: true, variant_payload_field_count: 0u64, case_symbol_id: 102u64 }];
+    mutable refused_occ: |exclusions|::BehaviorExclusionSet;
+    let unauthored_status: u8 = |exclusions|::admit_enum_exclusions(true, occurrences[0u64..3u64], unauthored[0u64..1u64], @mutable refused_occ);
+    require_true(unauthored_status == |exclusions|::ADMISSION_OCCURRENCE_MISSING);
+}
+
+public machine test_service_exclusion_admission_and_validation()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap
+{
+    let candidates: [|exclusions|::ServiceExclusionCandidate; 1] = [|exclusions|::ServiceExclusionCandidate { shape_valid: true, operand_count: 1u64, has_application_argument: false, resolved_visible_trait: true, is_boundary_trait: true, lifetime_parameter_count: 0u64, type_parameter_count: 0u64, has_complete_portable_identity: true, service_symbol_id: 500u64, service_identity_id: 9001u64 }];
+    let events: [|exclusions|::ExecutedServiceExclusionEvent; 2] = [
+        |exclusions|::ExecutedServiceExclusionEvent {
+            has_target_argument: false,
+            has_composition_argument: false,
+            has_valid_activation: true,
+            has_valid_author: true,
+            author_symbol_id: 77u64,
+            has_matching_occurrence: true,
+            resolved_candidate_index: 0u64,
+            source_id: 2u64,
+            span_start: 5u64,
+            span_end: 19u64
+        },
+        |exclusions|::ExecutedServiceExclusionEvent {
+            has_target_argument: false,
+            has_composition_argument: false,
+            has_valid_activation: true,
+            has_valid_author: true,
+            author_symbol_id: 77u64,
+            has_matching_occurrence: true,
+            resolved_candidate_index: 0u64,
+            source_id: 2u64,
+            span_start: 5u64,
+            span_end: 19u64
+        }
+    ];
+
+    mutable admitted: |exclusions|::BehaviorExclusionSet;
+    let status: u8 = |exclusions|::admit_service_exclusions(candidates[0u64..1u64], events[0u64..2u64], @mutable admitted);
+    require_true(status == |exclusions|::ADMISSION_OK);
+    require_true(admitted.count == 1u64);
+    require_true(admitted.entries[0u64].kind == |exclusions|::EXCLUSION_KIND_SERVICE);
+    require_true(admitted.entries[0u64].subject_symbol_id == 500u64);
+
+    // Negative twin: non-boundary trait declared in an unexecuted branch still refuses
+    let bad_candidates: [|exclusions|::ServiceExclusionCandidate; 1] = [|exclusions|::ServiceExclusionCandidate { shape_valid: true, operand_count: 1u64, has_application_argument: false, resolved_visible_trait: true, is_boundary_trait: false, lifetime_parameter_count: 0u64, type_parameter_count: 0u64, has_complete_portable_identity: true, service_symbol_id: 501u64, service_identity_id: 9002u64 }];
+    let empty_events: [|exclusions|::ExecutedServiceExclusionEvent; 1] = [events[0u64]];
+    mutable refused_set: |exclusions|::BehaviorExclusionSet;
+    let bad_status: u8 = |exclusions|::admit_service_exclusions(bad_candidates[0u64..1u64], empty_events[0u64..0u64], @mutable refused_set);
+    require_true(bad_status == |exclusions|::ADMISSION_OPERAND_INVALID);
+}
+
+public machine test_canonicalize_application_sources_and_reopen_anchors()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap
+{
+    let ambient_a: [|retained|::SourceFileDescriptor; 1] = [|retained|::SourceFileDescriptor { source_id: 0u64, path_id: 100u64, package_root_id: 10u64, has_package_identity: true, package_identity_id: 777u64, dependency_scope: |retained|::SCOPE_BUILD, origin_kind: |retained|::ORIGIN_USER, resolution_stratum: |retained|::STRATUM_BASE, source_length: 16u64, source_digest_id: 4242u64, is_selected: true }];
+    let ambient_b: [|retained|::SourceFileDescriptor; 2] = [
+        |retained|::SourceFileDescriptor {
+            source_id: 0u64,
+            path_id: 999u64,
+            package_root_id: 10u64,
+            has_package_identity: true,
+            package_identity_id: 777u64,
+            dependency_scope: |retained|::SCOPE_BUILD,
+            origin_kind: |retained|::ORIGIN_USER,
+            resolution_stratum: |retained|::STRATUM_BASE,
+            source_length: 18u64,
+            source_digest_id: 8888u64,
+            is_selected: true
+        },
+        |retained|::SourceFileDescriptor {
+            source_id: 1u64,
+            path_id: 100u64,
+            package_root_id: 10u64,
+            has_package_identity: true,
+            package_identity_id: 777u64,
+            dependency_scope: |retained|::SCOPE_BUILD,
+            origin_kind: |retained|::ORIGIN_USER,
+            resolution_stratum: |retained|::STRATUM_BASE,
+            source_length: 16u64,
+            source_digest_id: 4242u64,
+            is_selected: true
+        }
+    ];
+    let spans_a: [|retained|::AnchorSpan; 2] = [
+        |retained|::AnchorSpan { source_id: 0u64, span_start: 8u64, span_end: 11u64 },
+        |retained|::AnchorSpan { source_id: 0u64, span_start: 12u64, span_end: 15u64 }
+    ];
+    let spans_b: [|retained|::AnchorSpan; 2] = [
+        |retained|::AnchorSpan { source_id: 1u64, span_start: 8u64, span_end: 11u64 },
+        |retained|::AnchorSpan { source_id: 1u64, span_start: 12u64, span_end: 15u64 }
+    ];
+
+    mutable out_a: |retained|::CanonicalizedApplicationSources;
+    mutable out_b: |retained|::CanonicalizedApplicationSources;
+    let status_a: u8 = |retained|::canonicalize_application_sources(ambient_a[0u64..1u64], spans_a[0u64..2u64], @mutable out_a);
+    let status_b: u8 = |retained|::canonicalize_application_sources(ambient_b[0u64..2u64], spans_b[0u64..2u64], @mutable out_b);
+    require_true(status_a == |retained|::RETAINED_OK && status_b == |retained|::RETAINED_OK);
+    require_true(out_a.retained_file_count == 1u64 && out_b.retained_file_count == 1u64);
+    require_true(out_a.remapped_spans[0u64].source_id == 0u64 && out_b.remapped_spans[0u64].source_id == 0u64);
+    require_true(out_a.remapped_spans[1u64].source_id == 0u64 && out_b.remapped_spans[1u64].source_id == 0u64);
+
+    // Reopen named package file across Build -> Product scope transition
+    let receiving_product: [|retained|::SourceFileDescriptor; 1] = [|retained|::SourceFileDescriptor { source_id: 5u64, path_id: 100u64, package_root_id: 10u64, has_package_identity: true, package_identity_id: 777u64, dependency_scope: |retained|::SCOPE_PRODUCT, origin_kind: |retained|::ORIGIN_USER, resolution_stratum: |retained|::STRATUM_BASE, source_length: 16u64, source_digest_id: 4242u64, is_selected: true }];
+    mutable reopened: |retained|::ReopenedApplicationAnchors;
+    let reopen_status: u8 = |retained|::reopen_retained_anchors(
+        out_b.retained_files[0u64..1u64],
+        out_b.remapped_spans[0u64..2u64],
+        receiving_product[0u64..1u64],
+        |retained|::SCOPE_PRODUCT,
+        12345u64,
+        12345u64,
+        @mutable reopened
+    );
+    require_true(reopen_status == |retained|::RETAINED_OK);
+    require_true(reopened.anchor_count == 2u64);
+    require_true(reopened.reopened_anchors[0u64].source_id == 5u64);
+    require_true(reopened.reopened_anchors[1u64].source_id == 5u64);
+
+    // Negative twin 1: identity mismatch refuses
+    mutable bad_identity: |retained|::ReopenedApplicationAnchors;
+    let mismatch_status: u8 = |retained|::reopen_retained_anchors(
+        out_b.retained_files[0u64..1u64],
+        out_b.remapped_spans[0u64..2u64],
+        receiving_product[0u64..1u64],
+        |retained|::SCOPE_PRODUCT,
+        12345u64,
+        99999u64,
+        @mutable bad_identity
+    );
+    require_true(mismatch_status == |retained|::RETAINED_IDENTITY_MISMATCH);
+
+    // Negative twin 2: unnamed user file cannot cross Build -> Product scope
+    let unnamed_build: |retained|::SourceFileDescriptor = |retained|::SourceFileDescriptor {
+        source_id: 0u64,
+        path_id: 100u64,
+        package_root_id: 10u64,
+        has_package_identity: false,
+        package_identity_id: 0u64,
+        dependency_scope: |retained|::SCOPE_BUILD,
+        origin_kind: |retained|::ORIGIN_USER,
+        resolution_stratum: |retained|::STRATUM_BASE,
+        source_length: 16u64,
+        source_digest_id: 4242u64,
+        is_selected: true
+    };
+    let lookup_unnamed: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(
+        receiving_product[0u64..1u64],
+        unnamed_build,
+        |retained|::SCOPE_PRODUCT
+    );
+    require_true(lookup_unnamed.status == |retained|::RETAINED_MISSING_SOURCE);
+
+    // Negative twin 3: ambiguous duplicate receiving files refuse
+    let ambiguous_receiving: [|retained|::SourceFileDescriptor; 2] = [
+        receiving_product[0u64],
+        |retained|::SourceFileDescriptor {
+            source_id: 6u64,
+            path_id: 100u64,
+            package_root_id: 10u64,
+            has_package_identity: true,
+            package_identity_id: 777u64,
+            dependency_scope: |retained|::SCOPE_PRODUCT,
+            origin_kind: |retained|::ORIGIN_USER,
+            resolution_stratum: |retained|::STRATUM_BASE,
+            source_length: 16u64,
+            source_digest_id: 4242u64,
+            is_selected: true
+        }
+    ];
+    let lookup_ambiguous: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(
+        ambiguous_receiving[0u64..2u64],
+        out_b.retained_files[0u64],
+        |retained|::SCOPE_PRODUCT
+    );
+    require_true(lookup_ambiguous.status == |retained|::RETAINED_AMBIGUOUS_SOURCE);
+}

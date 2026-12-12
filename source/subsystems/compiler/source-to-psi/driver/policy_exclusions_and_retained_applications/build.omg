@@ -1,0 +1,10 @@
+use policy_exclusions_and_retained_applications_test.omg as policy_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "compiler_driver_policy_exclusions_and_retained_applications"
+    };
+    _ = builder.tests.group::<|policy_tests|::CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run>();
+}
