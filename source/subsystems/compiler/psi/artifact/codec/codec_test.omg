@@ -675,7 +675,7 @@ public machine test_public_contracts(
         first_block: 0,
         block_count: 1,
         entry_block: 1,
-        promises: |canon|::ScalarPromises { termination: false, .. },
+        promises: |canon|::ScalarPromises { termination: true, .. },
         result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() }
     };
     require_ok(published_digest(bufs, @main_digest, 24));
@@ -697,7 +697,7 @@ public machine test_public_contracts(
     bufs.input.machines[0].result = |scalar|::ScalarValue { id: 3, scalar_type: word };
     bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::Return { edge: 1, value: 1 };
     require_ok(published_digest(bufs, @shift_digest, 32));
-    bufs.input.machines[0].promises.termination = true;
+    bufs.input.machines[0].promises.termination = false;
     require_ok(!published_digest(bufs, @shift_digest, 32));
 
     machine published_digest(
@@ -721,9 +721,10 @@ public machine test_public_contracts(
         requires start <= 65504, i <= 32
         terminates by 32 - i
     {
-        transition i < 32 {
-            true -> (encoded[start + i] == expected[i] && same(encoded, start, expected, i + 1)),
-            _ -> true
+        transition {
+            i == 32 -> true,
+            i < 32 && encoded[start + i] == expected[i] -> same(encoded, start, expected, i + 1),
+            _ -> false
         }
     }
 }
@@ -771,7 +772,7 @@ public machine test_scalar_leaf_program(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
-        promises: |canon|::ScalarPromises { termination: false, .. },
+        promises: |canon|::ScalarPromises { termination: true, .. },
         id: 1,
         name_start: name,
         name_len: 11,
@@ -1012,7 +1013,7 @@ public machine test_canonical_publish_roundtrip(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
-        promises: |canon|::ScalarPromises { termination: false, .. },
+        promises: |canon|::ScalarPromises { termination: true, .. },
         id: 1u64,
         name_start: caller_name,
         name_len: 11u64,
@@ -1033,7 +1034,7 @@ public machine test_canonical_publish_roundtrip(
     };
     bufs.input.blocks.count = 2;
     bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
-        promises: |canon|::ScalarPromises { termination: false, .. },
+        promises: |canon|::ScalarPromises { termination: true, .. },
         id: 2u64,
         name_start: leaf_name,
         name_len: 9u64,
@@ -1172,7 +1173,7 @@ public machine test_canonical_publish_roundtrip(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
-        promises: |canon|::ScalarPromises { termination: false, .. },
+        promises: |canon|::ScalarPromises { termination: true, .. },
         id: 1u64,
         name_start: main_name,
         name_len: 10u64,

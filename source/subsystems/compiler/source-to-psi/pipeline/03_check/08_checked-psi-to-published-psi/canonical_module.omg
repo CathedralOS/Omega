@@ -262,10 +262,9 @@ public machine canonical_stage03_append_checked(
         mutable spec: |canon|::PublishedMachineSpec = push_qualified_decl_name(@mutable module.input, src, decl, machine_id);
         let flags: u8 = prog.effects.decl_op_flags[decl_id];
         spec.promises = |canon|::ScalarPromises {
-            termination: (prog.term.has_terminates[decl_id] & |arena|::TERM_PROMISED) != 0,
+            termination: (prog.callables.flags[decl_id] & |arena|::CALLF_TERMINATES) != 0,
             authored_reaches: (flags & |arena|::EFF_HAS_REACHES) != 0,
-            authored_invokes: (flags & |arena|::EFF_HAS_INVOKES) != 0,
-            authored_crashes: (flags & |arena|::EFF_HAS_CRASHES) != 0
+            authored_invokes: (flags & |arena|::EFF_HAS_INVOKES) != 0
         };
         spec.first_param = module.input.param_count;
         spec.first_block = module.input.blocks.count;
@@ -275,6 +274,12 @@ public machine canonical_stage03_append_checked(
         clear_reached(@mutable flow, 1);
         let next: u64 = collect_params(module, ir, @mutable frame.places, 1, 1);
         transition {
+            // This profile encodes empty proposition and effect lists. Never
+            // sign those lists for a richer checked contract.
+            decl.req_count != 0 || decl.contract_count != 0 -> false,
+            cs.ceil_reaches != 0 || cs.ceil_invokes != 0 || cs.ceil_crashes != 0 -> false,
+            cs.derived_reaches != 0 || cs.derived_invokes != 0 || cs.derived_crashes != 0 -> false,
+            ((flags | cs.derived_op_flags) & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) != 0 -> false,
             next == 0 || next >= |psi|::MAX_VALS || module.input.param_count < spec.first_param -> false,
             spec.result.scalar_type.tag == 0 || spec.name_len == 0 || !plan(ir, cs, @mutable flow, 1) -> false,
             _ -> {

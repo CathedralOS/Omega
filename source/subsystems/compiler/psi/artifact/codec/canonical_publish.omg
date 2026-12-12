@@ -15,6 +15,7 @@ use {omega_record_storage}/writer.omg as record_writer;
 use {omega_source_text}/source_text.omg;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_effect_contracts}/commitment.omg as frames;
 use {psi_declaration_encoding}/places.omg;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_publication_records}/published_entry.omg as pub_entry;
@@ -42,7 +43,6 @@ public data ScalarPromises [copy] {
     termination: bool;
     authored_reaches: bool;
     authored_invokes: bool;
-    authored_crashes: bool;
 }
 
 public data PublishedMachineSpec [copy] {
@@ -482,11 +482,17 @@ machine compute_contract_digest(
             );
             |digest|::dde_bool(@mutable enc, promises.authored_reaches);
             |digest|::dde_bool(@mutable enc, promises.authored_invokes);
-            |digest|::dde_bool(@mutable enc, promises.authored_crashes);
+            |digest|::dde_bool(@mutable enc, true); // absence of crashes means crashes none
             |digest|::dde_len(@mutable enc, 2); // published operational bounds
             |digest|::dde_bool(@mutable enc, false);
             |digest|::dde_bool(@mutable enc, false);
-            |digest|::dde_finish(@enc)
+            // Scalars have no borrowed or native-address inputs. As in
+            // publish_write_frames the inferred frame is known and empty.
+            let base: [u8; 32] = |digest|::dde_finish(@enc);
+            let entries: [|frames|::PortableWriteEntry; 0] = [];
+            let steps: [|frames|::PortableFieldStep; 0] = [];
+            let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(@mutable enc, base, true, @entries[..], 0, @steps[..], "");
+            committed.digest
         },
         _ -> {
             // The declaration encoder rejects the reserved zero commitment.
@@ -503,18 +509,20 @@ machine compute_contract_digest(
         remaining: u64,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool
-        requires at <= CANONICAL_MAX_PARAMS, remaining <= CANONICAL_MAX_PARAMS - at
         terminates by remaining
     {
         transition {
             remaining == 0 -> true,
-            at < CANONICAL_MAX_PARAMS && remaining > 0 -> {
+            at >= CANONICAL_MAX_PARAMS -> false,
+            _ -> {
                 |digest|::dde_bool(enc, input.params[at].is_mutable);
                 |digest|::dde_bool(enc, false); // not a const binder
                 |digest|::dde_u64(enc, 0); // BindingRelevance::Relevant
-                commit_identity(scratch, scratch.param_type_idx[at], enc) && commit_formals(input, scratch, at + 1, remaining - 1, enc)
-            },
-            _ -> false
+                transition commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                    true -> commit_formals(input, scratch, at + 1, remaining - 1, enc),
+                    _ -> false
+                }
+            }
         }
     }
 
@@ -1368,7 +1376,7 @@ machine encode_semantic_module(
                     _ -> w8
                 };
                 match w9.ok {
-                    true -> write_contract_tail(@mutable scratch.semantic_bytes[..], w9.next_pos),
+                    true -> write_contract_tail(@mutable scratch.semantic_bytes[..], w9.next_pos, spec.promises),
                     _ -> w9
                 }
             }
@@ -1456,50 +1464,50 @@ machine encode_semantic_module(
 
     machine write_contract_tail(
         out: @mutable [u8],
-        offset: u64
+        offset: u64,
+        promises: ScalarPromises
     ) -> |codec_bytes|::WriteResult {
-        let fixed_tail: [u8; 36] = [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            |contract|::TERMINATION_TERMINATES
-        ];
-        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @fixed_tail[..]);
-        match w0.ok {
-            true -> write_zero_u32s(out, w0.next_pos, 11u64),
-            _ -> w0
+        // MachineContract wire order. An omitted service ceiling is open,
+        // while a written empty ceiling is a present list of length zero.
+        let header: [u8; 5] = [0, 0, 0, 0, 0]; // no result lifetimes or entry claims
+        let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
+        let reach: |codec_bytes|::WriteResult = empty_ceiling(out, start, promises.authored_reaches);
+        let entries: |codec_bytes|::WriteResult = empty_ceiling(out, reach, promises.authored_invokes);
+        let crashes: |codec_bytes|::WriteResult = empty_ceiling(out, entries, true);
+        // No suspension or blocking, no must effects or published may
+        // effects, an empty closed application and empty service lists.
+        let effects: [u8; 18] = [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let published: |codec_bytes|::WriteResult = match crashes.ok {
+            true -> |codec_bytes|::write_bytes(out, crashes.next_pos, @effects[..]),
+            _ -> crashes
+        };
+        let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, true);
+        let term: u8 = match promises.termination {
+            true -> |contract|::TERMINATION_TERMINATES,
+            _ -> |contract|::TERMINATION_NO_GUARANTEE
+        };
+        let end: |codec_bytes|::WriteResult = match writes.ok {
+            true -> |codec_bytes|::write_byte(out, writes.next_pos, term),
+            _ -> writes
+        };
+        match end.ok {
+            true -> write_zero_u32s(out, end.next_pos, 11),
+            _ -> end
+        }
+    }
+
+    machine empty_ceiling(
+        out: @mutable [u8],
+        start: |codec_bytes|::WriteResult,
+        declared: bool
+    ) -> |codec_bytes|::WriteResult {
+        transition {
+            !start.ok -> start,
+            !declared -> |codec_bytes|::write_byte(out, start.next_pos, 0),
+            _ -> {
+                let empty: [u8; 5] = [1, 0, 0, 0, 0];
+                |codec_bytes|::write_bytes(out, start.next_pos, @empty[..])
+            }
         }
     }
 }
