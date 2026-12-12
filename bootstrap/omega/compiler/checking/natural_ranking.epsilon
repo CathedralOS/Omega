@@ -763,7 +763,7 @@ machine OmegaScalarCompiler::terminal_rank_change(
         _ -> ready(current)
     }
     machine try_inherit(current: i32) {
-        let inherited: i32 = self.try_inherit_helper_rank(source, caller, target, before, first, count);
+        let inherited: i32 = self.try_inherit_helper_rank(source, caller, target, before, first, count, guard, truth);
         transition inherited >= 0 {
             true -> ready(current)
             _ -> ready(current)
@@ -1129,10 +1129,12 @@ machine OmegaScalarCompiler::guard_diff_rank(
 
 // A total nested helper state inside a ranked machine can inherit the caller's
 // natural rank when the call forwards the rank subject (and any limit/slice)
-// unchanged and the helper's own entry requirements establish well-foundedness.
+// unchanged or proves a strict decrease of a plain descending natural.
+// The helper's own entry requirements must establish well-foundedness.
 // Every edge inside the SCC is still checked independently against the rank.
 machine OmegaScalarCompiler::try_inherit_helper_rank(
-    @mutable self, source: @[u8], caller: i32, target: i32, before: i32, first: i32, count: i32
+    @mutable self, source: @[u8], caller: i32, target: i32, before: i32, first: i32, count: i32,
+    guard: i32, truth: i32
 ) -> i32 {
     let current: i32 = self.rank_slots[caller];
     let kind: i32 = self.rank_kinds[caller];
@@ -1151,7 +1153,35 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         transition off < count {
             true -> check_subject(cur, rkind, clim, tf, off,
                 self.immutable_value_source(self.parser.call_arguments[first + off]))
+            _ -> try_descent(cur, rkind, tf)
+        }
+    }
+    // Prefer unchanged forwarding. A plain descending natural also stays
+    // well-founded when the caller spends fuel before entering the helper.
+    // Use the normal edge proof, including the initializer of a saved step.
+    machine try_descent(cur: i32, rkind: i32, tf: i32) {
+        transition rkind {
+            0 -> candidate(cur, tf, 0)
             _ -> return 0
+        }
+    }
+    machine candidate(cur: i32, tf: i32, off: i32) {
+        transition off < count {
+            true -> candidate_type(cur, tf, off)
+            _ -> return 0
+        }
+    }
+    machine candidate_type(cur: i32, tf: i32, off: i32) {
+        transition self.parameter_types[tf + off] == self.parameter_types[cur] {
+            true -> descent(cur, tf, off)
+            _ -> candidate(cur, tf, off + 1)
+        }
+    }
+    machine descent(cur: i32, tf: i32, off: i32) {
+        transition self.base_rank_change(source, caller, target, before, first, count, guard, truth,
+            self.parser.call_arguments[first + off], cur, 0) {
+            OmegaRankChange::Strict -> commit(tf + off, 0, -1)
+            _ -> candidate(cur, tf, off + 1)
         }
     }
     machine check_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {

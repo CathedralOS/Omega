@@ -1,0 +1,15 @@
+machine main() -> u8 {
+    walk(4)
+    machine walk(fuel: u32) -> u8 terminates by fuel {
+        transition fuel > 0 {
+            true -> visit(fuel - 1),
+            _ -> 42
+        }
+    }
+    machine visit(left: u32) -> u8 {
+        transition left < 4 {
+            true -> walk(left + 1),
+            _ -> 7
+        }
+    }
+}
