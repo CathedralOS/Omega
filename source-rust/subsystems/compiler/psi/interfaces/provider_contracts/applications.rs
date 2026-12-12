@@ -209,6 +209,8 @@ impl crate::TerminalModule {
                     Some(0)
                 } else if op_id == max_op {
                     Some(last_index)
+                } else if last_index <= 1 {
+                    None
                 } else {
                     usize::try_from(op_id - min_op)
                         .ok()
@@ -218,11 +220,12 @@ impl crate::TerminalModule {
                                 .is_some_and(|demand| demand.terminal_operation().get() == op_id)
                         })
                         .or_else(|| {
-                            catalog
+                            catalog[1..last_index]
                                 .binary_search_by_key(&op_id, |demand| {
                                     demand.terminal_operation().get()
                                 })
                                 .ok()
+                                .map(|offset| 1 + offset)
                         })
                 };
                 if let Some(position) = position
@@ -233,6 +236,7 @@ impl crate::TerminalModule {
             }
         }
         let first_machine = machines.first().copied();
+        let last_machine_index = machines.len().saturating_sub(1);
         let last_machine = machines.last().copied();
         let mut demands = Vec::new();
         for (demand, owner) in catalog.iter().zip(owners) {
@@ -243,13 +247,17 @@ impl crate::TerminalModule {
                         false
                     } else if owner == first || owner == last {
                         true
+                    } else if last_machine_index <= 1 {
+                        false
                     } else {
                         owner
                             .get()
                             .checked_sub(1)
                             .and_then(|slot| usize::try_from(slot).ok())
                             .is_some_and(|slot| machines.get(slot) == Some(&owner))
-                            || machines.binary_search(&owner).is_ok()
+                            || machines[1..last_machine_index]
+                                .binary_search(&owner)
+                                .is_ok()
                     }
                 }
                 _ => false,

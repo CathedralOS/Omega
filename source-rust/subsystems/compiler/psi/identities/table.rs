@@ -150,7 +150,8 @@ impl TerminalIdentityTable {
         if key == first_key {
             return first.matches(machine, ordinal);
         }
-        let last = &results[results.len() - 1];
+        let last_index = results.len() - 1;
+        let last = &results[last_index];
         let last_key = (last.machine, last.ordinal);
         if key > last_key {
             return false;
@@ -158,9 +159,12 @@ impl TerminalIdentityTable {
         if key == last_key {
             return last.matches(machine, ordinal);
         }
-        results
+        if last_index <= 1 {
+            return false;
+        }
+        results[1..last_index]
             .binary_search_by_key(&key, |row| (row.machine, row.ordinal))
-            .is_ok_and(|index| results[index].matches(machine, ordinal))
+            .is_ok_and(|offset| results[1 + offset].matches(machine, ordinal))
     }
 
     #[doc(hidden)]
@@ -215,17 +219,23 @@ impl TerminalIdentityTable {
         if identity == first {
             return true;
         }
-        let last = self.invocation_local[self.invocation_local.len() - 1];
+        let last_index = self.invocation_local.len() - 1;
+        let last = self.invocation_local[last_index];
         if identity > last {
             return false;
         }
         if identity == last {
             return true;
         }
+        if last_index <= 1 {
+            return false;
+        }
         if self.invocation_local.len() <= 16 {
-            self.invocation_local.contains(&identity)
+            self.invocation_local[1..last_index].contains(&identity)
         } else {
-            self.invocation_local.binary_search(&identity).is_ok()
+            self.invocation_local[1..last_index]
+                .binary_search(&identity)
+                .is_ok()
         }
     }
 

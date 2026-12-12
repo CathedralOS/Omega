@@ -14,12 +14,16 @@ impl Psi {
         if id == first.id {
             return Some(first);
         }
-        let last = &contracts[contracts.len() - 1];
+        let last_index = contracts.len() - 1;
+        let last = &contracts[last_index];
         if id > last.id {
             return None;
         }
         if id == last.id {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Some(slot) = id
             .get()
@@ -39,10 +43,10 @@ impl Psi {
         {
             return Some(row);
         }
-        contracts
+        contracts[1..last_index]
             .binary_search_by_key(&id, |contract| contract.id)
             .ok()
-            .map(|position| &contracts[position])
+            .map(|offset| &contracts[1 + offset])
     }
 
     /// Read the public contract of this call without changing the body being

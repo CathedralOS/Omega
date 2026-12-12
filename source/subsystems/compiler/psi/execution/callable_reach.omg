@@ -355,7 +355,11 @@ public machine reachable_site_lookup(
                                 false ->
                                     match caller == last_caller && site == last_site {
                                         true -> LookupResult { status: LOOKUP_FOUND, index: last_pos },
-                                        false -> site_bsearch_step(invocations, 0u64, len, caller, site)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
+                                                false -> site_bsearch_step(invocations, 1u64, last_pos - 1u64, caller, site)
+                                            }
                                     }
                             }
                         }
@@ -471,7 +475,11 @@ public machine reachable_operation_lookup(
                 false -> {
                     let start_index: u64 = match caller == first_caller {
                         true -> 0u64,
-                        false -> caller_partition_point(invocations, 0u64, len, caller)
+                        false ->
+                            match len == 2u64 {
+                                true -> 1u64,
+                                false -> caller_partition_point(invocations, 1u64, len - 1u64, caller)
+                            }
                     };
                     transition start_index <= len {
                         true -> scan_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),

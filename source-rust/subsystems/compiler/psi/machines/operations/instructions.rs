@@ -29,11 +29,27 @@ impl DenseMachineSet {
             } else if id == last {
                 false
             } else {
-                match self.sparse.binary_search(&id) {
-                    Ok(_) => false,
-                    Err(slot) => {
-                        self.sparse.insert(slot, id);
+                let first = self.sparse[0];
+                match id.cmp(&first) {
+                    std::cmp::Ordering::Less => {
+                        self.sparse.insert(0, id);
                         true
+                    }
+                    std::cmp::Ordering::Equal => false,
+                    std::cmp::Ordering::Greater => {
+                        let last_index = self.sparse.len() - 1;
+                        if last_index <= 1 {
+                            self.sparse.insert(1, id);
+                            true
+                        } else {
+                            match self.sparse[1..last_index].binary_search(&id) {
+                                Ok(_) => false,
+                                Err(offset) => {
+                                    self.sparse.insert(1 + offset, id);
+                                    true
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -57,14 +73,18 @@ impl DenseMachineSet {
             if id == first {
                 return true;
             }
-            let last = self.sparse[self.sparse.len() - 1];
+            let last_index = self.sparse.len() - 1;
+            let last = self.sparse[last_index];
             if id > last {
                 return false;
             }
             if id == last {
                 return true;
             }
-            self.sparse.binary_search(&id).is_ok()
+            if last_index <= 1 {
+                return false;
+            }
+            self.sparse[1..last_index].binary_search(&id).is_ok()
         }
     }
 }
@@ -152,8 +172,11 @@ impl Psi {
                         }
                         let start = if call.boundary == first_boundary {
                             0
+                        } else if pairs.len() == 2 {
+                            1
                         } else {
-                            pairs.partition_point(|&(boundary, _)| boundary < call.boundary)
+                            1 + pairs[1..]
+                                .partition_point(|&(boundary, _)| boundary < call.boundary)
                         };
                         for &(boundary, candidate) in &pairs[start..] {
                             if boundary != call.boundary {

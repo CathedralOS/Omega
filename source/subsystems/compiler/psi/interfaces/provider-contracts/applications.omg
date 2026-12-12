@@ -192,17 +192,21 @@ public machine find_demand_by_operation(
                         false ->
                             match op_id == max_op {
                                 true -> last_idx,
-                                false -> {
-                                    let probe: u64 = op_id - min_op;
-                                    transition probe < length && probe < demands.length {
-                                        true ->
-                                            match demands[probe].terminal_operation == op_id {
-                                                true -> probe,
-                                                false -> bsearch(demands, op_id, length, 0u64, length)
-                                            },
-                                        false -> bsearch(demands, op_id, length, 0u64, length)
+                                false ->
+                                    match last_idx <= 1u64 {
+                                        true -> length,
+                                        false -> {
+                                            let probe: u64 = op_id - min_op;
+                                            transition probe < length && probe < demands.length {
+                                                true ->
+                                                    match demands[probe].terminal_operation == op_id {
+                                                        true -> probe,
+                                                        false -> bsearch(demands, op_id, length, 1u64, last_idx - 1u64)
+                                                    },
+                                                false -> bsearch(demands, op_id, length, 1u64, last_idx - 1u64)
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -263,23 +267,28 @@ public machine machine_roster_contains(
                     match owner == first {
                         true -> true,
                         false -> {
-                            let last: u64 = machines[length - 1u64];
+                            let last_idx: u64 = length - 1u64;
+                            let last: u64 = machines[last_idx];
                             match owner > last {
                                 true -> false,
                                 false ->
                                     match owner == last {
                                         true -> true,
-                                        false -> {
-                                            let probe: u64 = owner - 1u64;
-                                            transition probe < length {
-                                                true ->
-                                                    match machines[probe] == owner {
-                                                        true -> true,
-                                                        false -> bsearch(machines, owner, 0u64, length)
-                                                    },
-                                                false -> bsearch(machines, owner, 0u64, length)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> false,
+                                                false -> {
+                                                    let probe: u64 = owner - 1u64;
+                                                    transition probe < length {
+                                                        true ->
+                                                            match machines[probe] == owner {
+                                                                true -> true,
+                                                                false -> bsearch(machines, owner, 1u64, last_idx - 1u64)
+                                                            },
+                                                        false -> bsearch(machines, owner, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
