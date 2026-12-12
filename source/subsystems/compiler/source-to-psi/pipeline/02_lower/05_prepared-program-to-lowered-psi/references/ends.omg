@@ -882,29 +882,24 @@ machine binary_search_relocated_step(
     count: u64,
     target: ProgramPoint,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> count,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < relocated.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < relocated.length {
                 true -> {
                     let mid_pt: ProgramPoint = relocated[mid].before;
                     match point_eq(mid_pt, target) {
                         true -> mid,
                         false ->
                             match point_lt(mid_pt, target) {
-                                true ->
-                                    match mid < hi {
-                                        true -> binary_search_relocated_step(relocated, count, target, mid + 1u64, hi, fuel - 1u64),
-                                        false -> count
-                                    },
-                                false -> binary_search_relocated_step(relocated, count, target, lo, mid, fuel - 1u64)
+                                true -> binary_search_relocated_step(relocated, count, target, mid + 1u64, hi),
+                                false -> binary_search_relocated_step(relocated, count, target, lo, mid)
                             }
                     }
                 },
@@ -930,7 +925,7 @@ machine relocate_obligations_inplace_step(
             let ob: ObligationEntry = obligations[idx];
             match ob.precedes_execution {
                 true -> {
-                    let found: u64 = binary_search_relocated_step(relocated, reloc_count, ob.created_at, 0u64, reloc_count, 64u64);
+                    let found: u64 = binary_search_relocated_step(relocated, reloc_count, ob.created_at, 0u64, reloc_count);
                     match found < reloc_count && found < relocated.length {
                         true -> {
                             obligations[idx] = ObligationEntry { precedes_execution: true, created_at: relocated[found].after };
@@ -960,7 +955,7 @@ machine relocate_contracts_inplace_step(
         true -> contracts.length,
         false -> {
             let c: CollectionContractEntry = contracts[idx];
-            let found: u64 = binary_search_relocated_step(relocated, reloc_count, c.point, 0u64, reloc_count, 64u64);
+            let found: u64 = binary_search_relocated_step(relocated, reloc_count, c.point, 0u64, reloc_count);
             match found < reloc_count && found < relocated.length {
                 true -> {
                     contracts[idx] = CollectionContractEntry { point: relocated[found].after };

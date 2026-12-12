@@ -379,59 +379,79 @@ machine resolve_stored_loop(
     visited_len: u64,
     member_stack: @mutable [u64],
     msp: u64,
-    fuel: u64
+    seen_exprs: @mutable [bool; 128],
+    rem_visited: u64,
+    rem_exprs: u64
 ) -> TheoremSourceResult
     requires visited_len <= visited.length
     requires msp <= member_stack.length
-    terminates by fuel
+    requires rem_visited <= 1024u64
+    requires rem_exprs <= 128u64
+    terminates by rem_visited + rem_exprs
 {
-    match fuel == 0u64 {
-        true -> thm_err(THM_FOREIGN),
-        false ->
-            match cur_is_sym {
-                true ->
-                    match visited_contains_loop(@visited[..], visited_len, cur_id, 0u64) {
-                        true -> thm_err(THM_FOREIGN),
-                        false -> {
-                            let b_idx: u64 = find_binding_loop(bindings, cur_id, 0u64);
-                            match b_idx < bindings.length {
-                                false -> thm_err(THM_REJECT),
-                                true -> {
-                                    let b: StoredBinding = bindings[b_idx];
-                                    match !b.is_const_with_value && !b.is_immutable_local {
-                                        true -> thm_err(THM_REJECT),
-                                        false ->
-                                            match visited_len < visited.length {
-                                                false -> thm_err(THM_FOREIGN),
-                                                true -> {
-                                                    visited[visited_len] = cur_id;
-                                                    resolve_stored_loop(
-                                                        bindings,
-                                                        exprs,
-                                                        fields,
-                                                        false,
-                                                        b.init_expr,
-                                                        visited,
-                                                        visited_len + 1u64,
-                                                        member_stack,
-                                                        msp,
-                                                        fuel - 1u64
-                                                    )
-                                                }
-                                            }
+    match cur_is_sym {
+        true ->
+            match visited_contains_loop(@visited[..], visited_len, cur_id, 0u64) {
+                true -> thm_err(THM_FOREIGN),
+                false -> {
+                    let b_idx: u64 = find_binding_loop(bindings, cur_id, 0u64);
+                    match b_idx < bindings.length {
+                        false -> thm_err(THM_REJECT),
+                        true -> {
+                            let b: StoredBinding = bindings[b_idx];
+                            match !b.is_const_with_value && !b.is_immutable_local {
+                                true -> thm_err(THM_REJECT),
+                                false ->
+                                    match visited_len < visited.length && rem_visited > 0u64 {
+                                        false -> thm_err(THM_FOREIGN),
+                                        true -> {
+                                            visited[visited_len] = cur_id;
+                                            resolve_stored_loop(
+                                                bindings,
+                                                exprs,
+                                                fields,
+                                                false,
+                                                b.init_expr,
+                                                visited,
+                                                visited_len + 1u64,
+                                                member_stack,
+                                                msp,
+                                                seen_exprs,
+                                                rem_visited - 1u64,
+                                                rem_exprs
+                                            )
+                                        }
                                     }
-                                }
                             }
                         }
-                    },
-                false ->
-                    match cur_id < exprs.length {
-                        false -> thm_err(THM_FOREIGN),
-                        true -> {
+                    }
+                }
+            },
+        false ->
+            match cur_id < exprs.length && cur_id < 128u64 {
+                false -> thm_err(THM_FOREIGN),
+                true ->
+                    match seen_exprs[cur_id] || rem_exprs == 0u64 {
+                        true -> thm_err(THM_FOREIGN),
+                        false -> {
+                            seen_exprs[cur_id] = true;
                             let ex: StoredExpr = exprs[cur_id];
                             match ex.kind == EXPR_NAME {
                                 true ->
-                                    resolve_stored_loop(bindings, exprs, fields, true, ex.target_symbol, visited, visited_len, member_stack, msp, fuel - 1u64),
+                                    resolve_stored_loop(
+                                        bindings,
+                                        exprs,
+                                        fields,
+                                        true,
+                                        ex.target_symbol,
+                                        visited,
+                                        visited_len,
+                                        member_stack,
+                                        msp,
+                                        seen_exprs,
+                                        rem_visited,
+                                        rem_exprs - 1u64
+                                    ),
                                 false ->
                                     match ex.kind == EXPR_MEMBER {
                                         true ->
@@ -449,7 +469,9 @@ machine resolve_stored_loop(
                                                         visited_len,
                                                         member_stack,
                                                         msp + 1u64,
-                                                        fuel - 1u64
+                                                        seen_exprs,
+                                                        rem_visited,
+                                                        rem_exprs - 1u64
                                                     )
                                                 }
                                             },
@@ -484,7 +506,9 @@ machine resolve_stored_loop(
                                                                                 visited_len,
                                                                                 member_stack,
                                                                                 msp - 1u64,
-                                                                                fuel - 1u64
+                                                                                seen_exprs,
+                                                                                rem_visited,
+                                                                                rem_exprs - 1u64
                                                                             )
                                                                     }
                                                                 }
@@ -526,8 +550,17 @@ public machine resolve_stored_theorem(
     requires visited.length > 0u64
     requires member_stack.length > 0u64
 {
+    mutable seen_exprs: [bool; 128];
+    let init_vis: u64 = match visited.length <= 1024u64 {
+        true -> visited.length,
+        false -> 1024u64
+    };
+    let init_exprs: u64 = match exprs.length <= 128u64 {
+        true -> exprs.length,
+        false -> 128u64
+    };
     member_stack[0u64] = member_atom;
-    resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, 64u64)
+    resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, @mutable seen_exprs, init_vis, init_exprs)
 }
 
 // Validate a sum subject shape: no invariants/erased payloads, every payload
@@ -737,6 +770,156 @@ machine emit_record_invariants_loop(
 // Iterative record subject flattening with a shared mutable prefix buffer:
 // emits leaves and nested invariants in exact declared order without O(depth^2)
 // `insert(0)` vector shifts or per-level temporary allocations.
+data RecordWorkScan [copy] {
+    kind: u64;
+    next_off: u64;
+    acc: u64;
+    child_rec: u64;
+}
+
+machine scan_record_fields_work(
+    records: @[FlatRecordDesc],
+    fields: @[FlatFieldDesc],
+    rec: FlatRecordDesc,
+    f_off: u64,
+    acc: u64,
+    work: @[u64; 64],
+    state: @[u64; 64]
+) -> RecordWorkScan
+    requires f_off <= rec.fields_len
+    requires acc <= 1000000000u64
+    terminates by rec.fields_len - f_off
+{
+    match f_off < rec.fields_len {
+        false -> RecordWorkScan { kind: 0u64, next_off: f_off, acc: acc, child_rec: 0u64 },
+        true ->
+            match rec.fields_start <= fields.length && f_off < fields.length - rec.fields_start {
+                false -> RecordWorkScan {
+                        kind: 0u64,
+                        next_off: f_off,
+                        acc: acc + 1u64,
+                        child_rec: 0u64
+                    },
+                true -> {
+                    let f: FlatFieldDesc = fields[rec.fields_start + f_off];
+                    match f.kind == SHAPE_RECORD {
+                        false ->
+                            match acc + 1u64 <= 1000000000u64 {
+                                true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64, work, state),
+                                false -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 }
+                            },
+                        true -> {
+                            let child: u64 = f.scalar_or_type_id;
+                            match child < records.length && child < 64u64 {
+                                false ->
+                                    match acc + 1u64 <= 1000000000u64 {
+                                        true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64, work, state),
+                                        false -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 }
+                                    },
+                                true ->
+                                    match state [child] == 2u64 {
+                                        true -> {
+                                            let w: u64 = work[child];
+                                            match w <= 1000000000u64 && acc + 1u64 + w <= 1000000000u64 {
+                                                true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64 + w, work, state),
+                                                false -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 }
+                                            }
+                                        },
+                                        false ->
+                                            match state [child] == 1u64 {
+                                                true -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 },
+                                                false -> RecordWorkScan { kind: 1u64, next_off: f_off, acc: acc, child_rec: child }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine compute_record_work_loop(
+    records: @[FlatRecordDesc],
+    fields: @[FlatFieldDesc],
+    w_rec: @mutable [u64; 64],
+    w_off: @mutable [u64; 64],
+    w_acc: @mutable [u64; 64],
+    w_sp: u64,
+    work: @mutable [u64; 64],
+    state: @mutable [u64; 64],
+    rem_unvisited: u64
+) -> bool
+    requires w_sp <= 64u64
+    requires rem_unvisited <= 64u64
+    terminates by 65u64 * rem_unvisited + w_sp
+{
+    match w_sp == 0u64 {
+        true -> true,
+        false -> {
+            let top: u64 = w_sp - 1u64;
+            let rec_idx: u64 = w_rec[top];
+            match rec_idx < records.length && rec_idx < 64u64 {
+                false -> false,
+                true -> {
+                    let rec: FlatRecordDesc = records[rec_idx];
+                    match rec.shape != SHAPE_RECORD {
+                        true -> {
+                            work[rec_idx] = 1u64;
+                            state [rec_idx] = 2u64;
+                            compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, rem_unvisited)
+                        },
+                        false -> {
+                            let cur_off: u64 = w_off[top];
+                            let cur_acc: u64 = w_acc[top];
+                            match cur_off <= rec.fields_len && cur_acc <= 1000000000u64 {
+                                false -> false,
+                                true -> {
+                                    let sc: RecordWorkScan = scan_record_fields_work(records, fields, rec, cur_off, cur_acc, @$work, @$state);
+                                    match sc.kind == 2u64 {
+                                        true -> false,
+                                        false ->
+                                            match sc.kind == 1u64 {
+                                                true ->
+                                                    match w_sp < 64u64 && rem_unvisited > 0u64 && sc.child_rec < 64u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            w_off[top] = sc.next_off;
+                                                            w_acc[top] = sc.acc;
+                                                            state [sc.child_rec] = 1u64;
+                                                            w_rec[w_sp] = sc.child_rec;
+                                                            w_off[w_sp] = 0u64;
+                                                            w_acc[w_sp] = 2u64;
+                                                            compute_record_work_loop(
+                                                                records,
+                                                                fields,
+                                                                w_rec,
+                                                                w_off,
+                                                                w_acc,
+                                                                w_sp + 1u64,
+                                                                work,
+                                                                state,
+                                                                rem_unvisited - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                false -> {
+                                                    work[rec_idx] = sc.acc;
+                                                    state [rec_idx] = 2u64;
+                                                    compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, rem_unvisited)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine flatten_record_loop(
     records: @[FlatRecordDesc],
     fields: @[FlatFieldDesc],
@@ -753,7 +936,7 @@ machine flatten_record_loop(
     leaf_len: u64,
     out_invariants: @mutable [FlattenedInvariant],
     inv_len: u64,
-    fuel: u64
+    rem_work: u64
 ) -> FlattenRecordResult
     requires frame_rec.length == frame_next_field.length
     requires frame_rec.length == frame_inv_done.length
@@ -762,7 +945,7 @@ machine flatten_record_loop(
     requires arena_len <= path_arena.length
     requires leaf_len <= out_leaves.length
     requires inv_len <= out_invariants.length
-    terminates by fuel
+    terminates by rem_work
 {
     match sp == 0u64 {
         true -> FlattenRecordResult {
@@ -772,7 +955,7 @@ machine flatten_record_loop(
                 path_arena_len: arena_len
             },
         false ->
-            match fuel == 0u64 {
+            match rem_work == 0u64 {
                 true -> FlattenRecordResult {
                         status: THM_FOREIGN,
                         leaf_count: leaf_len,
@@ -847,7 +1030,7 @@ machine flatten_record_loop(
                                                                 leaf_len,
                                                                 out_invariants,
                                                                 emitted.invariant_count,
-                                                                fuel - 1u64
+                                                                rem_work - 1u64
                                                             )
                                                     }
                                                 }
@@ -877,7 +1060,7 @@ machine flatten_record_loop(
                                                         leaf_len,
                                                         out_invariants,
                                                         inv_len,
-                                                        fuel - 1u64
+                                                        rem_work - 1u64
                                                     )
                                                 },
                                                 true ->
@@ -943,7 +1126,7 @@ machine flatten_record_loop(
                                                                                         leaf_len + 1u64,
                                                                                         out_invariants,
                                                                                         inv_len,
-                                                                                        fuel - 1u64
+                                                                                        rem_work - 1u64
                                                                                     )
                                                                                 }
                                                                             }
@@ -972,7 +1155,7 @@ machine flatten_record_loop(
                                                                                 leaf_len,
                                                                                 out_invariants,
                                                                                 inv_len,
-                                                                                fuel - 1u64
+                                                                                rem_work - 1u64
                                                                             )
                                                                         },
                                                                         false ->
@@ -1014,27 +1197,71 @@ public machine flatten_record_subject(
     requires frame_rec.length == frame_next_field.length
     requires frame_rec.length == frame_inv_done.length
 {
-    frame_rec[0u64] = root_rec_idx;
-    frame_next_field[0u64] = 0u64;
-    frame_inv_done[0u64] = false;
-    flatten_record_loop(
-        records,
-        fields,
-        invariants,
-        frame_rec,
-        frame_next_field,
-        frame_inv_done,
-        1u64,
-        prefix,
-        0u64,
-        path_arena,
-        0u64,
-        out_leaves,
-        0u64,
-        out_invariants,
-        0u64,
-        65536u64
-    )
+    match root_rec_idx < records.length && root_rec_idx < 64u64 {
+        false -> FlattenRecordResult {
+                status: THM_FOREIGN,
+                leaf_count: 0u64,
+                invariant_count: 0u64,
+                path_arena_len: 0u64
+            },
+        true -> {
+            mutable w_rec: [u64; 64];
+            mutable w_off: [u64; 64];
+            mutable w_acc: [u64; 64];
+            mutable work: [u64; 64];
+            mutable state: [u64; 64];
+            let init_rem: u64 = match records.length <= 64u64 {
+                true -> records.length - 1u64,
+                false -> 63u64
+            };
+            state [root_rec_idx] = 1u64;
+            w_rec[0u64] = root_rec_idx;
+            w_off[0u64] = 0u64;
+            w_acc[0u64] = 2u64;
+            let acyclic: bool = compute_record_work_loop(
+                records,
+                fields,
+                @mutable w_rec,
+                @mutable w_off,
+                @mutable w_acc,
+                1u64,
+                @mutable work,
+                @mutable state,
+                init_rem
+            );
+            match acyclic {
+                false -> FlattenRecordResult {
+                        status: THM_FOREIGN,
+                        leaf_count: 0u64,
+                        invariant_count: 0u64,
+                        path_arena_len: 0u64
+                    },
+                true -> {
+                    frame_rec[0u64] = root_rec_idx;
+                    frame_next_field[0u64] = 0u64;
+                    frame_inv_done[0u64] = false;
+                    flatten_record_loop(
+                        records,
+                        fields,
+                        invariants,
+                        frame_rec,
+                        frame_next_field,
+                        frame_inv_done,
+                        1u64,
+                        prefix,
+                        0u64,
+                        path_arena,
+                        0u64,
+                        out_leaves,
+                        0u64,
+                        out_invariants,
+                        0u64,
+                        work[root_rec_idx]
+                    )
+                }
+            }
+        }
+    }
 }
 
 // Peels dependent evidence arrows `(x: T) -> P(x) -> codomain` by handle index
