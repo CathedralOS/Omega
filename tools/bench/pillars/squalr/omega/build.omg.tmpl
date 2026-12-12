@@ -2,6 +2,7 @@ use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/concurrency/wait_wake.omg as wait_wake;
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/authority/time_authority.omg as time_auth;
@@ -9,6 +10,30 @@ use {system}/time_host.omg as time_host;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "squalr_bench_omega" };
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.windows_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Fma,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Fma,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.macos_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.macos_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Fma,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
     let fs_allowed: [BoundaryServiceReference; 7] = [
         Build::service::<|fs|::FilesystemContentRead>(builder),
         Build::service::<|fs|::FilesystemContentWrite>(builder),
