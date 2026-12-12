@@ -1639,6 +1639,16 @@ public machine check_store_inst(
                 _ -> scan_le(ir, cs, pid, vid, 0)
             }
         }
+        machine is_const_int_bound(
+            ir: @|psi|::TerminalMachine,
+            value: u64
+        ) -> bool
+            requires value < |psi|::MAX_VALS
+            terminates?
+        {
+            let def_inst: u64 = ir.vals[value].def_inst;
+            def_inst > 0 && def_inst < |psi|::MAX_INSTS && ir.insts[def_inst].op == |psi|::OP_CONST_INT
+        }
         machine step_lt(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
@@ -1651,7 +1661,8 @@ public machine check_store_inst(
         {
             let lhs: u64 = cs.rel_lhs[k];
             let rhs: u64 = cs.rel_rhs[k];
-            let hit: bool = lhs > 0 && rhs > 0 && rhs < |psi|::MAX_VALS && |crel|::same_val_cs(ir, cs, lhs, vid) && !|crel|::val_reads_place(ir, rhs, pid);
+            let hit: bool = lhs > 0 && rhs > 0 && rhs < |psi|::MAX_VALS && !is_const_int_bound(ir, rhs) && |crel|::same_val_cs(ir, cs, lhs, vid)
+                && !|crel|::val_reads_place(ir, rhs, pid);
             transition hit {
                 true -> (rhs | 32768),
                 _ -> scan_lt(ir, cs, pid, vid, k + 1)
@@ -1703,7 +1714,8 @@ public machine check_store_inst(
         {
             let lhs: u64 = cs.rel_le_lhs[k];
             let rhs: u64 = cs.rel_le_rhs[k];
-            let hit: bool = lhs > 0 && rhs > 0 && rhs < |psi|::MAX_VALS && |crel|::same_val_cs(ir, cs, lhs, vid) && !|crel|::val_reads_place(ir, rhs, pid);
+            let hit: bool = lhs > 0 && rhs > 0 && rhs < |psi|::MAX_VALS && !is_const_int_bound(ir, rhs) && |crel|::same_val_cs(ir, cs, lhs, vid)
+                && !|crel|::val_reads_place(ir, rhs, pid);
             transition hit {
                 true -> rhs,
                 _ -> scan_le(ir, cs, pid, vid, k + 1)
@@ -1735,6 +1747,16 @@ public machine check_store_inst(
                 _ -> scan_ge_lt(ir, cs, pid, vid, 0)
             }
         }
+        machine is_const_int_bound(
+            ir: @|psi|::TerminalMachine,
+            value: u64
+        ) -> bool
+            requires value < |psi|::MAX_VALS
+            terminates?
+        {
+            let def_inst: u64 = ir.vals[value].def_inst;
+            def_inst > 0 && def_inst < |psi|::MAX_INSTS && ir.insts[def_inst].op == |psi|::OP_CONST_INT
+        }
         machine step_ge_le(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
@@ -1747,7 +1769,8 @@ public machine check_store_inst(
         {
             let lhs: u64 = cs.rel_le_lhs[k];
             let rhs: u64 = cs.rel_le_rhs[k];
-            let hit: bool = lhs > 0 && lhs < |psi|::MAX_VALS && rhs > 0 && |crel|::same_val_cs(ir, cs, rhs, vid) && !|crel|::val_reads_place(ir, lhs, pid);
+            let hit: bool = lhs > 0 && lhs < |psi|::MAX_VALS && !is_const_int_bound(ir, lhs) && rhs > 0 && |crel|::same_val_cs(ir, cs, rhs, vid)
+                && !|crel|::val_reads_place(ir, lhs, pid);
             transition hit {
                 true -> lhs,
                 _ -> scan_ge_le(ir, cs, pid, vid, k + 1)
@@ -1780,7 +1803,8 @@ public machine check_store_inst(
         {
             let lhs: u64 = cs.rel_lhs[k];
             let rhs: u64 = cs.rel_rhs[k];
-            let hit: bool = lhs > 0 && lhs < |psi|::MAX_VALS && rhs > 0 && |crel|::same_val_cs(ir, cs, rhs, vid) && !|crel|::val_reads_place(ir, lhs, pid);
+            let hit: bool = lhs > 0 && lhs < |psi|::MAX_VALS && !is_const_int_bound(ir, lhs) && rhs > 0 && |crel|::same_val_cs(ir, cs, rhs, vid)
+                && !|crel|::val_reads_place(ir, lhs, pid);
             transition hit {
                 true -> lhs,
                 _ -> scan_ge_lt(ir, cs, pid, vid, k + 1)
