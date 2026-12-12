@@ -740,3 +740,44 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
     require_true(summary.folded_count == 0u32);
     require_true(!removed[0u64] && !removed[3u64] && !removed[6u64]);
 }
+
+public machine test_live_implicit_unit_masks_and_fusion_skip_gates()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+{
+    // 3-instruction block where terminator reads unit 0 (e.g. condition_flags):
+    // inst 0: pure (uses 0, defs 0) -> live_after = {0} (killed by inst 1, re-seeded by inst 1? No: inst 1 defs unit 0!)
+    // inst 1: compare (uses 0, defs unit 0 = 1u64) -> live_after = {0}, before inst 1 = {}
+    // inst 2: address offset (uses 0, defs 0) -> live_after = {0}
+    let effects: [|amf|::ImplicitUnitEffects; 3] = [
+        |amf|::ImplicitUnitEffects {
+            implicit_uses_mask: 0u64,
+            implicit_defs_and_clobbers_mask: 0u64
+        },
+        |amf|::ImplicitUnitEffects {
+            implicit_uses_mask: 0u64,
+            implicit_defs_and_clobbers_mask: 1u64
+        },
+        |amf|::ImplicitUnitEffects {
+            implicit_uses_mask: 0u64,
+            implicit_defs_and_clobbers_mask: 0u64
+        }
+    ];
+    mutable live_after: [u64; 3] = [0u64, 0u64, 0u64];
+    |amf|::compute_live_implicit_after_masks(@effects[..], 1u64, @mutable live_after[..]);
+    // Before inst 1 (compare), flags are dead (`live_after[0] == 0`); after inst 1 and inst 2, flags are live (`1u64`).
+    require_true(live_after[0u64] == 0u64 && live_after[1u64] == 1u64 && live_after[2u64] == 1u64);
+
+    // Clobber check: introducing a new flag clobber after inst 2 conflicts; existing flag clobber does not.
+    require_true(!|amf|::clobbers_live_implicit_unit(live_after[0u64], 0u64, 1u64));
+    require_true(|amf|::clobbers_live_implicit_unit(live_after[2u64], 0u64, 1u64));
+    require_true(!|amf|::clobbers_live_implicit_unit(live_after[2u64], 1u64, 1u64));
+
+    // Fast-exit gates for sign-extended indexed load fusion and AArch64 common-base factoring.
+    require_true(|amf|::can_skip_sext_indexed_load_fusion(false, true));
+    require_true(|amf|::can_skip_sext_indexed_load_fusion(true, false));
+    require_true(!|amf|::can_skip_sext_indexed_load_fusion(true, true));
+    require_true(|amf|::can_skip_aarch64_common_base(0u64));
+    require_true(|amf|::can_skip_aarch64_common_base(1u64));
+    require_true(!|amf|::can_skip_aarch64_common_base(2u64));
+}
