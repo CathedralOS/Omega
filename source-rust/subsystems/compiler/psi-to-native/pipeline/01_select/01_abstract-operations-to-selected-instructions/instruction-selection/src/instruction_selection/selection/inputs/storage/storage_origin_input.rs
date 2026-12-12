@@ -360,21 +360,39 @@ fn field_coordinate(
         Some((terminal_psi::StructuralPathSegment::Case(case), prefix)) => (prefix, Some(*case)),
         _ => (source.path.as_slice(), None),
     };
-    let selected_type = match geometry.selected_types.binary_search_by(|(existing, _)| {
-        existing
-            .0
+    let selected_type = match geometry.selected_types.last().map(|(last, _)| {
+        last.0
             .cmp(&root)
-            .then_with(|| existing.1.as_slice().cmp(prefix))
+            .then_with(|| last.1.as_slice().cmp(prefix))
     }) {
-        Ok(idx) => geometry.selected_types[idx].1,
-        Err(insert_at) => {
+        Some(std::cmp::Ordering::Equal) => geometry.selected_types.last().unwrap().1,
+        None | Some(std::cmp::Ordering::Less) => {
             let selected = reference_source_geometry(root, prefix, function.geometry())
                 .ok_or(SelectedInstructionError::custody())?
                 .selected;
             geometry
                 .selected_types
-                .insert(insert_at, ((root, prefix.to_vec()), selected));
+                .push(((root, prefix.to_vec()), selected));
             selected
+        }
+        Some(std::cmp::Ordering::Greater) => {
+            match geometry.selected_types.binary_search_by(|(existing, _)| {
+                existing
+                    .0
+                    .cmp(&root)
+                    .then_with(|| existing.1.as_slice().cmp(prefix))
+            }) {
+                Ok(existing_index) => geometry.selected_types[existing_index].1,
+                Err(insert_index) => {
+                    let selected = reference_source_geometry(root, prefix, function.geometry())
+                        .ok_or(SelectedInstructionError::custody())?
+                        .selected;
+                    geometry
+                        .selected_types
+                        .insert(insert_index, ((root, prefix.to_vec()), selected));
+                    selected
+                }
+            }
         }
     };
     let shape = &signature

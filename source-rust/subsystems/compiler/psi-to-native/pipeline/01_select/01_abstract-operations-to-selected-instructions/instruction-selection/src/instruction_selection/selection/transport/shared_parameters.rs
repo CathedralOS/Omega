@@ -112,7 +112,7 @@ pub(crate) fn share(
     // 2. Merge remaining single-root equivalence classes (`WholeValue` invariant
     //    classes and dominated `AnchorSlot` classes for both `WholeValue` and `Address`).
     let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
-    let mut invariant_canon: Vec<(
+    let mut invariant_canon: std::collections::BTreeMap<
         (
             InvariantSource,
             u32,
@@ -121,7 +121,7 @@ pub(crate) fn share(
             StructuralAccess,
         ),
         usize,
-    )> = Vec::new();
+    > = std::collections::BTreeMap::new();
 
     for (slot_idx, slot) in analysis.slots.iter().enumerate() {
         if promoted_slots[slot_idx] {
@@ -138,13 +138,7 @@ pub(crate) fn share(
                     slot.structural_type,
                     slot.access,
                 );
-                let canon_idx = match invariant_canon.binary_search_by_key(&key, |(k, _)| *k) {
-                    Ok(pos) => invariant_canon[pos].1,
-                    Err(pos) => {
-                        invariant_canon.insert(pos, (key, slot_idx));
-                        slot_idx
-                    }
-                };
+                let canon_idx = *invariant_canon.entry(key).or_insert(slot_idx);
                 if canon_idx != slot_idx
                     && analysis.slots[canon_idx].kind_discriminant() == slot.kind_discriminant()
                 {
@@ -894,10 +888,17 @@ fn apply_address_promotions(
                         byte_count: byte_count.max(1),
                         role: SelectedMemoryAccessRole::AddressLocal { slot: local_slot },
                     });
-                    let insert_at = entry_local_addr_reg
-                        .binary_search_by_key(&local_slot, |(s, _)| *s)
-                        .unwrap_err();
-                    entry_local_addr_reg.insert(insert_at, (local_slot, r_live));
+                    if entry_local_addr_reg
+                        .last()
+                        .is_none_or(|(last_slot, _)| *last_slot < local_slot)
+                    {
+                        entry_local_addr_reg.push((local_slot, r_live));
+                    } else {
+                        let insert_index = entry_local_addr_reg
+                            .binary_search_by_key(&local_slot, |(s, _)| *s)
+                            .unwrap_err();
+                        entry_local_addr_reg.insert(insert_index, (local_slot, r_live));
+                    }
                     r_live
                 }
             }

@@ -379,8 +379,21 @@ pub(super) fn hoist_loop_float_constants(
         let mut edge_args_by_block: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
 
         let insert_sorted = |vec: &mut Vec<VirtualRegisterId>, reg: VirtualRegisterId| {
-            if let Err(pos) = vec.binary_search(&reg) {
-                vec.insert(pos, reg);
+            if let Some(&last) = vec.last() {
+                match last.cmp(&reg) {
+                    std::cmp::Ordering::Less => {
+                        vec.push(reg);
+                        return;
+                    }
+                    std::cmp::Ordering::Equal => return,
+                    std::cmp::Ordering::Greater => {}
+                }
+            } else {
+                vec.push(reg);
+                return;
+            }
+            if let Err(insert_index) = vec.binary_search(&reg) {
+                vec.insert(insert_index, reg);
             }
         };
 

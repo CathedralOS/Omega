@@ -544,7 +544,10 @@ impl ScopedValueRanges {
         operation: OperationId,
         value: ValueId,
     ) -> Option<ValueRange> {
-        if let Ok(idx) = self.op_blocks.binary_search_by_key(&operation, |(op, _)| *op) {
+        if let Ok(idx) = self
+            .op_blocks
+            .binary_search_by_key(&operation, |(op, _)| *op)
+        {
             self.range_at_block(self.op_blocks[idx].1, value)
         } else {
             self.def_range(value)
@@ -713,9 +716,7 @@ fn join_block_entry(
         let next = if missing_edge_arg {
             carrier
         } else {
-            joined
-                .and_then(|r| r.intersect(carrier))
-                .unwrap_or(carrier)
+            joined.and_then(|r| r.intersect(carrier)).unwrap_or(carrier)
         };
         let updated = match def_slots[slot] {
             None => next,
@@ -814,26 +815,25 @@ fn transfer_instruction(
     let get = |v: ValueId| lookup_effective(v, refinements, value_carriers, def_slots);
 
     let computed = match &inst.kind {
-        LegalizedScalarInstructionKind::Constant(constant) => {
-            ValueRange::from_constant(*constant)
-                .and_then(|r| r.intersect(carrier))
-                .unwrap_or(carrier)
-        }
+        LegalizedScalarInstructionKind::Constant(constant) => ValueRange::from_constant(*constant)
+            .and_then(|r| r.intersect(carrier))
+            .unwrap_or(carrier),
         LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. } => get(*operand)
             .and_then(|r| r.intersect(carrier))
             .unwrap_or(carrier),
-        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => match (get(*left), get(*right))
-        {
-            (Some(l), Some(r)) => l.bitwise_and(r, carrier),
-            (Some(l), None) if l.is_non_negative() => {
-                ValueRange { min: 0, max: l.max }.intersect(carrier).unwrap_or(carrier)
+        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.bitwise_and(r, carrier),
+                (Some(l), None) if l.is_non_negative() => ValueRange { min: 0, max: l.max }
+                    .intersect(carrier)
+                    .unwrap_or(carrier),
+                (None, Some(r)) if r.is_non_negative() => ValueRange { min: 0, max: r.max }
+                    .intersect(carrier)
+                    .unwrap_or(carrier),
+                _ => carrier,
             }
-            (None, Some(r)) if r.is_non_negative() => {
-                ValueRange { min: 0, max: r.max }.intersect(carrier).unwrap_or(carrier)
-            }
-            _ => carrier,
-        },
+        }
         LegalizedScalarInstructionKind::BitwiseOr { left, right } => {
             match (get(*left), get(*right)) {
                 (Some(l), Some(r)) => l.bitwise_or(r, carrier),
@@ -861,9 +861,7 @@ fn transfer_instruction(
         | LegalizedScalarInstructionKind::WrappingShiftLeft { value, count } => {
             let word = fixed_integer_word(result.scalar_type);
             match (get(*value), get(*count), word) {
-                (Some(v), Some(c), Some(int)) => {
-                    v.shift_left_checked(c, carrier, int.bits() as u8)
-                }
+                (Some(v), Some(c), Some(int)) => v.shift_left_checked(c, carrier, int.bits() as u8),
                 _ => carrier,
             }
         }
@@ -947,14 +945,12 @@ fn transfer_instruction(
         },
         LegalizedScalarInstructionKind::ByteSequenceLength { .. }
         | LegalizedScalarInstructionKind::ElementViewLength { .. }
-        | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { .. } => {
-            ValueRange {
-                min: 0,
-                max: carrier.max,
-            }
-            .intersect(carrier)
-            .unwrap_or(carrier)
+        | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { .. } => ValueRange {
+            min: 0,
+            max: carrier.max,
         }
+        .intersect(carrier)
+        .unwrap_or(carrier),
         LegalizedScalarInstructionKind::Call(call) => match call.target {
             target_vocabulary::NativeCallTarget::Machine(callee) => all_proved_ranges
                 .and_then(|all| all.machine(callee))
@@ -1029,8 +1025,24 @@ fn apply_edge_guard(
             );
         }
         ConditionDef::And(a, b) if expected => {
-            apply_edge_guard(a, true, cond_defs, value_carriers, def_slots, refined, depth + 1);
-            apply_edge_guard(b, true, cond_defs, value_carriers, def_slots, refined, depth + 1);
+            apply_edge_guard(
+                a,
+                true,
+                cond_defs,
+                value_carriers,
+                def_slots,
+                refined,
+                depth + 1,
+            );
+            apply_edge_guard(
+                b,
+                true,
+                cond_defs,
+                value_carriers,
+                def_slots,
+                refined,
+                depth + 1,
+            );
         }
         ConditionDef::Or(a, b) if !expected => {
             apply_edge_guard(
@@ -1088,14 +1100,32 @@ fn apply_edge_guard(
 }
 
 fn upsert_refinement(refined: &mut Vec<(ValueId, ValueRange)>, value: ValueId, range: ValueRange) {
+    if let Some((last_value, last_range)) = refined.last_mut() {
+        match (*last_value).cmp(&value) {
+            std::cmp::Ordering::Less => {
+                refined.push((value, range));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                if let Some(tight) = last_range.intersect(range) {
+                    *last_range = tight;
+                }
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        refined.push((value, range));
+        return;
+    }
     match refined.binary_search_by_key(&value, |(id, _)| *id) {
-        Ok(idx) => {
-            if let Some(tight) = refined[idx].1.intersect(range) {
-                refined[idx].1 = tight;
+        Ok(existing_index) => {
+            if let Some(tight) = refined[existing_index].1.intersect(range) {
+                refined[existing_index].1 = tight;
             }
         }
-        Err(idx) => {
-            refined.insert(idx, (value, range));
+        Err(insert_index) => {
+            refined.insert(insert_index, (value, range));
         }
     }
 }
