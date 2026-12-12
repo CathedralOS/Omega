@@ -140,7 +140,6 @@ public machine emit_pe_container(
                 true -> fail_emit(plan),
                 false -> {
                     let file_size: u64 = plan.reloc_raw + plan.reloc_raw_size;
-                    zero_range(out, 0u64, file_size);
                     let entry_rva: u32 = match spec.kind == PE_KIND_EXECUTABLE && entry_off <= 4294963199u64 {
                         true -> ((|hdr|::TEXT_RVA as u64) + entry_off) as u32,
                         false -> 0u32
@@ -258,15 +257,23 @@ public machine emit_pe_container(
                                             ),
                                         false -> r_s3
                                     };
-                                    match !r_s4.ok || r_s4.next_pos > plan.text_raw || text_bytes.length > out.length || plan.text_raw > out.length - text_bytes.length
-                                            || rdata_bytes.length > out.length || plan.rdata_raw > out.length - rdata_bytes.length || data_bytes.length > out.length
-                                            || plan.data_raw > out.length - data_bytes.length || reloc_bytes.length > out.length || plan.reloc_raw > out.length - reloc_bytes.length {
+                                    match !r_s4.ok || r_s4.next_pos > plan.text_raw || plan.text_raw > out.length || text_bytes.length > out.length
+                                            || plan.text_raw > out.length - text_bytes.length || text_bytes.length > plan.text_raw_size || plan.text_raw_size > out.length
+                                            || plan.text_raw > out.length - plan.text_raw_size || rdata_bytes.length > out.length || plan.rdata_raw > out.length - rdata_bytes.length
+                                            || rdata_bytes.length > plan.rdata_raw_size || plan.rdata_raw_size > out.length || plan.rdata_raw > out.length - plan.rdata_raw_size
+                                            || data_bytes.length > out.length || plan.data_raw > out.length - data_bytes.length || data_bytes.length > plan.data_raw_size
+                                            || plan.data_raw_size > out.length || plan.data_raw > out.length - plan.data_raw_size || reloc_bytes.length > out.length
+                                            || plan.reloc_raw > out.length - reloc_bytes.length || reloc_bytes.length > plan.reloc_raw_size || plan.reloc_raw_size > out.length
+                                            || plan.reloc_raw > out.length - plan.reloc_raw_size {
                                         true -> fail_emit(plan),
                                         false -> {
+                                            zero_range(out, r_s4.next_pos, plan.text_raw);
                                             copy_at(text_bytes, out, plan.text_raw);
+                                            zero_range(out, plan.text_raw + text_bytes.length, plan.text_raw + plan.text_raw_size);
                                             match plan.has_rdata {
                                                 true -> {
                                                     copy_at(rdata_bytes, out, plan.rdata_raw);
+                                                    zero_range(out, plan.rdata_raw + rdata_bytes.length, plan.rdata_raw + plan.rdata_raw_size);
                                                 },
                                                 false -> {
                                                 }
@@ -274,6 +281,7 @@ public machine emit_pe_container(
                                             match plan.has_data {
                                                 true -> {
                                                     copy_at(data_bytes, out, plan.data_raw);
+                                                    zero_range(out, plan.data_raw + data_bytes.length, plan.data_raw + plan.data_raw_size);
                                                 },
                                                 false -> {
                                                 }
@@ -281,6 +289,7 @@ public machine emit_pe_container(
                                             match plan.has_reloc {
                                                 true -> {
                                                     copy_at(reloc_bytes, out, plan.reloc_raw);
+                                                    zero_range(out, plan.reloc_raw + reloc_bytes.length, plan.reloc_raw + plan.reloc_raw_size);
                                                 },
                                                 false -> {
                                                 }

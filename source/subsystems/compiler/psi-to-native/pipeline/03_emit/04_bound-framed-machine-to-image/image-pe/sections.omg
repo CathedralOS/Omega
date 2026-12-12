@@ -61,7 +61,11 @@ public machine align_to_u64(
     transition alignment == 0u64 {
         true -> OptU64 { some: false, value: 0u64 },
         _ -> {
-            let rem: u64 = value % alignment;
+            let mask: u64 = alignment - 1u64;
+            let rem: u64 = match (alignment & mask) == 0u64 {
+                true -> value & mask,
+                false -> value % alignment
+            };
             transition rem == 0u64 {
                 true -> OptU64 { some: true, value: value },
                 _ -> {
@@ -84,24 +88,11 @@ public machine next_section_rva(
     transition size > 4294967295u64 {
         true -> OptU32 { some: false, value: 0u32 },
         _ -> {
-            let sz32: u32 = size as u32;
-            transition start > 4294967295u32 - sz32 {
+            let end64: u64 = (start as u64) + size;
+            let aligned64: u64 = (end64 + 4095u64) & (4095u64 ^ 18446744073709551615u64);
+            transition aligned64 > 4294967295u64 {
                 true -> OptU32 { some: false, value: 0u32 },
-                _ -> {
-                    let end: u32 = start + sz32;
-                    let align32: u32 = |hdr|::SECTION_ALIGNMENT as u32;
-                    let rem: u32 = end % align32;
-                    transition rem == 0u32 {
-                        true -> OptU32 { some: true, value: end },
-                        _ -> {
-                            let pad: u32 = align32 - rem;
-                            transition end > 4294967295u32 - pad {
-                                true -> OptU32 { some: false, value: 0u32 },
-                                _ -> OptU32 { some: true, value: end + pad }
-                            }
-                        }
-                    }
-                }
+                _ -> OptU32 { some: true, value: aligned64 as u32 }
             }
         }
     }
@@ -312,13 +303,16 @@ public machine build_base_relocations(
         rva_index: u64,
         len: u64
     )
-        requires rva_index <= len && len <= rvas.length
+        requires rva_index >= 1u64 && rva_index <= len && len <= rvas.length
         terminates by len - rva_index
     {
         transition rva_index < len {
             true -> {
                 let key: u32 = rvas[rva_index];
-                insert_key(rvas, rva_index, key);
+                match rvas[rva_index - 1u64] > key {
+                    true -> insert_key(rvas, rva_index, key),
+                    false -> done()
+                };
                 sort_rvas(rvas, rva_index + 1u64, len)
             },
             _ -> done()
