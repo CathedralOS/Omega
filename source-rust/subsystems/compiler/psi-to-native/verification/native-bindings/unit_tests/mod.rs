@@ -1424,10 +1424,11 @@ fn opaque_application_set_check_preserves_error_precedence_across_thresholds() {
         selected_application_commitment: [root as u8; 32],
         conformance_application_commitment: [(root as u8).wrapping_add(1); 32],
         representation_schema_version: 1,
-        checked_semantic_copy: root % 2 == 0,
+        checked_semantic_copy: root.is_multiple_of(2),
     };
     for count in [4u16, 16u16] {
         let expected: Vec<_> = (0..count).map(make_row).collect();
+        check_opaque_application_sets(&expected, &expected).unwrap();
         let mut scrambled = expected.clone();
         scrambled.reverse();
         check_opaque_application_sets(&expected, &scrambled).unwrap();
@@ -1454,6 +1455,15 @@ fn opaque_application_set_check_preserves_error_precedence_across_thresholds() {
         let mut unmatched_actual = expected.clone();
         unmatched_actual[(count - 1) as usize] = make_row(count + 50);
         let err = check_opaque_application_sets(&both_dup, &unmatched_actual).unwrap_err();
+        assert_eq!(
+            err,
+            "native calling application has duplicate or unmatched opaque representation custody"
+        );
+
+        // Extra unmatched row in actual with distinct expected and actual sets must also be rejected.
+        let mut extra_actual = expected.clone();
+        extra_actual.push(make_row(count + 99));
+        let err = check_opaque_application_sets(&expected, &extra_actual).unwrap_err();
         assert_eq!(
             err,
             "native calling application has duplicate or unmatched opaque representation custody"

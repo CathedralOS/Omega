@@ -58,10 +58,12 @@ pub struct RetainedNativeBindings {
 
 impl RetainedNativeBindings {
     pub fn with_entry_table_suppliers(mut self, mut suppliers: Vec<EntryTableSupplier>) -> Self {
-        if !suppliers.is_sorted() {
-            suppliers.sort_unstable();
+        if suppliers.len() > 1 && !suppliers.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !suppliers.is_sorted() {
+                suppliers.sort_unstable();
+            }
+            suppliers.dedup();
         }
-        suppliers.dedup();
         self.entry_table_suppliers = suppliers;
         self
     }
@@ -108,7 +110,11 @@ impl RetainedNativeBindings {
         if inputs.is_empty() {
             return Ok(Self::default());
         }
-        if inputs.len() > 1 {
+        if inputs.len() > 1
+            && !inputs
+                .windows(2)
+                .all(|pair| pair[0].boundary < pair[1].boundary)
+        {
             let mut boundaries = inputs
                 .iter()
                 .map(|input| input.boundary)
@@ -763,7 +769,12 @@ fn validate_native_geometry(
     let mut matched_opaques = Vec::<crate::layout::BoundaryOpaqueOccurrence>::new();
     let mut cached_geometry: Option<calling_conventions::terminal_layout::NativeGeometry<'_>> =
         None;
-    let mut opaque_selection_types: Option<Vec<semantic_vocabulary::StructuralTypeId>> = None;
+    enum OpaqueSelectionLookup {
+        SortedDirect,
+        SortedCopy(Vec<semantic_vocabulary::StructuralTypeId>),
+    }
+
+    let mut opaque_selection_types: Option<OpaqueSelectionLookup> = None;
     let mut owned = |kind: semantic_vocabulary::StructuralTypeId,
                      root: u16|
      -> Result<(), String> {
@@ -771,20 +782,33 @@ fn validate_native_geometry(
             .structural_type(kind)
             .ok_or("native owned value has no canonical type")?;
         let has_opaque_selection = if module.types.opaque_representations.len() > 8 {
-            let sorted = opaque_selection_types.get_or_insert_with(|| {
-                let mut types = module
+            let lookup = opaque_selection_types.get_or_insert_with(|| {
+                if module
                     .types
                     .opaque_representations
-                    .iter()
-                    .map(|row| row.opaque)
-                    .collect::<Vec<_>>();
-                if !types.is_sorted() {
+                    .is_sorted_by_key(|row| row.opaque)
+                {
+                    OpaqueSelectionLookup::SortedDirect
+                } else {
+                    let mut types = module
+                        .types
+                        .opaque_representations
+                        .iter()
+                        .map(|row| row.opaque)
+                        .collect::<Vec<_>>();
                     types.sort_unstable();
+                    types.dedup();
+                    OpaqueSelectionLookup::SortedCopy(types)
                 }
-                types.dedup();
-                types
             });
-            sorted.binary_search(&kind).is_ok()
+            match lookup {
+                OpaqueSelectionLookup::SortedDirect => module
+                    .types
+                    .opaque_representations
+                    .binary_search_by_key(&kind, |row| row.opaque)
+                    .is_ok(),
+                OpaqueSelectionLookup::SortedCopy(sorted) => sorted.binary_search(&kind).is_ok(),
+            }
         } else {
             module
                 .types
@@ -1013,35 +1037,79 @@ fn check_opaque_application_sets(
     expected: &[calling_conventions::BoundaryOpaqueApplication],
     actual: &[calling_conventions::BoundaryOpaqueApplication],
 ) -> Result<(), String> {
+    if expected == actual
+        && (actual.len() <= 1
+            || actual
+                .windows(2)
+                .all(|pair| opaque_application_key(&pair[0]) < opaque_application_key(&pair[1])))
+    {
+        return Ok(());
+    }
     if expected.len() > 8 {
-        let mut sorted_actual: Vec<&calling_conventions::BoundaryOpaqueApplication> =
-            actual.iter().collect();
-        sorted_actual.sort_unstable_by_key(|row| opaque_application_key(row));
-        for row in expected {
-            let key = opaque_application_key(row);
-            if sorted_actual
-                .binary_search_by_key(&key, |candidate| opaque_application_key(candidate))
-                .is_err()
-            {
+        if actual
+            .windows(2)
+            .all(|pair| opaque_application_key(&pair[0]) <= opaque_application_key(&pair[1]))
+        {
+            for row in expected {
+                let key = opaque_application_key(row);
+                if actual
+                    .binary_search_by_key(&key, opaque_application_key)
+                    .is_err()
+                {
+                    return Err(
+                        "native owned aggregate needs admitted opaque representation custody"
+                            .into(),
+                    );
+                }
+            }
+            if actual.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(
-                    "native owned aggregate needs admitted opaque representation custody".into(),
+                    "native calling application has duplicate or unmatched opaque representation custody"
+                        .into(),
+                );
+            }
+        } else {
+            let mut sorted_actual: Vec<&calling_conventions::BoundaryOpaqueApplication> =
+                actual.iter().collect();
+            sorted_actual.sort_unstable_by_key(|row| opaque_application_key(row));
+            for row in expected {
+                let key = opaque_application_key(row);
+                if sorted_actual
+                    .binary_search_by_key(&key, |candidate| opaque_application_key(candidate))
+                    .is_err()
+                {
+                    return Err(
+                        "native owned aggregate needs admitted opaque representation custody"
+                            .into(),
+                    );
+                }
+            }
+            if sorted_actual.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(
+                    "native calling application has duplicate or unmatched opaque representation custody"
+                        .into(),
                 );
             }
         }
-        if sorted_actual.windows(2).any(|pair| pair[0] == pair[1]) {
+        if actual.len() != expected.len() {
             return Err(
                 "native calling application has duplicate or unmatched opaque representation custody"
                     .into(),
             );
         }
-        let mut sorted_expected: Vec<&calling_conventions::BoundaryOpaqueApplication> =
-            expected.iter().collect();
-        sorted_expected.sort_unstable_by_key(|row| opaque_application_key(row));
-        if sorted_expected.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(
-                "native calling application has duplicate or unmatched opaque representation custody"
-                    .into(),
-            );
+        if !expected
+            .windows(2)
+            .all(|pair| opaque_application_key(&pair[0]) < opaque_application_key(&pair[1]))
+        {
+            let mut sorted_expected: Vec<&calling_conventions::BoundaryOpaqueApplication> =
+                expected.iter().collect();
+            sorted_expected.sort_unstable_by_key(|row| opaque_application_key(row));
+            if sorted_expected.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(
+                    "native calling application has duplicate or unmatched opaque representation custody"
+                        .into(),
+                );
+            }
         }
         return Ok(());
     }
