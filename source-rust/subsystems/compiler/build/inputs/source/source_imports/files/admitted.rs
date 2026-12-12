@@ -50,10 +50,10 @@ struct SelectedFiles<'a> {
 
 impl<'a> SelectedFiles<'a> {
     fn get(&self, path: &Path) -> Option<&'a SourceFile> {
-        self.by_filename
-            .binary_search_by(|(existing, _)| existing.as_path().cmp(path))
-            .ok()
-            .map(|index| self.by_filename[index].1)
+        lookup_sorted_by(&self.by_filename, |(existing, _)| {
+            existing.as_path().cmp(path)
+        })
+        .map(|index| self.by_filename[index].1)
     }
 
     fn resolve(
@@ -107,7 +107,7 @@ fn bind_admitted(
         .filter(|file| file.dependency_scope == DependencyScope::Product)
     {
         let owner = FileOwner::of(file);
-        if owners.binary_search(&&owner).is_err() {
+        if lookup_sorted_by(&owners, |existing| (*existing).cmp(&owner)).is_none() {
             continue;
         }
         let logical = file.logical_filename().map_err(|reason| {
@@ -128,22 +128,37 @@ fn bind_admitted(
                 ));
                 selected.len() - 1
             }
-            _ => match selected.binary_search_by(|(existing, _)| existing.cmp(&owner)) {
-                Ok(index) => index,
-                Err(index) => {
-                    selected.insert(
-                        index,
-                        (
-                            owner,
-                            SelectedFiles {
-                                root: &file.package_root,
-                                by_filename: Vec::new(),
-                            },
-                        ),
-                    );
-                    index
+            None => {
+                selected.push((
+                    owner,
+                    SelectedFiles {
+                        root: &file.package_root,
+                        by_filename: Vec::new(),
+                    },
+                ));
+                0
+            }
+            Some(_) => {
+                let last_index = selected.len() - 1;
+                match search_sorted_by(&selected[..last_index], |(existing, _)| {
+                    existing.cmp(&owner)
+                }) {
+                    Ok(index) => index,
+                    Err(index) => {
+                        selected.insert(
+                            index,
+                            (
+                                owner,
+                                SelectedFiles {
+                                    root: &file.package_root,
+                                    by_filename: Vec::new(),
+                                },
+                            ),
+                        );
+                        index
+                    }
                 }
-            },
+            }
         };
         let files = &mut selected[owner_index].1;
         let logical_as_path = Path::new(&logical);
@@ -154,9 +169,13 @@ fn bind_admitted(
             Some((last_path, _)) if last_path.as_path() == logical_as_path => {
                 Ok(files.by_filename.len() - 1)
             }
-            _ => files
-                .by_filename
-                .binary_search_by(|(existing, _)| existing.as_path().cmp(logical_as_path)),
+            None => Err(0),
+            Some(_) => {
+                let last_index = files.by_filename.len() - 1;
+                search_sorted_by(&files.by_filename[..last_index], |(existing, _)| {
+                    existing.as_path().cmp(logical_as_path)
+                })
+            }
         };
         match file_lookup {
             Ok(_) => {
@@ -172,9 +191,9 @@ fn bind_admitted(
     }
     let mut bindings = Vec::new();
     for import in aliases {
-        let target = match selected.binary_search_by(|(owner, _)| owner.cmp(&import.owner)) {
-            Ok(index) => selected[index].1.resolve(import, filesystem)?,
-            Err(_) => None,
+        let target = match lookup_sorted_by(&selected, |(owner, _)| owner.cmp(&import.owner)) {
+            Some(index) => selected[index].1.resolve(import, filesystem)?,
+            None => None,
         };
         let dependency = match &import.owner {
             FileOwner::Package(package) => import
@@ -195,6 +214,65 @@ fn bind_admitted(
         }
     }
     Ok(bindings)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
+    }
 }
 
 pub(crate) fn build_product_file_imports(

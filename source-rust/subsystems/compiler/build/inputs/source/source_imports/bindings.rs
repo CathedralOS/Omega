@@ -186,9 +186,7 @@ pub(crate) fn pending_build_imports(
         }
         for import in &roots.build_imports {
             if import.requires_build_binding()
-                && selected
-                    .binary_search(&(roots.source_id.0, import.ordinal))
-                    .is_err()
+                && lookup_sorted(&selected, &(roots.source_id.0, import.ordinal)).is_none()
             {
                 pending.push(source_compiler::PendingBuildImport {
                     source: roots.source_id,
@@ -273,7 +271,7 @@ pub(crate) fn retain_import_bindings(
             .sources
             .get(occurrence.source)
             .expect("selected importer retains its source-map instance");
-        let position = sources.partition_point(|source| source.path < import.path);
+        let position = first_sorted_index_by(&sources, |source| source.path < import.path);
         let run_end = if position == sources.len() || sources[position].path != import.path {
             position
         } else if position + 1 == sources.len() || sources[position + 1].path != import.path {
@@ -345,6 +343,51 @@ fn scope_order(scope: DependencyScope) -> u8 {
         DependencyScope::Product => 0,
         DependencyScope::Build => 1,
     }
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }
 
 #[cfg(test)]
