@@ -295,6 +295,113 @@ public machine emit_wire_store_a64(
     }
 }
 
+// Select a whole adjacent field, never a producer with a use outside the
+// window. The input of a removed shift is read at the shift's original
+// position, before either skipped result could overwrite its register.
+public data Arm64Field {
+    count: u64;
+    source: u64;
+    destination: u64;
+    shift: u32;
+    width: u32;
+}
+
+machine no_field(
+) -> Arm64Field {
+    Arm64Field { count: 0, source: 0, destination: 0, shift: 0, width: 0 }
+}
+
+public machine select_arm64_field(
+    ir: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan,
+    first: u64,
+    end: u64
+) -> Arm64Field
+    requires first < 1024
+{
+    let operation: u8 = ir.insts[first].op;
+    let mask: u64 = match operation == |psi|::OP_SHR {
+        true -> first + 1,
+        _ -> first
+    };
+    transition (operation == |psi|::OP_SHR || operation == |psi|::OP_CONST_INT) && mask < 1023 && mask + 1 < end && mask + 1 <= ir.inst_count {
+        true -> check_mask(ir, plan, first, mask, mask + 1),
+        _ -> no_field()
+    }
+    machine single_use(
+        plan: @|ra|::RegAllocPlan,
+        value: u64,
+        consumer: u64
+    ) -> bool {
+        value > 0 && value < 1024 && plan.val_use_count[value] == 1 && (plan.val_last_use[value] as u64) == consumer
+    }
+    machine check_mask(
+        ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
+        first: u64,
+        mask: u64,
+        consumer: u64
+    ) -> Arm64Field
+        requires first < 1024, mask < 1024, consumer < 1024
+    {
+        let constant: |psi|::Inst = ir.insts[mask];
+        let projection: |psi|::Inst = ir.insts[consumer];
+        let flags: u8 = ir.inst_flags[first] | ir.inst_flags[mask] | ir.inst_flags[consumer];
+        let input: u64 = match {
+            projection.arg0 == constant.dst -> projection.arg1,
+            projection.arg1 == constant.dst -> projection.arg0,
+            _ -> 0
+        };
+        let valid: bool = (flags & |psi|::INST_ERASED) == 0 && constant.op == |psi|::OP_CONST_INT && projection.op == |psi|::OP_BIT_AND && a64_word_pair(
+            constant.type_id,
+            projection.type_id
+        ) && single_use(plan, constant.dst, consumer) && input != constant.dst && input > 0 && input <= ir.val_count && constant.dst <= ir.val_count
+            && projection.dst > 0 && projection.dst <= ir.val_count && projection.dst < 1024;
+        transition valid && input < 1024 {
+            // A low mask plus one is a power of two. The helper returns 64 for all other inputs, including wrapped zero.
+            true -> check_field(ir, plan, first, mask, consumer, input, |ra|::pow2_log2_u64(constant.imm +% 1u64)),
+            _ -> no_field()
+        }
+    }
+    machine check_field(
+        ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
+        first: u64,
+        mask: u64,
+        consumer: u64,
+        input: u64,
+        width: u32
+    ) -> Arm64Field
+        requires first < 1024, consumer < 1024, input < 1024
+    {
+        let projection: |psi|::Inst = ir.insts[consumer];
+        let shift: |psi|::Inst = ir.insts[first];
+        let distance: u64 = match first == mask {
+            true -> 0,
+            _ -> a64_const_shift_imm64(ir, shift.arg1)
+        };
+        transition {
+            width == 0 || width >= 64 || !a64_word_pair(ir.vals[input].type_id, projection.type_id) -> no_field(),
+            first == mask -> Arm64Field {
+                    count: 2,
+                    source: input,
+                    destination: projection.dst,
+                    shift: 0,
+                    width: width
+                },
+            shift.op == |psi|::OP_SHR && shift.dst == input && single_use(plan, input, consumer) && (shift.imm == 0 || shift.imm == |psi|::ARITH_WRAP) && a64_word_pair(shift.type_id, projection.type_id) && shift.arg0 > 0 && shift.arg0 <= ir.val_count && shift.arg0 < 1024 && ir.vals[shift.arg0].type_id == shift.type_id && distance > 0 && distance <= 63 && distance + (width as u64) <= 64 ->
+                Arm64Field {
+                    count: 3,
+                    source: shift.arg0,
+                    destination: projection.dst,
+                    shift: distance as u32,
+                    width: width
+                },
+            _ -> no_field()
+        }
+    }
+}
+
 public machine emit_bits_extract_a64(
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
@@ -304,9 +411,19 @@ public machine emit_bits_extract_a64(
 ) -> bool {
     let lsb: u32 = ((inst.imm >> 16) & 65535) as u32;
     let w: u32 = (inst.imm & 65535) as u32;
-    transition inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024 && lsb <= 63
-            && w >= 1 && w <= 64 && lsb + w <= 64 {
-        true -> do_bx(ir, plan, pc, inst.dst, inst.arg0, lsb, w, out),
+    emit_arm64_field(ir, plan, pc, Arm64Field { count: 1, source: inst.arg0, destination: inst.dst, shift: lsb, width: w }, out)
+}
+
+public machine emit_arm64_field(
+    ir: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan,
+    pc: u64,
+    field: Arm64Field,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
+    transition field.destination > 0 && field.destination <= ir.val_count && field.destination < 1024 && field.source > 0 && field.source <= ir.val_count
+            && field.source < 1024 && field.shift <= 63 && field.width >= 1 && field.width <= 64 && field.shift + field.width <= 64 {
+        true -> do_bx(ir, plan, pc, field.destination, field.source, field.shift, field.width, out),
         _ -> false
     }
     machine do_bx(
@@ -1057,19 +1174,20 @@ machine a64_const_shift_imm64(
     {
         let di: u64 = ir.vals[vid].def_inst;
         transition di > 0 && di < 1024 {
-            true -> chk_const(ir, di),
+            true -> chk_const(ir, di, vid),
             _ -> 0
         }
     }
     machine chk_const(
         ir: @|psi|::TerminalMachine,
-        di: u64
+        di: u64,
+        vid: u64
     ) -> u64
         requires di < 1024
     {
         let er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
         let ci: |psi|::Inst = ir.insts[di];
-        match !er && ci.op == |psi|::OP_CONST_INT && ci.imm >= 1 && ci.imm <= 63 {
+        match !er && ci.op == |psi|::OP_CONST_INT && ci.dst == vid && ci.imm >= 1 && ci.imm <= 63 {
             true -> ci.imm,
             _ -> 0
         }
