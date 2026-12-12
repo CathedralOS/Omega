@@ -306,9 +306,7 @@ fn seed_described_entries(
                 .packages()
                 .contains(&owner)
             && capture.has_captured_namespace(&source.package_root)
-            && capture
-                .read_to_string(&source.path)
-                .is_ok_and(|bytes| bytes == source.source)
+            && capture.file_bytes_eq(&source.path, source.source.as_bytes())
         {
             imports.seed(source.path.clone(), source.dependency_scope);
         }
