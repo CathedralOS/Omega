@@ -8,6 +8,7 @@ use file_publication.omg as fp;
 use temporary_directory.omg as td;
 use bound_directory.omg as bd;
 use lock_file.omg as lf;
+use capability_and_custody.omg as cap;
 
 public trait FilesystemTests {
     machine run()
@@ -276,4 +277,94 @@ public machine test_bound_directory_and_lock_file_policies()
 
     let create_err: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OTHER_ERROR, true);
     require_true(create_err.status == |lf|::LOCK_ERR_CREATE_FAILED && create_err.open_calls == 1u8);
+}
+
+public machine test_capability_path_open_canonicalize_and_acl_custody()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // 1. Capability relative path planning with zero dup() syscalls.
+    let dot_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("./.");
+    require_true(dot_plan.status == |cap|::PATH_VALID_DOT && dot_plan.uses_borrowed_root && dot_plan.dup_syscalls == 0u64);
+
+    let single_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("alpha.bin");
+    require_true(single_plan.status == |cap|::PATH_VALID_RELATIVE && single_plan.parent_hops == 0u64 && single_plan.dup_syscalls == 0u64 && single_plan.uses_borrowed_root
+        && single_plan.leaf_start == 0u64 && single_plan.leaf_length == 9u64);
+
+    let nested_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("a/./b/leaf.txt");
+    require_true(nested_plan.status == |cap|::PATH_VALID_RELATIVE && nested_plan.parent_hops == 2u64 && nested_plan.dup_syscalls == 0u64 && !nested_plan.uses_borrowed_root
+        && nested_plan.leaf_start == 6u64 && nested_plan.leaf_length == 8u64);
+
+    require_true(|cap|::plan_capability_relative_path("").status == |cap|::PATH_ERR_EMPTY);
+    require_true(|cap|::plan_capability_relative_path("../outside").status == |cap|::PATH_ERR_ESCAPES_ROOT);
+    require_true(|cap|::plan_capability_relative_path("/etc/passwd").status == |cap|::PATH_ERR_ESCAPES_ROOT);
+    let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
+    require_true(|cap|::plan_capability_relative_path(@nul_path[..]).status == |cap|::PATH_ERR_INTERIOR_NUL);
+
+    // 2. OpenOptions admission and POSIX flag assembly.
+    mutable opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    require_true(|cap|::plan_capability_open(false, @opts).status == |cap|::OPEN_ERR_NO_ACCESS_MODE);
+
+    opts.read = true;
+    let dot_open: |cap|::OpenPlanResult = |cap|::plan_capability_open(true, @opts);
+    require_true(dot_open.status == |cap|::OPEN_OK && dot_open.clones_root_directory);
+
+    opts.write = true;
+    require_true(|cap|::plan_capability_open(true, @opts).status == |cap|::OPEN_ERR_DIRECTORY_WRITE);
+
+    opts.create_new = true;
+    opts.follow_symlinks = false;
+    let create_open: |cap|::OpenPlanResult = |cap|::plan_capability_open(false, @opts);
+    let expected_flags: u32 = |cap|::POSIX_O_RDWR | |cap|::POSIX_O_CLOEXEC | |cap|::POSIX_O_CREAT | |cap|::POSIX_O_EXCL | |cap|::POSIX_O_NOFOLLOW;
+    require_true(create_open.status == |cap|::OPEN_OK && !create_open.clones_root_directory && create_open.posix_flags == expected_flags);
+
+    // 3. Canonicalize depth, parent escape rejection, and 40-hop symlink ceiling.
+    mutable canon: |cap|::CanonicalizeStepState = |cap|::canonicalize_init();
+    require_true(!|cap|::canonicalize_step_parent(@mutable canon));
+    require_true(canon.status == |cap|::CANON_ERR_ESCAPES_ROOT);
+
+    canon = |cap|::canonicalize_init();
+    require_true(|cap|::canonicalize_step_normal(@mutable canon, false, false));
+    require_true(|cap|::canonicalize_step_normal(@mutable canon, false, false));
+    require_true(|cap|::canonicalize_step_parent(@mutable canon));
+    require_true(canon.resolved_depth == 1u64);
+    require_true(!|cap|::canonicalize_step_normal(@mutable canon, true, true));
+    require_true(canon.status == |cap|::CANON_ERR_ESCAPES_ROOT);
+
+    canon = |cap|::canonicalize_init();
+    canon.symlinks_followed = |cap|::MAX_SYMLINK_DEPTH;
+    require_true(!|cap|::canonicalize_step_normal(@mutable canon, true, false));
+    require_true(canon.status == |cap|::CANON_ERR_TOO_MANY_SYMLINKS);
+
+    // 4. FileType, Permissions, ObjectIdentity, and macOS Extended ACL custody.
+    require_true(|cap|::classify_posix_mode_type(|cap|::POSIX_S_IFREG | 420u32) == |cap|::FILE_TYPE_REGULAR);
+    require_true(|cap|::classify_posix_mode_type(|cap|::POSIX_S_IFDIR | 493u32) == |cap|::FILE_TYPE_DIRECTORY);
+    require_true(|cap|::classify_dirent_type(|cap|::DIRENT_DT_LNK) == |cap|::FILE_TYPE_SYMLINK);
+    require_true(|cap|::classify_dirent_type(|cap|::DIRENT_DT_UNKNOWN) == |cap|::FILE_TYPE_UNKNOWN);
+
+    require_true(!|cap|::permissions_is_readonly(420u32));
+    let ro_mode: u32 = |cap|::permissions_with_readonly(420u32, true);
+    require_true(|cap|::permissions_is_readonly(ro_mode) && ro_mode == 292u32);
+    require_true(!|cap|::permissions_is_readonly(|cap|::permissions_with_readonly(ro_mode, false)));
+
+    let id_a: |cap|::ObjectIdentity = |cap|::windows_file_identity(7u32, 1u32, 2u32);
+    let id_b: |cap|::ObjectIdentity = |cap|::windows_file_identity(7u32, 1u32, 2u32);
+    let id_none: |cap|::ObjectIdentity = |cap|::ObjectIdentity {
+        has_identity: false,
+        volume_id: 7u64,
+        object_id: 4294967298u64
+    };
+    require_true(|cap|::same_filesystem_object_identity(@id_a, @id_b));
+    require_true(!|cap|::same_filesystem_object_identity(@id_a, @id_none));
+
+    require_true(|cap|::classify_acl_null_error(true, true) == |cap|::ACL_RESULT_NO_ALLOW);
+    require_true(|cap|::classify_acl_null_error(true, false) == |cap|::ACL_RESULT_NOT_FOUND_ERROR);
+    require_true(|cap|::classify_acl_null_error(false, true) == |cap|::ACL_RESULT_IO_ERROR);
+
+    let deny_only: [i32; 2] = [|cap|::ACL_EXTENDED_DENY, |cap|::ACL_EXTENDED_DENY];
+    let has_allow: [i32; 2] = [|cap|::ACL_EXTENDED_DENY, |cap|::ACL_EXTENDED_ALLOW];
+    let unknown_tag: [i32; 1] = [99i32];
+    require_true(|cap|::inspect_extended_acl_entry_tags(@deny_only[..]) == |cap|::ACL_RESULT_NO_ALLOW);
+    require_true(|cap|::inspect_extended_acl_entry_tags(@has_allow[..]) == |cap|::ACL_RESULT_HAS_ALLOW);
+    require_true(|cap|::inspect_extended_acl_entry_tags(@unknown_tag[..]) == |cap|::ACL_RESULT_INVALID_TAG);
 }
