@@ -443,6 +443,48 @@ fn return_claim_masks_reset_and_cover_word_boundaries() {
 }
 
 #[test]
+fn typed_claim_catalogues_check_prefixes_in_any_order() {
+    use terminal_psi::{
+        ArrayExtent, StructuralPathSegment as Path, StructuralResultClaimBinding as Binding,
+    };
+    for count in [3, 10] {
+        let mut types = transfer_only_types(true);
+        types[0].shape = StructuralTypeShape::FixedArray {
+            element: id(3),
+            length: ArrayExtent::Literal(count),
+        };
+        let bindings = (0..count)
+            .map(|index| Binding {
+                claim: id(index + 1),
+                path: vec![Path::FixedIndex(index)],
+            })
+            .collect::<Vec<_>>();
+        let validate = |paths: &[Binding]| {
+            crate::validate_result_claim_catalog(types.iter(), id(1), paths, [bindings.as_slice()])
+        };
+        validate(&bindings).unwrap();
+        let mut reordered = bindings.clone();
+        reordered.rotate_left(1);
+        validate(&reordered).unwrap();
+        reordered.last_mut().unwrap().path = bindings[1].path.clone();
+        assert_eq!(
+            validate(&reordered),
+            Err(crate::ResultClaimCatalogError::OverlappingPaths)
+        );
+        reordered.last_mut().unwrap().path.clear();
+        assert_eq!(
+            validate(&reordered),
+            Err(crate::ResultClaimCatalogError::OverlappingPaths)
+        );
+        reordered.rotate_right(1);
+        assert_eq!(
+            validate(&reordered),
+            Err(crate::ResultClaimCatalogError::OverlappingPaths)
+        );
+    }
+}
+
+#[test]
 fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let mut types = transfer_only_types(false);
     types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;

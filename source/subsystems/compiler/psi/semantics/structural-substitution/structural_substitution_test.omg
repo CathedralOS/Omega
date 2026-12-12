@@ -56,6 +56,33 @@ machine claim_path_overlap_and_unique_ids_test()
     assert_true(!|sclaims|::validate_strictly_increasing_ids(@dup[..]));
 }
 
+machine ordered_and_permuted_claim_paths_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+{
+    let segments: [|sclaims|::ClaimPathSeg; 4] = [
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_CASE, id: 8u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIXED_INDEX, id: 0u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 2u32 }
+    ];
+    let payload: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 0u64, len: 2u64 };
+    let selected: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 0u64, len: 1u64 };
+    let field: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 1u64, len: 1u64 };
+    let element: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 2u64, len: 1u64 };
+    let sibling: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 3u64, len: 1u64 };
+    let paths: [|sclaims|::PathSlice; 6] = [payload, field, sibling, element, selected, field];
+    assert_true(!|sclaims|::catalogue_has_overlap(@paths[..4u64], @segments[..]));
+    assert_true(!|sclaims|::catalogue_has_overlap(@paths[1u64..5u64], @segments[..]));
+    assert_true(|sclaims|::catalogue_has_overlap(@paths[..5u64], @segments[..]));
+    assert_true(|sclaims|::catalogue_has_overlap(@paths[1u64..], @segments[..]));
+
+    let truncated: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 3u64, len: 2u64 };
+    let absent: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 5u64, len: 0u64 };
+    assert_true(!|sclaims|::path_starts_with(@segments[..], truncated, sibling));
+    assert_true(!|sclaims|::path_equals(@segments[..], absent, absent));
+}
+
 machine matches_claim_paths_and_returns_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap

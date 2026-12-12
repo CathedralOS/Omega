@@ -25,128 +25,134 @@ public data ReturnSlice [copy] {
     len: u64;
 }
 
-machine seg_eq(
-    a: ClaimPathSeg,
-    b: ClaimPathSeg
-) -> bool {
-    a.kind == b.kind && a.id == b.id
+// Use StructuralPathSegment order without changing stored segment tags.
+machine segment_rank(
+    kind: u8
+) -> u8 {
+    transition {
+        kind == SEG_CASE -> 0u8,
+        kind == SEG_FIELD -> 1u8,
+        _ -> kind
+    }
 }
 
-machine segs_prefix_step(
-    segs: @[ClaimPathSeg],
-    a_start: u64,
-    b_start: u64,
-    offset: u64,
-    prefix_len: u64
-) -> bool
-    requires offset <= prefix_len
-    terminates by prefix_len - offset
-{
-    transition offset == prefix_len {
-        true -> true,
-        false -> {
-            transition a_start <= segs.length && b_start <= segs.length {
-                false -> false,
-                true -> {
-                    transition offset < segs.length - a_start {
-                        false -> false,
-                        true -> {
-                            transition offset < segs.length - b_start {
-                                false -> false,
-                                true -> {
-                                    transition seg_eq(segs[a_start + offset], segs[b_start + offset]) {
-                                        false -> false,
-                                        true -> segs_prefix_step(segs, a_start, b_start, offset + 1u64, prefix_len)
-                                    }
-                                }
-                            }
-                        }
-                    }
+data PathRelation [copy] {
+    overlap: bool;
+    strictly_before: bool;
+}
+
+// If either path ends before the first difference, they share a prefix
+// covering the entire shorter path. Invalid spans prove neither fact.
+machine path_relation(
+    segments: @[ClaimPathSeg],
+    left: PathSlice,
+    right: PathSlice
+) -> PathRelation {
+    let invalid: PathRelation = PathRelation { overlap: false, strictly_before: false };
+    transition {
+        left.start > segments.length || right.start > segments.length -> invalid,
+        left.len > segments.length - left.start || right.len > segments.length - right.start -> invalid,
+        _ -> compare(@segments[left.start..left.start + left.len], @segments[right.start..right.start + right.len], 0u64)
+    }
+
+    machine compare(
+        left: @[ClaimPathSeg],
+        right: @[ClaimPathSeg],
+        index: u64
+    ) -> PathRelation
+        requires index <= left.length && index <= right.length
+        terminates by left.length - index
+    {
+        transition index < left.length && index < right.length {
+            true -> {
+                let first: ClaimPathSeg = left[index];
+                let second: ClaimPathSeg = right[index];
+                transition {
+                    first.kind != second.kind -> PathRelation {
+                            overlap: false,
+                            strictly_before: segment_rank(first.kind) < segment_rank(second.kind)
+                        },
+                    first.id != second.id -> PathRelation { overlap: false, strictly_before: first.id < second.id },
+                    _ -> compare(left, right, index + 1u64)
                 }
-            }
+            },
+            _ -> PathRelation { overlap: true, strictly_before: left.length < right.length }
         }
     }
 }
 
 public machine path_starts_with(
-    segs: @[ClaimPathSeg],
+    segments: @[ClaimPathSeg],
     full: PathSlice,
     prefix: PathSlice
 ) -> bool {
-    transition prefix.len <= full.len {
-        false -> false,
-        true -> segs_prefix_step(segs, full.start, prefix.start, 0u64, prefix.len)
-    }
+    prefix.len <= full.len && path_relation(segments, full, prefix).overlap
 }
 
 public machine path_equals(
-    segs: @[ClaimPathSeg],
-    a: PathSlice,
-    b: PathSlice
-) -> bool {
-    transition a.len == b.len {
-        false -> false,
-        true -> segs_prefix_step(segs, a.start, b.start, 0u64, a.len)
-    }
-}
-
-// Mirrors `structural_claim_paths_may_overlap`.
-public machine paths_may_overlap(
-    segs: @[ClaimPathSeg],
+    segments: @[ClaimPathSeg],
     left: PathSlice,
     right: PathSlice
 ) -> bool {
-    path_starts_with(segs, left, right) || path_starts_with(segs, right, left)
+    left.len == right.len && path_relation(segments, left, right).overlap
 }
 
-machine overlap_inner_step(
-    paths: @[PathSlice],
-    segs: @[ClaimPathSeg],
-    i: u64,
-    j: u64
-) -> bool
-    requires i < paths.length
-    requires j <= paths.length
-    terminates by paths.length - j
-{
-    transition j == paths.length {
-        true -> false,
-        false -> {
-            transition paths_may_overlap(segs, paths[i], paths[j]) {
-                true -> true,
-                false -> overlap_inner_step(paths, segs, i, j + 1u64)
-            }
-        }
-    }
+public machine paths_may_overlap(
+    segments: @[ClaimPathSeg],
+    left: PathSlice,
+    right: PathSlice
+) -> bool {
+    path_relation(segments, left, right).overlap
 }
 
-machine overlap_outer_step(
-    paths: @[PathSlice],
-    segs: @[ClaimPathSeg],
-    i: u64
-) -> bool
-    requires i <= paths.length
-    terminates by paths.length - i
-{
-    transition i == paths.length {
-        true -> false,
-        false -> {
-            transition overlap_inner_step(paths, segs, i, i + 1u64) {
-                true -> true,
-                false -> overlap_outer_step(paths, segs, i + 1u64)
-            }
-        }
-    }
-}
-
-// Mirrors overlap check in `validate_result_claim_catalog` (fast-paths len <= 1).
 public machine catalogue_has_overlap(
     paths: @[PathSlice],
-    segs: @[ClaimPathSeg]
+    segments: @[ClaimPathSeg]
 ) -> bool {
-    transition paths.length <= 1u64 {
-        true -> false,
-        false -> overlap_outer_step(paths, segs, 0u64)
+    transition paths.length > 1u64 {
+        true -> check_paths(paths, segments, 1u64, true),
+        _ -> false
+    }
+
+    // Prefixes are adjacent to their first descendant in sorted order.
+    // On the first inversion, compare each remaining path with all earlier paths.
+    machine check_paths(
+        paths: @[PathSlice],
+        segments: @[ClaimPathSeg],
+        index: u64,
+        ordered: bool
+    ) -> bool
+        requires 0u64 < index && index <= paths.length
+        terminates by paths.length - index
+    {
+        transition index < paths.length {
+            true -> {
+                let previous: PathRelation = path_relation(segments, paths[index - 1u64], paths[index]);
+                let still_ordered: bool = ordered && previous.strictly_before;
+                transition {
+                    previous.overlap -> true,
+                    !still_ordered && overlaps_earlier(@paths[..index - 1u64], segments, paths[index], 0u64) -> true,
+                    _ -> check_paths(paths, segments, index + 1u64, still_ordered)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine overlaps_earlier(
+        earlier: @[PathSlice],
+        segments: @[ClaimPathSeg],
+        current: PathSlice,
+        index: u64
+    ) -> bool
+        requires index <= earlier.length
+        terminates by earlier.length - index
+    {
+        transition {
+            index == earlier.length -> false,
+            paths_may_overlap(segments, earlier[index], current) -> true,
+            _ -> overlaps_earlier(earlier, segments, current, index + 1u64)
+        }
     }
 }
 
