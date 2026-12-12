@@ -82,7 +82,7 @@ fn lower_body_statements(
     typed_state: &mut typed::state::State,
     statements: &[resolved::statement::StatementNode],
 ) -> Result<(), Diagnostic> {
-    let mut pending = Vec::new();
+    let mut pending = Vec::with_capacity(statements.len());
     for (index, statement) in statements.iter().enumerate() {
         let closes_run = matches!(statement,
             resolved::statement::StatementNode::Transition(transition) if transition.ends_dispatch
@@ -132,8 +132,7 @@ fn lower_body_statements(
                             output_field: crate::lowerer::name::lower_name(&binding.output_field),
                             binding: crate::lowerer::name::lower_name(&binding.binding),
                         })
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice(),
+                        .collect(),
                     call,
                 });
             continue;
@@ -157,6 +156,9 @@ fn find_state_by_symbol(
     source_trees: &resolved::SymbolResolvedTrees,
     target_symbol: SymbolHandle,
 ) -> Option<(&resolved::machine::Machine, &resolved::state::State)> {
+    if !target_symbol.is_valid() {
+        return None;
+    }
     if source_trees
         .symbols
         .symbols()
@@ -210,14 +212,20 @@ fn proof_output_runtime_call(
     call_handle: ExpressionHandle,
 ) -> Result<typed::statement::TableCall, Diagnostic> {
     let source_span = expression_table(&lowerer.typed_trees).source_span(call_handle);
-    let typed::expression::ExpressionNode::Call(call) = expression_table(&lowerer.typed_trees)
-        .expression(call_handle)
-        .clone()
-    else {
-        return Err(
-            Diagnostic::error("proof-output binding requires a direct call")
-                .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid),
-        );
+    let (runtime_call, operational_acknowledgement, receiver_handle) = {
+        let typed::expression::ExpressionNode::Call(call) =
+            expression_table(&lowerer.typed_trees).expression(call_handle)
+        else {
+            return Err(
+                Diagnostic::error("proof-output binding requires a direct call")
+                    .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid),
+            );
+        };
+        (
+            call.runtime_call,
+            call.operational_acknowledgement,
+            call.receiver,
+        )
     };
     let mut call_occurrence_count: usize = 0;
     let mut single_call_occurrence = None;
@@ -243,8 +251,7 @@ fn proof_output_runtime_call(
             call_occurrence_count += 1;
         }
     }
-    let authored_call_selection = match (call.runtime_call, call.operational_acknowledgement.origin)
-    {
+    let authored_call_selection = match (runtime_call, operational_acknowledgement.origin) {
         (Some(_), _) => None,
         (None, CallOperationalAcknowledgementOrigin::Source) => {
             if call_occurrence_count != 1 {
@@ -257,10 +264,10 @@ fn proof_output_runtime_call(
         }
         (None, CallOperationalAcknowledgementOrigin::CompilerSynthesized) => None,
     };
-    let (receiver_root_symbol, receiver_symbol, receiver_members) = if call.runtime_call.is_some() {
+    let (receiver_root_symbol, receiver_symbol, receiver_members) = if runtime_call.is_some() {
         (SymbolHandle::invalid(), SymbolHandle::invalid(), Vec::new())
     } else {
-        proof_output_receiver_parts(&lowerer.typed_trees, call.receiver).ok_or_else(|| {
+        proof_output_receiver_parts(&lowerer.typed_trees, receiver_handle).ok_or_else(|| {
             Diagnostic::error("proof-output call receiver must be a name path")
                 .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid)
         })?
@@ -269,38 +276,35 @@ fn proof_output_runtime_call(
     for member in receiver_members {
         statement_table_mut(&mut lowerer.typed_trees).push_name_path_member(&mut receiver, member);
     }
-    let arguments = lowerer
-        .typed_trees
-        .tables
-        .statement_table
-        .insert_expression_handles(
-            lowerer
-                .typed_trees
-                .tables
-                .expression_table
-                .expression_handles(call.arguments)
-                .iter()
-                .copied(),
-        );
-    Ok(typed::statement::TableCall {
-        runtime_call: call.runtime_call,
-        unresolved_name: lowerer
-            .typed_trees
+    let tables = &mut lowerer.typed_trees.tables;
+    let typed::expression::ExpressionNode::Call(call) =
+        tables.expression_table.expression(call_handle)
+    else {
+        unreachable!("validated call expression above");
+    };
+    let arguments = tables.statement_table.insert_expression_handles(
+        tables
             .expression_table
-            .unresolved_name(call_handle),
-        installed_interrupt_operation: call.installed_interrupt_operation,
+            .expression_handles(call.arguments)
+            .iter()
+            .copied(),
+    );
+    Ok(typed::statement::TableCall {
+        runtime_call,
+        unresolved_name: tables.expression_table.unresolved_name(call_handle),
+        installed_interrupt_operation: call.installed_interrupt_operation.clone(),
         authored_machine_application: call.authored_machine_application,
         receiver_root_symbol,
         receiver_symbol,
         target_symbol: call.target_symbol,
         receiver,
-        target: call.target,
+        target: call.target.clone(),
         static_machine_parameter: call.static_machine_parameter,
-        static_requirement_dispatch: call.static_requirement_dispatch,
-        machine_arguments: call.machine_arguments,
+        static_requirement_dispatch: call.static_requirement_dispatch.clone(),
+        machine_arguments: call.machine_arguments.clone(),
         arguments,
-        evidence_arguments: call.evidence_arguments,
-        operational_acknowledgement: call.operational_acknowledgement,
+        evidence_arguments: call.evidence_arguments.clone(),
+        operational_acknowledgement,
         discards_result: false,
         source_span,
         authored_call_selection,
