@@ -1,5 +1,6 @@
 use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
+use next_use.omg as nu;
 use uses.omg as u;
 
 public trait RuntimeSpillRecoveryTests {
@@ -134,4 +135,161 @@ public machine test_spill_widths_and_established_stores()
     require_true(|u|::contains_u32(@stores[..], 2u64, 15u32));
     require_true(|u|::contains_u32(@stores[..], 2u64, 40u32));
     require_true(!|u|::contains_u32(@stores[..], 2u64, 25u32));
+}
+
+public machine test_next_use_pressure_site_and_dijkstra_distances()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 1. Exact 1:1 mirror of Rust `back_edge_reaches_an_earlier_read_but_a_redefinition_kills_that_path`.
+    let doms1: [|nu|::BlockPointDomain; 1] = [|nu|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 20u32 }];
+    let site1: |nu|::PressureSite = |nu|::PressureSite {
+        found: true,
+        block_id: 0u32,
+        block_start: 0u32,
+        block_end: 20u32,
+        point: 12u32
+    };
+    let frags1: [|nu|::LiveRangeFragment; 1] = [|nu|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 20u32 }];
+    let conns1: [|nu|::EdgeConnector; 1] = [|nu|::EdgeConnector { source: 0u32, target: 0u32 }];
+    let no_exits: [|nu|::LoopExitEdge; 0] = [];
+    let no_transfers: [|nu|::EdgeTransfer; 0] = [];
+    mutable entries1: [|nu|::DistanceEntry; 1] = [|nu|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 }];
+
+    // Earlier read at point 3 reached via back edge: (20 - 12) + 3 = 11.
+    let occs_a: [|cand|::RegOccurrence; 1] = [|cand|::RegOccurrence { point: 3u32, access: |cand|::ACCESS_USE }];
+    let d_a: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site1,
+        1u32,
+        @doms1[..],
+        @no_exits[..],
+        @no_transfers[..],
+        @frags1[..],
+        @occs_a[..],
+        @conns1[..],
+        @mutable entries1[..]
+    );
+    require_true(d_a.live_at_site && d_a.exits == 0u32 && d_a.steps == 11u64);
+
+    // Same-block_id UseDef at point 16: distance = 16 - 12 = 4 (zero-scratch fast path).
+    let occs_b: [|cand|::RegOccurrence; 2] = [
+        |cand|::RegOccurrence { point: 3u32, access: |cand|::ACCESS_USE },
+        |cand|::RegOccurrence { point: 16u32, access: |cand|::ACCESS_USE_DEF }
+    ];
+    let d_b: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site1,
+        1u32,
+        @doms1[..],
+        @no_exits[..],
+        @no_transfers[..],
+        @frags1[..],
+        @occs_b[..],
+        @conns1[..],
+        @mutable entries1[..]
+    );
+    require_true(d_b.live_at_site && d_b.exits == 0u32 && d_b.steps == 4u64);
+
+    // Same-block_id pure Def at point 16 kills path -> (U32_MAX, U64_MAX).
+    let occs_c: [|cand|::RegOccurrence; 2] = [
+        |cand|::RegOccurrence { point: 3u32, access: |cand|::ACCESS_USE },
+        |cand|::RegOccurrence { point: 16u32, access: |cand|::ACCESS_DEF }
+    ];
+    let d_c: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site1,
+        1u32,
+        @doms1[..],
+        @no_exits[..],
+        @no_transfers[..],
+        @frags1[..],
+        @occs_c[..],
+        @conns1[..],
+        @mutable entries1[..]
+    );
+    require_true(d_c.live_at_site && d_c.exits == |nu|::U32_MAX_COST && d_c.steps == |nu|::U64_MAX_COST);
+
+    // 2. PressureSite::at_definition chooses deepest loop def, tie-breaking by earliest point.
+    let doms3: [|nu|::BlockPointDomain; 3] = [
+        |nu|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 10u32 },
+        |nu|::BlockPointDomain { block_id: 1u32, start: 10u32, end: 20u32 },
+        |nu|::BlockPointDomain { block_id: 2u32, start: 20u32, end: 30u32 }
+    ];
+    let depths3: [u32; 3] = [0u32, 2u32, 2u32];
+    let def_occs: [|cand|::RegOccurrence; 4] = [
+        |cand|::RegOccurrence { point: 2u32, access: |cand|::ACCESS_DEF },
+        |cand|::RegOccurrence { point: 25u32, access: |cand|::ACCESS_DEF },
+        |cand|::RegOccurrence { point: 14u32, access: |cand|::ACCESS_USE_DEF },
+        |cand|::RegOccurrence { point: 12u32, access: |cand|::ACCESS_USE }
+    ];
+    let site3: |nu|::PressureSite = |nu|::pressure_site_at_definition(@doms3[..], @depths3[..], @def_occs[..]);
+    require_true(site3.found && site3.block_id == 1u32 && site3.point == 14u32);
+
+    // 3. Multi-block_id Dijkstra prefers fewer loop exits over fewer steps, and honors edge transfers.
+    let frags3: [|nu|::LiveRangeFragment; 1] = [|nu|::LiveRangeFragment { block_id: 1u32, start: 10u32, end: 20u32 }];
+    let exits3: [|nu|::LoopExitEdge; 1] = [|nu|::LoopExitEdge { source: 1u32, target: 0u32, exits: 1u32 }];
+    let conns3: [|nu|::EdgeConnector; 2] = [
+        |nu|::EdgeConnector { source: 1u32, target: 0u32 },
+        |nu|::EdgeConnector { source: 1u32, target: 2u32 }
+    ];
+    let occs3: [|cand|::RegOccurrence; 2] = [
+        // Block 0 (exits=1): read at point 1 -> (1, 6 + 1 = 7)
+        |cand|::RegOccurrence { point: 1u32, access: |cand|::ACCESS_USE },
+        // Block 2 (exits=0): read at point 29 -> (0, 6 + 9 = 15) <-- WINS because 0 exits < 1 exit
+        |cand|::RegOccurrence { point: 29u32, access: |cand|::ACCESS_USE }
+    ];
+    mutable entries3: [|nu|::DistanceEntry; 3] = [
+        |nu|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 },
+        |nu|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 },
+        |nu|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 }
+    ];
+    let d3: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site3,
+        7u32,
+        @doms3[..],
+        @exits3[..],
+        @no_transfers[..],
+        @frags3[..],
+        @occs3[..],
+        @conns3[..],
+        @mutable entries3[..]
+    );
+    require_true(d3.live_at_site && d3.exits == 0u32 && d3.steps == 15u64);
+
+    // Edge transfer on (1 -> 2) with 0 exits wins at end of block_id 1: (0, 20 - 14 = 6).
+    let transfers3: [|nu|::EdgeTransfer; 1] = [|nu|::EdgeTransfer { source: 1u32, target: 2u32, argument: 7u32 }];
+    let d3_xfer: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site3,
+        7u32,
+        @doms3[..],
+        @exits3[..],
+        @transfers3[..],
+        @frags3[..],
+        @occs3[..],
+        @conns3[..],
+        @mutable entries3[..]
+    );
+    require_true(d3_xfer.live_at_site && d3_xfer.exits == 0u32 && d3_xfer.steps == 6u64);
+
+    // Non-live fragment at site returns live_at_site = false.
+    let frags_other: [|nu|::LiveRangeFragment; 1] = [|nu|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 10u32 }];
+    let d_miss: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site3,
+        7u32,
+        @doms3[..],
+        @exits3[..],
+        @no_transfers[..],
+        @frags_other[..],
+        @occs3[..],
+        @conns3[..],
+        @mutable entries3[..]
+    );
+    require_true(!d_miss.live_at_site);
+
+    // range_for_index direct & fallback lookup.
+    let reg_ids: [u32; 3] = [0u32, 5u32, 2u32];
+    let r_direct: |cb|::OptU64 = |nu|::range_for_index(@reg_ids[..], 2u32);
+    let r_scan: |cb|::OptU64 = |nu|::range_for_index(@reg_ids[..], 5u32);
+    let r_miss: |cb|::OptU64 = |nu|::range_for_index(@reg_ids[..], 9u32);
+    require_true(r_direct.some && r_direct.value == 2u64);
+    require_true(r_scan.some && r_scan.value == 1u64);
+    require_true(!r_miss.some);
 }
