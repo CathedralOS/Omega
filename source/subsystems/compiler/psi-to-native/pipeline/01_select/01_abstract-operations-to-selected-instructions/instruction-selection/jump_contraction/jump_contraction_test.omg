@@ -1,3 +1,4 @@
+use boolean_branch_fusion.omg as bbf;
 use forward_fixed_views.omg as ffv;
 use jump_contraction.omg as jc;
 
@@ -456,4 +457,151 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     let kept_total: u32 = |ffv|::compute_settlement_prefix_map(@removed[..], @mutable prefix[..]);
     require_true(kept_total == 2u32);
     require_true(prefix[0u64] == 0u32 && prefix[1u64] == 0u32 && prefix[2u64] == 1u32 && prefix[3u64] == 1u32 && prefix[4u64] == 2u32);
+}
+
+public machine test_boolean_join_threading_and_materialized_branch_fusion()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // 1. Boolean join block matching: BlockParam v0 -> CopyI64 v1 -> CompareI64Zero v1.
+    let join_uses: [u32; 3] = [1u32, 1u32, 0u32];
+    let join_insts: [|bbf|::BooleanChainInst; 2] = [
+        |bbf|::BooleanChainInst {
+            instruction_id: 10u32,
+            kind: |bbf|::INST_COPY_I64,
+            source_register: 0u32,
+            dest_register: 1u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 11u32,
+            kind: |bbf|::INST_COMPARE_I64_ZERO,
+            source_register: 1u32,
+            dest_register: 0u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        }
+    ];
+    let join_res: |bbf|::JoinMatchResult = |bbf|::match_boolean_join_block(false, true, 1u32, 2u32, false, true, 0u32, @join_uses[..], @join_insts[..]);
+    require_true(join_res.matched && join_res.parameter_register == 0u32);
+
+    // 2. Constant predecessor matching: MaterializeI64(1) -> v0 -> CopyI64 -> v1.
+    let pred_uses: [u32; 3] = [1u32, 1u32, 0u32];
+    let pred_origins: [u32; 3] = [20u32, 21u32, 0u32];
+    let pred_insts: [|bbf|::BooleanChainInst; 2] = [
+        |bbf|::BooleanChainInst {
+            instruction_id: 20u32,
+            kind: |bbf|::INST_MATERIALIZE_I64,
+            source_register: 0u32,
+            dest_register: 0u32,
+            immediate_u64: 1u64,
+            is_nonzero_immediate: true,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 21u32,
+            kind: |bbf|::INST_COPY_I64,
+            source_register: 0u32,
+            dest_register: 1u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        }
+    ];
+    let pred_res: |bbf|::ConstantPredMatchResult = |bbf|::match_constant_join_predecessor(1u32, false, 0u64, @pred_uses[..], @pred_origins[..], @pred_insts[..]);
+    require_true(pred_res.matched && pred_res.materialize_index == 0u64 && pred_res.is_true);
+
+    // 3. Materialized boolean branch fusion:
+    //    CompareI64Immediate(41) -> MaterializeBooleanU64LessOrEqual(v0) -> CopyI64(v1) -> CompareI64Zero(v1)
+    //    with fallthrough_is_true=true => BumpImmediate(42) + inverted U64GreaterOrEqual!
+    let fuse_uses: [u32; 3] = [1u32, 1u32, 0u32];
+    let fuse_origins: [u32; 3] = [31u32, 32u32, 0u32];
+    let fuse_insts: [|bbf|::BooleanChainInst; 4] = [
+        |bbf|::BooleanChainInst {
+            instruction_id: 30u32,
+            kind: |bbf|::INST_COMPARE_I64_IMM_UNSIGNED,
+            source_register: 0u32,
+            dest_register: 0u32,
+            immediate_u64: 41u64,
+            is_nonzero_immediate: true,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 31u32,
+            kind: |bbf|::INST_MAT_BOOL_U64_LE,
+            source_register: 0u32,
+            dest_register: 0u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 32u32,
+            kind: |bbf|::INST_COPY_I64,
+            source_register: 0u32,
+            dest_register: 1u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 33u32,
+            kind: |bbf|::INST_COMPARE_I64_ZERO,
+            source_register: 1u32,
+            dest_register: 0u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        }
+    ];
+    let plan: |bbf|::BooleanBranchFusionPlan = |bbf|::plan_materialized_boolean_branch_fusion(
+        true,
+        true,
+        false,
+        0u64,
+        @fuse_uses[..],
+        @fuse_origins[..],
+        @fuse_insts[..]
+    );
+    require_true(plan.matched);
+    require_true(plan.rewrite_kind == |bbf|::REWRITE_BUMP_IMM_AND_BRANCH);
+    require_true(plan.bumped_immediate == 42u64);
+    require_true(plan.fused_branch_kind == |bbf|::BRANCH_U64_GE);
+    require_true(plan.remove_from_index == 1u64 && plan.dead_copy_count == 1u64 && plan.materialize_is_dead);
+
+    // SwapCompareAndBranch for signed <= on CompareI64 (fallthrough_is_true=false => I64GreaterOrEqual).
+    mutable swap_insts: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    swap_insts[0u64].kind = |bbf|::INST_COMPARE_I64;
+    swap_insts[1u64].kind = |bbf|::INST_MAT_BOOL_I64_LE;
+    let swap_plan: |bbf|::BooleanBranchFusionPlan = |bbf|::plan_materialized_boolean_branch_fusion(
+        true,
+        false,
+        false,
+        0u64,
+        @fuse_uses[..],
+        @fuse_origins[..],
+        @swap_insts[..]
+    );
+    require_true(swap_plan.matched);
+    require_true(swap_plan.rewrite_kind == |bbf|::REWRITE_SWAP_COMPARE_AND_BRANCH);
+    require_true(swap_plan.fused_branch_kind == |bbf|::BRANCH_I64_GE);
 }

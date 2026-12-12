@@ -45,21 +45,37 @@ pub(super) fn thread_boolean_joins(
     };
 
     let vreg_count = function.virtual_registers.len();
-    if vreg_count == 0 {
+    if vreg_count == 0 || function.blocks.len() < 2 {
         return false;
     }
 
     // Fast pre-check: any non-removed source block ending in `CompareI64Zero` +
-    // `ConditionalBranch{,Zero}`?
+    // plain semantic `ConditionalBranch{,Zero}`?
     let has_join_candidate = function.blocks.iter().enumerate().any(|(pos, block)| {
-        !removed[pos]
-            && block.id != function.entry_block
-            && matches!(block.origin, SelectedBlockOrigin::Source(_))
-            && matches!(
-                block.terminator,
-                SelectedTerminator::ConditionalBranch { .. }
-                    | SelectedTerminator::ConditionalBranchZero { .. }
-            )
+        if removed[pos]
+            || block.id == function.entry_block
+            || !matches!(block.origin, SelectedBlockOrigin::Source(_))
+        {
+            return false;
+        }
+        let (j_term, when_true, when_false) = match &block.terminator {
+            SelectedTerminator::ConditionalBranch {
+                instruction,
+                when_nonzero,
+                when_zero,
+            } => (instruction, when_nonzero, when_zero),
+            SelectedTerminator::ConditionalBranchZero {
+                instruction,
+                when_zero,
+                when_nonzero,
+            } => (instruction, when_nonzero, when_zero),
+            _ => return false,
+        };
+        j_term.operands.is_empty()
+            && when_true.block != block.id
+            && when_false.block != block.id
+            && when_true.role == SelectedSuccessorRole::Semantic
+            && when_false.role == SelectedSuccessorRole::Semantic
             && block
                 .instructions
                 .last()
@@ -589,16 +605,45 @@ pub(super) fn fuse_materialized_boolean_branches(
         return false;
     }
     let has_candidate = function.blocks.iter().enumerate().any(|(pos, block)| {
-        !removed[pos]
+        if removed[pos] || block.instructions.len() < 2 {
+            return false;
+        }
+        let both_semantic = match &block.terminator {
+            SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchZero {
+                when_zero,
+                when_nonzero,
+                ..
+            } => {
+                when_nonzero.role == SelectedSuccessorRole::Semantic
+                    && when_zero.role == SelectedSuccessorRole::Semantic
+            }
+            _ => false,
+        };
+        if !both_semantic {
+            return false;
+        }
+        let cmp_idx = block.instructions.len() - 1;
+        if block.instructions[cmp_idx].kind != SelectedInstructionKind::CompareI64Zero {
+            return false;
+        }
+        let mut scan = cmp_idx;
+        while scan > 0 && block.instructions[scan - 1].kind == SelectedInstructionKind::CopyI64 {
+            scan -= 1;
+        }
+        scan > 0
             && matches!(
-                block.terminator,
-                SelectedTerminator::ConditionalBranch { .. }
-                    | SelectedTerminator::ConditionalBranchZero { .. }
+                block.instructions[scan - 1].kind,
+                SelectedInstructionKind::MaterializeBooleanEqual
+                    | SelectedInstructionKind::MaterializeBooleanU64LessThan
+                    | SelectedInstructionKind::MaterializeBooleanI64LessThan
+                    | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                    | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
             )
-            && block
-                .instructions
-                .last()
-                .is_some_and(|inst| inst.kind == SelectedInstructionKind::CompareI64Zero)
     });
     if !has_candidate {
         return false;
@@ -697,17 +742,22 @@ pub(super) fn fuse_materialized_boolean_branches(
         }
     }
 
-    let max_inst_id = function
-        .instructions_and_terminators()
-        .map(|i| i.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut has_mem = vec![false; max_inst_id];
-    for access in &function.memory_accesses {
-        if let Some(slot) = has_mem.get_mut(access.instruction.0 as usize) {
-            *slot = true;
+    let has_mem: Vec<bool> = if function.memory_accesses.is_empty() {
+        Vec::new()
+    } else {
+        let max_inst_id = function
+            .instructions_and_terminators()
+            .map(|i| i.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut table = vec![false; max_inst_id];
+        for access in &function.memory_accesses {
+            if let Some(slot) = table.get_mut(access.instruction.0 as usize) {
+                *slot = true;
+            }
         }
-    }
+        table
+    };
     let max_settlement_by_block_id: Vec<Option<usize>> = if function.boundary_settlements.is_empty()
     {
         Vec::new()
