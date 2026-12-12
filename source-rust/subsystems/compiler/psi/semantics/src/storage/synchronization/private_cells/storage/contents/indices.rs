@@ -48,10 +48,10 @@ impl Stored {
                 _ => {}
             }
         }
-        if elements.len() > 1 {
+        if elements.len() > 1 && !elements.is_sorted() {
             elements.sort_unstable();
         }
-        if boundaries.len() > 2 || start > end {
+        if boundaries.len() > 1 && !boundaries.is_sorted() {
             boundaries.sort_unstable();
         }
         let mut keys = Vec::with_capacity(elements.len() + boundaries.len() - 1);

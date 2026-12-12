@@ -112,7 +112,8 @@ pub(super) fn async_mutating_callback_fields(
                             .filter(|(p, _)| *p == param_idx)
                             .map(|(_, wp)| wp.clone())
                             .collect();
-                    if wait_paths.len() > 1 {
+                    if wait_paths.len() > 1 && wait_paths.windows(2).any(|pair| pair[0] >= pair[1])
+                    {
                         wait_paths.sort();
                         wait_paths.dedup();
                     }
@@ -177,7 +178,7 @@ pub(super) fn async_mutating_callback_args(
     .into_iter()
     .map(|(cb_id, mutations)| {
         let mut arg_indices: Vec<usize> = mutations.into_iter().map(|m| m.arg_index).collect();
-        if arg_indices.len() > 1 {
+        if arg_indices.len() > 1 && arg_indices.windows(2).any(|pair| pair[0] >= pair[1]) {
             arg_indices.sort_unstable();
             arg_indices.dedup();
         }

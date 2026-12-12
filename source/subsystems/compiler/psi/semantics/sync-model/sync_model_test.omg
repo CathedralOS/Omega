@@ -578,3 +578,46 @@ public machine test_lock_order_wait_discharge_and_protocol()
     );
     require_true(pr_cap.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && pr_cap.operation_id == 1u64);
 }
+
+public machine test_check_lock_order_acyclic_csr()
+    satisfies SyncModelTests::run
+    crashes? Trap
+{
+    // Acyclic CSR diamond: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+    let dag_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let dag_targets: [|sm|::CsrLockTargetRow; 4] = [
+        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 10u64 },
+        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 11u64 },
+        |sm|::CsrLockTargetRow { target_node: 3u64, machine_id: 2u64, operation_id: 20u64 },
+        |sm|::CsrLockTargetRow { target_node: 3u64, machine_id: 3u64, operation_id: 30u64 }
+    ];
+    mutable color: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_node: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_cursor: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let dag_res: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+        4u64,
+        @dag_offsets[..],
+        @dag_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    );
+    require_true(dag_res.cause == |sm|::CAUSE_OK);
+
+    // Cyclic CSR: 0 -> 1 -> 2 -> 0 (back-edge machine 9, op 99).
+    let cyc_offsets: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let cyc_targets: [|sm|::CsrLockTargetRow; 3] = [
+        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 7u64, operation_id: 77u64 },
+        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 8u64, operation_id: 88u64 },
+        |sm|::CsrLockTargetRow { target_node: 0u64, machine_id: 9u64, operation_id: 99u64 }
+    ];
+    let cyc_res: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+        3u64,
+        @cyc_offsets[..],
+        @cyc_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    );
+    require_true(cyc_res.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && cyc_res.machine_id == 9u64 && cyc_res.operation_id == 99u64);
+}

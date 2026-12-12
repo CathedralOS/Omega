@@ -304,7 +304,8 @@ impl Location {
 
     fn replace_candidates(&mut self, mut candidates: Vec<Witness<Home>>) {
         self.indices.clear();
-        if candidates.len() > 1 {
+        if candidates.len() > 1 && !candidates.is_sorted_by(|left, right| left.value <= right.value)
+        {
             candidates.sort_unstable_by(|left, right| left.value.cmp(&right.value));
         }
         if let Some(first) = candidates.first()

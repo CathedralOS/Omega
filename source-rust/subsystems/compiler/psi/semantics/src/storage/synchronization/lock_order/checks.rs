@@ -469,6 +469,13 @@ pub fn find_cycle<R: Ord + ConflictCheck>(
 }
 
 pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockOrderEdge<R>) {
+    if edges
+        .last()
+        .is_none_or(|last| (&last.before, &last.after) < (&edge.before, &edge.after))
+    {
+        edges.push(edge);
+        return;
+    }
     match edges.binary_search_by(|existing| {
         existing
             .before
@@ -481,14 +488,18 @@ pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockO
 }
 
 pub(super) fn dedup_edges<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>) {
-    if edges.len() > 1 {
+    if edges.len() > 1
+        && edges
+            .windows(2)
+            .any(|pair| (&pair[0].before, &pair[0].after) >= (&pair[1].before, &pair[1].after))
+    {
         edges.sort_by(|a, b| a.before.cmp(&b.before).then_with(|| a.after.cmp(&b.after)));
         edges.dedup_by(|a, b| a.before == b.before && a.after == b.after);
     }
 }
 
 pub(super) fn dedup_unmasked<R: Ord>(entries: &mut Vec<(R, MachineId, OperationId)>) {
-    if entries.len() > 1 {
+    if entries.len() > 1 && entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
         if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
             entries.sort_by(|a, b| a.0.cmp(&b.0));
         }

@@ -359,7 +359,7 @@ impl Stored {
                     tags.reserve(slot.tags().len() + other.tags().len());
                     tags.extend_from_slice(slot.tags());
                     tags.extend_from_slice(other.tags());
-                    if tags.len() > 1 {
+                    if tags.len() > 1 && tags.windows(2).any(|pair| pair[0] >= pair[1]) {
                         tags.sort_unstable();
                         tags.dedup();
                     }
@@ -395,7 +395,7 @@ impl Stored {
                 if let Self::Aggregate(a) = other {
                     keys.extend(a.fields.iter().map(|(key, _)| key.clone()));
                 }
-                if keys.len() > 1 {
+                if keys.len() > 1 && keys.windows(2).any(|pair| pair[0] >= pair[1]) {
                     keys.sort_unstable();
                     keys.dedup();
                 }
