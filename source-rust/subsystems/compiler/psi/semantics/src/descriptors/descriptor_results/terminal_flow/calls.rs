@@ -648,6 +648,101 @@ impl FlowAdapter<'_> {
                 // Returning the published payload reference from a SuspensionLease
                 // executes no helper body and writes no protected field.
                 *needs_invocation_summary = false;
+            } else if self.slot_kind == DescriptorSlotKind::AccessOrigins
+                && declaration
+                    .declaration
+                    .as_ref()
+                    .and_then(|decl| decl.execution.static_interrupt_operation())
+                    == Some(language_core::static_interrupts::StaticInterruptOperation::Install)
+            {
+                if matches!(structural_arguments.len(), 6 | 7)
+                    && declaration.structural_parameters.len() == structural_arguments.len()
+                {
+                    let mut selections = self
+                        .module
+                        .interfaces
+                        .callback_applications
+                        .iter()
+                        .filter(|row| {
+                            row.registrar_machine == self.machine.id
+                                && row.registrar == operation.id
+                                && row.static_machine_ordinal == 2
+                                && !row.entry_admitted
+                                && row.boundary.is_none()
+                        });
+                    if let (Some(selection), None) = (selections.next(), selections.next()) {
+                        let mut bodies = self.module.machines.iter().filter(|body| {
+                            body.declaration.as_ref().is_some_and(|decl| {
+                                decl.same_identity_as(
+                                    &self.module.identities,
+                                    &selection.body,
+                                    &self.module.identities,
+                                )
+                            })
+                        });
+                        if let (Some(work_callee), None) = (bodies.next(), bodies.next()) {
+                            let work_args = &structural_arguments[5..];
+                            let work_formals = &declaration.structural_parameters[5..];
+                            let valid_signature = work_callee.parameters.is_empty()
+                                && work_callee.structural_parameters.len() == work_args.len()
+                                && work_callee
+                                    .structural_parameters
+                                    .iter()
+                                    .zip(work_formals)
+                                    .zip(work_args)
+                                    .all(|((callee_formal, install_formal), actual)| {
+                                        callee_formal.access == install_formal.access
+                                            && callee_formal.access == actual.access
+                                            && callee_formal.structural_type
+                                                == install_formal.structural_type
+                                    });
+                            if valid_signature {
+                                let inputs = terminal_psi::ModuleInvocationInputs {
+                                    callee: work_callee.id,
+                                    required_contract: None,
+                                    arguments: &[],
+                                    erased_arguments: &[],
+                                    erased_proof_arguments: &[],
+                                    structural_arguments: work_args,
+                                    claim_transfers: &[],
+                                    completion_receipts: &[],
+                                    requirement_obligations: &[],
+                                    crash_continuations: &[],
+                                };
+                                let scalar_expressions = &self.scalar_expressions;
+                                let machine = self.machine;
+                                let scalar_formals = &self.scalar_formals;
+                                let selector = |value| {
+                                    let expressions = scalar_expressions.get_or_init(|| {
+                                        super::super::payload_predicates::TerminalScalarExpressions::new(
+                                            machine,
+                                        )
+                                    });
+                                    super::super::entry_selector(
+                                        expressions.expression(value)?,
+                                        |id| scalar_formals.binary_search(&id).is_ok(),
+                                    )
+                                };
+                                if let Some(call) = self.graph.direct_invocation(
+                                    self.tracks_native_addresses,
+                                    self.machine,
+                                    position,
+                                    self.module,
+                                    self.zeroed_cases.types(),
+                                    work_callee,
+                                    self.slot_kind,
+                                    semantic_vocabulary::InvocationSite::Operation(operation.id),
+                                    inputs,
+                                    None,
+                                    selector,
+                                ) {
+                                    insert_invocation(&mut self.graph.calls, position, call)?;
+                                }
+                            }
+                        }
+                    }
+                }
+                *needs_invocation_summary = false;
             } else if self.slot_kind != DescriptorSlotKind::AccessOrigins {
                 let call = provider_invocation_with_write_effect_indexed(
                     operation.id,

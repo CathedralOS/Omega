@@ -77,9 +77,16 @@ pub(crate) fn access_call_custody(
                 target_operations::TargetAccessCallAssociation::CallerFormal(formal)
             }
             None => {
-                return Err(invalid(
-                    AccessCallCustodyError::CapturedInterpretationMissing,
-                ));
+                if incoming_access_view_field(caller, live, types, argument, parameter, plan) {
+                    target_operations::TargetAccessCallAssociation::Captured {
+                        schema: plan.schema,
+                        carrier: plan.carrier,
+                    }
+                } else {
+                    return Err(invalid(
+                        AccessCallCustodyError::CapturedInterpretationMissing,
+                    ));
+                }
             }
         };
         bindings.push(target_operations::TargetAccessCallBinding {
@@ -89,6 +96,47 @@ pub(crate) fn access_call_custody(
         });
     }
     Ok(bindings)
+}
+
+fn incoming_access_view_field(
+    caller: &AbstractFunction,
+    live: &LiveDefinitions,
+    types: &StructuralTypeLookup<'_>,
+    argument: &StructuralArgument,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    plan: &terminal_psi::TerminalAccessViewPlan,
+) -> bool {
+    let Some((StructuralPathSegment::Referent, path)) = argument.path.split_last() else {
+        return false;
+    };
+    let Some(leaf) = reference_leaf(caller, live, types, argument.place, path) else {
+        return false;
+    };
+    let Some(StructuralTypeShape::Reference { referent, access }) =
+        types.get(leaf.carrier_type).map(|decl| &decl.shape)
+    else {
+        return false;
+    };
+    if *referent != plan.carrier
+        || leaf.referent != plan.carrier
+        || !parameter.access.admits(*access)
+    {
+        return false;
+    }
+    let origins = leaf.root.origins();
+    !origins.is_empty()
+        && origins.iter().all(|origin| {
+            let target_operations::TargetReferenceOriginBase::IncomingContents { root, slot } =
+                &origin.base
+            else {
+                return false;
+            };
+            origin.path.is_empty()
+                && caller
+                    .structural_parameter(*root)
+                    .and_then(|param| leaf_type(types, param.structural_type, slot))
+                    == Some(leaf.carrier_type)
+        })
 }
 
 pub(crate) fn normalized_source(
