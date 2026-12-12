@@ -390,3 +390,33 @@ machine reference_end_affected_machines_test()
     );
     assert_true(!r3.exact);
 }
+
+machine dense_slot_probe_and_sort_dedup_fast_paths_test()
+    satisfies PsiSemanticsModuleAnalysesTests::run
+    crashes? Trap
+{
+    // Dense 0-based slot membership [0, 1, 2, 3] hits O(1) direct probe.
+    let dense: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    assert_true(|ma|::contains_sorted_u64(@dense[..], 4u64, 0u64));
+    assert_true(|ma|::contains_sorted_u64(@dense[..], 4u64, 3u64));
+    assert_true(!|ma|::contains_sorted_u64(@dense[..], 4u64, 4u64));
+
+    // Sparse sorted slots [1, 4, 9] fall back cleanly to binary search.
+    let sparse: [u64; 3] = [1u64, 4u64, 9u64];
+    assert_true(|ma|::contains_sorted_u64(@sparse[..], 3u64, 1u64));
+    assert_true(|ma|::contains_sorted_u64(@sparse[..], 3u64, 4u64));
+    assert_true(!|ma|::contains_sorted_u64(@sparse[..], 3u64, 2u64));
+
+    // sort_dedup_u64: strictly ascending fast path, sorted-with-dup, and unsorted.
+    mutable strict: [u64; 3] = [2u64, 5u64, 8u64];
+    assert_true(|ma|::sort_dedup_u64(@mutable strict[..], 3u64) == 3u64);
+    assert_true(strict[0u64] == 2u64 && strict[1u64] == 5u64 && strict[2u64] == 8u64);
+
+    mutable sorted_dup: [u64; 4] = [2u64, 5u64, 5u64, 8u64];
+    assert_true(|ma|::sort_dedup_u64(@mutable sorted_dup[..], 4u64) == 3u64);
+    assert_true(sorted_dup[0u64] == 2u64 && sorted_dup[1u64] == 5u64 && sorted_dup[2u64] == 8u64);
+
+    mutable unsorted: [u64; 4] = [8u64, 2u64, 5u64, 2u64];
+    assert_true(|ma|::sort_dedup_u64(@mutable unsorted[..], 4u64) == 3u64);
+    assert_true(unsorted[0u64] == 2u64 && unsorted[1u64] == 5u64 && unsorted[2u64] == 8u64);
+}
