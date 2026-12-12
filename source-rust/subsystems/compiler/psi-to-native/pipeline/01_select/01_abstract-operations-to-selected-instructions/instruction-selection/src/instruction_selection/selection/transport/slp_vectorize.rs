@@ -140,12 +140,36 @@ struct Pack {
     access: Option<SelectedMemoryAccess>,
 }
 
+#[derive(Default)]
+struct ImplicitUnitSet {
+    low_units: u128,
+    overflow_units: Vec<register_model::RegisterUnitId>,
+}
+
+impl ImplicitUnitSet {
+    fn insert(&mut self, unit: register_model::RegisterUnitId) {
+        if unit.0 < 128 {
+            self.low_units |= 1u128 << unit.0;
+        } else if let Err(insert_index) = self.overflow_units.binary_search(&unit) {
+            self.overflow_units.insert(insert_index, unit);
+        }
+    }
+
+    fn contains(&self, unit: register_model::RegisterUnitId) -> bool {
+        if unit.0 < 128 {
+            (self.low_units & (1u128 << unit.0)) != 0
+        } else {
+            self.overflow_units.binary_search(&unit).is_ok()
+        }
+    }
+}
+
 // Instruction identities may have holes after earlier selection rewrites.
 struct Facts<'a> {
     occurrences: Vec<usize>,
     memory: Vec<&'a SelectedMemoryAccess>,
     anchors: Vec<(u32, VirtualRegisterId)>,
-    implicit_reads: Vec<register_model::RegisterUnitId>,
+    implicit_reads: ImplicitUnitSet,
 }
 
 impl Facts<'_> {
@@ -408,7 +432,7 @@ fn candidate(
             || r.clobbers
                 .iter()
                 .chain(&r.implicit_defs)
-                .any(|unit| facts.implicit_reads.contains(unit))
+                .any(|unit| facts.implicit_reads.contains(*unit))
     }) {
         return None;
     }
@@ -505,13 +529,31 @@ pub(crate) fn vectorize(
     {
         return Ok(());
     }
-    if !function.blocks.iter().any(|block| {
-        !function
-            .boundary_settlements
-            .iter()
-            .any(|settlement| settlement.block == block.id)
-            && block_has_adjacent_slp_stores(block)
-    }) {
+    let mut settlement_blocks: Vec<selected_instructions::SelectedBlockId> =
+        if function.boundary_settlements.is_empty() {
+            Vec::new()
+        } else {
+            function
+                .boundary_settlements
+                .iter()
+                .map(|settlement| settlement.block)
+                .collect()
+        };
+    if !settlement_blocks.is_sorted() {
+        settlement_blocks.sort_unstable();
+    }
+    settlement_blocks.dedup();
+    let candidate_blocks: Vec<usize> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(block_index, block)| {
+            let has_settlement =
+                !settlement_blocks.is_empty() && settlement_blocks.binary_search(&block.id).is_ok();
+            (!has_settlement && block_has_adjacent_slp_stores(block)).then_some(block_index)
+        })
+        .collect();
+    if candidate_blocks.is_empty() {
         return Ok(());
     }
     if function.blocks.iter().any(|block| {
@@ -524,12 +566,10 @@ pub(crate) fn vectorize(
         return Ok(());
     }
     let mut occurrences = vec![0usize; function.virtual_registers.len()];
-    let mut implicit_reads = Vec::new();
+    let mut implicit_reads = ImplicitUnitSet::default();
     for r in function.instructions_and_terminators() {
         for unit in &r.implicit_uses {
-            if !implicit_reads.contains(unit) {
-                implicit_reads.push(*unit);
-            }
+            implicit_reads.insert(*unit);
         }
         for op in &r.operands {
             occurrences[op.virtual_register.0 as usize] += 1;
@@ -569,15 +609,7 @@ pub(crate) fn vectorize(
         implicit_reads,
     };
     let mut plans = Vec::new();
-    for block in 0..function.blocks.len() {
-        if function
-            .boundary_settlements
-            .iter()
-            .any(|s| s.block == function.blocks[block].id)
-            || !block_has_adjacent_slp_stores(&function.blocks[block])
-        {
-            continue;
-        }
+    for block in candidate_blocks {
         let mut store = 0;
         let mut previous_end = 0;
         while store < function.blocks[block].instructions.len() {
@@ -1005,5 +1037,29 @@ mod tests {
             vectorize(&mut f, &c, &catalog).unwrap();
             assert_eq!(f, before, "case {case}");
         }
+    }
+
+    #[test]
+    fn implicit_unit_set_tracks_low_and_overflow_units() {
+        let mut set = ImplicitUnitSet::default();
+        let unit_low_a = register_model::RegisterUnitId(0);
+        let unit_low_b = register_model::RegisterUnitId(127);
+        let unit_high_a = register_model::RegisterUnitId(300);
+        let unit_high_b = register_model::RegisterUnitId(128);
+        let unit_missing = register_model::RegisterUnitId(200);
+
+        set.insert(unit_low_a);
+        set.insert(unit_low_b);
+        set.insert(unit_high_a);
+        set.insert(unit_high_b);
+        set.insert(unit_high_a);
+
+        assert!(set.contains(unit_low_a));
+        assert!(set.contains(unit_low_b));
+        assert!(set.contains(unit_high_a));
+        assert!(set.contains(unit_high_b));
+        assert!(!set.contains(register_model::RegisterUnitId(64)));
+        assert!(!set.contains(unit_missing));
+        assert_eq!(set.overflow_units, vec![unit_high_b, unit_high_a]);
     }
 }

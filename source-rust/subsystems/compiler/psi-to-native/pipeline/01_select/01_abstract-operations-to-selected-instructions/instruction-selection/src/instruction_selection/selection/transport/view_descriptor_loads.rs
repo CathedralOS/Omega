@@ -443,7 +443,41 @@ struct CfgDominators {
     succ_targets: Vec<usize>,
     dom_child_offsets: Vec<u32>,
     dom_child_targets: Vec<usize>,
+    dom_tin: Vec<u32>,
+    dom_tout: Vec<u32>,
     in_loop: Vec<bool>,
+}
+
+fn compute_dominator_euler_tour(
+    block_count: usize,
+    entry: usize,
+    dom_child_offsets: &[u32],
+    dom_child_targets: &[usize],
+) -> (Vec<u32>, Vec<u32>) {
+    let mut dom_tin = vec![0u32; block_count];
+    let mut dom_tout = vec![0u32; block_count];
+    if entry >= block_count {
+        return (dom_tin, dom_tout);
+    }
+    let mut timer = 0u32;
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
+    stack.push((entry, 0));
+    while let Some((node, next_child)) = stack.pop() {
+        if next_child == 0 {
+            timer += 1;
+            dom_tin[node] = timer;
+        }
+        let child_start = dom_child_offsets.get(node).copied().unwrap_or(0) as usize;
+        let child_end = dom_child_offsets.get(node + 1).copied().unwrap_or(0) as usize;
+        if child_start + next_child < child_end {
+            stack.push((node, next_child + 1));
+            let child = dom_child_targets[child_start + next_child];
+            stack.push((child, 0));
+        } else {
+            dom_tout[node] = timer;
+        }
+    }
+    (dom_tin, dom_tout)
 }
 
 impl CfgDominators {
@@ -478,22 +512,16 @@ impl CfgDominators {
         &self.dom_child_targets[start..end]
     }
 
-    fn dominates(&self, ancestor: usize, mut node: usize) -> bool {
-        let Some(entry) = self.entry_idx else {
-            return false;
-        };
-        if node >= self.idom.len() || self.idom[node] == usize::MAX {
+    fn dominates(&self, ancestor: usize, node: usize) -> bool {
+        if ancestor >= self.dom_tin.len() || node >= self.dom_tin.len() {
             return false;
         }
-        loop {
-            if node == ancestor {
-                return true;
-            }
-            if node == entry {
-                return false;
-            }
-            node = self.idom[node];
-        }
+        let ancestor_in = self.dom_tin[ancestor];
+        let node_in = self.dom_tin[node];
+        ancestor_in != 0
+            && node_in != 0
+            && ancestor_in <= node_in
+            && self.dom_tout[node] <= self.dom_tout[ancestor]
     }
 
     fn compute(function: &SelectedFunction) -> Self {
@@ -569,6 +597,8 @@ impl CfgDominators {
                 succ_targets,
                 dom_child_offsets: Vec::new(),
                 dom_child_targets: Vec::new(),
+                dom_tin: Vec::new(),
+                dom_tout: Vec::new(),
                 in_loop: vec![false; block_count],
             };
         };
@@ -611,6 +641,10 @@ impl CfgDominators {
             if has_any_loop {
                 in_loop[entry] = true;
             }
+            let mut dom_tin = vec![0u32; block_count];
+            let mut dom_tout = vec![0u32; block_count];
+            dom_tin[entry] = 1;
+            dom_tout[entry] = 1;
             return Self {
                 entry_idx: Some(entry),
                 entry_has_preds,
@@ -623,6 +657,8 @@ impl CfgDominators {
                 succ_targets,
                 dom_child_offsets: Vec::new(),
                 dom_child_targets: Vec::new(),
+                dom_tin,
+                dom_tout,
                 in_loop,
             };
         }
@@ -682,20 +718,21 @@ impl CfgDominators {
             }
         }
 
+        let (dom_tin, dom_tout) = compute_dominator_euler_tour(
+            block_count,
+            entry,
+            &dom_child_offsets,
+            &dom_child_targets,
+        );
+
         // Mark blocks belonging to any natural loop (edge `u -> h` where `h` dominates `u`).
-        let dominates = |ancestor: usize, mut node: usize| -> bool {
-            if idom[node] == usize::MAX {
-                return false;
-            }
-            loop {
-                if node == ancestor {
-                    return true;
-                }
-                if node == entry {
-                    return false;
-                }
-                node = idom[node];
-            }
+        let dominates = |ancestor: usize, node: usize| -> bool {
+            let ancestor_in = dom_tin[ancestor];
+            let node_in = dom_tin[node];
+            ancestor_in != 0
+                && node_in != 0
+                && ancestor_in <= node_in
+                && dom_tout[node] <= dom_tout[ancestor]
         };
 
         let mut in_loop = vec![false; block_count];
@@ -741,6 +778,8 @@ impl CfgDominators {
             succ_targets,
             dom_child_offsets,
             dom_child_targets,
+            dom_tin,
+            dom_tout,
             in_loop,
         }
     }
@@ -3143,6 +3182,69 @@ fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> 
         }
     }
     transported
+}
+
+#[cfg(test)]
+mod euler_dominator_tests {
+    use super::compute_dominator_euler_tour;
+
+    #[test]
+    fn euler_tour_matches_idom_climb_including_unreachable_blocks() {
+        // Entry = 0; dom tree: 0 -> {1, 2, 3}, 3 -> {4, 5}; block 6 unreachable.
+        let idom = [0usize, 0, 0, 0, 3, 3, usize::MAX];
+        let block_count = idom.len();
+        let entry = 0usize;
+        let mut dom_child_counts = vec![0u32; block_count];
+        for (block_index, &dom) in idom.iter().enumerate() {
+            if block_index != entry && dom != usize::MAX {
+                dom_child_counts[dom] += 1;
+            }
+        }
+        let mut dom_child_offsets = vec![0u32; block_count + 1];
+        for block_index in 0..block_count {
+            dom_child_offsets[block_index + 1] =
+                dom_child_offsets[block_index] + dom_child_counts[block_index];
+        }
+        dom_child_counts.copy_from_slice(&dom_child_offsets[..block_count]);
+        let mut dom_child_targets = vec![0usize; dom_child_offsets[block_count] as usize];
+        for (block_index, &dom) in idom.iter().enumerate() {
+            if block_index != entry && dom != usize::MAX {
+                let write_pos = dom_child_counts[dom] as usize;
+                dom_child_targets[write_pos] = block_index;
+                dom_child_counts[dom] += 1;
+            }
+        }
+
+        let (dom_tin, dom_tout) = compute_dominator_euler_tour(
+            block_count,
+            entry,
+            &dom_child_offsets,
+            &dom_child_targets,
+        );
+        for ancestor in 0..block_count {
+            for node in 0..block_count {
+                let expected = if idom[node] == usize::MAX {
+                    false
+                } else {
+                    let mut cursor = node;
+                    loop {
+                        if cursor == ancestor {
+                            break true;
+                        }
+                        if cursor == entry {
+                            break false;
+                        }
+                        cursor = idom[cursor];
+                    }
+                };
+                let actual = dom_tin[ancestor] != 0
+                    && dom_tin[node] != 0
+                    && dom_tin[ancestor] <= dom_tin[node]
+                    && dom_tout[node] <= dom_tout[ancestor];
+                assert_eq!(actual, expected, "mismatch for ({ancestor}, {node})");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
