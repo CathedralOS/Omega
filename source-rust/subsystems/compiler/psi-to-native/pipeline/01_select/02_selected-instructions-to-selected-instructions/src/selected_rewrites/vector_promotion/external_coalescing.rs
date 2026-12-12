@@ -1634,31 +1634,39 @@ pub(super) fn coalesce_16byte_vector_copies(
             | (CopyAddr::External { .. }, CopyAddr::Frame { .. }) => false,
         }
     };
-    let num_blocks = function.blocks.len();
-    let mut vec256_quads_by_block: Vec<Vec<CopyQuad>> = vec![Vec::new(); num_blocks];
-    let mut quads_by_block: Vec<Vec<CopyQuad>> = vec![Vec::new(); num_blocks];
-    let mut any_quad = false;
+    // `all_quads` was collected in ascending `block_idx` order; partition into
+    // flat Vecs instead of `3 * num_blocks` empty per-block Vecs.
+    let mut vec256_quads: Vec<CopyQuad> = Vec::new();
+    let mut vec128_quads: Vec<CopyQuad> = Vec::new();
     for q in all_quads {
         if is_vec256_addr(q.lo.src_addr) || is_vec256_addr(q.lo.dst_addr) {
             if vec256_rows.is_some() {
-                vec256_quads_by_block[q.block_idx].push(q);
+                vec256_quads.push(q);
             }
             continue;
         }
         if is_vec_addr(&vector_ranges, q.lo.src_addr) || is_vec_addr(&vector_ranges, q.lo.dst_addr)
         {
-            quads_by_block[q.block_idx].push(q);
-            any_quad = true;
+            vec128_quads.push(q);
         }
     }
-    let mut octs_by_block: Vec<Vec<(CopyQuad, CopyQuad)>> = vec![Vec::new(); num_blocks];
-    let mut any_oct = false;
-    for (block_idx, qlist) in vec256_quads_by_block.into_iter().enumerate() {
-        if qlist.is_empty() {
+    let mut octs: Vec<(CopyQuad, CopyQuad)> = Vec::new();
+    let mut used_q: Vec<bool> = Vec::new();
+    let mut run_start = 0usize;
+    while run_start < vec256_quads.len() {
+        let block_idx = vec256_quads[run_start].block_idx;
+        let mut run_end = run_start + 1;
+        while run_end < vec256_quads.len() && vec256_quads[run_end].block_idx == block_idx {
+            run_end += 1;
+        }
+        let qlist = &vec256_quads[run_start..run_end];
+        run_start = run_end;
+        if qlist.len() < 2 {
             continue;
         }
         let insts = &function.blocks[block_idx].instructions;
-        let mut used_q = vec![false; qlist.len()];
+        used_q.clear();
+        used_q.resize(qlist.len(), false);
         for a in 0..qlist.len() {
             if used_q[a] {
                 continue;
@@ -1733,14 +1741,13 @@ pub(super) fn coalesce_16byte_vector_copies(
                 if span_ok {
                     used_q[a] = true;
                     used_q[b] = true;
-                    octs_by_block[block_idx].push((q0, q1));
-                    any_oct = true;
+                    octs.push((q0, q1));
                     break;
                 }
             }
         }
     }
-    if !any_quad && !any_oct {
+    if vec128_quads.is_empty() && octs.is_empty() {
         return Ok(false);
     }
 
@@ -1768,21 +1775,30 @@ pub(super) fn coalesce_16byte_vector_copies(
     let mut mem_remap: StampMap<Vec<(bool, SelectedInstructionId)>> = StampMap::new();
     let mut mem_delete: StampSet = StampSet::new();
     let mut widened_128_ids: StampSet = StampSet::new();
-    let mut widened_256_ids: Vec<SelectedInstructionId> = Vec::new();
+    let mut widened_256_ids: StampSet = StampSet::new();
+    let mut has_widened_256 = false;
+    let mut removed: Vec<bool> = Vec::new();
+    let mut oct_cursor = 0usize;
+    let mut quad_cursor = 0usize;
 
-    for block_idx in 0..num_blocks {
-        let octs = std::mem::take(&mut octs_by_block[block_idx]);
-        let quads = std::mem::take(&mut quads_by_block[block_idx]);
-        if octs.is_empty() && quads.is_empty() {
-            continue;
-        }
+    while oct_cursor < octs.len() || quad_cursor < vec128_quads.len() {
+        let next_oct_block = octs
+            .get(oct_cursor)
+            .map_or(usize::MAX, |(q0, _)| q0.block_idx);
+        let next_quad_block = vec128_quads
+            .get(quad_cursor)
+            .map_or(usize::MAX, |q| q.block_idx);
+        let block_idx = next_oct_block.min(next_quad_block);
         let insts = &mut function.blocks[block_idx].instructions;
-        let mut removed = vec![false; insts.len()];
+        removed.clear();
+        removed.resize(insts.len(), false);
 
         if let Some((load256_key, load256_row, store256_key, store256_row, vec256_class)) =
             vec256_rows
         {
-            for (q0, q1) in octs {
+            while oct_cursor < octs.len() && octs[oct_cursor].0.block_idx == block_idx {
+                let (q0, q1) = octs[oct_cursor];
+                oct_cursor += 1;
                 let l_ids = [
                     insts[q0.lo.load_idx].id,
                     insts[q0.hi.load_idx].id,
@@ -1795,14 +1811,20 @@ pub(super) fn coalesce_16byte_vector_copies(
                     insts[q1.lo.store_idx].id,
                     insts[q1.hi.store_idx].id,
                 ];
-                let mut load_prov = insts[q0.lo.load_idx].provenance.clone();
-                merge_provenance_into(&mut load_prov, insts[q0.hi.load_idx].provenance.clone());
-                merge_provenance_into(&mut load_prov, insts[q1.lo.load_idx].provenance.clone());
-                merge_provenance_into(&mut load_prov, insts[q1.hi.load_idx].provenance.clone());
-                let mut store_prov = insts[q0.lo.store_idx].provenance.clone();
-                merge_provenance_into(&mut store_prov, insts[q0.hi.store_idx].provenance.clone());
-                merge_provenance_into(&mut store_prov, insts[q1.lo.store_idx].provenance.clone());
-                merge_provenance_into(&mut store_prov, insts[q1.hi.store_idx].provenance.clone());
+                let mut load_prov = std::mem::take(&mut insts[q0.lo.load_idx].provenance);
+                let p1 = std::mem::take(&mut insts[q0.hi.load_idx].provenance);
+                let p2 = std::mem::take(&mut insts[q1.lo.load_idx].provenance);
+                let p3 = std::mem::take(&mut insts[q1.hi.load_idx].provenance);
+                merge_provenance_into(&mut load_prov, p1);
+                merge_provenance_into(&mut load_prov, p2);
+                merge_provenance_into(&mut load_prov, p3);
+                let mut store_prov = std::mem::take(&mut insts[q0.lo.store_idx].provenance);
+                let sp1 = std::mem::take(&mut insts[q0.hi.store_idx].provenance);
+                let sp2 = std::mem::take(&mut insts[q1.lo.store_idx].provenance);
+                let sp3 = std::mem::take(&mut insts[q1.hi.store_idx].provenance);
+                merge_provenance_into(&mut store_prov, sp1);
+                merge_provenance_into(&mut store_prov, sp2);
+                merge_provenance_into(&mut store_prov, sp3);
 
                 let load256_id = SelectedInstructionId(next_inst_id);
                 next_inst_id = next_inst_id.saturating_add(1);
@@ -1879,85 +1901,92 @@ pub(super) fn coalesce_16byte_vector_copies(
                 mem_delete.insert(s_ids[1].0);
                 mem_delete.insert(s_ids[2].0);
                 mem_delete.insert(s_ids[3].0);
-                widened_256_ids.push(load256_id);
-                widened_256_ids.push(store256_id);
+                widened_256_ids.insert(load256_id.0);
+                widened_256_ids.insert(store256_id.0);
+                has_widened_256 = true;
+            }
+        } else {
+            while oct_cursor < octs.len() && octs[oct_cursor].0.block_idx == block_idx {
+                oct_cursor += 1;
             }
         }
 
-        if !quads.is_empty() {
-            for q in quads {
-                let l_lo_id = insts[q.lo.load_idx].id;
-                let l_hi_id = insts[q.hi.load_idx].id;
-                let s_lo_id = insts[q.lo.store_idx].id;
-                let s_hi_id = insts[q.hi.store_idx].id;
+        while quad_cursor < vec128_quads.len() && vec128_quads[quad_cursor].block_idx == block_idx {
+            let q = vec128_quads[quad_cursor];
+            quad_cursor += 1;
+            let l_lo_id = insts[q.lo.load_idx].id;
+            let l_hi_id = insts[q.hi.load_idx].id;
+            let s_lo_id = insts[q.lo.store_idx].id;
+            let s_hi_id = insts[q.hi.store_idx].id;
 
-                let mut load_prov = insts[q.lo.load_idx].provenance.clone();
-                merge_provenance_into(&mut load_prov, insts[q.hi.load_idx].provenance.clone());
-                let mut store_prov = insts[q.lo.store_idx].provenance.clone();
-                merge_provenance_into(&mut store_prov, insts[q.hi.store_idx].provenance.clone());
+            let mut load_prov = std::mem::take(&mut insts[q.lo.load_idx].provenance);
+            let lp_hi = std::mem::take(&mut insts[q.hi.load_idx].provenance);
+            merge_provenance_into(&mut load_prov, lp_hi);
+            let mut store_prov = std::mem::take(&mut insts[q.lo.store_idx].provenance);
+            let sp_hi = std::mem::take(&mut insts[q.hi.store_idx].provenance);
+            merge_provenance_into(&mut store_prov, sp_hi);
 
-                let load128_id = SelectedInstructionId(next_inst_id);
-                next_inst_id = next_inst_id.saturating_add(1);
-                let store128_id = SelectedInstructionId(next_inst_id);
-                next_inst_id = next_inst_id.saturating_add(1);
-                let tmp_vreg = VirtualRegisterId(next_vreg_id);
-                next_vreg_id = next_vreg_id.saturating_add(1);
+            let load128_id = SelectedInstructionId(next_inst_id);
+            next_inst_id = next_inst_id.saturating_add(1);
+            let store128_id = SelectedInstructionId(next_inst_id);
+            next_inst_id = next_inst_id.saturating_add(1);
+            let tmp_vreg = VirtualRegisterId(next_vreg_id);
+            next_vreg_id = next_vreg_id.saturating_add(1);
 
-                added_vregs.push(VirtualRegister {
-                    id: tmp_vreg,
-                    scalar_type: packed_vector_scalar_type(),
-                    class: vec128_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: load128_id,
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
+            added_vregs.push(VirtualRegister {
+                id: tmp_vreg,
+                scalar_type: packed_vector_scalar_type(),
+                class: vec128_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load128_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
 
-                let load128_inst = SelectedInstruction {
-                    id: load128_id,
-                    kind: SelectedInstructionKind::PackedLoad128 {
-                        byte_offset: q.lo.load_off,
-                    },
-                    constraint: packed_keys.load_128,
-                    operands: make_operands(load128_row, &[q.lo.load_ptr, tmp_vreg]),
-                    implicit_uses: load128_row.implicit_uses.clone(),
-                    implicit_defs: load128_row.implicit_defs.clone(),
-                    clobbers: load128_row.clobbers.clone(),
-                    provenance: load_prov,
-                };
-                let store128_inst = SelectedInstruction {
-                    id: store128_id,
-                    kind: SelectedInstructionKind::PackedStore128 {
-                        byte_offset: q.lo.store_off,
-                    },
-                    constraint: packed_keys.store_128,
-                    operands: make_operands(store128_row, &[q.lo.store_ptr, tmp_vreg]),
-                    implicit_uses: store128_row.implicit_uses.clone(),
-                    implicit_defs: store128_row.implicit_defs.clone(),
-                    clobbers: store128_row.clobbers.clone(),
-                    provenance: store_prov,
-                };
+            let load128_inst = SelectedInstruction {
+                id: load128_id,
+                kind: SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: q.lo.load_off,
+                },
+                constraint: packed_keys.load_128,
+                operands: make_operands(load128_row, &[q.lo.load_ptr, tmp_vreg]),
+                implicit_uses: load128_row.implicit_uses.clone(),
+                implicit_defs: load128_row.implicit_defs.clone(),
+                clobbers: load128_row.clobbers.clone(),
+                provenance: load_prov,
+            };
+            let store128_inst = SelectedInstruction {
+                id: store128_id,
+                kind: SelectedInstructionKind::PackedStore128 {
+                    byte_offset: q.lo.store_off,
+                },
+                constraint: packed_keys.store_128,
+                operands: make_operands(store128_row, &[q.lo.store_ptr, tmp_vreg]),
+                implicit_uses: store128_row.implicit_uses.clone(),
+                implicit_defs: store128_row.implicit_defs.clone(),
+                clobbers: store128_row.clobbers.clone(),
+                provenance: store_prov,
+            };
 
-                let store_keep_idx = q.lo.store_idx.max(q.hi.store_idx);
-                let store_drop_idx = q.lo.store_idx.min(q.hi.store_idx);
-                insts[q.lo.load_idx] = load128_inst;
-                removed[q.hi.load_idx] = true;
-                insts[store_keep_idx] = store128_inst;
-                removed[store_drop_idx] = true;
+            let store_keep_idx = q.lo.store_idx.max(q.hi.store_idx);
+            let store_drop_idx = q.lo.store_idx.min(q.hi.store_idx);
+            insts[q.lo.load_idx] = load128_inst;
+            removed[q.hi.load_idx] = true;
+            insts[store_keep_idx] = store128_inst;
+            removed[store_drop_idx] = true;
 
-                mem_remap
-                    .get_or_insert_with(l_lo_id.0, Vec::new)
-                    .push((true, load128_id));
-                mem_delete.insert(l_hi_id.0);
-                mem_remap
-                    .get_or_insert_with(s_lo_id.0, Vec::new)
-                    .push((false, store128_id));
-                mem_delete.insert(s_hi_id.0);
-                widened_128_ids.insert(load128_id.0);
-                widened_128_ids.insert(store128_id.0);
-            }
+            mem_remap
+                .get_or_insert_with(l_lo_id.0, Vec::new)
+                .push((true, load128_id));
+            mem_delete.insert(l_hi_id.0);
+            mem_remap
+                .get_or_insert_with(s_lo_id.0, Vec::new)
+                .push((false, store128_id));
+            mem_delete.insert(s_hi_id.0);
+            widened_128_ids.insert(load128_id.0);
+            widened_128_ids.insert(store128_id.0);
         }
 
         let mut idx = 0usize;
@@ -1977,7 +2006,10 @@ pub(super) fn coalesce_16byte_vector_copies(
     for access in &mut function.memory_accesses {
         if widened_128_ids.contains(access.instruction.0) && access.byte_count == 8 {
             access.byte_count = 16;
-        } else if widened_256_ids.contains(&access.instruction) && access.byte_count == 8 {
+        } else if has_widened_256
+            && widened_256_ids.contains(access.instruction.0)
+            && access.byte_count == 8
+        {
             access.byte_count = 32;
         }
     }
