@@ -627,10 +627,7 @@ data ReachCounts [copy] {
 machine reach_dfs_loop(
     by_id: @[|slots|::MachineSlotEntry],
     slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64],
+    dense_handles: @[u32],
     row_states: @[RowSlotState],
     callee_offsets: @[u64],
     callee_counts: @[u64],
@@ -649,7 +646,6 @@ machine reach_dfs_loop(
     requires slot_count <= row_states.length
     requires slot_count <= callee_offsets.length
     requires slot_count <= callee_counts.length
-    requires dense_present.length == dense_slot.length
     requires pending_len <= pending.length
     requires reached_len <= reached_slots.length
     requires missing_len <= missing_ids.length
@@ -671,26 +667,23 @@ machine reach_dfs_loop(
                         overflowed: true
                     },
                 false -> {
-                    let top_idx: u64 = pending_len - 1u64;
-                    let machine_id: u64 = pending[top_idx];
-                    let found: |slots|::SlotLookup = |slots|::lookup_machine_slot(machine_id, by_id, slot_count, uses_dense, max_id, dense_present, dense_slot);
-                    transition found.found {
+                    let top_index: u64 = pending_len - 1u64;
+                    let machine_id: u64 = pending[top_index];
+                    let lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(machine_id, by_id, slot_count, dense_handles);
+                    transition lookup.found {
                         false -> {
                             let next_missing: u64 = push_u64(missing_ids, missing_len, machine_id);
                             reach_dfs_loop(
                                 by_id,
                                 slot_count,
-                                uses_dense,
-                                max_id,
-                                dense_present,
-                                dense_slot,
+                                dense_handles,
                                 row_states,
                                 callee_offsets,
                                 callee_counts,
                                 callee_pool,
                                 visited,
                                 pending,
-                                top_idx,
+                                top_index,
                                 reached_slots,
                                 reached_len,
                                 missing_ids,
@@ -699,7 +692,7 @@ machine reach_dfs_loop(
                             )
                         },
                         true -> {
-                            let slot: u64 = found.slot;
+                            let slot: u64 = lookup.slot;
                             transition slot < slot_count {
                                 true -> {
                                     transition visited[slot] {
@@ -707,17 +700,14 @@ machine reach_dfs_loop(
                                             reach_dfs_loop(
                                                 by_id,
                                                 slot_count,
-                                                uses_dense,
-                                                max_id,
-                                                dense_present,
-                                                dense_slot,
+                                                dense_handles,
                                                 row_states,
                                                 callee_offsets,
                                                 callee_counts,
                                                 callee_pool,
                                                 visited,
                                                 pending,
-                                                top_idx,
+                                                top_index,
                                                 reached_slots,
                                                 reached_len,
                                                 missing_ids,
@@ -733,15 +723,12 @@ machine reach_dfs_loop(
                                                 callee_counts[slot],
                                                 callee_pool,
                                                 pending,
-                                                top_idx
+                                                top_index
                                             );
                                             reach_dfs_loop(
                                                 by_id,
                                                 slot_count,
-                                                uses_dense,
-                                                max_id,
-                                                dense_present,
-                                                dense_slot,
+                                                dense_handles,
                                                 row_states,
                                                 callee_offsets,
                                                 callee_counts,
@@ -762,17 +749,14 @@ machine reach_dfs_loop(
                                     reach_dfs_loop(
                                         by_id,
                                         slot_count,
-                                        uses_dense,
-                                        max_id,
-                                        dense_present,
-                                        dense_slot,
+                                        dense_handles,
                                         row_states,
                                         callee_offsets,
                                         callee_counts,
                                         callee_pool,
                                         visited,
                                         pending,
-                                        top_idx,
+                                        top_index,
                                         reached_slots,
                                         reached_len,
                                         missing_ids,
@@ -810,22 +794,22 @@ machine slot_is_adapted_dynamic(
 machine any_adapted_dynamic_loop(
     reached_slots: @[u64],
     reached_count: u64,
-    idx: u64,
+    index: u64,
     row_states: @[RowSlotState],
     dynamic_slots: @[u64],
     dynamic_count: u64
 ) -> bool
     requires reached_count <= reached_slots.length
-    requires idx <= reached_count
+    requires index <= reached_count
     requires dynamic_count <= dynamic_slots.length
-    terminates by reached_count - idx
+    terminates by reached_count - index
 {
-    transition idx < reached_count {
+    transition index < reached_count {
         true -> {
-            let is_dyn: bool = slot_is_adapted_dynamic(reached_slots[idx], row_states, dynamic_slots, dynamic_count);
-            transition is_dyn {
+            let is_dynamic: bool = slot_is_adapted_dynamic(reached_slots[index], row_states, dynamic_slots, dynamic_count);
+            transition is_dynamic {
                 true -> true,
-                false -> any_adapted_dynamic_loop(reached_slots, reached_count, idx + 1u64, row_states, dynamic_slots, dynamic_count)
+                false -> any_adapted_dynamic_loop(reached_slots, reached_count, index + 1u64, row_states, dynamic_slots, dynamic_count)
             }
         },
         false -> false
@@ -834,44 +818,37 @@ machine any_adapted_dynamic_loop(
 
 machine closure_has_dynamic(
     reached_slots: @[u64],
-    r_count: u64,
+    reached_count: u64,
     row_states: @[RowSlotState],
     dynamic_slots: @[u64],
     dynamic_count: u64
 ) -> bool
-    requires r_count <= reached_slots.length
+    requires reached_count <= reached_slots.length
     requires dynamic_count <= dynamic_slots.length
 {
     transition dynamic_count > 0u64 {
-        true -> any_adapted_dynamic_loop(reached_slots, r_count, 0u64, row_states, dynamic_slots, dynamic_count),
+        true -> any_adapted_dynamic_loop(reached_slots, reached_count, 0u64, row_states, dynamic_slots, dynamic_count),
         false -> false
     }
 }
 
-machine first_row_error_loop(
+machine first_failed_row(
     reached_slots: @[u64],
-    reached_count: u64,
-    idx: u64,
+    index: u64,
     row_states: @[RowSlotState]
-) -> |slots|::SlotLookup
-    requires reached_count <= reached_slots.length
-    requires idx <= reached_count
-    terminates by reached_count - idx
+) -> RowSlotState
+    requires index <= reached_slots.length
+    terminates by reached_slots.length - index
 {
-    transition idx < reached_count {
+    transition index < reached_slots.length {
         true -> {
-            let slot: u64 = reached_slots[idx];
-            transition slot < row_states.length {
-                true -> {
-                    transition row_states[slot].kind == ROW_FAILED {
-                        true -> |slots|::SlotLookup { found: true, slot: row_states[slot].error_code },
-                        false -> first_row_error_loop(reached_slots, reached_count, idx + 1u64, row_states)
-                    }
-                },
-                false -> first_row_error_loop(reached_slots, reached_count, idx + 1u64, row_states)
+            let slot: u64 = reached_slots[index];
+            transition slot < row_states.length && row_states[slot].kind == ROW_FAILED {
+                true -> row_states[slot],
+                _ -> first_failed_row(reached_slots, index + 1, row_states)
             }
         },
-        false -> |slots|::SlotLookup { found: false, slot: 0u64 }
+        _ -> row_cold()
     }
 }
 
@@ -881,10 +858,7 @@ public machine descriptor_closure(
     root_count: u64,
     by_id: @[|slots|::MachineSlotEntry],
     slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64],
+    dense_handles: @[u32],
     row_states: @[RowSlotState],
     callee_offsets: @[u64],
     callee_counts: @[u64],
@@ -904,17 +878,13 @@ public machine descriptor_closure(
     requires slot_count <= callee_offsets.length
     requires slot_count <= callee_counts.length
     requires dynamic_count <= dynamic_slots.length
-    requires dense_present.length == dense_slot.length
 {
     clear_bools_loop(visited, slot_count, 0u64);
     let init_pending: u64 = push_slice_loop(roots, 0u64, root_count, pending, 0u64);
     let counts: ReachCounts = reach_dfs_loop(
         by_id,
         slot_count,
-        uses_dense,
-        max_id,
-        dense_present,
-        dense_slot,
+        dense_handles,
         row_states,
         callee_offsets,
         callee_counts,
@@ -931,26 +901,25 @@ public machine descriptor_closure(
     transition counts.overflowed {
         true -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 },
         false -> {
-            let r_count: u64 = counts.reached_count;
-            let m_raw: u64 = counts.missing_count;
-            sort_u64_if_needed(reached_slots, r_count);
-            let m_count: u64 = sort_dedup_u64(missing_ids, m_raw);
-            let has_dynamic: bool = closure_has_dynamic(@reached_slots[..], r_count, row_states, dynamic_slots, dynamic_count);
+            let reached_count: u64 = counts.reached_count;
+            sort_u64_if_needed(reached_slots, reached_count);
+            let missing_count: u64 = sort_dedup_u64(missing_ids, counts.missing_count);
+            let has_dynamic: bool = closure_has_dynamic(@reached_slots[..], reached_count, row_states, dynamic_slots, dynamic_count);
             transition has_dynamic {
-                true -> ClosureOutcome { kind: CLOSURE_OWNED_DYNAMIC, value: r_count },
+                true -> ClosureOutcome { kind: CLOSURE_OWNED_DYNAMIC, value: reached_count },
                 false -> {
-                    let row_err: |slots|::SlotLookup = first_row_error_loop(@reached_slots[..], r_count, 0u64, row_states);
-                    transition row_err.found {
-                        true -> ClosureOutcome { kind: CLOSURE_ROW_ERROR, value: row_err.slot },
+                    let failed: RowSlotState = first_failed_row(@reached_slots[0..reached_count], 0, row_states);
+                    transition failed.kind == ROW_FAILED {
+                        true -> ClosureOutcome { kind: CLOSURE_ROW_ERROR, value: failed.error_code },
                         false -> {
-                            transition m_count > 0u64 {
+                            transition missing_count > 0u64 {
                                 true -> {
                                     transition missing_ids.length > 0u64 {
                                         true -> ClosureOutcome { kind: CLOSURE_MISSING_MACHINE, value: missing_ids[0u64] },
                                         false -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 }
                                     }
                                 },
-                                false -> ClosureOutcome { kind: CLOSURE_SHARED, value: r_count }
+                                false -> ClosureOutcome { kind: CLOSURE_SHARED, value: reached_count }
                             }
                         }
                     }
@@ -960,659 +929,377 @@ public machine descriptor_closure(
     }
 }
 
-machine mark_local_only_loop(
-    local_only: @[u64],
-    count: u64,
-    idx: u64,
-    by_id: @[|slots|::MachineSlotEntry],
-    slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64],
-    edited_slot: @mutable [bool]
-) -> bool
-    requires count <= local_only.length
-    requires idx <= count
-    requires slot_count <= by_id.length
-    requires slot_count <= edited_slot.length
-    requires dense_present.length == dense_slot.length
-    terminates by count - idx
+// A zero link ends either chain. The caller supplies one slot per machine
+// and one link per active call pair. Only the slot heads need clearing.
+public data CallerSlot [copy] {
+    first_caller: u32;
+    next_pending: u32;
+    affected: bool;
+    reached: bool;
+}
+
+public data CallerLink [copy] {
+    caller_slot: u32;
+    previous: u32;
+}
+
+data CallerWalk {
+    link_count: u64;
+    pending: u32;
+}
+
+machine full_scan(
+) -> AffectedMachinesOutcome {
+    AffectedMachinesOutcome { exact: false, count: 0u64 }
+}
+
+machine reset_caller_slots(
+    slots_by_machine: @mutable [CallerSlot],
+    count: u64
+)
+    requires count <= slots_by_machine.length
+    terminates by count
 {
-    transition idx < count {
+    transition count > 0u64 {
         true -> {
-            let found: |slots|::SlotLookup = |slots|::lookup_machine_slot(local_only[idx], by_id, slot_count, uses_dense, max_id, dense_present, dense_slot);
-            transition found.found {
-                false -> false,
-                true -> {
-                    transition found.slot < slot_count {
-                        true -> {
-                            edited_slot[found.slot] = true;
-                            mark_local_only_loop(local_only, count, idx + 1u64, by_id, slot_count, uses_dense, max_id, dense_present, dense_slot, edited_slot)
-                        },
-                        false -> false
-                    }
-                }
-            }
+            slots_by_machine[count - 1u64] = CallerSlot {
+                first_caller: 0u32,
+                next_pending: 0u32,
+                affected: false,
+                reached: false
+            };
+            reset_caller_slots(slots_by_machine, count - 1u64)
         },
-        false -> true
-    }
-}
-
-data SeedQueueResult [copy] {
-    ok: bool;
-    queue_len: u64;
-}
-
-machine maybe_enqueue_slot(
-    slot: u64,
-    reached: @mutable [bool],
-    queue: @mutable [u64],
-    queue_len: u64
-) -> u64
-    requires slot < reached.length
-    requires queue_len <= queue.length
-    ensures result <= queue.length
-{
-    transition reached[slot] {
-        true -> queue_len,
-        false -> {
-            reached[slot] = true;
-            push_u64(queue, queue_len, slot)
+        _ -> {
         }
     }
 }
 
-machine seed_summary_changed_loop(
-    summary_changed: @[u64],
-    count: u64,
-    idx: u64,
-    by_id: @[|slots|::MachineSlotEntry],
-    slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64],
-    edited_slot: @mutable [bool],
-    reached: @mutable [bool],
-    queue: @mutable [u64],
-    queue_len: u64
-) -> SeedQueueResult
-    requires count <= summary_changed.length
-    requires idx <= count
-    requires slot_count <= by_id.length
-    requires slot_count <= edited_slot.length
-    requires slot_count <= reached.length
-    requires queue_len <= queue.length
-    requires dense_present.length == dense_slot.length
-    ensures result.queue_len <= queue.length
-    terminates by count - idx
+// A local edit alone does not propagate. It can still become reachable
+// through a summary change and must then propagate to its own callers.
+machine enqueue_caller(
+    slots_by_machine: @mutable [CallerSlot],
+    walk: @mutable CallerWalk,
+    slot: u64
+)
+    requires slot < slots_by_machine.length && slot < 4294967295u64
 {
-    transition idx < count {
-        true -> {
-            let found: |slots|::SlotLookup = |slots|::lookup_machine_slot(
-                summary_changed[idx],
-                by_id,
-                slot_count,
-                uses_dense,
-                max_id,
-                dense_present,
-                dense_slot
-            );
-            transition found.found {
-                false -> SeedQueueResult { ok: false, queue_len: queue_len },
-                true -> {
-                    let slot: u64 = found.slot;
-                    transition slot < slot_count {
-                        true -> {
-                            edited_slot[slot] = true;
-                            let next_q: u64 = maybe_enqueue_slot(slot, reached, queue, queue_len);
-                            seed_summary_changed_loop(
-                                summary_changed,
-                                count,
-                                idx + 1u64,
-                                by_id,
-                                slot_count,
-                                uses_dense,
-                                max_id,
-                                dense_present,
-                                dense_slot,
-                                edited_slot,
-                                reached,
-                                queue,
-                                next_q
-                            )
-                        },
-                        false -> SeedQueueResult { ok: false, queue_len: queue_len }
-                    }
-                }
-            }
-        },
-        false -> SeedQueueResult { ok: true, queue_len: queue_len }
-    }
-}
-
-machine check_callees_resolved_loop(
-    callee_pool: @[u64],
-    pos: u64,
-    end: u64,
-    by_id: @[|slots|::MachineSlotEntry],
-    slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64]
-) -> bool
-    requires pos <= end
-    requires end <= callee_pool.length
-    requires slot_count <= by_id.length
-    requires dense_present.length == dense_slot.length
-    terminates by end - pos
-{
-    transition pos < end {
-        true -> {
-            let found: |slots|::SlotLookup = |slots|::lookup_machine_slot(callee_pool[pos], by_id, slot_count, uses_dense, max_id, dense_present, dense_slot);
-            transition found.found {
-                false -> false,
-                true -> check_callees_resolved_loop(callee_pool, pos + 1u64, end, by_id, slot_count, uses_dense, max_id, dense_present, dense_slot)
-            }
-        },
-        false -> true
-    }
-}
-
-machine classify_warm_slot(
-    state: RowSlotState,
-    is_edited: bool,
-    has_borrowed: bool,
-    slot: u64,
-    active_row: @mutable [bool]
-) -> bool
-    requires slot < active_row.length
-{
-    transition state.kind == ROW_FAILED {
-        true -> false,
+    match slots_by_machine[slot].reached {
         false -> {
-            transition state.kind == ROW_READY {
+            slots_by_machine[slot].affected = true;
+            slots_by_machine[slot].reached = true;
+            slots_by_machine[slot].next_pending = walk.pending;
+            walk.pending = (slot + 1u64) as u32;
+        },
+        true -> {
+        }
+    }
+}
+
+machine seed_edits(
+    machines: @[u64],
+    count: u64,
+    propagate: bool,
+    by_id: @[|slots|::MachineSlotEntry],
+    slot_count: u64,
+    dense_handles: @[u32],
+    slots_by_machine: @mutable [CallerSlot],
+    walk: @mutable CallerWalk
+) -> bool
+    requires count <= machines.length
+    requires slot_count <= by_id.length && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64
+    terminates by count
+{
+    transition count > 0u64 {
+        true -> {
+            let lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(machines[count - 1u64], by_id, slot_count, dense_handles);
+            transition lookup.found && lookup.slot < slot_count {
                 true -> {
-                    active_row[slot] = true;
-                    true
-                },
-                false -> {
-                    transition is_edited {
+                    match propagate {
                         true -> {
-                            active_row[slot] = true;
-                            true
+                            enqueue_caller(slots_by_machine, walk, lookup.slot);
                         },
                         false -> {
-                            transition has_borrowed {
-                                true -> false,
-                                false -> {
-                                    active_row[slot] = false;
-                                    true
-                                }
-                            }
+                            slots_by_machine[lookup.slot].affected = true;
                         }
-                    }
-                }
+                    };
+                    seed_edits(machines, count - 1u64, propagate, by_id, slot_count, dense_handles, slots_by_machine, walk)
+                },
+                _ -> false
             }
+        },
+        _ -> true
+    }
+}
+
+machine index_callees(
+    caller_slot: u64,
+    callee_pool: @[u64],
+    position: u64,
+    remaining: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    slot_count: u64,
+    dense_handles: @[u32],
+    slots_by_machine: @mutable [CallerSlot],
+    links: @mutable [CallerLink],
+    walk: @mutable CallerWalk
+) -> bool
+    requires caller_slot < slot_count && slot_count <= by_id.length && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64
+    terminates by remaining
+{
+    transition remaining > 0u64 && position < callee_pool.length {
+        true -> {
+            let target: |slots|::SlotLookup = |slots|::lookup_machine_slot(callee_pool[position], by_id, slot_count, dense_handles);
+            let index: u64 = walk.link_count;
+            transition target.found && target.slot < slot_count && index < links.length && index < 4294967295u64 {
+                true -> {
+                    links[index] = CallerLink {
+                        caller_slot: caller_slot as u32,
+                        previous: slots_by_machine[target.slot].first_caller
+                    };
+                    slots_by_machine[target.slot].first_caller = (index + 1u64) as u32;
+                    walk.link_count = index + 1u64;
+                    index_callees(caller_slot, callee_pool, position + 1u64, remaining - 1u64, by_id, slot_count, dense_handles, slots_by_machine, links, walk)
+                },
+                _ -> false
+            }
+        },
+        _ -> {
+            remaining == 0u64 && position <= callee_pool.length
         }
     }
 }
 
-machine verify_active_slot_callees(
-    is_active: bool,
-    start: u64,
-    len: u64,
-    callee_pool: @[u64],
-    by_id: @[|slots|::MachineSlotEntry],
-    slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64]
-) -> bool
-    requires slot_count <= by_id.length
-    requires dense_present.length == dense_slot.length
-{
-    transition is_active {
-        true -> {
-            transition start <= callee_pool.length {
-                true -> {
-                    transition len <= callee_pool.length - start {
-                        true -> check_callees_resolved_loop(callee_pool, start, start + len, by_id, slot_count, uses_dense, max_id, dense_present, dense_slot),
-                        false -> false
-                    }
-                },
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine verify_warm_rows_loop(
+// Resolve each active row once while verifying that it can be used.
+// Overlapping input spans get distinct links for the different callers.
+machine index_warm_rows(
     slot: u64,
     slot_count: u64,
     row_states: @[RowSlotState],
-    edited_slot: @[bool],
     has_blocks_and_borrowed: @[bool],
     callee_offsets: @[u64],
     callee_counts: @[u64],
     callee_pool: @[u64],
     by_id: @[|slots|::MachineSlotEntry],
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64],
-    active_row: @mutable [bool]
+    dense_handles: @[u32],
+    slots_by_machine: @mutable [CallerSlot],
+    links: @mutable [CallerLink],
+    walk: @mutable CallerWalk
 ) -> bool
-    requires slot <= slot_count
-    requires slot_count <= row_states.length
-    requires slot_count <= edited_slot.length
-    requires slot_count <= has_blocks_and_borrowed.length
-    requires slot_count <= callee_offsets.length
-    requires slot_count <= callee_counts.length
-    requires slot_count <= by_id.length
-    requires slot_count <= active_row.length
-    requires dense_present.length == dense_slot.length
+    requires slot <= slot_count && slot_count <= row_states.length && slot_count <= has_blocks_and_borrowed.length && slot_count <= 4294967295u64
+    requires slot_count <= callee_offsets.length && slot_count <= callee_counts.length
+    requires slot_count <= by_id.length && slot_count <= slots_by_machine.length
     terminates by slot_count - slot
 {
     transition slot < slot_count {
         true -> {
-            let proceed: bool = classify_warm_slot(row_states[slot], edited_slot[slot], has_blocks_and_borrowed[slot], slot, active_row);
-            transition proceed {
-                false -> false,
-                true -> {
-                    let callees_ok: bool = verify_active_slot_callees(
-                        active_row[slot],
-                        callee_offsets[slot],
-                        callee_counts[slot],
+            let kind: u8 = row_states[slot].kind;
+            let active: bool = kind == ROW_READY || slots_by_machine[slot].affected;
+            let valid: bool = match kind == ROW_FAILED {
+                true -> false,
+                false ->
+                    match active {
+                        false -> !has_blocks_and_borrowed[slot],
+                        true -> {
+                            let start: u64 = callee_offsets[slot];
+                            let count: u64 = callee_counts[slot];
+                            index_callees(slot, callee_pool, start, count, by_id, slot_count, dense_handles, slots_by_machine, links, walk)
+                        }
+                    }
+            };
+            transition valid {
+                true ->
+                    index_warm_rows(
+                        slot + 1u64,
+                        slot_count,
+                        row_states,
+                        has_blocks_and_borrowed,
+                        callee_offsets,
+                        callee_counts,
                         callee_pool,
                         by_id,
-                        slot_count,
-                        uses_dense,
-                        max_id,
-                        dense_present,
-                        dense_slot
-                    );
-                    transition callees_ok {
-                        true ->
-                            verify_warm_rows_loop(
-                                slot + 1u64,
-                                slot_count,
-                                row_states,
-                                edited_slot,
-                                has_blocks_and_borrowed,
-                                callee_offsets,
-                                callee_counts,
-                                callee_pool,
-                                by_id,
-                                uses_dense,
-                                max_id,
-                                dense_present,
-                                dense_slot,
-                                active_row
-                            ),
-                        false -> false
-                    }
-                }
+                        dense_handles,
+                        slots_by_machine,
+                        links,
+                        walk
+                    ),
+                _ -> false
             }
         },
-        false -> true
+        _ -> true
     }
 }
 
-machine slot_calls_target_loop(
-    callee_pool: @[u64],
-    pos: u64,
-    end: u64,
-    target_machine_id: u64
+machine enqueue_callers(
+    handle: u32,
+    links: @[CallerLink],
+    slots_by_machine: @mutable [CallerSlot],
+    walk: @mutable CallerWalk,
+    remaining: u64
 ) -> bool
-    requires pos <= end
-    requires end <= callee_pool.length
-    terminates by end - pos
+    terminates by remaining
 {
-    transition pos < end {
-        true -> {
-            transition callee_pool[pos] == target_machine_id {
-                true -> true,
-                false -> slot_calls_target_loop(callee_pool, pos + 1u64, end, target_machine_id)
-            }
-        },
-        false -> false
-    }
-}
-
-data CallerScanCounts [copy] {
-    queue_len: u64;
-    affected_len: u64;
-}
-
-machine should_enqueue_caller(
-    is_active: bool,
-    is_reached: bool,
-    start: u64,
-    len: u64,
-    callee_pool: @[u64],
-    target_machine_id: u64
-) -> bool {
-    transition is_active {
-        true -> {
-            transition is_reached {
-                true -> false,
-                false -> {
-                    transition start <= callee_pool.length {
-                        true -> {
-                            transition len <= callee_pool.length - start {
-                                true -> slot_calls_target_loop(callee_pool, start, start + len, target_machine_id),
-                                false -> false
-                            }
-                        },
-                        false -> false
-                    }
-                }
-            }
-        },
-        false -> false
-    }
-}
-
-machine enqueue_callers_of_target_loop(
-    caller_slot: u64,
-    slot_count: u64,
-    target_machine_id: u64,
-    machine_ids: @[u64],
-    active_row: @[bool],
-    callee_offsets: @[u64],
-    callee_counts: @[u64],
-    callee_pool: @[u64],
-    reached: @mutable [bool],
-    queue: @mutable [u64],
-    queue_len: u64,
-    affected: @mutable [u64],
-    affected_len: u64
-) -> CallerScanCounts
-    requires caller_slot <= slot_count
-    requires slot_count <= machine_ids.length
-    requires slot_count <= active_row.length
-    requires slot_count <= callee_offsets.length
-    requires slot_count <= callee_counts.length
-    requires slot_count <= reached.length
-    requires queue_len <= queue.length
-    requires affected_len <= affected.length
-    ensures result.queue_len <= queue.length
-    ensures result.affected_len <= affected.length
-    terminates by slot_count - caller_slot
-{
-    transition caller_slot < slot_count {
-        true -> {
-            let add_caller: bool = should_enqueue_caller(
-                active_row[caller_slot],
-                reached[caller_slot],
-                callee_offsets[caller_slot],
-                callee_counts[caller_slot],
-                callee_pool,
-                target_machine_id
-            );
-            transition add_caller {
+    let link: u64 = handle as u64;
+    transition link == 0u64 {
+        true -> true,
+        _ -> {
+            transition link <= links.length && remaining > 0u64 {
                 true -> {
-                    reached[caller_slot] = true;
-                    let next_q: u64 = push_u64(queue, queue_len, caller_slot);
-                    let next_a: u64 = push_u64(affected, affected_len, machine_ids[caller_slot]);
-                    enqueue_callers_of_target_loop(
-                        caller_slot + 1u64,
-                        slot_count,
-                        target_machine_id,
-                        machine_ids,
-                        active_row,
-                        callee_offsets,
-                        callee_counts,
-                        callee_pool,
-                        reached,
-                        queue,
-                        next_q,
-                        affected,
-                        next_a
-                    )
-                },
-                false ->
-                    enqueue_callers_of_target_loop(
-                        caller_slot + 1u64,
-                        slot_count,
-                        target_machine_id,
-                        machine_ids,
-                        active_row,
-                        callee_offsets,
-                        callee_counts,
-                        callee_pool,
-                        reached,
-                        queue,
-                        queue_len,
-                        affected,
-                        affected_len
-                    )
-            }
-        },
-        false -> CallerScanCounts { queue_len: queue_len, affected_len: affected_len }
-    }
-}
-
-machine reverse_caller_closure_loop(
-    slot_count: u64,
-    machine_ids: @[u64],
-    active_row: @[bool],
-    callee_offsets: @[u64],
-    callee_counts: @[u64],
-    callee_pool: @[u64],
-    reached: @mutable [bool],
-    queue: @mutable [u64],
-    queue_len: u64,
-    affected: @mutable [u64],
-    affected_len: u64,
-    budget: u64
-) -> u64
-    requires slot_count <= machine_ids.length
-    requires slot_count <= active_row.length
-    requires slot_count <= callee_offsets.length
-    requires slot_count <= callee_counts.length
-    requires slot_count <= reached.length
-    requires queue_len <= queue.length
-    requires affected_len <= affected.length
-    ensures result <= affected.length
-    terminates by budget
-{
-    transition queue_len == 0u64 {
-        true -> affected_len,
-        false -> {
-            transition budget == 0u64 {
-                true -> affected_len,
-                false -> {
-                    let top_idx: u64 = queue_len - 1u64;
-                    let callee_slot: u64 = queue[top_idx];
-                    transition callee_slot < slot_count {
+                    let entry: CallerLink = links[link - 1u64];
+                    let slot: u64 = entry.caller_slot as u64;
+                    transition slot < slots_by_machine.length && slot < 4294967295u64 {
                         true -> {
-                            let target_id: u64 = machine_ids[callee_slot];
-                            let updated: CallerScanCounts = enqueue_callers_of_target_loop(
-                                0u64,
-                                slot_count,
-                                target_id,
-                                machine_ids,
-                                active_row,
-                                callee_offsets,
-                                callee_counts,
-                                callee_pool,
-                                reached,
-                                queue,
-                                top_idx,
-                                affected,
-                                affected_len
-                            );
-                            reverse_caller_closure_loop(
-                                slot_count,
-                                machine_ids,
-                                active_row,
-                                callee_offsets,
-                                callee_counts,
-                                callee_pool,
-                                reached,
-                                queue,
-                                updated.queue_len,
-                                affected,
-                                updated.affected_len,
-                                budget - 1u64
-                            )
+                            enqueue_caller(slots_by_machine, walk, slot);
+                            enqueue_callers(entry.previous, links, slots_by_machine, walk, remaining - 1u64)
                         },
-                        false ->
-                            reverse_caller_closure_loop(
-                                slot_count,
-                                machine_ids,
-                                active_row,
-                                callee_offsets,
-                                callee_counts,
-                                callee_pool,
-                                reached,
-                                queue,
-                                top_idx,
-                                affected,
-                                affected_len,
-                                budget - 1u64
-                            )
+                        _ -> false
                     }
-                }
+                },
+                _ -> false
             }
         }
     }
 }
 
+machine reach_callers(
+    slots_by_machine: @mutable [CallerSlot],
+    links: @[CallerLink],
+    walk: @mutable CallerWalk,
+    budget: u64
+) -> bool
+    terminates by budget
+{
+    let pending: u64 = walk.pending as u64;
+    transition pending == 0u64 {
+        true -> true,
+        _ -> {
+            transition budget > 0u64 && pending <= slots_by_machine.length {
+                true -> {
+                    let target: CallerSlot = slots_by_machine[pending - 1u64];
+                    walk.pending = target.next_pending;
+                    transition enqueue_callers(target.first_caller, links, slots_by_machine, walk, links.length) {
+                        true -> reach_callers(slots_by_machine, links, walk, budget - 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// The identity roster is already sorted and unique.
+machine emit_affected(
+    by_id: @[|slots|::MachineSlotEntry],
+    slot_count: u64,
+    index: u64,
+    slots_by_machine: @[CallerSlot],
+    affected: @mutable [u64],
+    count: u64
+) -> AffectedMachinesOutcome
+    requires index <= slot_count && slot_count <= by_id.length && slot_count <= slots_by_machine.length
+    requires count <= affected.length
+    terminates by slot_count - index
+{
+    transition index < slot_count {
+        true -> {
+            let entry: |slots|::MachineSlotEntry = by_id[index];
+            transition entry.slot < slot_count {
+                true -> {
+                    transition slots_by_machine[entry.slot].affected {
+                        true -> {
+                            transition count < affected.length {
+                                true -> {
+                                    affected[count] = entry.id;
+                                    emit_affected(by_id, slot_count, index + 1u64, slots_by_machine, affected, count + 1u64)
+                                },
+                                _ -> full_scan()
+                            }
+                        },
+                        _ -> emit_affected(by_id, slot_count, index + 1u64, slots_by_machine, affected, count)
+                    }
+                },
+                _ -> full_scan()
+            }
+        },
+        _ -> AffectedMachinesOutcome { exact: true, count: count }
+    }
+}
+
 // 1:1 port of `ModuleAnalyses::reference_end_affected_machines`.
+// An incomplete traversal or short scratch buffer requires a full scan.
 public machine reference_end_affected_machines(
     local_only: @[u64],
     local_count: u64,
     summary_changed: @[u64],
     summary_count: u64,
     has_dynamic_slots: bool,
-    machine_ids: @[u64],
     by_id: @[|slots|::MachineSlotEntry],
     slot_count: u64,
-    uses_dense: bool,
-    max_id: u64,
-    dense_present: @[bool],
-    dense_slot: @[u64],
+    dense_handles: @[u32],
     row_states: @[RowSlotState],
     has_blocks_and_borrowed: @[bool],
     callee_offsets: @[u64],
     callee_counts: @[u64],
     callee_pool: @[u64],
-    edited_slot: @mutable [bool],
-    reached: @mutable [bool],
-    active_row: @mutable [bool],
-    queue: @mutable [u64],
+    slots_by_machine: @mutable [CallerSlot],
+    links: @mutable [CallerLink],
     affected_out: @mutable [u64],
     budget: u64
 ) -> AffectedMachinesOutcome
-    requires local_count <= local_only.length
-    requires summary_count <= summary_changed.length
-    requires slot_count <= machine_ids.length
-    requires slot_count <= by_id.length
-    requires slot_count <= row_states.length
-    requires slot_count <= has_blocks_and_borrowed.length
-    requires slot_count <= callee_offsets.length
-    requires slot_count <= callee_counts.length
-    requires slot_count <= edited_slot.length
-    requires slot_count <= reached.length
-    requires slot_count <= active_row.length
-    requires dense_present.length == dense_slot.length
+    requires local_count <= local_only.length && summary_count <= summary_changed.length
+    requires slot_count <= by_id.length && slot_count <= row_states.length && slot_count <= has_blocks_and_borrowed.length
+    requires slot_count <= callee_offsets.length && slot_count <= callee_counts.length
 {
-    let a1: u64 = push_slice_loop(local_only, 0u64, local_count, affected_out, 0u64);
-    let a2: u64 = push_slice_loop(summary_changed, 0u64, summary_count, affected_out, a1);
     transition summary_count == 0u64 {
-        true -> {
-            let final_count: u64 = sort_dedup_u64(affected_out, a2);
-            AffectedMachinesOutcome { exact: true, count: final_count }
-        },
+        true ->
+            match local_count <= affected_out.length {
+                true -> {
+                    let copied: u64 = push_slice_loop(local_only, 0u64, local_count, affected_out, 0u64);
+                    let count: u64 = sort_dedup_u64(affected_out, copied);
+                    AffectedMachinesOutcome { exact: true, count: count }
+                },
+                false -> full_scan()
+            },
         false -> {
-            transition has_dynamic_slots {
-                true -> AffectedMachinesOutcome { exact: false, count: 0u64 },
-                false -> {
-                    clear_bools_loop(edited_slot, slot_count, 0u64);
-                    clear_bools_loop(reached, slot_count, 0u64);
-                    clear_bools_loop(active_row, slot_count, 0u64);
-                    let local_ok: bool = mark_local_only_loop(
-                        local_only,
-                        local_count,
-                        0u64,
-                        by_id,
-                        slot_count,
-                        uses_dense,
-                        max_id,
-                        dense_present,
-                        dense_slot,
-                        edited_slot
-                    );
-                    transition local_ok {
-                        false -> AffectedMachinesOutcome { exact: false, count: 0u64 },
+            transition !has_dynamic_slots && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64 {
+                true -> {
+                    mutable walk: CallerWalk;
+                    reset_caller_slots(slots_by_machine, slot_count);
+                    transition seed_edits(local_only, local_count, false, by_id, slot_count, dense_handles, slots_by_machine, @mutable walk) {
                         true -> {
-                            let seeded: SeedQueueResult = seed_summary_changed_loop(
-                                summary_changed,
-                                summary_count,
-                                0u64,
-                                by_id,
-                                slot_count,
-                                uses_dense,
-                                max_id,
-                                dense_present,
-                                dense_slot,
-                                edited_slot,
-                                reached,
-                                queue,
-                                0u64
-                            );
-                            transition seeded.ok {
-                                false -> AffectedMachinesOutcome { exact: false, count: 0u64 },
+                            transition seed_edits(summary_changed, summary_count, true, by_id, slot_count, dense_handles, slots_by_machine, @mutable walk) {
                                 true -> {
-                                    let warm_ok: bool = verify_warm_rows_loop(
-                                        0u64,
-                                        slot_count,
-                                        row_states,
-                                        @edited_slot[..],
-                                        has_blocks_and_borrowed,
-                                        callee_offsets,
-                                        callee_counts,
-                                        callee_pool,
-                                        by_id,
-                                        uses_dense,
-                                        max_id,
-                                        dense_present,
-                                        dense_slot,
-                                        active_row
-                                    );
-                                    transition warm_ok {
-                                        false -> AffectedMachinesOutcome { exact: false, count: 0u64 },
+                                    transition index_warm_rows(
+                                            0u64,
+                                            slot_count,
+                                            row_states,
+                                            has_blocks_and_borrowed,
+                                            callee_offsets,
+                                            callee_counts,
+                                            callee_pool,
+                                            by_id,
+                                            dense_handles,
+                                            slots_by_machine,
+                                            links,
+                                            @mutable walk
+                                        ) {
                                         true -> {
-                                            let a3: u64 = reverse_caller_closure_loop(
-                                                slot_count,
-                                                machine_ids,
-                                                @active_row[..],
-                                                callee_offsets,
-                                                callee_counts,
-                                                callee_pool,
-                                                reached,
-                                                queue,
-                                                seeded.queue_len,
-                                                affected_out,
-                                                a2,
-                                                budget
-                                            );
-                                            let final_count: u64 = sort_dedup_u64(affected_out, a3);
-                                            AffectedMachinesOutcome { exact: true, count: final_count }
-                                        }
+                                            transition reach_callers(slots_by_machine, @links[..], @mutable walk, budget) {
+                                                true -> emit_affected(by_id, slot_count, 0u64, @slots_by_machine[..], affected_out, 0u64),
+                                                _ -> full_scan()
+                                            }
+                                        },
+                                        _ -> full_scan()
                                     }
-                                }
+                                },
+                                _ -> full_scan()
                             }
-                        }
+                        },
+                        _ -> full_scan()
                     }
-                }
+                },
+                _ -> full_scan()
             }
         }
     }

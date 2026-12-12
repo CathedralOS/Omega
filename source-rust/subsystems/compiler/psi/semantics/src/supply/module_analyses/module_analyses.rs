@@ -130,16 +130,15 @@ fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
 
 /// Finds a machine's position in `module.machines` by its identity.
 ///
-/// Saved modules can use sparse identities, so the lookup is a sorted list
-/// rather than a table sized to the largest identity. A module that declares
-/// one identity twice has no answer for it, so construction refuses it.
+/// The sorted roster supports sparse identities and iteration in identity order.
+/// Dense identities also get a direct lookup. Duplicate identities are refused.
 #[derive(Clone)]
 pub struct MachineSlots {
     /// Sorted by machine. The second field is the machine's position in
     /// `module.machines`.
     by_id: Box<[(MachineId, usize)]>,
-    /// O(1) direct index when machine IDs are dense.
-    dense: Option<Box<[Option<usize>]>>,
+    /// One-based slots, with zero for gaps. An empty slice selects binary search.
+    dense_handles: Box<[u32]>,
 }
 
 impl MachineSlots {
@@ -158,22 +157,31 @@ impl MachineSlots {
         }
         let max_id = by_id.last().map_or(0, |(id, _)| id.get());
         let dense_limit = by_id.len().saturating_mul(4).saturating_add(64) as u64;
-        let dense = if !by_id.is_empty() && max_id <= dense_limit {
-            let mut table = vec![None; (max_id as usize) + 1];
-            for &(id, slot) in &by_id {
-                table[id.get() as usize] = Some(slot);
-            }
-            Some(table.into_boxed_slice())
-        } else {
-            None
-        };
-        Ok(Self { by_id, dense })
+        let dense_handles =
+            if !by_id.is_empty() && max_id <= dense_limit && u32::try_from(by_id.len()).is_ok() {
+                let mut table = vec![0u32; max_id as usize + 1];
+                for &(id, slot) in &by_id {
+                    table[id.get() as usize] = (slot + 1) as u32;
+                }
+                table.into_boxed_slice()
+            } else {
+                Box::default()
+            };
+        Ok(Self {
+            by_id,
+            dense_handles,
+        })
     }
 
     /// The machine's position in `module.machines`.
     pub fn slot(&self, machine: MachineId) -> Option<usize> {
-        if let Some(dense) = &self.dense {
-            return dense.get(machine.get() as usize).copied().flatten();
+        if !self.dense_handles.is_empty() {
+            let index = usize::try_from(machine.get()).ok()?;
+            return self
+                .dense_handles
+                .get(index)?
+                .checked_sub(1)
+                .map(|slot| slot as usize);
         }
         let index = self
             .by_id
@@ -335,6 +343,33 @@ struct SharedRow {
     machine: DescriptorMachine,
     callees: Box<[MachineId]>,
     entry_state: OnceLock<Option<crate::descriptors::replay::engine::State>>,
+}
+
+// Reverse calls are needed only during a reference-end invalidation walk.
+// Both chains use one-based handles so zeroed storage starts empty.
+#[derive(Clone, Copy, Default)]
+struct CallerSlot {
+    first_caller: u32,
+    next_pending: u32,
+    affected: bool,
+    reached: bool,
+    has_callees: bool,
+}
+
+impl CallerSlot {
+    fn enqueue(&mut self, slot: usize, pending: &mut u32) {
+        if !self.reached {
+            self.affected = true;
+            self.reached = true;
+            self.next_pending = *pending;
+            *pending = slot as u32 + 1;
+        }
+    }
+}
+
+struct CallerLink {
+    caller_slot: u32,
+    previous: u32,
 }
 
 type SharedRowResult = Result<SharedRow, DescriptorGraphError>;
@@ -990,75 +1025,88 @@ impl<'m> ModuleAnalyses<'m> {
         local_only: &[MachineId],
         summary_changed: &[MachineId],
     ) -> Option<Vec<MachineId>> {
-        let mut affected = Vec::with_capacity(local_only.len() + summary_changed.len());
-        affected.extend_from_slice(local_only);
-        affected.extend_from_slice(summary_changed);
         if summary_changed.is_empty() {
-            if affected.len() > 1 {
-                if !affected.is_sorted() {
-                    affected.sort_unstable();
-                }
-                affected.dedup();
+            let mut affected = local_only.to_vec();
+            if !affected.is_sorted() {
+                affected.sort_unstable();
             }
+            affected.dedup();
             return Some(affected);
         }
         if !self.dynamic_slots().is_empty() {
             return None;
         }
-        let n = self.module.machines.len();
-        let mut edited_slot = vec![false; n];
-        let mut queue = Vec::with_capacity(summary_changed.len());
-        let mut reached = vec![false; n];
-        for &id in local_only {
-            let slot = self.machine_slots.slot(id)?;
-            edited_slot[slot] = true;
+        let slot_count = self.machine_slots.len();
+        u32::try_from(slot_count).ok()?;
+        let mut slots = vec![CallerSlot::default(); slot_count];
+        let mut pending = 0;
+        for &machine in local_only {
+            slots[self.machine_slots.slot(machine)?].affected = true;
         }
-        for &id in summary_changed {
-            let slot = self.machine_slots.slot(id)?;
-            edited_slot[slot] = true;
-            if !reached[slot] {
-                reached[slot] = true;
-                queue.push(slot);
-            }
+        for &machine in summary_changed {
+            let slot = self.machine_slots.slot(machine)?;
+            slots[slot].enqueue(slot, &mut pending);
         }
+
+        // Snapshot which rows participate while validating the warm family.
+        // Another walk may populate a skipped cell after this pass.
         let family = self.family(DescriptorSlotKind::BorrowedStorage);
-        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut link_count = 0usize;
         for (slot, machine) in self.module.machines.iter().enumerate() {
             let row = if let Some(existing) = family.by_slot[slot].get() {
                 existing.as_ref().ok()?
-            } else if edited_slot[slot] {
+            } else if slots[slot].affected {
                 self.shared_row(DescriptorSlotKind::BorrowedStorage, family, slot)
                     .as_ref()
                     .ok()?
             } else if !machine.blocks.is_empty()
                 && machine_has_borrowed_storage(self.types(), machine)
             {
-                // Row family is not warm from a prior full pass; fall back.
                 return None;
             } else {
                 continue;
             };
+            slots[slot].has_callees = !row.callees.is_empty();
+            link_count = link_count.checked_add(row.callees.len())?;
+        }
+
+        // Shared rows already contain distinct callees. Each call pair needs
+        // exactly one link, even when many machines call the same target.
+        u32::try_from(link_count).ok()?;
+        let mut links = Vec::with_capacity(link_count);
+        for (caller_slot, cell) in family.by_slot.iter().enumerate() {
+            if !slots[caller_slot].has_callees {
+                continue;
+            }
+            let row = cell.get()?.as_ref().ok()?;
             for &callee in &row.callees {
-                let callee_slot = self.machine_slots.slot(callee)?;
-                if callers[callee_slot].last() != Some(&slot) {
-                    callers[callee_slot].push(slot);
-                }
+                let target = &mut slots[self.machine_slots.slot(callee)?];
+                links.push(CallerLink {
+                    caller_slot: caller_slot as u32,
+                    previous: target.first_caller,
+                });
+                target.first_caller = links.len() as u32;
             }
         }
-        while let Some(callee_slot) = queue.pop() {
-            for &caller_slot in &callers[callee_slot] {
-                if !reached[caller_slot] {
-                    reached[caller_slot] = true;
-                    affected.push(self.module.machines[caller_slot].id);
-                    queue.push(caller_slot);
-                }
+
+        while let Some(callee) = pending.checked_sub(1) {
+            let target = slots[callee as usize];
+            pending = target.next_pending;
+            let mut caller = target.first_caller;
+            while let Some(index) = caller.checked_sub(1) {
+                let link = &links[index as usize];
+                let slot = link.caller_slot as usize;
+                slots[slot].enqueue(slot, &mut pending);
+                caller = link.previous;
             }
         }
-        if affected.len() > 1 {
-            if !affected.is_sorted() {
-                affected.sort_unstable();
+
+        let affected_count = slots.iter().filter(|slot| slot.affected).count();
+        let mut affected = Vec::with_capacity(affected_count);
+        for &(machine, slot) in &self.machine_slots.by_id {
+            if slots[slot].affected {
+                affected.push(machine);
             }
-            affected.dedup();
         }
         Some(affected)
     }

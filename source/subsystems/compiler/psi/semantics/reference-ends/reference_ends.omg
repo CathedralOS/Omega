@@ -7,8 +7,6 @@
 public const ERR_OK: u32 = 0u32;
 public const ERR_CYCLIC_ANCESTRY: u32 = 1u32;
 
-public const UNVISITED: u64 = 18446744073709551615u64;
-
 public data FlowEdgeSpec [copy] {
     src_block_id: u64;
     src_ord: u64;
@@ -29,16 +27,16 @@ public machine is_dense_block_ids(
 
 machine is_dense_ids_loop(
     ids: @[u64],
-    idx: u64
+    slot_index: u64
 ) -> bool
-    requires idx <= ids.length
-    terminates by ids.length - idx
+    requires slot_index <= ids.length
+    terminates by ids.length - slot_index
 {
-    match idx >= ids.length {
+    match slot_index >= ids.length {
         true -> true,
         false ->
-            match ids[idx] == idx +% 1u64 {
-                true -> is_dense_ids_loop(ids, idx + 1u64),
+            match ids[slot_index] == slot_index +% 1u64 {
+                true -> is_dense_ids_loop(ids, slot_index + 1u64),
                 false -> false
             }
     }
@@ -67,264 +65,328 @@ public machine block_slot_of(
 machine block_slot_linear(
     ids: @[u64],
     id: u64,
-    idx: u64
+    slot_index: u64
 ) -> SlotLookup
-    requires idx <= ids.length
-    terminates by ids.length - idx
+    requires slot_index <= ids.length
+    terminates by ids.length - slot_index
 {
-    match idx >= ids.length {
+    match slot_index >= ids.length {
         true -> SlotLookup { found: false, slot: 0u64 },
         false ->
-            match ids[idx] == id {
-                true -> SlotLookup { found: true, slot: idx },
-                false -> block_slot_linear(ids, id, idx + 1u64)
+            match ids[slot_index] == id {
+                true -> SlotLookup { found: true, slot: slot_index },
+                false -> block_slot_linear(ids, id, slot_index + 1u64)
             }
     }
 }
 
-// Mirrors `analyze_block_graph`: classifies self-loops, unsafe blocks (intra-block backedges
-// or non-zero inter-block entry ordinals), and multi-block cycles.
+// Stack and edge links are one-based. Zero ends a chain. A zero discovery
+// means unseen, and a zero lowlink after discovery means already completed.
+public data BlockVisit [copy] {
+    next_edge: u64;
+    parent: u64;
+    previous: u64;
+    discovery: u64;
+    lowlink: u64;
+}
+
+public data BlockSuccessor [copy] {
+    target: u64;
+    next_edge: u64;
+}
+
+// Resolve the unsorted edges once. The caller supplies one visit per block
+// and one link per input edge. Only cross-block edges enter the traversal.
 public machine analyze_block_graph(
     block_ids: @[u64],
     edges: @[FlowEdgeSpec],
     in_cycle: @mutable [bool],
     unsafe_block: @mutable [bool],
-    reached: @mutable [bool]
+    visits: @mutable [BlockVisit],
+    successors: @mutable [BlockSuccessor]
 ) -> BlockGraphResult
     requires block_ids.length <= in_cycle.length
     requires block_ids.length <= unsafe_block.length
-    requires block_ids.length <= reached.length
+    requires block_ids.length <= visits.length
+    requires edges.length <= successors.length
+    requires edges.length <= 18446744073709551615u64 - block_ids.length
 {
     let dense: bool = is_dense_block_ids(block_ids);
-    clear_bools(in_cycle, block_ids.length, 0u64);
-    clear_bools(unsafe_block, block_ids.length, 0u64);
-    let all_known: bool = scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, 0u64, true);
-    mark_multi_block_cycles_loop(block_ids, dense, edges, in_cycle, reached, 0u64);
-    let any_cyc: bool = any_bool_true(in_cycle, block_ids.length, 0u64);
-    BlockGraphResult { is_acyclic: all_known && !any_cyc, dense: dense }
+    reset_blocks(visits, in_cycle, unsafe_block, block_ids.length, 0u64);
+    let all_known: bool = index_edges(block_ids, dense, edges, visits, successors, in_cycle, unsafe_block, 0u64, true);
+    mark_block_cycles(visits, @successors[..], in_cycle, block_ids.length, 0u64, block_ids.length + edges.length);
+    let cyclic: bool = any_bool_true(in_cycle, block_ids.length, 0u64);
+    BlockGraphResult { is_acyclic: all_known && !cyclic, dense: dense }
+}
+
+machine reset_blocks(
+    visits: @mutable [BlockVisit],
+    in_cycle: @mutable [bool],
+    unsafe_block: @mutable [bool],
+    count: u64,
+    slot: u64
+)
+    requires count <= visits.length && count <= in_cycle.length && count <= unsafe_block.length
+    requires slot <= count
+    terminates by count - slot
+{
+    transition slot < count {
+        true -> {
+            visits[slot] = BlockVisit {
+                next_edge: 0u64,
+                parent: 0u64,
+                previous: 0u64,
+                discovery: 0u64,
+                lowlink: 0u64
+            };
+            in_cycle[slot] = false;
+            unsafe_block[slot] = false;
+            reset_blocks(visits, in_cycle, unsafe_block, count, slot + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine index_edges(
+    block_ids: @[u64],
+    dense: bool,
+    edges: @[FlowEdgeSpec],
+    visits: @mutable [BlockVisit],
+    successors: @mutable [BlockSuccessor],
+    in_cycle: @mutable [bool],
+    unsafe_block: @mutable [bool],
+    edge_index: u64,
+    all_known: bool
+) -> bool
+    requires block_ids.length <= visits.length && block_ids.length <= in_cycle.length && block_ids.length <= unsafe_block.length
+    requires edge_index <= edges.length && edges.length <= successors.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        true -> {
+            let edge: FlowEdgeSpec = edges[edge_index];
+            let source: SlotLookup = block_slot_of(block_ids, dense, edge.src_block_id);
+            let known: bool = match source.found && source.slot < block_ids.length {
+                true ->
+                    match edge.src_block_id == edge.dst_block_id {
+                        true -> {
+                            match edge.dst_ord <= edge.src_ord {
+                                true -> {
+                                    in_cycle[source.slot] = true;
+                                    unsafe_block[source.slot] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                            true
+                        },
+                        false -> {
+                            let target: SlotLookup = block_slot_of(block_ids, dense, edge.dst_block_id);
+                            match target.found && target.slot < block_ids.length {
+                                true -> {
+                                    match edge.dst_ord != 0u64 {
+                                        true -> {
+                                            unsafe_block[target.slot] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    successors[edge_index] = BlockSuccessor {
+                                        target: target.slot,
+                                        next_edge: visits[source.slot].next_edge
+                                    };
+                                    visits[source.slot].next_edge = edge_index + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    },
+                false -> false
+            };
+            index_edges(block_ids, dense, edges, visits, successors, in_cycle, unsafe_block, edge_index + 1u64, all_known && known)
+        },
+        _ -> all_known
+    }
+}
+
+// A singleton keeps its intra-block backedge flag. A larger component
+// contributes every member, including the root, to the cyclic set.
+machine finish_component(
+    visits: @mutable [BlockVisit],
+    in_cycle: @mutable [bool],
+    root: u64,
+    head: u64,
+    multiple: bool,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0u64 && head > 0u64 && head <= visits.length && head <= in_cycle.length {
+        true -> {
+            let member: u64 = head - 1u64;
+            let previous: u64 = visits[member].previous;
+            visits[member].lowlink = 0u64;
+            in_cycle[member] = in_cycle[member] || multiple;
+            transition head == root {
+                true -> previous,
+                _ -> finish_component(visits, in_cycle, root, previous, multiple, remaining - 1u64)
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+// Each step consumes one edge or finishes one block. A new DFS tree may
+// restart discovery numbering because earlier trees have left the stack.
+machine visit_blocks(
+    visits: @mutable [BlockVisit],
+    successors: @[BlockSuccessor],
+    in_cycle: @mutable [bool],
+    current: u64,
+    head: u64,
+    discovery: u64,
+    steps: u64
+)
+    terminates by steps
+{
+    transition current > 0u64 && current <= visits.length && steps > 0u64 {
+        true -> {
+            let block: u64 = current - 1u64;
+            let unseen: bool = visits[block].discovery == 0u64;
+            let number: u64 = match unseen {
+                true -> discovery +% 1u64,
+                false -> discovery
+            };
+            let component_head: u64 = match unseen {
+                true -> {
+                    visits[block].discovery = number;
+                    visits[block].lowlink = number;
+                    visits[block].previous = head;
+                    current
+                },
+                false -> head
+            };
+            let link: u64 = visits[block].next_edge;
+            transition link > 0u64 && link <= successors.length {
+                true -> {
+                    let edge: BlockSuccessor = successors[link - 1u64];
+                    visits[block].next_edge = edge.next_edge;
+                    let target: u64 = edge.target;
+                    let next_block: u64 = match target < visits.length {
+                        true ->
+                            match visits[target].discovery == 0u64 {
+                                true -> {
+                                    visits[target].parent = current;
+                                    target + 1u64
+                                },
+                                false -> {
+                                    match visits[target].lowlink != 0u64 && visits[target].discovery < visits[block].lowlink {
+                                        true -> {
+                                            visits[block].lowlink = visits[target].discovery;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    current
+                                }
+                            },
+                        false -> current
+                    };
+                    visit_blocks(visits, successors, in_cycle, next_block, component_head, number, steps - 1u64)
+                },
+                _ -> {
+                    let parent: u64 = visits[block].parent;
+                    let lowlink: u64 = visits[block].lowlink;
+                    let remaining_head: u64 = match lowlink == visits[block].discovery {
+                        true -> finish_component(visits, in_cycle, current, component_head, current != component_head, number),
+                        false -> component_head
+                    };
+                    match parent > 0u64 && parent <= visits.length {
+                        true -> {
+                            match lowlink < visits[parent - 1u64].lowlink {
+                                true -> {
+                                    visits[parent - 1u64].lowlink = lowlink;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    visit_blocks(visits, successors, in_cycle, parent, remaining_head, number, steps - 1u64)
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mark_block_cycles(
+    visits: @mutable [BlockVisit],
+    successors: @[BlockSuccessor],
+    in_cycle: @mutable [bool],
+    count: u64,
+    start: u64,
+    steps: u64
+)
+    requires start <= count && count <= visits.length
+    terminates by count - start
+{
+    transition start < count {
+        true -> {
+            match visits[start].discovery == 0u64 {
+                true -> {
+                    visit_blocks(visits, successors, in_cycle, start + 1u64, 0u64, 0u64, steps);
+                },
+                false -> {
+                }
+            };
+            mark_block_cycles(visits, successors, in_cycle, count, start + 1u64, steps)
+        },
+        _ -> {
+        }
+    }
 }
 
 machine clear_bools(
-    buf: @mutable [bool],
-    len: u64,
-    idx: u64
+    flags: @mutable [bool],
+    count: u64,
+    slot: u64
 )
-    requires len <= buf.length
-    requires idx <= len
-    terminates by len - idx
+    requires count <= flags.length
+    requires slot <= count
+    terminates by count - slot
 {
-    match idx >= len {
+    match slot >= count {
         true -> {
         },
         false -> {
-            buf[idx] = false;
-            clear_bools(buf, len, idx + 1u64)
+            flags[slot] = false;
+            clear_bools(flags, count, slot + 1u64)
         }
     }
 }
 
 machine any_bool_true(
-    buf: @[bool],
-    len: u64,
-    idx: u64
+    flags: @[bool],
+    count: u64,
+    slot: u64
 ) -> bool
-    requires len <= buf.length
-    requires idx <= len
-    terminates by len - idx
+    requires count <= flags.length
+    requires slot <= count
+    terminates by count - slot
 {
-    match idx >= len {
+    match slot >= count {
         true -> false,
         false ->
-            match buf[idx] {
+            match flags[slot] {
                 true -> true,
-                false -> any_bool_true(buf, len, idx + 1u64)
+                false -> any_bool_true(flags, count, slot + 1u64)
             }
-    }
-}
-
-machine scan_edges_loop(
-    block_ids: @[u64],
-    dense: bool,
-    edges: @[FlowEdgeSpec],
-    in_cycle: @mutable [bool],
-    unsafe_block: @mutable [bool],
-    idx: u64,
-    all_known: bool
-) -> bool
-    requires block_ids.length <= in_cycle.length
-    requires block_ids.length <= unsafe_block.length
-    requires idx <= edges.length
-    terminates by edges.length - idx
-{
-    match idx >= edges.length {
-        true -> all_known,
-        false -> {
-            let e: FlowEdgeSpec = edges[idx];
-            let u: SlotLookup = block_slot_of(block_ids, dense, e.src_block_id);
-            match !u.found || u.slot >= block_ids.length {
-                true -> scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, false),
-                false ->
-                    match e.dst_block_id == e.src_block_id {
-                        true -> {
-                            match e.dst_ord <= e.src_ord {
-                                true -> {
-                                    in_cycle[u.slot] = true;
-                                    unsafe_block[u.slot] = true;
-                                },
-                                false -> {
-                                }
-                            };
-                            scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, all_known)
-                        },
-                        false -> {
-                            let v: SlotLookup = block_slot_of(block_ids, dense, e.dst_block_id);
-                            match !v.found || v.slot >= block_ids.length {
-                                true -> scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, false),
-                                false -> {
-                                    match e.dst_ord != 0u64 {
-                                        true -> {
-                                            unsafe_block[v.slot] = true;
-                                        },
-                                        false -> {
-                                        }
-                                    };
-                                    scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, all_known)
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine expand_reach_step(
-    block_ids: @[u64],
-    dense: bool,
-    edges: @[FlowEdgeSpec],
-    reached: @mutable [bool],
-    idx: u64,
-    changed: bool
-) -> bool
-    requires block_ids.length <= reached.length
-    requires idx <= edges.length
-    terminates by edges.length - idx
-{
-    match idx >= edges.length {
-        true -> changed,
-        false -> {
-            let e: FlowEdgeSpec = edges[idx];
-            match e.dst_block_id == e.src_block_id {
-                true -> expand_reach_step(block_ids, dense, edges, reached, idx + 1u64, changed),
-                false -> {
-                    let u: SlotLookup = block_slot_of(block_ids, dense, e.src_block_id);
-                    let v: SlotLookup = block_slot_of(block_ids, dense, e.dst_block_id);
-                    match u.found && v.found && u.slot < block_ids.length && v.slot < block_ids.length && reached[u.slot] && !reached[v.slot] {
-                        true -> {
-                            reached[v.slot] = true;
-                            expand_reach_step(block_ids, dense, edges, reached, idx + 1u64, true)
-                        },
-                        false -> expand_reach_step(block_ids, dense, edges, reached, idx + 1u64, changed)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine expand_reach_rounds(
-    block_ids: @[u64],
-    dense: bool,
-    edges: @[FlowEdgeSpec],
-    reached: @mutable [bool],
-    rounds: u64
-)
-    requires block_ids.length <= reached.length
-    terminates by rounds
-{
-    match rounds == 0u64 {
-        true -> {
-        },
-        false ->
-            match expand_reach_step(block_ids, dense, edges, reached, 0u64, false) {
-                true -> expand_reach_rounds(block_ids, dense, edges, reached, rounds - 1u64),
-                false -> {
-                }
-            }
-    }
-}
-
-machine seed_outgoing_from_slot(
-    block_ids: @[u64],
-    dense: bool,
-    edges: @[FlowEdgeSpec],
-    start_slot: u64,
-    reached: @mutable [bool],
-    idx: u64
-)
-    requires block_ids.length <= reached.length
-    requires idx <= edges.length
-    terminates by edges.length - idx
-{
-    match idx >= edges.length {
-        true -> {
-        },
-        false -> {
-            let e: FlowEdgeSpec = edges[idx];
-            match e.dst_block_id != e.src_block_id {
-                true -> {
-                    let u: SlotLookup = block_slot_of(block_ids, dense, e.src_block_id);
-                    let v: SlotLookup = block_slot_of(block_ids, dense, e.dst_block_id);
-                    match u.found && v.found && u.slot == start_slot && v.slot < block_ids.length {
-                        true -> {
-                            reached[v.slot] = true;
-                        },
-                        false -> {
-                        }
-                    };
-                    seed_outgoing_from_slot(block_ids, dense, edges, start_slot, reached, idx + 1u64)
-                },
-                false -> seed_outgoing_from_slot(block_ids, dense, edges, start_slot, reached, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine mark_multi_block_cycles_loop(
-    block_ids: @[u64],
-    dense: bool,
-    edges: @[FlowEdgeSpec],
-    in_cycle: @mutable [bool],
-    reached: @mutable [bool],
-    slot: u64
-)
-    requires block_ids.length <= in_cycle.length
-    requires block_ids.length <= reached.length
-    requires slot <= block_ids.length
-    terminates by block_ids.length - slot
-{
-    match slot >= block_ids.length {
-        true -> {
-        },
-        false -> {
-            match !in_cycle[slot] {
-                true -> {
-                    clear_bools(reached, block_ids.length, 0u64);
-                    seed_outgoing_from_slot(block_ids, dense, edges, slot, reached, 0u64);
-                    expand_reach_rounds(block_ids, dense, edges, reached, block_ids.length);
-                    match reached[slot] {
-                        true -> {
-                            in_cycle[slot] = true;
-                        },
-                        false -> {
-                        }
-                    };
-                },
-                false -> {
-                }
-            };
-            mark_multi_block_cycles_loop(block_ids, dense, edges, in_cycle, reached, slot + 1u64)
-        }
     }
 }
 
@@ -1030,38 +1092,36 @@ public machine position_compare(
     }
 }
 
-machine candidates_binary_search(
+machine candidate_lower_bound(
     entries: @[CandidateEntry],
     target: PositionKey,
-    low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
-) -> PositionLookup
-    requires low_index <= high_index
-    requires high_index <= entries.length
-    ensures result.entry_index <= high_index
-    terminates by remaining_steps
+    start: u64,
+    span: u64
+) -> u64
+    requires start <= entries.length && span <= entries.length - start
+    terminates by span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
-        true -> PositionLookup { found: false, entry_index: low_index },
-        false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
-                false -> PositionLookup { found: false, entry_index: low_index },
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= entries.length - start {
                 true -> {
-                    let ordering: i32 = position_compare(entries[mid_index].position, target);
-                    transition ordering == 0i32 {
-                        true -> PositionLookup { found: true, entry_index: mid_index },
-                        false -> {
-                            transition ordering < 0i32 {
-                                true -> candidates_binary_search(entries, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                                false -> candidates_binary_search(entries, target, low_index, mid_index, remaining_steps - 1u64)
+                    let middle: u64 = start + half;
+                    transition position_compare(entries[middle].position, target) < 0i32 {
+                        true -> {
+                            let remaining: u64 = span - half;
+                            transition remaining > 0u64 && middle + 1u64 <= entries.length && remaining - 1u64 <= entries.length - (middle + 1u64) {
+                                true -> candidate_lower_bound(entries, target, middle + 1u64, remaining - 1u64),
+                                _ -> start
                             }
-                        }
+                        },
+                        _ -> candidate_lower_bound(entries, target, start, half)
                     }
-                }
+                },
+                _ -> start
             }
-        }
+        },
+        _ -> start
     }
 }
 
@@ -1073,7 +1133,14 @@ public machine candidates_find_position(
     requires entry_count <= entries.length
     ensures result.entry_index <= entry_count
 {
-    candidates_binary_search(entries, target, 0u64, entry_count, entry_count)
+    let entry_index: u64 = candidate_lower_bound(entries, target, 0u64, entry_count);
+    match entry_index < entry_count {
+        true -> PositionLookup {
+                found: position_compare(entries[entry_index].position, target) == 0i32,
+                entry_index: entry_index
+            },
+        false -> PositionLookup { found: false, entry_index: entry_count }
+    }
 }
 
 machine shift_candidate_entries_right(

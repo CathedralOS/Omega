@@ -55,11 +55,19 @@ impl Candidates {
         self.entries.len()
     }
 
+    fn find_position(&self, position: DescriptorPosition) -> Result<usize, usize> {
+        let index = self.entries.partition_point(|(key, _)| *key < position);
+        if index < self.entries.len() && self.entries[index].0 == position {
+            Ok(index)
+        } else {
+            Err(index)
+        }
+    }
+
     pub fn get(&self, position: &DescriptorPosition) -> Option<&Vec<Candidate>> {
-        self.entries
-            .binary_search_by_key(position, |(key, _)| *key)
+        self.find_position(*position)
             .ok()
-            .map(|idx| &self.entries[idx].1)
+            .map(|index| &self.entries[index].1)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&DescriptorPosition, &Vec<Candidate>)> {
@@ -79,25 +87,22 @@ impl Candidates {
         position: DescriptorPosition,
         candidates: Vec<Candidate>,
     ) -> Option<Vec<Candidate>> {
-        if let Some((last_key, last_val)) = self.entries.last_mut() {
+        if let Some((last_key, last_group)) = self.entries.last_mut() {
             match (*last_key).cmp(&position) {
                 std::cmp::Ordering::Less => {
                     self.entries.push((position, candidates));
                     return None;
                 }
                 std::cmp::Ordering::Equal => {
-                    return Some(std::mem::replace(last_val, candidates));
+                    return Some(std::mem::replace(last_group, candidates));
                 }
                 std::cmp::Ordering::Greater => {}
             }
         }
-        match self
-            .entries
-            .binary_search_by_key(&position, |(key, _)| *key)
-        {
-            Ok(idx) => Some(std::mem::replace(&mut self.entries[idx].1, candidates)),
-            Err(idx) => {
-                self.entries.insert(idx, (position, candidates));
+        match self.find_position(position) {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, candidates)),
+            Err(index) => {
+                self.entries.insert(index, (position, candidates));
                 None
             }
         }
@@ -107,25 +112,22 @@ impl Candidates {
         if group.is_empty() {
             return;
         }
-        if let Some((last_key, last_val)) = self.entries.last_mut() {
+        if let Some((last_key, last_group)) = self.entries.last_mut() {
             match (*last_key).cmp(&position) {
                 std::cmp::Ordering::Less => {
                     self.entries.push((position, group));
                     return;
                 }
                 std::cmp::Ordering::Equal => {
-                    last_val.append(&mut group);
+                    last_group.append(&mut group);
                     return;
                 }
                 std::cmp::Ordering::Greater => {}
             }
         }
-        match self
-            .entries
-            .binary_search_by_key(&position, |(key, _)| *key)
-        {
-            Ok(idx) => self.entries[idx].1.append(&mut group),
-            Err(idx) => self.entries.insert(idx, (position, group)),
+        match self.find_position(position) {
+            Ok(index) => self.entries[index].1.append(&mut group),
+            Err(index) => self.entries.insert(index, (position, group)),
         }
     }
 }
@@ -1019,12 +1021,23 @@ struct BlockGraphCycles {
 impl BlockGraphCycles {
     fn slot_of(&self, id: BlockId) -> Option<usize> {
         if self.dense {
-            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
-            (idx < self.in_cycle.len()).then_some(idx)
+            let slot = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            (slot < self.in_cycle.len()).then_some(slot)
         } else {
             self.ids.binary_search(&id).ok()
         }
     }
+}
+
+#[derive(Clone, Default)]
+struct BlockVisit {
+    successors: std::ops::Range<usize>,
+    // One-based links thread both stacks through the visits. Zero ends a stack.
+    parent: usize,
+    previous: usize,
+    discovery: usize,
+    // Zero after the block leaves the component stack.
+    lowlink: usize,
 }
 
 fn analyze_block_graph(
@@ -1036,114 +1049,110 @@ fn analyze_block_graph(
         .blocks
         .iter()
         .enumerate()
-        .all(|(slot, b)| b.id.get() == (slot as u64) + 1);
+        .all(|(slot, block)| block.id.get() == (slot as u64) + 1);
     let ids = if dense {
         Vec::new()
     } else {
-        let mut sorted: Vec<BlockId> = machine.blocks.iter().map(|b| b.id).collect();
+        let mut sorted: Vec<BlockId> = machine.blocks.iter().map(|block| block.id).collect();
         if !sorted.is_sorted() {
             sorted.sort_unstable();
         }
         sorted
     };
-    let slot_of = |id: BlockId| -> Option<usize> {
-        if dense {
-            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
-            (idx < count).then_some(idx)
-        } else {
-            ids.binary_search(&id).ok()
-        }
+    let mut graph = BlockGraphCycles {
+        is_acyclic: true,
+        dense,
+        ids,
+        in_cycle: vec![false; count],
+        unsafe_block: vec![false; count],
     };
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
-    let mut self_loop = vec![false; count];
-    let mut unsafe_block = vec![false; count];
-    let mut all_known = true;
-    for (&(src_blk, src_ord), step) in flow {
-        let Some(u) = slot_of(src_blk) else {
-            all_known = false;
+    let mut visits = vec![BlockVisit::default(); count];
+    let mut successors = Vec::with_capacity(count);
+    // FlatIdMap orders positions by (block, ordinal), so all successors of
+    // each source occupy one contiguous range, including for sparse IDs.
+    for (&(source_id, source_ordinal), step) in flow {
+        let Some(source) = graph.slot_of(source_id) else {
+            graph.is_acyclic = false;
             continue;
         };
+        let range = &mut visits[source].successors;
+        if range.start == range.end {
+            range.start = successors.len();
+        }
         for edge in &step.successors {
-            if edge.target.0 == src_blk {
-                if edge.target.1 <= src_ord {
-                    self_loop[u] = true;
-                    unsafe_block[u] = true;
+            let (target_id, target_ordinal) = edge.target;
+            if target_id == source_id {
+                if target_ordinal <= source_ordinal {
+                    graph.in_cycle[source] = true;
+                    graph.unsafe_block[source] = true;
                 }
                 continue;
             }
-            let Some(v) = slot_of(edge.target.0) else {
-                all_known = false;
+            let Some(target) = graph.slot_of(target_id) else {
+                graph.is_acyclic = false;
                 continue;
             };
-            if edge.target.1 != 0 {
-                unsafe_block[v] = true;
+            if target_ordinal != 0 {
+                graph.unsafe_block[target] = true;
             }
-            adj[u].push(v);
+            successors.push(target);
         }
+        range.end = successors.len();
     }
-    // Iterative Tarjan SCC to identify every block that participates in a cycle.
-    let mut index_of = vec![u32::MAX; count];
-    let mut lowlink = vec![u32::MAX; count];
-    let mut on_stack = vec![false; count];
-    let mut tarjan_stack = Vec::new();
-    let mut next_index = 0u32;
-    let mut in_cycle = self_loop;
-    let mut dfs: Vec<(usize, usize)> = Vec::new();
-    for start in 0..count {
-        if index_of[start] != u32::MAX {
+    if !successors.is_empty() {
+        mark_block_cycles(&mut visits, &successors, &mut graph.in_cycle);
+    }
+    graph.is_acyclic &= !graph.in_cycle.iter().any(|&in_cycle| in_cycle);
+    graph
+}
+
+// Iterative Tarjan traversal. A singleton retains its intra-block backedge
+// flag. Every member of a larger component is necessarily on a cycle.
+fn mark_block_cycles(visits: &mut [BlockVisit], successors: &[usize], in_cycle: &mut [bool]) {
+    let mut discovery = 0;
+    for start in 0..visits.len() {
+        if visits[start].discovery != 0 {
             continue;
         }
-        index_of[start] = next_index;
-        lowlink[start] = next_index;
-        next_index += 1;
-        tarjan_stack.push(start);
-        on_stack[start] = true;
-        dfs.push((start, 0));
-        while let Some((u, edge_idx)) = dfs.last_mut() {
-            let u = *u;
-            if *edge_idx < adj[u].len() {
-                let v = adj[u][*edge_idx];
-                *edge_idx += 1;
-                if index_of[v] == u32::MAX {
-                    index_of[v] = next_index;
-                    lowlink[v] = next_index;
-                    next_index += 1;
-                    tarjan_stack.push(v);
-                    on_stack[v] = true;
-                    dfs.push((v, 0));
-                } else if on_stack[v] {
-                    lowlink[u] = lowlink[u].min(index_of[v]);
+        let mut current = start + 1;
+        let mut component_head = 0;
+        while current != 0 {
+            let block = current - 1;
+            if visits[block].discovery == 0 {
+                discovery += 1;
+                visits[block].discovery = discovery;
+                visits[block].lowlink = discovery;
+                visits[block].previous = component_head;
+                component_head = current;
+            }
+            if let Some(edge) = visits[block].successors.next() {
+                let target = successors[edge];
+                if visits[target].discovery == 0 {
+                    visits[target].parent = current;
+                    current = target + 1;
+                } else if visits[target].lowlink != 0 {
+                    visits[block].lowlink = visits[block].lowlink.min(visits[target].discovery);
                 }
-            } else {
-                dfs.pop();
-                if let Some(&(parent, _)) = dfs.last() {
-                    lowlink[parent] = lowlink[parent].min(lowlink[u]);
-                }
-                if lowlink[u] == index_of[u]
-                    && let Some(first) = tarjan_stack.pop()
-                {
-                    on_stack[first] = false;
-                    if first != u {
-                        in_cycle[first] = true;
-                        while let Some(w) = tarjan_stack.pop() {
-                            on_stack[w] = false;
-                            in_cycle[w] = true;
-                            if w == u {
-                                break;
-                            }
-                        }
+                continue;
+            }
+            let lowlink = visits[block].lowlink;
+            if lowlink == visits[block].discovery {
+                let multiple = component_head != current;
+                loop {
+                    let member = component_head - 1;
+                    component_head = visits[member].previous;
+                    visits[member].lowlink = 0;
+                    in_cycle[member] |= multiple;
+                    if member == block {
+                        break;
                     }
                 }
             }
+            current = visits[block].parent;
+            if let Some(parent) = current.checked_sub(1) {
+                visits[parent].lowlink = visits[parent].lowlink.min(lowlink);
+            }
         }
-    }
-    let is_acyclic = all_known && !in_cycle.iter().any(|&c| c);
-    BlockGraphCycles {
-        is_acyclic,
-        dense,
-        ids,
-        in_cycle,
-        unsafe_block,
     }
 }
 
@@ -2847,6 +2856,103 @@ mod tests {
         TerminalMachine, TerminalMachineResult, ValueDeclaration,
     };
 
+    fn block_edge(
+        target: BlockId,
+        ordinal: u32,
+    ) -> crate::descriptor_lifetimes::DescriptorFlowEdge {
+        crate::descriptor_lifetimes::DescriptorFlowEdge {
+            borrowed_header_ends: Box::default(),
+            definitions: Vec::new(),
+            edge: None,
+            effects: Vec::new(),
+            target: (target, ordinal),
+            parameters: Vec::new(),
+            bindings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn block_cycle_membership_matches_reachability_for_all_four_block_graphs() {
+        use crate::descriptor_lifetimes::DescriptorFlowStep;
+        let mut module = cyclic_ancestry_module(false, false);
+        let machine = &mut module.machines[0];
+        machine.blocks.truncate(4);
+        let ids = [1, 2, 3, 4].map(|id| BlockId::new(id).unwrap());
+        for (block, id) in machine.blocks.iter_mut().zip(ids) {
+            block.id = id;
+        }
+        // The twelve directed cross-block edges can each be present or absent.
+        for mask in 0..(1 << 12) {
+            let mut reachable = [0u8; 4];
+            let mut flow = FlatIdMap::new();
+            let mut bit = 1;
+            for (source, source_id) in ids.into_iter().enumerate() {
+                let mut step = DescriptorFlowStep::default();
+                for (target, target_id) in ids.into_iter().enumerate() {
+                    if source == target {
+                        continue;
+                    }
+                    if mask & bit != 0 {
+                        reachable[source] |= 1 << target;
+                        step.successors.push(block_edge(target_id, 0));
+                    }
+                    bit <<= 1;
+                }
+                flow.insert((source_id, 0), step);
+            }
+            for (via, _) in ids.iter().enumerate() {
+                let targets = reachable[via];
+                for row in &mut reachable {
+                    if *row & (1 << via) != 0 {
+                        *row |= targets;
+                    }
+                }
+            }
+            let graph = analyze_block_graph(machine, &flow);
+            for (slot, targets) in reachable.into_iter().enumerate() {
+                assert_eq!(
+                    graph.in_cycle[slot],
+                    targets & (1 << slot) != 0,
+                    "graph {mask}, slot {slot}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_block_ranges_keep_backedges_and_unknown_entries_conservative() {
+        use crate::descriptor_lifetimes::DescriptorFlowStep;
+        let mut module = cyclic_ancestry_module(false, false);
+        let machine = &mut module.machines[0];
+        let [first, second, third, last, unknown] =
+            [10, 20, 30, 40, 50].map(|id| BlockId::new(id).unwrap());
+        machine.blocks.truncate(4);
+        for (block, id) in machine.blocks.iter_mut().zip([last, third, first, second]) {
+            block.id = id;
+        }
+        let mut flow = FlatIdMap::new();
+        for (source, ordinal, target, entry) in [
+            (second, 0, first, 0),
+            (first, 0, first, 1),
+            (first, 1, second, 0),
+            (first, 2, third, 1),
+            (last, 2, last, 1),
+        ] {
+            let mut step = DescriptorFlowStep::default();
+            step.successors.push(block_edge(target, entry));
+            flow.insert((source, ordinal), step);
+        }
+        let graph = analyze_block_graph(machine, &flow);
+        assert!(!graph.dense && !graph.is_acyclic);
+        assert_eq!(graph.in_cycle, [true, true, false, true]);
+        assert_eq!(graph.unsafe_block, [false, false, true, true]);
+        let mut step = DescriptorFlowStep::default();
+        step.successors.push(block_edge(unknown, 0));
+        let graph = analyze_block_graph(machine, &FlatIdMap::from([((first, 0), step)]));
+        assert!(!graph.is_acyclic);
+        assert_eq!(graph.in_cycle, [false; 4]);
+    }
+
     fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalModule {
         let m_id = MachineId::new(1).unwrap();
         let scalar_ty = StructuralTypeId::new(1).unwrap();
@@ -3406,8 +3512,8 @@ mod tests {
 
     #[test]
     fn flat_candidates_preserves_sorted_keys_overwrite_and_group_appends() {
-        let b1 = BlockId::new(1).unwrap();
-        let b2 = BlockId::new(2).unwrap();
+        let first_block = BlockId::new(1).unwrap();
+        let second_block = BlockId::new(2).unwrap();
         let make = |place: u64| Candidate {
             argument: StructuralArgument {
                 place: PlaceId::new(place).unwrap(),
@@ -3417,26 +3523,29 @@ mod tests {
             unproved_case: None,
         };
         let mut table = Candidates::from([
-            ((b2, 1), vec![make(2)]),
-            ((b1, 3), vec![make(1)]),
-            ((b2, 1), vec![make(3)]),
+            ((second_block, 1), vec![make(2)]),
+            ((first_block, 3), vec![make(1)]),
+            ((second_block, 1), vec![make(3)]),
         ]);
         assert_eq!(table.len(), 2);
         assert_eq!(
             table.keys().copied().collect::<Vec<_>>(),
-            vec![(b1, 3), (b2, 1)]
+            vec![(first_block, 3), (second_block, 1)]
         );
-        assert_eq!(table.get(&(b2, 1)).unwrap().len(), 1);
+        assert_eq!(table.get(&(second_block, 1)).unwrap().len(), 1);
         assert_eq!(
-            table.get(&(b2, 1)).unwrap()[0].argument.place,
+            table.get(&(second_block, 1)).unwrap()[0].argument.place,
             PlaceId::new(3).unwrap()
         );
-        table.push_group((b2, 1), vec![make(4)]);
-        table.push_group((b1, 0), vec![make(5)]);
+        table.push_group((second_block, 1), vec![make(4)]);
+        table.push_group((first_block, 0), vec![make(5)]);
         assert_eq!(
             table.keys().copied().collect::<Vec<_>>(),
-            vec![(b1, 0), (b1, 3), (b2, 1)]
+            vec![(first_block, 0), (first_block, 3), (second_block, 1)]
         );
-        assert_eq!(table.get(&(b2, 1)).unwrap().len(), 2);
+        assert_eq!(table.get(&(second_block, 1)).unwrap().len(), 2);
+        assert_eq!(table.find_position((first_block, 0)), Ok(0));
+        assert_eq!(table.find_position((second_block, 0)), Err(2));
+        assert_eq!(table.find_position((second_block, 2)), Err(3));
     }
 }
