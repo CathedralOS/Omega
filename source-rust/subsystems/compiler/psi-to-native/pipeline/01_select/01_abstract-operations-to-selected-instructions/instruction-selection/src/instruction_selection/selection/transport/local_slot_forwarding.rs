@@ -27,6 +27,26 @@ struct TrackedLocalValue {
     from_exact_load: bool,
 }
 
+#[derive(Clone, Copy)]
+enum OriginAttachment {
+    None,
+    Single(VirtualRegisterId),
+    Multiple,
+}
+
+fn inst_belongs_to_foreign_call(
+    sorted_foreign_ops: &[semantic_vocabulary::OperationId],
+    inst: &selected_instructions::SelectedInstruction,
+) -> bool {
+    !sorted_foreign_ops.is_empty()
+        && !inst.provenance.operations.is_empty()
+        && inst
+            .provenance
+            .operations
+            .iter()
+            .any(|op| sorted_foreign_ops.binary_search(op).is_ok())
+}
+
 fn load_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(u32, u32)> {
     match kind {
         SelectedInstructionKind::Load8 { byte_offset } => Some((1, byte_offset)),
@@ -253,6 +273,17 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
     let mut fixed_use_assigned: Vec<bool> = (0..vreg_count)
         .map(|i| usage.has_fixed_operand(VirtualRegisterId(i as u32)))
         .collect();
+    let sorted_foreign_ops = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        let mut ops =
+            crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
+                function,
+            );
+        ops.sort_unstable();
+        ops.dedup();
+        ops
+    };
 
     // Map every SSA `FrameAddress { slot: Local(slot), byte_offset }` (and SSA
     // `CopyI64` / `AddressOffset` derivations of it) to `(slot, byte_offset)`,
@@ -260,6 +291,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
     // point to caller-owned storage and cannot alias any function-local slot).
     let mut local_addr: Vec<Option<(LocalStorageSlotId, u32)>> = vec![None; vreg_count];
     let mut param_ptr: Vec<bool> = vec![false; vreg_count];
+    let mut has_param_ptr = false;
     for vreg in &function.virtual_registers {
         if matches!(
             vreg.origin,
@@ -268,10 +300,12 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
             && (vreg.id.0 as usize) < vreg_count
         {
             param_ptr[vreg.id.0 as usize] = true;
+            has_param_ptr = true;
         }
     }
     let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     let mut param_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut has_local_addr_root = false;
     for block in &function.blocks {
         for inst in &block.instructions {
             match inst.kind {
@@ -286,6 +320,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     let dst = inst.operands[0].virtual_register;
                     if usage.is_ssa_value(dst) && (dst.0 as usize) < vreg_count {
                         local_addr[dst.0 as usize] = Some((slot, byte_offset));
+                        has_local_addr_root = true;
                     }
                 }
                 SelectedInstructionKind::CopyI64
@@ -304,7 +339,9 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     let dst = inst.operands[1].virtual_register;
                     if usage.is_ssa_value(dst) {
                         addr_edges.push((src, dst, 0));
-                        param_edges.push((src, dst));
+                        if has_param_ptr {
+                            param_edges.push((src, dst));
+                        }
                     }
                 }
                 SelectedInstructionKind::AddressOffset { byte_offset }
@@ -323,7 +360,9 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     let dst = inst.operands[1].virtual_register;
                     if usage.is_ssa_value(dst) {
                         addr_edges.push((src, dst, byte_offset));
-                        param_edges.push((src, dst));
+                        if has_param_ptr {
+                            param_edges.push((src, dst));
+                        }
                     }
                 }
                 SelectedInstructionKind::ByteViewAddress
@@ -331,7 +370,8 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                 | SelectedInstructionKind::ShiftedAluI64 {
                     op: selected_instructions::ShiftedAluOp::Add,
                     ..
-                } if inst.operands.len() == 3
+                } if has_param_ptr
+                    && inst.operands.len() == 3
                     && inst.operands[0].access == RegisterOperandAccess::Use
                     && inst.operands[2].access == RegisterOperandAccess::Def
                     && inst.operands[0].fixed_view.is_none()
@@ -349,7 +389,8 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     }
                 }
                 SelectedInstructionKind::MultiplyAddI64
-                    if inst.operands.len() == 4
+                    if has_param_ptr
+                        && inst.operands.len() == 4
                         && inst.operands[2].access == RegisterOperandAccess::Use
                         && inst.operands[3].access == RegisterOperandAccess::Def
                         && inst.operands[2].fixed_view.is_none()
@@ -370,7 +411,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
             }
         }
     }
-    if !addr_edges.is_empty() || !param_edges.is_empty() {
+    if has_local_addr_root && !addr_edges.is_empty() {
         loop {
             let mut changed = false;
             for &(src, dst, delta) in &addr_edges {
@@ -384,6 +425,14 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     changed = true;
                 }
             }
+            if !changed {
+                break;
+            }
+        }
+    }
+    if has_param_ptr && !param_edges.is_empty() {
+        loop {
+            let mut changed = false;
             for &(src, dst) in &param_edges {
                 let dst_idx = dst.0 as usize;
                 if dst_idx < vreg_count
@@ -449,6 +498,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
         fixed_use_assigned: &'a mut [bool],
         local_addr: &'a [Option<(LocalStorageSlotId, u32)>],
         param_ptr: &'a [bool],
+        sorted_foreign_ops: &'a [semantic_vocabulary::OperationId],
         cfg: &'a CfgDominators,
         edge_pred_counts: &'a [u32],
         substitutions: &'a mut [Option<VirtualRegisterId>],
@@ -606,10 +656,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                                             .copied()
                                             .unwrap_or(true)))
                         })
-                        && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
-                            ctx.function,
-                            inst,
-                        )
+                        && !inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
                     {
                         if needs_return_fixed
                             && let Some(flag) =
@@ -627,17 +674,21 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     }
                     // Record unforwarded local loads so later identical reads in
                     // the same block or single-predecessor children reuse `dst`.
-                    stored.retain(|entry| entry.register != dst);
+                    if !stored.is_empty() {
+                        stored.retain(|entry| entry.register != dst);
+                    }
                     if ctx.usage.is_ssa_value(dst)
                         && !is_entry_fixed(ctx.function, dst)
                         && !ctx.usage.has_tied_use(dst)
                         && !ctx.usage.has_fixed_operand(dst)
                     {
-                        stored.retain(|entry| {
-                            !(entry.slot == slot
-                                && entry.offset == total_off
-                                && entry.size == load_size)
-                        });
+                        if !stored.is_empty() {
+                            stored.retain(|entry| {
+                                !(entry.slot == slot
+                                    && entry.offset == total_off
+                                    && entry.size == load_size)
+                            });
+                        }
                         stored.push(TrackedLocalValue {
                             slot,
                             offset: total_off,
@@ -803,6 +854,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
         fixed_use_assigned: &mut fixed_use_assigned,
         local_addr: &local_addr,
         param_ptr: &param_ptr,
+        sorted_foreign_ops: &sorted_foreign_ops,
         cfg: &cfg,
         edge_pred_counts: &edge_pred_counts,
         substitutions: &mut substitutions,
@@ -1073,15 +1125,16 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
         return false;
     }
     let mut candidate_slots: Vec<LocalStorageSlotId> = Vec::new();
+    let mut has_bulk_byte_op = false;
     for block in &function.blocks {
         for inst in &block.instructions {
-            let slot = match inst.kind.local_slot() {
-                Some(slot @ LocalStorageSlotId::Structural { .. }) => Some(slot),
-                _ => None,
-            };
-            if let Some(slot) = slot
-                && !candidate_slots.contains(&slot)
-            {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::CopyBytes
+            ) {
+                has_bulk_byte_op = true;
+            }
+            if let Some(slot @ LocalStorageSlotId::Structural { .. }) = inst.kind.local_slot() {
                 candidate_slots.push(slot);
             }
         }
@@ -1089,26 +1142,39 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
     if candidate_slots.is_empty() {
         return false;
     }
+    candidate_slots.sort_unstable();
+    candidate_slots.dedup();
 
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
-    let const_u64 = compute_ssa_const_u64(function, &usage);
+    let const_u64 = if has_bulk_byte_op {
+        compute_ssa_const_u64(function, &usage)
+    } else {
+        Vec::new()
+    };
     let cfg = CfgDominators::compute(function);
+    let sorted_foreign_ops = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        let mut ops =
+            crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
+                function,
+            );
+        ops.sort_unstable();
+        ops.dedup();
+        ops
+    };
 
     let slot_index = |slots: &[LocalStorageSlotId], slot: LocalStorageSlotId| -> Option<usize> {
-        slots.iter().position(|&s| s == slot)
+        slots.binary_search(&slot).ok()
     };
-    let slot_sizes: Vec<u32> = candidate_slots
-        .iter()
-        .map(|&slot| {
-            function
-                .local_storage_slots
-                .iter()
-                .find(|s| s.id == slot)
-                .map_or(0, |s| s.byte_size)
-        })
-        .collect();
+    let mut slot_sizes: Vec<u32> = vec![0; candidate_slots.len()];
+    for slot_info in &function.local_storage_slots {
+        if let Some(idx) = slot_index(&candidate_slots, slot_info.id) {
+            slot_sizes[idx] = slot_info.byte_size;
+        }
+    }
 
     let mut escaped = vec![false; candidate_slots.len()];
     let mut never_elide = vec![false; candidate_slots.len()];
@@ -1237,39 +1303,41 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
             }
         }
     }
-    loop {
-        let mut changed = false;
-        for &(src, dst, delta) in &addr_edges {
-            if let Some((s_idx, base_off)) = local_addr.get(src.0 as usize).copied().flatten() {
-                let dst_idx = dst.0 as usize;
-                if !usage.is_ssa_value(dst)
-                    || is_entry_fixed(function, dst)
-                    || dst_idx >= vreg_count
-                {
-                    escaped[s_idx] = true;
-                    addr_clean[s_idx] = false;
-                    continue;
-                }
-                let Some(total_off) = base_off.checked_add(delta) else {
-                    escaped[s_idx] = true;
-                    addr_clean[s_idx] = false;
-                    continue;
-                };
-                if local_addr[dst_idx].is_none() {
-                    local_addr[dst_idx] = Some((s_idx, total_off));
-                    changed = true;
-                } else if local_addr[dst_idx] != Some((s_idx, total_off)) {
-                    escaped[s_idx] = true;
-                    addr_clean[s_idx] = false;
-                    if let Some((other_idx, _)) = local_addr[dst_idx] {
-                        escaped[other_idx] = true;
-                        addr_clean[other_idx] = false;
+    if !addr_edges.is_empty() {
+        loop {
+            let mut changed = false;
+            for &(src, dst, delta) in &addr_edges {
+                if let Some((s_idx, base_off)) = local_addr.get(src.0 as usize).copied().flatten() {
+                    let dst_idx = dst.0 as usize;
+                    if !usage.is_ssa_value(dst)
+                        || is_entry_fixed(function, dst)
+                        || dst_idx >= vreg_count
+                    {
+                        escaped[s_idx] = true;
+                        addr_clean[s_idx] = false;
+                        continue;
+                    }
+                    let Some(total_off) = base_off.checked_add(delta) else {
+                        escaped[s_idx] = true;
+                        addr_clean[s_idx] = false;
+                        continue;
+                    };
+                    if local_addr[dst_idx].is_none() {
+                        local_addr[dst_idx] = Some((s_idx, total_off));
+                        changed = true;
+                    } else if local_addr[dst_idx] != Some((s_idx, total_off)) {
+                        escaped[s_idx] = true;
+                        addr_clean[s_idx] = false;
+                        if let Some((other_idx, _)) = local_addr[dst_idx] {
+                            escaped[other_idx] = true;
+                            addr_clean[other_idx] = false;
+                        }
                     }
                 }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -1657,6 +1725,7 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
     > = vec![None; function.blocks.len()];
     let mut any_deleted = false;
 
+    let mut written_after: Vec<(LocalStorageSlotId, u32, u32)> = Vec::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
         let entry_escape = entry_pre_escape_idx
@@ -1671,7 +1740,7 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 .iter()
                 .any(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }));
         let can_merge_prov = term_accepts_prov || has_host_inst;
-        let mut written_after: Vec<(LocalStorageSlotId, u32, u32)> = Vec::new();
+        written_after.clear();
         for (i_pos, inst) in block.instructions.iter().enumerate().rev() {
             if is_dse_call_or_barrier(inst.kind) {
                 written_after.clear();
@@ -1686,7 +1755,9 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                     .get(inst.operands[1].virtual_register.0 as usize)
                     .copied()
                     .flatten();
-                if let Some((s_src, _)) = src_slot {
+                if let Some((s_src, _)) = src_slot
+                    && !written_after.is_empty()
+                {
                     let slot = candidate_slots[s_src];
                     written_after.retain(|&(s, _, _)| s != slot);
                 }
@@ -1734,10 +1805,12 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 None
             };
             if let Some((s_idx, r_start, r_end)) = load_target {
-                let slot = candidate_slots[s_idx];
-                written_after.retain(|&(s, w_start, w_end)| {
-                    !(s == slot && w_start < r_end && r_start < w_end)
-                });
+                if !written_after.is_empty() {
+                    let slot = candidate_slots[s_idx];
+                    written_after.retain(|&(s, w_start, w_end)| {
+                        !(s == slot && w_start < r_end && r_start < w_end)
+                    });
+                }
                 continue;
             }
 
@@ -1791,20 +1864,23 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
             let Some((s_idx, start, end, is_zero_bytes)) = store_target else {
                 // Any other instruction touching a local_addr conservatively clears
                 // `written_after` for that slot.
-                for op in &inst.operands {
-                    if op.access != RegisterOperandAccess::Def
-                        && !matches!(
-                            inst.kind,
-                            SelectedInstructionKind::CopyI64
-                                | SelectedInstructionKind::AddressOffset { .. }
-                        )
-                        && let Some((touched_idx, _)) = local_addr
-                            .get(op.virtual_register.0 as usize)
-                            .copied()
-                            .flatten()
-                    {
-                        let slot = candidate_slots[touched_idx];
-                        written_after.retain(|&(s, _, _)| s != slot);
+                if !written_after.is_empty()
+                    && !matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::AddressOffset { .. }
+                    )
+                {
+                    for op in &inst.operands {
+                        if op.access != RegisterOperandAccess::Def
+                            && let Some((touched_idx, _)) = local_addr
+                                .get(op.virtual_register.0 as usize)
+                                .copied()
+                                .flatten()
+                        {
+                            let slot = candidate_slots[touched_idx];
+                            written_after.retain(|&(s, _, _)| s != slot);
+                        }
                     }
                 }
                 continue;
@@ -1829,9 +1905,7 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && !has_protected_origin[inst.id.0 as usize]
-                && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
-                    function, inst,
-                )
+                && !inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
                 && inst.provenance.edges.is_empty()
                 && (can_merge_prov
                     || (inst.provenance.operations.is_empty()
@@ -1872,6 +1946,27 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
             }
         }
     }
+    // Pre-index virtual register origins by instruction id so checking for
+    // another live attached origin during pure-producer cleanup is O(1) in the
+    // common single-vreg case instead of O(V) per instruction.
+    let mut origin_attachments = vec![OriginAttachment::None; max_inst_id];
+    for vreg in &function.virtual_registers {
+        if let Some(orig) = vreg.origin.origin_instruction()
+            && (orig.0 as usize) < max_inst_id
+        {
+            let entry = &mut origin_attachments[orig.0 as usize];
+            *entry = match *entry {
+                OriginAttachment::None => OriginAttachment::Single(vreg.id),
+                OriginAttachment::Single(existing) if existing == vreg.id => {
+                    OriginAttachment::Single(existing)
+                }
+                OriginAttachment::Single(_) | OriginAttachment::Multiple => {
+                    OriginAttachment::Multiple
+                }
+            };
+        }
+    }
+
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
         let has_host_inst = !term_accepts_prov
@@ -1879,16 +1974,12 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 !deleted[inst.id.0 as usize]
                     && is_provenance_host_instruction(inst.kind)
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                    && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
-                        function, inst,
-                    )
+                    && !inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
             });
         let can_merge_prov = term_accepts_prov || has_host_inst;
         for inst in block.instructions.iter().rev() {
             if deleted[inst.id.0 as usize]
-                || crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
-                    function, inst,
-                )
+                || inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
             {
                 continue;
             }
@@ -1916,31 +2007,39 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 }
                 _ => continue,
             };
-            // Verify no other live vreg has its origin attached to this instruction.
-            let other_origin_live = function.virtual_registers.iter().any(|r| {
-                r.id != def_reg
-                    && r.origin.origin_instruction() == Some(inst.id)
-                    && live_usage.uses_of(r.id) > 0
-            });
-            if live_usage.uses_of(def_reg) == 0
-                && live_usage.is_ssa_value(def_reg)
-                && !other_origin_live
-                && !is_entry_fixed(function, def_reg)
-                && !edge_transported
+            if live_usage.uses_of(def_reg) != 0
+                || !live_usage.is_ssa_value(def_reg)
+                || is_entry_fixed(function, def_reg)
+                || edge_transported
                     .get(def_reg.0 as usize)
                     .copied()
                     .unwrap_or(true)
-                && inst.clobbers.is_empty()
-                && inst.implicit_defs.is_empty()
-                && inst.implicit_uses.is_empty()
-                && inst_accesses.of(inst.id).is_empty()
-                && inst.provenance.edges.is_empty()
-                && (can_merge_prov
+                || !inst.clobbers.is_empty()
+                || !inst.implicit_defs.is_empty()
+                || !inst.implicit_uses.is_empty()
+                || !inst_accesses.of(inst.id).is_empty()
+                || !inst.provenance.edges.is_empty()
+                || !(can_merge_prov
                     || (inst.provenance.operations.is_empty()
                         && inst.provenance.values.is_empty()
                         && inst.provenance.work.is_empty()
                         && inst.provenance.obligations.is_empty()))
             {
+                continue;
+            }
+            // Verify no other live vreg has its origin attached to this instruction.
+            let other_origin_live = match origin_attachments[inst.id.0 as usize] {
+                OriginAttachment::None => false,
+                OriginAttachment::Single(only_vreg) => {
+                    only_vreg != def_reg && live_usage.uses_of(only_vreg) > 0
+                }
+                OriginAttachment::Multiple => function.virtual_registers.iter().any(|r| {
+                    r.id != def_reg
+                        && r.origin.origin_instruction() == Some(inst.id)
+                        && live_usage.uses_of(r.id) > 0
+                }),
+            };
+            if !other_origin_live {
                 deleted[inst.id.0 as usize] = true;
                 if term_accepts_prov {
                     append_merged_provenance(&mut merged_term_prov[block_idx], inst);
@@ -1957,10 +2056,6 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
     }
 
     flush_merged_terminator_provenance(function, merged_term_prov);
-    let foreign_call_ops =
-        crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
-            function,
-        );
     for (block_idx, extra_opt) in merged_host_prov.into_iter().enumerate() {
         let Some(extra) = extra_opt else {
             continue;
@@ -1971,9 +2066,7 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
             .find(|inst| {
                 !deleted[inst.id.0 as usize]
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                    && !foreign_call_ops
-                        .iter()
-                        .any(|op| inst.provenance.operations.contains(op))
+                    && !inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
             })
         {
             let mut data = host.provenance.clone().into_data();
