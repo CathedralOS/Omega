@@ -159,11 +159,15 @@ fn validate(
     }
     super::code_descriptors::validate_selections(artifact, image_data.selections.as_ref())?;
     super::native_code_layouts::validate_selections(artifact, image_data.selections.as_ref())?;
+    let facts_index = source::function_facts_index(source);
     let requires_graph_storage_replay =
         text.functions
             .iter()
             .try_fold(false, |required, placed| -> Result<bool, Error> {
-                let abstracted = source::function_facts(source, placed.machine)?;
+                let abstracted = facts_index.unique(
+                    placed.machine,
+                    "shared function has no unique current source",
+                )?;
                 Ok(required
                     || abstracted.requires_graph_storage_replay
                     || super::structural::requires_call_graph_replay(source, placed.machine)?)
@@ -194,6 +198,9 @@ fn validate(
         }
         replayed
     };
+    let frame_index = source::frame_index(source);
+    let internal_calls = source::InternalCallIndex::build(source);
+    let mut rows_scratch = Vec::new();
     let mut attribution_cursor = 0usize;
     for ((placed, function), expected_location) in text
         .functions
@@ -201,12 +208,16 @@ fn validate(
         .zip(&artifact.functions)
         .zip(&sections.functions)
     {
-        let abstracted = source::function_facts(source, placed.machine)?;
+        let abstracted = facts_index.unique(
+            placed.machine,
+            "shared function has no unique current source",
+        )?;
         let abi = source::function_abi(source, placed.machine)?;
         let fragment = fragments
             .function(placed.machine)
             .ok_or(Error::Mismatch("missing current fragment"))?;
-        let (attachment, provenance) = source::fragment_metadata(source, placed.machine)?;
+        let attachment = fragment.attachment;
+        let provenance = &fragment.provenance;
         let offset = expected_location.text_offset;
         let length = expected_location.byte_count;
         let parameter_abi_matches = |published: Option<(
@@ -250,20 +261,26 @@ fn validate(
             }
             attribution_cursor += 1;
         }
-        let rows = artifact.semantic_code_attribution[start..attribution_cursor]
-            .iter()
-            .map(|row| row.attribution)
-            .collect::<Vec<_>>();
+        rows_scratch.clear();
+        rows_scratch.extend(
+            artifact.semantic_code_attribution[start..attribution_cursor]
+                .iter()
+                .map(|row| row.attribution),
+        );
         {
             let unit = matches!(
                 abstracted.result,
                 operation_operands::values::AbstractFunctionResult::Unit
             );
-            let frame = source::frame(source, placed.machine)?;
-            let calls = source::stack_calls(
+            let frame = Some(frame_index.unique(
+                placed.machine,
+                "shared frame has no unique function geometry",
+            )?);
+            let calls = source::stack_calls_indexed(
                 source,
                 placed.machine,
                 source::callable_invocations(source)?,
+                &internal_calls,
             )?;
             stack::validate(
                 unit,
@@ -282,14 +299,17 @@ fn validate(
                 &function.unit_call_stacks,
                 &function.scalar_call_stacks,
             )?;
-            let ordinary_rows =
-                super::structural::validate_settlement_attributions(source, placed.machine, &rows)?;
+            let ordinary_rows = super::structural::validate_settlement_attributions(
+                source,
+                placed.machine,
+                &rows_scratch,
+            )?;
             attribution::validate_current(
                 fragment,
                 source::publication_function(source, placed.machine)?,
                 &ordinary_rows,
             )?;
-            super::structural::validate_function(source, function, &rows)?;
+            super::structural::validate_function(source, function, &rows_scratch)?;
         }
     }
     if attribution_cursor != artifact.semantic_code_attribution.len() {

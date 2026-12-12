@@ -26,18 +26,43 @@ impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge 
     }
 }
 
-pub(in crate::function_fragments) fn stack_calls(
+pub(in crate::function_fragments) struct InternalCallIndex<'input> {
+    calls: &'input [machine_code::PlacedInternalMachineCallResolution],
+    order: Vec<(MachineId, usize)>,
+}
+
+impl<'input> InternalCallIndex<'input> {
+    pub(in crate::function_fragments) fn build(source: &'input ObjectEmissionInput) -> Self {
+        let calls = &source.text_section().resolved_internal_machine_calls;
+        let mut order: Vec<(MachineId, usize)> = calls
+            .iter()
+            .enumerate()
+            .map(|(call_index, call)| (call.caller, call_index))
+            .collect();
+        if !order.is_sorted() {
+            order.sort_unstable();
+        }
+        Self { calls, order }
+    }
+
+    fn edges_for(&self, machine: MachineId) -> Vec<CallStackEdge> {
+        let first = self.order.partition_point(|&(caller, _)| caller < machine);
+        let count = self.order[first..].partition_point(|&(caller, _)| caller == machine);
+        self.order[first..first + count]
+            .iter()
+            .map(|&(_, call_index)| CallStackEdge::from(&self.calls[call_index]))
+            .collect()
+    }
+}
+
+pub(in crate::function_fragments) fn stack_calls_indexed(
     source: &ObjectEmissionInput,
     machine: MachineId,
     callable_invocations: &terminal_semantics::callable_values::ReachableCallableInvocations,
+    internal_calls: &InternalCallIndex<'_>,
 ) -> Result<Vec<CallStackEdge>, Error> {
+    let mut edges = internal_calls.edges_for(machine);
     let text = source.text_section();
-    let mut edges = text
-        .resolved_internal_machine_calls
-        .iter()
-        .filter(|call| call.caller == machine)
-        .map(CallStackEdge::from)
-        .collect::<Vec<_>>();
     let emissions = source;
     let selected = emissions
         .emission_facts()

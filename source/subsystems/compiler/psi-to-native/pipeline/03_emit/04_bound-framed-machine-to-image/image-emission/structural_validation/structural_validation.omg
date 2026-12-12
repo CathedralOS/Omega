@@ -1,0 +1,383 @@
+// 1:1 port of image-emission/src/function_fragments/:
+// - structural/validation.rs (`validate_incoming_location`, `validate_incoming_homes`)
+// - validation/stack.rs (`validate_function_stack_envelope`)
+//
+// Verifies structural parameter ABI homes against declared access/placement
+// contracts and validates per-function unit/scalar stack envelopes and call
+// stack frame decompositions.
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_BORROWED: u32 = 1u32;
+
+public const VALUE_CLASS_INTEGER: u32 = 0u32;
+public const VALUE_CLASS_BORROWED_REF: u32 = 1u32;
+public const VALUE_CLASS_BORROWED_SCALAR_REF: u32 = 2u32;
+public const VALUE_CLASS_OTHER: u32 = 3u32;
+
+public const PLACE_LOC_REGISTER: u32 = 0u32;
+public const PLACE_LOC_STACK: u32 = 1u32;
+public const PLACE_LOC_INDIRECT: u32 = 2u32;
+
+public const PTR_LOC_REGISTER: u32 = 0u32;
+public const PTR_LOC_STACK: u32 = 1u32;
+
+public const SRC_LOC_INCOMING_INDIRECT_REG: u32 = 0u32;
+public const SRC_LOC_INCOMING_INDIRECT_STACK: u32 = 1u32;
+public const SRC_LOC_INCOMING_BORROWED: u32 = 2u32;
+public const SRC_LOC_INCOMING_OPAQUE: u32 = 3u32;
+
+public const ARCH_X86_64: u32 = 0u32;
+public const ARCH_AARCH64: u32 = 1u32;
+public const ARCH_WASM32: u32 = 2u32;
+public const ARCH_WASM64: u32 = 3u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_INCOMING_LOCATION_MISMATCH: u32 = 1u32;
+public const STATUS_NON_INDIRECT_HOME: u32 = 2u32;
+public const STATUS_CALL_STACK_ROSTER_MISMATCH: u32 = 3u32;
+public const STATUS_CALL_PREFIX_MISMATCH: u32 = 4u32;
+public const STATUS_CALL_DECOMPOSITION_MISMATCH: u32 = 5u32;
+public const STATUS_STACK_ENVELOPE_MISMATCH: u32 = 6u32;
+public const STATUS_OVERFLOW: u32 = 7u32;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data IncomingHomeRow [copy] {
+    access: u32;
+    indirect: bool;
+    shape_class: u32;
+    shape_byte_size: u64;
+    shape_alignment: u64;
+    location_count: u32;
+    place_loc_kind: u32;
+    place_reg: u32;
+    place_value_byte_offset: u64;
+    place_stack_byte_offset: u64;
+    place_byte_size: u64;
+    place_alignment: u64;
+    place_has_copy_slot: bool;
+    place_ptr_kind: u32;
+    source_loc_kind: u32;
+    source_ptr_kind: u32;
+    source_reg: u32;
+    source_stack_byte_offset: u64;
+    source_alignment: u64;
+}
+
+public data CallStackEdgeRow [copy] {
+    owner_id: u32;
+    callee_id: u32;
+    section_offset: u64;
+    tail_call: bool;
+}
+
+public data RecordedCallStackRow [copy] {
+    owner_id: u32;
+    target_id: u32;
+    text_offset: u64;
+    caller_live_bytes: u32;
+    has_decomposition: bool;
+    active_frame_bytes: u32;
+    transient_bytes: u32;
+}
+
+public data StackEnvelopeRow [copy] {
+    is_unit: bool;
+    has_unit_stack: bool;
+    unit_frame_bytes: u32;
+    unit_local_peak_bytes: u32;
+    unit_stack_alignment: u32;
+    has_scalar_stack: bool;
+    scalar_local_peak_bytes: u32;
+    scalar_stack_alignment: u32;
+}
+
+data CallStackWalkOutcome [copy] {
+    status: u32;
+    peak_bytes: u64;
+    decomposition_ok: bool;
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left >= right {
+        true -> left,
+        _ -> right
+    }
+}
+
+machine pointer_matches(
+    expected_kind: u32,
+    expected_reg: u32,
+    expected_offset: u64,
+    expected_align: u64,
+    actual_kind: u32,
+    actual_reg: u32,
+    actual_offset: u64,
+    actual_align: u64
+) -> bool {
+    match expected_kind == actual_kind {
+        false -> false,
+        _ -> {
+            match expected_kind == PTR_LOC_REGISTER {
+                true -> (expected_reg == actual_reg),
+                _ -> (expected_offset == actual_offset && expected_align == actual_align)
+            }
+        }
+    }
+}
+
+public machine validate_incoming_location(
+    home: IncomingHomeRow
+) -> u32 {
+    match home.location_count != 1u32 {
+        true -> STATUS_INCOMING_LOCATION_MISMATCH,
+        _ -> {
+            match home.access == ACCESS_OWNED {
+                true -> {
+                    let owned_shape_ok: bool = home.place_loc_kind == PLACE_LOC_INDIRECT && home.place_has_copy_slot && home.shape_class == VALUE_CLASS_INTEGER
+                        && home.place_byte_size == home.shape_byte_size && home.place_alignment == home.shape_alignment;
+                    match owned_shape_ok {
+                        false -> STATUS_INCOMING_LOCATION_MISMATCH,
+                        _ -> {
+                            let reg_match: bool = home.place_ptr_kind == PTR_LOC_REGISTER && home.source_loc_kind == SRC_LOC_INCOMING_INDIRECT_REG
+                                && home.place_reg == home.source_reg;
+                            let stack_match: bool = home.place_ptr_kind == PTR_LOC_STACK && home.source_loc_kind == SRC_LOC_INCOMING_INDIRECT_STACK
+                                && home.place_stack_byte_offset == home.source_stack_byte_offset && home.place_alignment == home.source_alignment;
+                            match reg_match || stack_match {
+                                true -> STATUS_OK,
+                                _ -> STATUS_INCOMING_LOCATION_MISMATCH
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let is_borrowed_loc: bool = home.source_loc_kind == SRC_LOC_INCOMING_BORROWED;
+                    let is_opaque_loc: bool = home.source_loc_kind == SRC_LOC_INCOMING_OPAQUE;
+                    match is_borrowed_loc || is_opaque_loc {
+                        false -> STATUS_INCOMING_LOCATION_MISMATCH,
+                        _ -> {
+                            let scalar_descriptor: bool = home.shape_class == VALUE_CLASS_BORROWED_SCALAR_REF;
+                            let correct_shape: bool = match is_opaque_loc {
+                                true -> (home.shape_class == VALUE_CLASS_INTEGER && home.shape_byte_size == 8u64 && home.shape_alignment == 8u64),
+                                _ ->
+                                    (home.shape_class == VALUE_CLASS_BORROWED_REF || (scalar_descriptor && home.shape_byte_size == 8u64 && home.shape_alignment == 8u64))
+                            };
+                            match correct_shape {
+                                false -> STATUS_INCOMING_LOCATION_MISMATCH,
+                                _ -> {
+                                    let direct_reg_match: bool = !scalar_descriptor && home.place_loc_kind == PLACE_LOC_REGISTER && home.place_value_byte_offset == 0u64
+                                        && home.place_byte_size == 8u64 && home.source_ptr_kind == PTR_LOC_REGISTER && home.place_reg == home.source_reg;
+                                    let direct_stack_match: bool = !scalar_descriptor && home.place_loc_kind == PLACE_LOC_STACK && home.place_value_byte_offset == 0u64
+                                        && home.place_byte_size == 8u64 && home.place_alignment == 8u64 && home.source_ptr_kind == PTR_LOC_STACK
+                                        && home.source_alignment == 8u64 && home.place_stack_byte_offset == home.source_stack_byte_offset;
+                                    let indirect_ptr_valid: bool = match home.place_ptr_kind == PTR_LOC_REGISTER {
+                                        true -> true,
+                                        _ -> (home.place_alignment == 8u64 && (home.place_stack_byte_offset % 8u64) == 0u64)
+                                    };
+                                    let indirect_match: bool = !is_opaque_loc && home.place_loc_kind == PLACE_LOC_INDIRECT && !home.place_has_copy_slot
+                                        && home.place_byte_size == home.shape_byte_size && home.place_alignment == home.shape_alignment && indirect_ptr_valid
+                                        && pointer_matches(
+                                        home.place_ptr_kind,
+                                        home.place_reg,
+                                        home.place_stack_byte_offset,
+                                        home.place_alignment,
+                                        home.source_ptr_kind,
+                                        home.source_reg,
+                                        home.source_stack_byte_offset,
+                                        home.source_alignment
+                                    );
+                                    match direct_reg_match || direct_stack_match || indirect_match {
+                                        true -> STATUS_OK,
+                                        _ -> STATUS_INCOMING_LOCATION_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_incoming_homes_loop(
+    homes: @[IncomingHomeRow],
+    home_index: u64
+) -> u32
+    requires home_index <= homes.length
+    terminates by homes.length - home_index
+{
+    transition home_index < homes.length {
+        true -> {
+            let home: IncomingHomeRow = homes[home_index];
+            let loc_status: u32 = validate_incoming_location(home);
+            match loc_status != STATUS_OK {
+                true -> loc_status,
+                _ -> {
+                    match home.indirect {
+                        false -> STATUS_NON_INDIRECT_HOME,
+                        _ -> validate_incoming_homes_loop(homes, home_index + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+public machine validate_incoming_homes(
+    homes: @[IncomingHomeRow]
+) -> u32 {
+    validate_incoming_homes_loop(homes, 0u64)
+}
+
+machine return_address_bytes(
+    architecture: u32
+) -> u64 {
+    match architecture == ARCH_X86_64 {
+        true -> 8u64,
+        _ -> 0u64
+    }
+}
+
+machine walk_call_stacks_loop(
+    calls: @[CallStackEdgeRow],
+    recorded: @[RecordedCallStackRow],
+    frame_bytes: u64,
+    return_bytes: u64,
+    alignment: u32,
+    contains_call: bool,
+    call_index: u64,
+    peak_bytes: u64,
+    decomposition_ok: bool
+) -> CallStackWalkOutcome
+    requires calls.length == recorded.length && call_index <= calls.length && alignment > 0u32
+    terminates by calls.length - call_index
+{
+    transition call_index < calls.length {
+        true -> {
+            let call_edge: CallStackEdgeRow = calls[call_index];
+            let row: RecordedCallStackRow = recorded[call_index];
+            match !call_edge.tail_call && !contains_call {
+                true -> CallStackWalkOutcome {
+                        status: STATUS_CALL_PREFIX_MISMATCH,
+                        peak_bytes: peak_bytes,
+                        decomposition_ok: false
+                    },
+                _ -> {
+                    let live_ok: bool = call_edge.tail_call || frame_bytes <= MAX_U64 - return_bytes;
+                    match live_ok {
+                        false -> CallStackWalkOutcome {
+                                status: STATUS_OVERFLOW,
+                                peak_bytes: peak_bytes,
+                                decomposition_ok: false
+                            },
+                        _ -> {
+                            let expected_live: u64 = match call_edge.tail_call {
+                                true -> 0u64,
+                                _ -> frame_bytes + return_bytes
+                            };
+                            let live_u64: u64 = row.caller_live_bytes as u64;
+                            let aligned: bool = (row.caller_live_bytes % alignment) == 0u32;
+                            let prefix_ok: bool = row.owner_id == call_edge.owner_id && row.target_id == call_edge.callee_id && row.text_offset == call_edge.section_offset
+                                && live_u64 == expected_live && aligned;
+                            match prefix_ok {
+                                false -> CallStackWalkOutcome {
+                                        status: STATUS_CALL_PREFIX_MISMATCH,
+                                        peak_bytes: peak_bytes,
+                                        decomposition_ok: false
+                                    },
+                                _ -> {
+                                    let expected_frame: u64 = match call_edge.tail_call {
+                                        true -> 0u64,
+                                        _ -> frame_bytes
+                                    };
+                                    let expected_transient: u64 = match call_edge.tail_call {
+                                        true -> 0u64,
+                                        _ -> return_bytes
+                                    };
+                                    let next_decomp_ok: bool = match row.has_decomposition {
+                                        true ->
+                                            (decomposition_ok && (row.active_frame_bytes as u64) == expected_frame && (row.transient_bytes as u64) == expected_transient),
+                                        _ -> decomposition_ok
+                                    };
+                                    let next_peak: u64 = max_u64(peak_bytes, live_u64);
+                                    walk_call_stacks_loop(
+                                        calls,
+                                        recorded,
+                                        frame_bytes,
+                                        return_bytes,
+                                        alignment,
+                                        contains_call,
+                                        call_index + 1u64,
+                                        next_peak,
+                                        next_decomp_ok
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> CallStackWalkOutcome {
+                status: STATUS_OK,
+                peak_bytes: peak_bytes,
+                decomposition_ok: decomposition_ok
+            }
+    }
+}
+
+public machine validate_function_stack_envelope(
+    envelope: StackEnvelopeRow,
+    frame_bytes: u64,
+    alignment: u16,
+    contains_call: bool,
+    architecture: u32,
+    temporary_bytes: u32,
+    calls: @[CallStackEdgeRow],
+    recorded_unit_calls: @[RecordedCallStackRow],
+    recorded_scalar_calls: @[RecordedCallStackRow]
+) -> u32 {
+    let unit_roster_ok: bool = envelope.is_unit && recorded_scalar_calls.length == 0u64 && recorded_unit_calls.length == calls.length;
+    let scalar_roster_ok: bool = !envelope.is_unit && recorded_unit_calls.length == 0u64 && recorded_scalar_calls.length == calls.length;
+    match (unit_roster_ok || scalar_roster_ok) && alignment > 0u16 {
+        false -> STATUS_CALL_STACK_ROSTER_MISMATCH,
+        _ -> {
+            let temp_u64: u64 = temporary_bytes as u64;
+            match frame_bytes <= MAX_U64 - temp_u64 {
+                false -> STATUS_OVERFLOW,
+                _ -> {
+                    let initial_peak: u64 = frame_bytes + temp_u64;
+                    let ret_bytes: u64 = return_address_bytes(architecture);
+                    let align_u32: u32 = alignment as u32;
+                    let walked: CallStackWalkOutcome = match envelope.is_unit {
+                        true -> walk_call_stacks_loop(calls, recorded_unit_calls, frame_bytes, ret_bytes, align_u32, contains_call, 0u64, initial_peak, true),
+                        _ -> walk_call_stacks_loop(calls, recorded_scalar_calls, frame_bytes, ret_bytes, align_u32, contains_call, 0u64, initial_peak, true)
+                    };
+                    match walked.status != STATUS_OK {
+                        true -> walked.status,
+                        _ -> {
+                            match walked.decomposition_ok {
+                                false -> STATUS_CALL_DECOMPOSITION_MISMATCH,
+                                _ -> {
+                                    let unit_envelope_ok: bool = envelope.is_unit && envelope.has_unit_stack && !envelope.has_scalar_stack && (envelope.unit_frame_bytes as u64) == frame_bytes
+                                        && (envelope.unit_local_peak_bytes as u64) == walked.peak_bytes && envelope.unit_stack_alignment == align_u32;
+                                    let scalar_envelope_ok: bool = !envelope.is_unit && !envelope.has_unit_stack && envelope.has_scalar_stack
+                                        && (envelope.scalar_local_peak_bytes as u64) == walked.peak_bytes && envelope.scalar_stack_alignment == align_u32;
+                                    match unit_envelope_ok || scalar_envelope_ok {
+                                        true -> STATUS_OK,
+                                        _ -> STATUS_STACK_ENVELOPE_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

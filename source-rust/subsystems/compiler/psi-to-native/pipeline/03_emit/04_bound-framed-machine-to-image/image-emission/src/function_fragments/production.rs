@@ -41,18 +41,27 @@ pub fn prepare_object_for_image(
     } else {
         source::temporary_stack_bytes_by_function(source)?
     };
-    let mut functions = Vec::new();
+    let facts_index = source::function_facts_index(source);
+    let frame_index = source::frame_index(source);
+    let internal_calls = source::InternalCallIndex::build(source);
+    let mut functions = Vec::with_capacity(locations.len());
     let mut semantic_code_attribution = Vec::new();
     let mut requires_graph_storage_replay = false;
     for location in locations {
         let machine = location.machine;
-        let (attachment, provenance) = source::fragment_metadata(source, machine)?;
-        let abstracted = source::function_facts(source, machine)?;
+        let fragment = fragments
+            .function(machine)
+            .ok_or(Error::Mismatch("missing placed fragment"))?;
+        let attachment = fragment.attachment;
+        let provenance = &fragment.provenance;
+        let abstracted =
+            facts_index.unique(machine, "shared function has no unique current source")?;
         let abi = source::function_abi(source, machine)?;
         requires_graph_storage_replay |= abstracted.requires_graph_storage_replay
             || super::structural::requires_call_graph_replay(source, machine)?;
         let offset = location.text_offset;
-        let frame = source::frame(source, machine)?;
+        let frame =
+            Some(frame_index.unique(machine, "shared frame has no unique function geometry")?);
         let frame_bytes = u32::try_from(frame.map_or(0, |frame| frame.frame_size_bytes))
             .map_err(|_| Error::Overflow)?;
         let alignment = frame.map_or(16, |frame| u32::from(frame.abi_stack_alignment_bytes));
@@ -68,15 +77,14 @@ pub fn prepare_object_for_image(
         );
         let mut unit_call_stacks = Vec::new();
         let mut scalar_call_stacks = Vec::new();
-        fragments.function(machine).ok_or(Error::Mismatch(
-            "missing current fragment for temporary stack replay",
-        ))?;
         let stack_index = source::temporary_stack_index(&temporary_stack_bytes, machine)?;
         let function_temporary_stack = temporary_stack_bytes[stack_index].byte_count;
         let mut local_peak = frame_bytes
             .checked_add(function_temporary_stack)
             .ok_or(Error::Overflow)?;
-        for call in source::stack_calls(source, machine, callable_invocations)? {
+        for call in
+            source::stack_calls_indexed(source, machine, callable_invocations, &internal_calls)?
+        {
             // A sibling tail call tears down the caller's frame and branches
             // without pushing a return address, so zero caller bytes stay live.
             let (active_frame_bytes, transient_bytes, caller_live_bytes) = if call.tail_call {
@@ -139,13 +147,14 @@ pub fn prepare_object_for_image(
             scalar_structural_parameters: Vec::new(),
             scalar_structural_parameter_homes: Vec::new(),
         });
-        let fragment = fragments
-            .function(machine)
-            .ok_or(Error::Mismatch("missing current fragment"))?;
         let mut rows =
             attribution::produce_current(fragment, source::publication_function(source, machine)?)?;
         rows.extend(super::structural::settlement_attributions(source, machine)?);
-        rows.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+        if !rows.is_sorted_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count)) {
+            rows.sort_unstable_by_key(|row| {
+                (row.operation_ordinal, row.code_offset, row.byte_count)
+            });
+        }
         super::structural::populate(
             source,
             functions
