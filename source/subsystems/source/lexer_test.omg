@@ -260,6 +260,24 @@ machine lex_basic(
     require_true(test_lex_basic(ts));
 }
 
+machine lex_contextual_move(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    let src: @[u8] = "move (move x) move::item move $y";
+    require_true(|lex|::lex_slice(src, ts));
+    require_true(ts.count == 11 && ts.tokens[1].kind == |lex|::TOK_IDENT && ts.tokens[1].len == 4 && ts.tokens[3].kind == |lex|::TOK_MOVE && ts.tokens[6].kind == |lex|::TOK_IDENT
+        && ts.tokens[9].kind == |lex|::TOK_MOVE);
+    mutable small: |lex|::SmallTokenStream;
+    require_true(|lex|::lex_slice_small(src, @mutable small));
+    require_true(small.count == ts.count && small.tokens[1].kind == |lex|::TOK_IDENT && small.tokens[3].kind == |lex|::TOK_MOVE && small.tokens[6].kind == |lex|::TOK_IDENT
+        && small.tokens[9].kind == |lex|::TOK_MOVE);
+    require_true(|lex|::lex_slice("machine move // name\n (x: u64) {}", ts));
+    require_true(ts.tokens[2].kind == |lex|::TOK_IDENT && ts.tokens[2].start == 8 && ts.tokens[3].kind == |lex|::TOK_LPAREN);
+}
+
 machine lex_keyword_prefixes_and_retired(
     ts: @mutable |lex|::TokenStream
 )

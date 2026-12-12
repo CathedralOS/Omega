@@ -1861,6 +1861,20 @@ data LexStep [copy] {
     end: u64;
 }
 
+// Resolve the contextual prefix after trivia has been skipped. A call or
+// qualified path starts with a name, while `move place` still consumes it.
+machine resolve_call_name(
+    previous: @mutable Token
+) {
+    match previous.kind == TOK_MOVE {
+        true -> {
+            previous.kind = TOK_IDENT;
+        },
+        _ -> {
+        }
+    };
+}
+
 public machine lex_slice(
     src: @[u8],
     ts: @mutable TokenStream
@@ -1886,6 +1900,13 @@ public machine lex_slice(
                         transition count < 4095 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
                             true -> {
                                 let next: u64 = count + 1;
+                                match count > 0 && (st.kind == TOK_LPAREN || st.kind == TOK_COLON2) {
+                                    true -> {
+                                        resolve_call_name(@mutable ts.tokens[count]);
+                                    },
+                                    _ -> {
+                                    }
+                                };
                                 ts.tokens[next].kind = st.kind;
                                 ts.tokens[next].start = st.start;
                                 ts.tokens[next].len = end_pos - st.start;
@@ -2821,9 +2842,17 @@ public machine lex_slice_small(
                 let end_pos: u64 = st.end;
                 transition st.status {
                     0u8 -> {
-                        transition ts.count < 127 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
+                        let count: u64 = ts.count;
+                        transition count < 127 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
                             true -> {
-                                let next: u64 = ts.count + 1;
+                                let next: u64 = count + 1;
+                                match count > 0 && (st.kind == TOK_LPAREN || st.kind == TOK_COLON2) {
+                                    true -> {
+                                        resolve_call_name(@mutable ts.tokens[count]);
+                                    },
+                                    _ -> {
+                                    }
+                                };
                                 ts.tokens[next].kind = st.kind;
                                 ts.tokens[next].start = st.start;
                                 ts.tokens[next].len = end_pos - st.start;
