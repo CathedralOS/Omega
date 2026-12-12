@@ -169,16 +169,20 @@ impl Signature {
             return self.clone();
         }
         let limit = len as u32;
-        let ctor_cut = self.constructors.partition_point(|&(idx, _)| idx < limit);
-        let constructors = if ctor_cut == self.constructors.len() {
+        let constructors = if self
+            .constructors
+            .last()
+            .is_none_or(|&(last, _)| last < limit)
+        {
             Arc::clone(&self.constructors)
         } else {
+            let ctor_cut = self.constructors.partition_point(|&(idx, _)| idx < limit);
             Arc::new(self.constructors[..ctor_cut].to_vec())
         };
-        let rec_cut = self.recursors.partition_point(|&(idx, _)| idx < limit);
-        let recursors = if rec_cut == self.recursors.len() {
+        let recursors = if self.recursors.last().is_none_or(|&(last, _)| last < limit) {
             Arc::clone(&self.recursors)
         } else {
+            let rec_cut = self.recursors.partition_point(|&(idx, _)| idx < limit);
             Arc::new(self.recursors[..rec_cut].to_vec())
         };
         let declarations = if let Some(base) = &self.base {
@@ -213,20 +217,12 @@ impl Signature {
 
     #[inline]
     pub(crate) fn get_constructor(&self, index: u32) -> Option<&ConstructorInfo> {
-        let slot = self
-            .constructors
-            .binary_search_by_key(&index, |&(key, _)| key)
-            .ok()?;
-        Some(&self.constructors[slot].1)
+        lookup_sorted_entry(&self.constructors, index)
     }
 
     #[inline]
     pub(crate) fn get_recursor(&self, index: u32) -> Option<&RecursorInfo> {
-        let slot = self
-            .recursors
-            .binary_search_by_key(&index, |&(key, _)| key)
-            .ok()?;
-        Some(&self.recursors[slot].1)
+        lookup_sorted_entry(&self.recursors, index)
     }
 
     pub fn len(&self) -> usize {
@@ -262,6 +258,27 @@ impl Signature {
     pub(crate) fn register_recursor(&mut self, index: u32, info: RecursorInfo) {
         insert_sorted(Arc::make_mut(&mut self.recursors), index, info);
     }
+}
+
+#[inline]
+fn lookup_sorted_entry<T>(entries: &[(u32, T)], index: u32) -> Option<&T> {
+    let &(first, _) = entries.first()?;
+    if index < first {
+        return None;
+    }
+    if index == first {
+        return Some(&entries[0].1);
+    }
+    let last_slot = entries.len() - 1;
+    let last = entries[last_slot].0;
+    if index > last {
+        return None;
+    }
+    if index == last {
+        return Some(&entries[last_slot].1);
+    }
+    let slot = entries.binary_search_by_key(&index, |&(key, _)| key).ok()?;
+    Some(&entries[slot].1)
 }
 
 fn insert_sorted<T>(entries: &mut Vec<(u32, T)>, index: u32, value: T) {
@@ -536,7 +553,9 @@ pub(crate) fn declaration_assumption_closure(
     walk_assumption_closure(arena, declarations, roots, &[], |index| {
         assumptions.push(index);
     });
-    assumptions.sort_unstable();
+    if assumptions.len() > 1 && !assumptions.is_sorted() {
+        assumptions.sort_unstable();
+    }
     assumptions
 }
 
@@ -632,7 +651,9 @@ pub fn assumption_closure(arena: &TermArena, signature: &Signature, roots: &[u32
     walk_assumption_closure(arena, signature.declarations(), [], roots, |index| {
         assumptions.push(index);
     });
-    assumptions.sort_unstable();
+    if assumptions.len() > 1 && !assumptions.is_sorted() {
+        assumptions.sort_unstable();
+    }
     assumptions
 }
 
