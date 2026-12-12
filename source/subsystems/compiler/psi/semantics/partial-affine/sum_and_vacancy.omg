@@ -325,13 +325,6 @@ public machine select_active_sum_case(
             selected_case_index: cases.length
         };
         transition {
-            path_index == moved_paths.length && selected == 0u64 -> select_unique_admitted_case(cases, admitted_case_mask),
-            path_index == moved_paths.length && selected > 0u64 ->
-                CaseSelectionResult {
-                    status: CASE_SELECT_OK,
-                    selected_case_id: cases[selected - 1u64].case_id,
-                    selected_case_index: selected - 1u64
-                },
             path_index < moved_paths.length -> {
                 let path: |core|::PathSlice = moved_paths[path_index];
                 transition {
@@ -363,7 +356,12 @@ public machine select_active_sum_case(
                     }
                 }
             },
-            _ -> invalid
+            selected == 0u64 -> select_unique_admitted_case(cases, admitted_case_mask),
+            _ -> CaseSelectionResult {
+                    status: CASE_SELECT_OK,
+                    selected_case_id: cases[selected - 1u64].case_id,
+                    selected_case_index: selected - 1u64
+                }
         }
     }
 
@@ -374,10 +372,7 @@ public machine select_active_sum_case(
         requires cases.length <= MAX_SUM_CASES
         reaches none
     {
-        let admitted: u64 = match cases.length > 0u64 {
-            true -> admitted_case_mask & (0xFFFF_FFFF_FFFF_FFFFu64 >>(64u64 - cases.length)),
-            false -> 0u64
-        };
+        let admitted: u64 = |core|::requested_positions(cases.length, true, admitted_case_mask);
         let index: u64 = |integer|::trailing_zeros_u64(admitted);
         match index < cases.length && admitted == |core|::bit_u64(index) {
             true -> CaseSelectionResult {

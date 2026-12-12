@@ -305,45 +305,20 @@ fn visit(
                 }
                 return Some(count);
             }
-            let mut touched = moved
-                .iter()
-                .map(|path| match path.get(depth)? {
-                    StructuralPathSegment::FixedIndex(index) if index < length => Some(*index),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            touched.sort_unstable();
-            touched.dedup();
-            if !emit && regions.is_none() {
-                count = usize::try_from(*length).ok()?.checked_sub(touched.len())?;
-            }
-            let requested = if let Some(regions) = regions {
-                let mut req = regions
-                    .iter()
-                    .map(|path| match path.get(depth)? {
-                        StructuralPathSegment::FixedIndex(index) if index < length => Some(*index),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                req.sort_unstable();
-                req.dedup();
-                req
-            } else {
-                touched
+            // Nested paths for one array element are contiguous. Count
+            // untouched elements without enumerating a potentially huge array.
+            let same_element = |left: &Vec<StructuralPathSegment>,
+                                right: &Vec<StructuralPathSegment>| {
+                left.get(depth) == right.get(depth)
             };
-            let indexes = (0..if emit && regions.is_none() {
-                *length
-            } else {
-                0
-            })
-                .rev()
-                .chain(
-                    requested
-                        .into_iter()
-                        .rev()
-                        .filter(|_| regions.is_some() || !emit),
-                );
-            for index in indexes {
+            if !emit && regions.is_none() {
+                let touched = moved.chunk_by(same_element).count();
+                count = usize::try_from(*length).ok()?.checked_sub(touched)?;
+                if count > max_residuals {
+                    return None;
+                }
+            }
+            let mut visit_element = |index| {
                 count = count.checked_add(child(
                     types,
                     *element,
@@ -356,8 +331,20 @@ fn visit(
                     emit,
                     admitted_case,
                 )?)?;
-                if count > max_residuals {
-                    return None;
+                (count <= max_residuals).then_some(())
+            };
+            if emit && regions.is_none() {
+                for index in (0..*length).rev() {
+                    visit_element(index)?;
+                }
+            } else {
+                // The typed projection check already validated both sets of
+                // indices, including moves outside a requested region.
+                for group in regions.unwrap_or(moved).chunk_by(same_element).rev() {
+                    let StructuralPathSegment::FixedIndex(index) = group[0].get(depth)? else {
+                        return None;
+                    };
+                    visit_element(*index)?;
                 }
             }
         }
