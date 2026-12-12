@@ -1516,6 +1516,8 @@ public machine check_slice_write_inst(
 }
 
 public machine check_io_inst(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
@@ -1524,6 +1526,7 @@ public machine check_io_inst(
     let arg2: u64 = ins.imm >> 8;
     transition {
         ins.dst == 0 || ins.dst >= 1024 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+        ins.imm == |psi|::IO_CONSOLE_READ_BYTE -> check_byte_read(prog, ir, ins, idx, cs),
         io_kind == |psi|::IO_READ_IN -> record(ins.dst, 0, 65536, cs),
         io_kind == |psi|::IO_WRITE_OUT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> check_write(ins, idx, ins.dst, ins.arg0, cs),
         io_kind == |psi|::IO_IN_GET && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> check_get(ins, idx, ins.dst, ins.arg0, 65536, cs),
@@ -1539,6 +1542,29 @@ public machine check_io_inst(
         (io_kind == |psi|::IO_FS_READ_AT || io_kind == |psi|::IO_FS_WRITE_AT) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && arg2 > 0 && arg2 < 1024 ->
             record(ins.dst, 0, 0, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+    }
+    // There is no ordinary callee for the intrinsic. Enforce the blocking
+    // effect here, without inventing a scalar interval for the returned sum.
+    machine check_byte_read(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> bool {
+        let did: u64 = |psi|::data_decl_id(ins.type_id);
+        transition {
+            idx >= |psi|::MAX_INSTS || ins.arg0 != 0 || ins.arg1 != 0 || ins.dst == 0 || ins.dst >= |psi|::MAX_VALS || ir.vals[ins.dst].type_id != ins.type_id || did == 0 || did >= |arena|::MAX_DECLS || did > prog.decl_count || prog.decls[did].kind != |arena|::DECL_DATA || (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 || prog.decls[did].member_count != 3 || prog.decls[did].byte_size != 8 ->
+                |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            (ir.inst_flags[idx] & (|psi|::INST_ACK_BLOCK | |psi|::INST_ACK_BLOCK_MUST)) != |psi|::INST_ACK_BLOCK ->
+                |cint|::reject(cs, |cst|::CHK_ACK_MISSING, idx, ins.src_tok),
+            (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0 -> |cint|::reject(cs, |cst|::CHK_CRASH_LINEAR_LEAK, idx, ins.src_tok),
+            (cs.infer_flags & 8) == 0 && (cs.ceil_op_flags & |arena|::EFF_BLOCKS) == 0 -> |cint|::reject(cs, |cst|::CHK_EFFECT_BLOCKS, idx, ins.src_tok),
+            _ -> {
+                cs.derived_op_flags = cs.derived_op_flags | |arena|::EFF_BLOCKS;
+                true
+            }
+        }
     }
     machine check_write(
         ins: |psi|::Inst,

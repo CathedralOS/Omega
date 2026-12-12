@@ -136,7 +136,7 @@ machine dispatch_check_inst(
             35 -> |cdom|::check_slice_len_inst(prog, ir, ins, idx, cs), // OP_SLICE_LEN
             36 -> |cdom|::check_slice_read_inst(prog, ir, ins, idx, cs), // OP_SLICE_READ
             37 -> |cdom|::check_make_slice_inst(prog, ir, ins, idx, cs), // OP_MAKE_SLICE
-            38 -> |cdom|::check_io_inst(ins, idx, cs), // OP_IO_CALL
+            38 -> |cdom|::check_io_inst(prog, ir, ins, idx, cs), // OP_IO_CALL
             39 -> |cari|::check_neg_inst(prog, ins, idx, cs), // OP_NEG_TRAP
             40 -> |cari|::check_bit_not_inst(prog, ins, idx, cs), // OP_BIT_NOT
             41 -> |cari|::check_bitwise_inst(prog, ins, idx, false, cs), // OP_BIT_XOR

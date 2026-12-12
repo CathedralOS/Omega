@@ -210,7 +210,7 @@ machine classify_path_call_kind(
 {
     // 1=ProcessExit, 2=Con::write, 3=Con::write_line, 4=Err::write, 5=Err::write_line,
     // 6=Con::write_byte, 7=Con::read_line, 8=Squash::new, 9=Squash::elim,
-    // 10=Simd, 13=sys_bnd, 14=ActivationClaim, 15=IntFromFloat, 0=normal.
+    // 10=Simd, 13=sys_bnd, 14=ActivationClaim, 15=IntFromFloat, 16=Con::read_byte, 0=normal.
     transition {
         |lcor|::span_eq(src, base_s, base_l, "Console") -> cls_con(src, op_s, op_l),
         |lcor|::span_eq(src, base_s, base_l, "ErrorConsole") -> cls_err(src, op_s, op_l),
@@ -260,6 +260,7 @@ machine classify_path_call_kind(
             |lcor|::span_eq(src, op_s, op_l, "write_line") -> 3,
             |lcor|::span_eq(src, op_s, op_l, "write_byte") -> 6,
             |lcor|::span_eq(src, op_s, op_l, "read_line") -> 7,
+            |lcor|::span_eq(src, op_s, op_l, "read_byte") -> 16,
             _ -> 0
         }
     }
@@ -545,6 +546,18 @@ public machine lower_path_call(
                 _ -> lower_sys_bnd_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir)
             },
         14 -> lower_act_claim_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, ir),
+        16 -> {
+            let result: u16 = console_byte_type(src, prog, ts, ir.decl_id, arg_i, base);
+            transition {
+                result == |psi|::TY_NONE ->
+                    lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir),
+                arg_i >= |lex|::TOK_LAST || |lcor|::tok_kind(ts, arg_i) != |lex|::TOK_RPAREN -> |lcor|::err_expr_d(ir, 156, pos),
+                _ -> {
+                    let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_IO_CALL, result, 0, 0, |psi|::IO_CONSOLE_READ_BYTE, pos, ir);
+                    |lcor|::ExprResult { val_id: vid, type_id: result, next_tok: arg_i + 1 }
+                }
+            }
+        },
         15 -> lower_int_from_float_call(src, prog, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         _ ->
             match akind > 0 {
@@ -552,6 +565,76 @@ public machine lower_path_call(
                 _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
             }
     }
+    // Only a qualified call through the system package gets the intrinsic.
+    // Resolve its nominal result independently of the caller's expected type.
+    machine console_byte_type(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        owner: u64,
+        arg_i: u64,
+        base: u64
+    ) -> u16
+        terminates?
+    {
+        transition owner > 0 && owner < |arena|::MAX_DECLS && arg_i >= 8 && arg_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg_i - 8) == |lex|::TOK_PIPE {
+            true -> {
+                let file: u64 = prog.decls[owner].file_id;
+                let start: u64 = |lcor|::tok_abs_start(ts, arg_i - 7, base);
+                let len: u64 = |lcor|::tok_len(ts, arg_i - 7);
+                let dep: u64 = |arena|::find_file_import(src, prog, file, start, len);
+                let target: u64 = |arena|::resolve_file_alias(src, prog, file, start, len);
+                transition dep > 0 && dep < |arena|::MAX_IMPORTS && target > 0 && |lcor|::span_eq(
+                        src,
+                        prog.mods.imp_root_start[dep],
+                        prog.mods.imp_root_len[dep],
+                        "system"
+                    ) && |ptab|::canon_span_eq_lit(src, prog.mods.imp_rel_start[dep], prog.mods.imp_rel_len[dep], "console.omg") {
+                    true -> find_byte_read(src, prog, target, 1),
+                    _ -> |psi|::TY_NONE
+                }
+            },
+            _ -> |psi|::TY_NONE
+        }
+        machine find_byte_read(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            target: u64,
+            did: u64
+        ) -> u16
+            terminates?
+        {
+            transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                true -> {
+                    let decl: |ptab|::Decl = prog.decls[did];
+                    let v: u64 = decl.first_member;
+                    transition {
+                        decl.file_id != target || !|lcor|::span_eq(src, decl.name_start, decl.name_len, "ByteRead") ->
+                            find_byte_read(src, prog, target, did + 1),
+                        |lcor|::is_sum_decl(prog, did) && decl.byte_size == 8 && decl.member_count == 3 && v < |arena|::MAX_VARIANTS - 2 -> {
+                            let eof: |ptab|::Variant = prog.variants[v];
+                            let byte: |ptab|::Variant = prog.variants[v + 1];
+                            let err: |ptab|::Variant = prog.variants[v + 2];
+                            match eof.tag == 0 && eof.field_count == 0 && |lcor|::span_eq(src, eof.name_start, eof.name_len, "Eof") && byte.tag == 1
+                                    && byte.field_count == 1 && byte.payload_size == 4 && byte.payload_align == 4 && |lcor|::span_eq(
+                                    src,
+                                    byte.name_start,
+                                    byte.name_len,
+                                    "Byte"
+                                ) && byte.first_field < |arena|::MAX_MEMBERS && prog.members[byte.first_field].type_id == |psi|::TY_I32 && err.tag == 2
+                                    && err.field_count == 0 && |lcor|::span_eq(src, err.name_start, err.name_len, "Error") {
+                                true -> |psi|::TY_DATA_BASE + (did as u16),
+                                _ -> |psi|::TY_NONE
+                            }
+                        },
+                        _ -> |psi|::TY_NONE
+                    }
+                },
+                _ -> |psi|::TY_NONE
+            }
+        }
+    }
+
     machine is_user_console_call(
         src: @[u8],
         prog: @|pops|::ProgramArena,

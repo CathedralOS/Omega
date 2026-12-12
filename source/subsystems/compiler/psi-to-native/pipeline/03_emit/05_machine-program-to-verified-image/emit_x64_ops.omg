@@ -2193,6 +2193,8 @@ public machine emit_io_call(
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |psi|::MAX_VALS || ins.arg1 > |psi|::MAX_VALS || ins.dst > |psi|::MAX_VALS -> false,
+        ins.imm == |psi|::IO_CONSOLE_READ_BYTE && abi == |obuf|::ABI_SYSV64 && ins.dst > 0 && ins.arg0 == 0 && ins.arg1 == 0 && |psi|::is_data_type(ins.type_id) && call_sret_off >= 8 ->
+            read_byte_linux(out, plan, vb, ins.dst, call_sret_off),
         is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, plan, vb, ins, is_byte, is_line, is_error, abi == |obuf|::ABI_MACOS_X64),
         // The remaining operations call Windows imports or fixed PE runtime stubs.
         abi != |obuf|::ABI_WIN64 -> false,
@@ -2221,6 +2223,26 @@ public machine emit_io_call(
         out.has_dll_import = 1;
         out.dll_imp_mask = out.dll_imp_mask | (1u64 << (imp_id as u8));
         ok
+    }
+    machine read_byte_linux(
+        out: @mutable |obuf|::OutputBuffer,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        dst: u64,
+        slot: u64
+    ) -> bool
+        requires vb <= 16777216, dst <= |psi|::MAX_VALS, slot >= 8
+    {
+        // Clear the entire sum, then read(0, &result.value, 1). A short
+        // read of zero already has the Eof tag. Negative errno maps to Error.
+        push_u8(out, 49) && push_u8(out, 192) // xor eax,eax
+            && emit_rbp_byte(out, 137, slot) && emit_rbp_reg_byte(out, 141, 181, slot - 4) && push_u8(out, 49) && push_u8(out, 255) // xor edi,edi
+            && push_u8(out, 186) && push_u32_le(out, 1) && push_u8(out, 15) && push_u8(out, 5) // syscall
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192) // test rax,rax
+            && push_u8(out, 121) && push_u8(out, 2) // jns +2
+            && push_u8(out, 176) && push_u8(out, 2) // mov al,2
+            && push_u8(out, 136) && push_u8(out, 70) && push_u8(out, 252) // mov [rsi-4],al
+            && emit_rbp_byte(out, 141, slot) && emit_rbp_byte(out, 137, val_off(plan, vb, dst))
     }
     machine do_con_io_sysv(
         out: @mutable |obuf|::OutputBuffer,

@@ -3645,6 +3645,7 @@ public machine rec_io_call_reach(
         _ -> 0
     };
     let fb_r: u64 = match {
+        ins.imm == |psi|::IO_CONSOLE_READ_BYTE -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardInput"),
         is_econ -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardError"),
         is_con || ins.imm == |psi|::IO_CONSOLE_WRITE || ins.imm == |psi|::IO_CONSOLE_WRITE_LINE -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardOutput"),
         _ -> 0
@@ -3691,7 +3692,7 @@ public machine rec_io_call_std_reach(
     let is_con: bool = tl > 0 && |sa_cor|::span_eq(psrc, ts, tl, "Console");
     match {
         is_econ -> (1u64 << (|sa_cor|::STD_BIT_ERR_CONSOLE as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDERR as u64)),
-        is_con && ml > 0 && (|sa_cor|::span_eq(psrc, ms, ml, "read_line") || |sa_cor|::span_eq(psrc, ms, ml, "read_byte")) ->
+        ins.imm == |psi|::IO_CONSOLE_READ_BYTE || (is_con && ml > 0 && (|sa_cor|::span_eq(psrc, ms, ml, "read_line") || |sa_cor|::span_eq(psrc, ms, ml, "read_byte"))) ->
             (1u64 << (|sa_cor|::STD_BIT_CONSOLE as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDIN as u64)),
         is_con -> (1u64 << (|sa_cor|::STD_BIT_CONSOLE as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDOUT as u64)),
         ins.imm == |psi|::IO_CONSOLE_WRITE || ins.imm == |psi|::IO_CONSOLE_WRITE_LINE -> (1u64 << (|sa_cor|::STD_BIT_STDOUT as u64)),
@@ -3842,7 +3843,8 @@ public machine rec_const_sys_call_reach(
     {
         let op_r: u64 = |sa_cor|::rec_find_bnd_op_reach(psrc, prog, ts, tl, ms, ml);
         let fb_r: u64 = match {
-            is_con && |sa_cor|::span_eq(psrc, ms, ml, "read_line") -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardInput"),
+            is_con && (|sa_cor|::span_eq(psrc, ms, ml, "read_line") || |sa_cor|::span_eq(psrc, ms, ml, "read_byte")) ->
+                |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardInput"),
             is_con -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardOutput"),
             is_econ -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardError"),
             is_cmd -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "ProcessArguments"),

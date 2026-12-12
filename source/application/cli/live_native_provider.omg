@@ -343,11 +343,12 @@ public machine resume_host_calls(
     storage: @mutable |memory|::PsiMemArena,
     environment: @mutable |psi_host|::PsiHostEnv
 ) -> |psi_host|::PsiHostRunResult
-    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardOutput + |process_authority|::StandardError
+    blocks?
+    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
     mutable session: NativeProviderSession;
-    let finished: |psi_host|::PsiHostRunResult = resume_with_session(module, suspended, state, storage, environment, @mutable session);
+    let finished: |psi_host|::PsiHostRunResult = blocks? resume_with_session(module, suspended, state, storage, environment, @mutable session);
     match module.has_native_provider_calls {
         true -> NativeProviderExecution::finish(@mutable session),
         _ -> {
@@ -396,15 +397,27 @@ machine resume_with_session(
     environment: @mutable |psi_host|::PsiHostEnv,
     session: @mutable NativeProviderSession
 ) -> |psi_host|::PsiHostRunResult
-    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardOutput + |process_authority|::StandardError
+    blocks?
+    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
     transition {
+        suspended.outcome == |wire|::PSI_OUTCOME_PAUSED && |psi_host|::input_pending(environment) -> {
+            let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
+            let resumed: |psi_host|::PsiHostRunResult = match observed {
+                |console|::ByteRead::Byte { value } -> |psi_host|::psi_resume_after_byte(module, suspended, state, storage, environment, 1, value as u8),
+                |console|::ByteRead::Eof -> |psi_host|::psi_resume_after_byte(module, suspended, state, storage, environment, 0, 0),
+                |console|::ByteRead::Error -> |psi_host|::psi_resume_after_byte(module, suspended, state, storage, environment, 2, 0)
+            };
+            transition {
+                _ -> blocks? resume_with_session(module, resumed, state, storage, environment, session)
+            }
+        },
         suspended.outcome == |wire|::PSI_OUTCOME_PAUSED && |psi_host|::output_pending(environment) -> {
             forward_output(state, environment);
             let resumed: |psi_host|::PsiHostRunResult = |psi_host|::psi_resume_after_output(module, suspended, state, storage, environment);
             transition {
-                _ -> resume_with_session(module, resumed, state, storage, environment, session)
+                _ -> blocks? resume_with_session(module, resumed, state, storage, environment, session)
             }
         },
         module.has_native_provider_calls && suspended.host_err == |psi_host|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE -> {
@@ -447,7 +460,7 @@ machine resume_with_session(
                         environment
                     );
                     transition resumed.steps_used > suspended.steps_used {
-                        true -> resume_with_session(module, resumed, state, storage, environment, session),
+                        true -> blocks? resume_with_session(module, resumed, state, storage, environment, session),
                         _ -> resumed
                     }
                 },
