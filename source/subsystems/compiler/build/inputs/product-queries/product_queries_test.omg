@@ -1,0 +1,229 @@
+use checked_sources.omg as cs;
+use product_queries.omg as pq;
+
+public trait ProductQueriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Mirrors all 4 tests in `product_queries.rs::tests`, plus `with_named_source`,
+// `resolved_edges`, and `validate_frontier`.
+public machine test_product_query_dependencies_and_custody()
+    satisfies ProductQueriesTests::run
+    crashes? Trap
+{
+    // Alias pool: "first"(0..5), "second"(5..11), "kit"(11..14), "library"(14..21), "other_alias"(21..32)
+    let pool: [u8; 32] = "firstsecondkitlibraryother_alias";
+
+    // 1. joining_shared_package_sources_rejects_different_commits_of_the_same_tree.
+    let same_commit: [|pq|::GraphPackageCustodyRow; 2] = [
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 1u64,
+            root_dir_id: 10u64,
+            content_digest: 500u64,
+            has_resolution: true,
+            resolution_commit: 111u64,
+            resolution_tree: 222u64
+        },
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 2u64,
+            package_id: 1u64,
+            root_dir_id: 10u64,
+            content_digest: 500u64,
+            has_resolution: true,
+            resolution_commit: 111u64,
+            resolution_tree: 222u64
+        }
+    ];
+    let diff_commit: [|pq|::GraphPackageCustodyRow; 2] = [
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 1u64,
+            root_dir_id: 10u64,
+            content_digest: 500u64,
+            has_resolution: true,
+            resolution_commit: 111u64,
+            resolution_tree: 222u64
+        },
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 2u64,
+            package_id: 1u64,
+            root_dir_id: 10u64,
+            content_digest: 500u64,
+            has_resolution: true,
+            resolution_commit: 333u64,
+            resolution_tree: 222u64
+        }
+    ];
+    require_true(|pq|::check_shared_source_consistency(@same_commit[..]) == |pq|::QUERY_OK);
+    require_true(|pq|::check_shared_source_consistency(@diff_commit[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
+
+    // 2. a_product_query_selects_the_alias_in_the_requesting_sources_scope.
+    let prod_deps: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 11u64, alias_len: 3u64, root_role: |pq|::ROLE_PACKAGE, root_package: 1u64, has_immutable_resolution: true }];
+    let build_deps: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 11u64, alias_len: 3u64, root_role: |pq|::ROLE_PACKAGE, root_package: 2u64, has_immutable_resolution: true }];
+    let empty_deps: [|pq|::QueryDependencyRow; 0] = [];
+    let m_none: |pq|::MountedLookup = |pq|::lookup_mounted_dependency(@pool[..], |pq|::SCOPE_BUILD, @prod_deps[..], @empty_deps[..], 11u64, 3u64);
+    require_true(!m_none.found);
+    let m_build: |pq|::MountedLookup = |pq|::lookup_mounted_dependency(@pool[..], |pq|::SCOPE_BUILD, @prod_deps[..], @build_deps[..], 11u64, 3u64);
+    require_true(m_build.found && m_build.root_package == 2u64);
+    let m_prod: |pq|::MountedLookup = |pq|::lookup_mounted_dependency(@pool[..], |pq|::SCOPE_PRODUCT, @prod_deps[..], @build_deps[..], 11u64, 3u64);
+    require_true(m_prod.found && m_prod.root_package == 1u64);
+
+    // 3. query_graphs_require_consistent_shared_source_custody (changed bytes, same root dir with different pkg id, dup alias).
+    let changed_bytes: [|pq|::GraphPackageCustodyRow; 2] = [
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 1u64,
+            root_dir_id: 20u64,
+            content_digest: 10u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        },
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 2u64,
+            package_id: 1u64,
+            root_dir_id: 20u64,
+            content_digest: 99u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        }
+    ];
+    let same_dir_diff_pkg: [|pq|::GraphPackageCustodyRow; 2] = [
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 1u64,
+            root_dir_id: 20u64,
+            content_digest: 10u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        },
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 2u64,
+            package_id: 2u64,
+            root_dir_id: 20u64,
+            content_digest: 10u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        }
+    ];
+    require_true(|pq|::check_shared_source_consistency(@changed_bytes[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
+    require_true(|pq|::check_shared_source_consistency(@same_dir_diff_pkg[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
+
+    let dup_alias: [|pq|::QueryDependencyRow; 2] = [
+        |pq|::QueryDependencyRow {
+            alias_start: 0u64,
+            alias_len: 5u64,
+            root_role: |pq|::ROLE_PACKAGE,
+            root_package: 1u64,
+            has_immutable_resolution: true
+        },
+        |pq|::QueryDependencyRow {
+            alias_start: 0u64,
+            alias_len: 5u64,
+            root_role: |pq|::ROLE_PACKAGE,
+            root_package: 1u64,
+            has_immutable_resolution: true
+        }
+    ];
+    let no_grants: [|pq|::OriginalAliasGrant; 0] = [];
+    require_true(|pq|::validate_query_dependencies(@pool[..], false, @no_grants[..], |pq|::PURPOSE_PRODUCT, @dup_alias[..]) == |pq|::QUERY_ERR_ALIAS_EMPTY_OR_DUP);
+
+    // 4. query_dependencies_cannot_replace_an_admitted_product_alias.
+    let grants: [|pq|::OriginalAliasGrant; 1] = [|pq|::OriginalAliasGrant { purpose: |pq|::PURPOSE_PRODUCT, alias_start: 14u64, alias_len: 7u64, target_package: 2u64 }];
+    let ok_dep: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 14u64, alias_len: 7u64, root_role: |pq|::ROLE_PACKAGE, root_package: 2u64, has_immutable_resolution: true }];
+    let wrong_alias: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 21u64, alias_len: 11u64, root_role: |pq|::ROLE_PACKAGE, root_package: 2u64, has_immutable_resolution: true }];
+    let wrong_target: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 14u64, alias_len: 7u64, root_role: |pq|::ROLE_PACKAGE, root_package: 3u64, has_immutable_resolution: true }];
+    require_true(|pq|::validate_query_dependencies(@pool[..], true, @grants[..], |pq|::PURPOSE_PRODUCT, @ok_dep[..]) == |pq|::QUERY_OK);
+    require_true(|pq|::validate_query_dependencies(@pool[..], true, @grants[..], |pq|::PURPOSE_PRODUCT, @wrong_alias[..]) == |pq|::QUERY_ERR_ADMITTED_ALIAS_MISMATCH);
+    require_true(|pq|::validate_query_dependencies(@pool[..], true, @grants[..], |pq|::PURPOSE_PRODUCT, @wrong_target[..]) == |pq|::QUERY_ERR_ADMITTED_ALIAS_MISMATCH);
+
+    // with_named_source, resolved_edges, and validate_frontier.
+    require_true(|pq|::validate_named_query_source(true, 1u64, |pq|::ROLE_PACKAGE, 1u64, |pq|::ROLE_PACKAGE, @same_commit[..]) == |pq|::QUERY_OK);
+    require_true(|pq|::validate_named_query_source(true, 1u64, |pq|::ROLE_PACKAGE, 2u64, |pq|::ROLE_PACKAGE, @same_commit[..]) == |pq|::QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH);
+    require_true(|pq|::validate_resolved_edges(@build_deps[..], @prod_deps[..]) == |pq|::QUERY_OK);
+    let missing_res: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 11u64, alias_len: 3u64, root_role: |pq|::ROLE_PACKAGE, root_package: 2u64, has_immutable_resolution: false }];
+    require_true(|pq|::validate_resolved_edges(@missing_res[..], @prod_deps[..]) == |pq|::QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION);
+
+    require_true(|pq|::validate_query_frontier_entry(|pq|::FrontierEntryCheck {
+        is_under_default_root: false,
+        is_in_query_graph: false,
+        is_under_core_root: false,
+        is_installed_source: false,
+        is_foreign_dep_build_file: false
+    }) == |pq|::QUERY_ERR_FRONTIER_ESCAPES);
+    require_true(|pq|::validate_query_frontier_entry(|pq|::FrontierEntryCheck {
+        is_under_default_root: false,
+        is_in_query_graph: true,
+        is_under_core_root: false,
+        is_installed_source: false,
+        is_foreign_dep_build_file: true
+    }) == |pq|::QUERY_ERR_DEPENDENCY_BUILD_ENTRY);
+    require_true(|pq|::validate_query_frontier_entry(|pq|::FrontierEntryCheck {
+        is_under_default_root: false,
+        is_in_query_graph: true,
+        is_under_core_root: false,
+        is_installed_source: false,
+        is_foreign_dep_build_file: false
+    }) == |pq|::QUERY_OK);
+}
+
+// Mirrors `checked_sources.rs::tests::source_seal_binds_the_exact_frozen_owner_without_claiming_a_verdict`
+// plus `accepted_semantic_binding` and `package_build_handoff`.
+public machine test_checked_source_custody_seal_and_handoff()
+    satisfies ProductQueriesTests::run
+    crashes? Trap
+{
+    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
+        source_file_count: 3u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 7u64,
+        has_base_commitment: false,
+        base_commitment_digest: 0u64
+    };
+    let unowned_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 1001u64, false, 0u8, 0u64, 0u64, 0u64, 0u64);
+    require_true(|cs|::custody_require_owner(unowned_seal, 1001u64) == |cs|::CUSTODY_OK);
+    require_true(|cs|::custody_require_owner(unowned_seal, 1002u64) == |cs|::CUSTODY_ERR_WRONG_OWNER);
+    require_true(!unowned_seal.has_package_subject && unowned_seal.toolchain_source_count == 0u64);
+
+    let h_err: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(unowned_seal, true, 5u64);
+    require_true(h_err.status == |cs|::CUSTODY_ERR_NO_PACKAGE_SUBJECT);
+
+    let pkg_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 2001u64, true, |pq|::PURPOSE_BUILD, 42u64, 88u64, 99u64, 2u64);
+    let h_no_target: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, false, 0u64);
+    require_true(h_no_target.status == |cs|::CUSTODY_ERR_NO_SELECTED_TARGET);
+    let h_ok: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, true, 5u64);
+    require_true(h_ok.status == |cs|::CUSTODY_OK && h_ok.root_package == 42u64 && h_ok.purpose == |pq|::PURPOSE_BUILD && h_ok.target_profile == 5u64
+        && h_ok.closure_digest == 88u64 && h_ok.consumption_commitment_digest == 99u64);
+
+    let bindings: [|cs|::SemanticBindingRow; 2] = [
+        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
+        |cs|::SemanticBindingRow { role: 2u8, binding_id: 502u64 }
+    ];
+    let b1: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 2u8);
+    require_true(b1.found && b1.binding_id == 502u64);
+    let b_miss: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 9u8);
+    require_true(!b_miss.found);
+}

@@ -1,0 +1,187 @@
+// Pre-build (`BuildSourceCustody`) and final checked (`CheckedSourceCustody`)
+// source-consumption custody sealing and handoff checks.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_consumption/checked_sources.rs`.
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_WRONG_OWNER: u8 = 1u8;
+public const CUSTODY_ERR_NO_PACKAGE_SUBJECT: u8 = 2u8;
+public const CUSTODY_ERR_NO_SELECTED_TARGET: u8 = 3u8;
+public const CUSTODY_ERR_NO_CHECKED_PURPOSE: u8 = 4u8;
+
+public data BuildSourceCustody [copy] {
+    source_file_count: u64;
+    has_build_execution_profile: bool;
+    build_execution_profile: u64;
+    has_base_commitment: bool;
+    base_commitment_digest: u64;
+}
+
+public data CheckedSourceCustody [copy] {
+    owner_identity: u64;
+    build: BuildSourceCustody;
+    has_package_purpose: bool;
+    package_purpose: u8;
+    has_package_subject: bool;
+    package_root: u64;
+    closure_digest: u64;
+    consumption_commitment_digest: u64;
+    toolchain_source_count: u64;
+}
+
+public data SemanticBindingRow [copy] {
+    role: u8;
+    binding_id: u64;
+}
+
+public data SemanticBindingLookup [copy] {
+    found: bool;
+    binding_id: u64;
+}
+
+public data HandoffBuildResult [copy] {
+    status: u8;
+    root_package: u64;
+    purpose: u8;
+    target_profile: u64;
+    has_build_execution_profile: bool;
+    build_execution_profile: u64;
+    closure_digest: u64;
+    consumption_commitment_digest: u64;
+}
+
+// Mirrors `BuildSourceCustody::seal`.
+public machine seal_source_custody(
+    build: BuildSourceCustody,
+    owner_identity: u64,
+    has_package_inputs: bool,
+    package_purpose: u8,
+    package_root: u64,
+    closure_digest: u64,
+    consumption_commitment_digest: u64,
+    toolchain_source_count: u64
+) -> CheckedSourceCustody {
+    CheckedSourceCustody {
+        owner_identity: owner_identity,
+        build: build,
+        has_package_purpose: has_package_inputs,
+        package_purpose: match has_package_inputs {
+            true -> package_purpose,
+            _ -> 0u8
+        },
+        has_package_subject: has_package_inputs,
+        package_root: match has_package_inputs {
+            true -> package_root,
+            _ -> 0u64
+        },
+        closure_digest: match has_package_inputs {
+            true -> closure_digest,
+            _ -> 0u64
+        },
+        consumption_commitment_digest: match has_package_inputs {
+            true -> consumption_commitment_digest,
+            _ -> 0u64
+        },
+        toolchain_source_count: toolchain_source_count
+    }
+}
+
+// Mirrors `CheckedSourceCustody::require_owner`.
+public machine custody_require_owner(
+    custody: CheckedSourceCustody,
+    program_owner_identity: u64
+) -> u8 {
+    match custody.owner_identity == program_owner_identity {
+        true -> CUSTODY_OK,
+        _ -> CUSTODY_ERR_WRONG_OWNER
+    }
+}
+
+// Mirrors `CheckedSourceCustody::accepted_semantic_binding`.
+public machine custody_find_semantic_binding(
+    bindings: @[SemanticBindingRow],
+    role: u8
+) -> SemanticBindingLookup {
+    walk(bindings, role, 0u64)
+    machine walk(
+        bindings: @[SemanticBindingRow],
+        role: u8,
+        idx: u64
+    ) -> SemanticBindingLookup
+        requires idx <= bindings.length
+        terminates by bindings.length - idx
+    {
+        transition idx == bindings.length {
+            true -> SemanticBindingLookup { found: false, binding_id: 0u64 },
+            _ -> {
+                let row: SemanticBindingRow = bindings[idx];
+                transition row.role == role {
+                    true -> SemanticBindingLookup { found: true, binding_id: row.binding_id },
+                    _ -> walk(bindings, role, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CheckedSourceCustody::package_build_handoff`.
+public machine custody_build_handoff(
+    custody: CheckedSourceCustody,
+    has_selected_target: bool,
+    selected_target: u64
+) -> HandoffBuildResult {
+    transition !custody.has_package_subject {
+        true ->
+            HandoffBuildResult {
+                status: CUSTODY_ERR_NO_PACKAGE_SUBJECT,
+                root_package: 0u64,
+                purpose: 0u8,
+                target_profile: 0u64,
+                has_build_execution_profile: false,
+                build_execution_profile: 0u64,
+                closure_digest: 0u64,
+                consumption_commitment_digest: 0u64
+            },
+        _ -> {
+            transition !has_selected_target {
+                true ->
+                    HandoffBuildResult {
+                        status: CUSTODY_ERR_NO_SELECTED_TARGET,
+                        root_package: 0u64,
+                        purpose: 0u8,
+                        target_profile: 0u64,
+                        has_build_execution_profile: false,
+                        build_execution_profile: 0u64,
+                        closure_digest: 0u64,
+                        consumption_commitment_digest: 0u64
+                    },
+                _ -> {
+                    transition !custody.has_package_purpose {
+                        true ->
+                            HandoffBuildResult {
+                                status: CUSTODY_ERR_NO_CHECKED_PURPOSE,
+                                root_package: 0u64,
+                                purpose: 0u8,
+                                target_profile: 0u64,
+                                has_build_execution_profile: false,
+                                build_execution_profile: 0u64,
+                                closure_digest: 0u64,
+                                consumption_commitment_digest: 0u64
+                            },
+                        _ ->
+                            HandoffBuildResult {
+                                status: CUSTODY_OK,
+                                root_package: custody.package_root,
+                                purpose: custody.package_purpose,
+                                target_profile: selected_target,
+                                has_build_execution_profile: custody.build.has_build_execution_profile,
+                                build_execution_profile: custody.build.build_execution_profile,
+                                closure_digest: custody.closure_digest,
+                                consumption_commitment_digest: custody.consumption_commitment_digest
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

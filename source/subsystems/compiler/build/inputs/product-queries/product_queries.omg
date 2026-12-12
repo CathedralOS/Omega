@@ -1,0 +1,390 @@
+// Product query dependency validation, shared-source custody agreement,
+// scope-based mount lookup, and query frontier validation.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/product_queries/product_queries.rs`.
+
+public const ROLE_PACKAGE: u8 = 0u8;
+public const ROLE_APPLICATION: u8 = 1u8;
+public const ROLE_WORKSPACE: u8 = 2u8;
+public const ROLE_SHARED_LIBRARY: u8 = 3u8;
+
+public const SCOPE_PRODUCT: u8 = 0u8;
+public const SCOPE_BUILD: u8 = 1u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const QUERY_OK: u8 = 0u8;
+public const QUERY_ERR_ALIAS_EMPTY_OR_DUP: u8 = 1u8;
+public const QUERY_ERR_NOT_PACKAGE: u8 = 2u8;
+public const QUERY_ERR_ADMITTED_ALIAS_MISMATCH: u8 = 3u8;
+public const QUERY_ERR_SHARED_SOURCE_DISAGREE: u8 = 4u8;
+public const QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH: u8 = 5u8;
+public const QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION: u8 = 6u8;
+public const QUERY_ERR_FRONTIER_ESCAPES: u8 = 7u8;
+public const QUERY_ERR_DEPENDENCY_BUILD_ENTRY: u8 = 8u8;
+
+public data OriginalAliasGrant [copy] {
+    purpose: u8;
+    alias_start: u64;
+    alias_len: u64;
+    target_package: u64;
+}
+
+public data QueryDependencyRow [copy] {
+    alias_start: u64;
+    alias_len: u64;
+    root_role: u8;
+    root_package: u64;
+    has_immutable_resolution: bool;
+}
+
+// One package source custody record inside a graph (either original, named,
+// Product dependency, or Build dependency). Two graphs sharing the same
+// `package_id` OR the same `root_dir_id` must agree on `(package_id,
+// content_digest, resolution_commit_digest, resolution_tree_digest)`.
+public data GraphPackageCustodyRow [copy] {
+    graph_id: u64;
+    package_id: u64;
+    root_dir_id: u64;
+    content_digest: u64;
+    has_resolution: bool;
+    resolution_commit: u64;
+    resolution_tree: u64;
+}
+
+public data MountedLookup [copy] {
+    found: bool;
+    index: u64;
+    root_package: u64;
+}
+
+public data FrontierEntryCheck [copy] {
+    is_under_default_root: bool;
+    is_in_query_graph: bool;
+    is_under_core_root: bool;
+    is_installed_source: bool;
+    is_foreign_dep_build_file: bool;
+}
+
+machine bytes_equal(
+    pool: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool {
+    transition a_len != b_len {
+        true -> false,
+        _ -> {
+            transition a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
+                true -> walk(pool, a_start, b_start, a_len, 0u64),
+                _ -> false
+            }
+        }
+    }
+    machine walk(
+        pool: @[u8],
+        a_start: u64,
+        b_start: u64,
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= len
+        requires a_start <= pool.length
+        requires len <= pool.length - a_start
+        requires b_start <= pool.length
+        requires len <= pool.length - b_start
+        terminates by len - idx
+    {
+        transition idx == len {
+            true -> true,
+            _ -> {
+                transition pool[a_start + idx] != pool[b_start + idx] {
+                    true -> false,
+                    _ -> walk(pool, a_start, b_start, len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_duplicate_alias_before(
+    pool: @[u8],
+    deps: @[QueryDependencyRow],
+    pos: u64,
+    alias_start: u64,
+    alias_len: u64
+) -> bool
+    requires pos <= deps.length
+{
+    walk(pool, deps, pos, alias_start, alias_len, 0u64)
+    machine walk(
+        pool: @[u8],
+        deps: @[QueryDependencyRow],
+        pos: u64,
+        alias_start: u64,
+        alias_len: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= pos
+        requires pos <= deps.length
+        terminates by pos - idx
+    {
+        transition idx == pos {
+            true -> false,
+            _ -> {
+                let prev: QueryDependencyRow = deps[idx];
+                transition bytes_equal(pool, prev.alias_start, prev.alias_len, alias_start, alias_len) {
+                    true -> true,
+                    _ -> walk(pool, deps, pos, alias_start, alias_len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine original_target_matches(
+    pool: @[u8],
+    grants: @[OriginalAliasGrant],
+    purpose: u8,
+    alias_start: u64,
+    alias_len: u64,
+    expected_package: u64
+) -> bool {
+    walk(pool, grants, purpose, alias_start, alias_len, expected_package, 0u64)
+    machine walk(
+        pool: @[u8],
+        grants: @[OriginalAliasGrant],
+        purpose: u8,
+        alias_start: u64,
+        alias_len: u64,
+        expected_package: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= grants.length
+        terminates by grants.length - idx
+    {
+        transition idx == grants.length {
+            true -> false,
+            _ -> {
+                let g: OriginalAliasGrant = grants[idx];
+                transition g.purpose == purpose && bytes_equal(pool, g.alias_start, g.alias_len, alias_start, alias_len) {
+                    true -> {
+                        g.target_package == expected_package
+                    },
+                    _ -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors alias/role/original-grant validation in `ProductQueryInputs::new`
+// and `ProductQueryInputs::with_prepared_build_dependencies`.
+public machine validate_query_dependencies(
+    pool: @[u8],
+    has_original: bool,
+    original_grants: @[OriginalAliasGrant],
+    purpose: u8,
+    deps: @[QueryDependencyRow]
+) -> u8 {
+    walk(pool, has_original, original_grants, purpose, deps, 0u64)
+    machine walk(
+        pool: @[u8],
+        has_original: bool,
+        original_grants: @[OriginalAliasGrant],
+        purpose: u8,
+        deps: @[QueryDependencyRow],
+        idx: u64
+    ) -> u8
+        requires idx <= deps.length
+        terminates by deps.length - idx
+    {
+        transition idx == deps.length {
+            true -> QUERY_OK,
+            _ -> {
+                let dep: QueryDependencyRow = deps[idx];
+                let a_start: u64 = dep.alias_start;
+                let a_len: u64 = dep.alias_len;
+                transition a_len == 0u64 || has_duplicate_alias_before(pool, deps, idx, a_start, a_len) {
+                    true -> QUERY_ERR_ALIAS_EMPTY_OR_DUP,
+                    _ -> {
+                        transition dep.root_role != ROLE_PACKAGE {
+                            true -> QUERY_ERR_NOT_PACKAGE,
+                            _ -> {
+                                transition has_original && !original_target_matches(pool, original_grants, purpose, a_start, a_len, dep.root_package) {
+                                    true -> QUERY_ERR_ADMITTED_ALIAS_MISMATCH,
+                                    _ -> walk(pool, has_original, original_grants, purpose, deps, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine custody_rows_agree(
+    a: GraphPackageCustodyRow,
+    b: GraphPackageCustodyRow
+) -> bool {
+    let shared: bool = a.package_id == b.package_id || a.root_dir_id == b.root_dir_id;
+    transition !shared {
+        true -> true,
+        _ -> {
+            a.package_id == b.package_id && a.root_dir_id == b.root_dir_id && a.content_digest == b.content_digest && a.has_resolution == b.has_resolution
+                && (!a.has_resolution || (a.resolution_commit == b.resolution_commit && a.resolution_tree == b.resolution_tree))
+        }
+    }
+}
+
+machine check_row_against_rest(
+    rows: @[GraphPackageCustodyRow],
+    i: u64,
+    j: u64
+) -> u8
+    requires i < rows.length
+    requires j <= rows.length
+    terminates by rows.length - j
+{
+    transition j == rows.length {
+        true -> QUERY_OK,
+        _ -> {
+            let a: GraphPackageCustodyRow = rows[i];
+            let b: GraphPackageCustodyRow = rows[j];
+            transition a.graph_id != b.graph_id && !custody_rows_agree(a, b) {
+                true -> QUERY_ERR_SHARED_SOURCE_DISAGREE,
+                _ -> check_row_against_rest(rows, i, j + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ProductQueryInputs::with_consistent_sources` +
+// `PackageCompilationInputs::require_same_shared_product_sources` across all
+// mounted graphs (including git commit/tree identity checks).
+public machine check_shared_source_consistency(
+    rows: @[GraphPackageCustodyRow]
+) -> u8 {
+    outer(rows, 0u64)
+    machine outer(
+        rows: @[GraphPackageCustodyRow],
+        i: u64
+    ) -> u8
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i == rows.length {
+            true -> QUERY_OK,
+            _ -> {
+                let res: u8 = check_row_against_rest(rows, i, i + 1u64);
+                transition res != QUERY_OK {
+                    true -> res,
+                    _ -> outer(rows, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProductQueryInputs::with_named_source`.
+public machine validate_named_query_source(
+    has_original: bool,
+    original_root: u64,
+    original_role: u8,
+    named_root: u64,
+    named_role: u8,
+    custody_rows: @[GraphPackageCustodyRow]
+) -> u8 {
+    transition has_original && (original_root != named_root || original_role != named_role) {
+        true -> QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH,
+        _ -> check_shared_source_consistency(custody_rows)
+    }
+}
+
+// Mirrors `ProductQueryInputs::mounted_for`.
+public machine lookup_mounted_dependency(
+    pool: @[u8],
+    scope: u8,
+    product_deps: @[QueryDependencyRow],
+    build_deps: @[QueryDependencyRow],
+    alias_start: u64,
+    alias_len: u64
+) -> MountedLookup {
+    transition scope == SCOPE_BUILD {
+        true -> scan(pool, build_deps, alias_start, alias_len, 0u64),
+        _ -> scan(pool, product_deps, alias_start, alias_len, 0u64)
+    }
+    machine scan(
+        pool: @[u8],
+        deps: @[QueryDependencyRow],
+        alias_start: u64,
+        alias_len: u64,
+        idx: u64
+    ) -> MountedLookup
+        requires idx <= deps.length
+        terminates by deps.length - idx
+    {
+        transition idx == deps.length {
+            true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
+            _ -> {
+                let dep: QueryDependencyRow = deps[idx];
+                transition bytes_equal(pool, dep.alias_start, dep.alias_len, alias_start, alias_len) {
+                    true -> MountedLookup { found: true, index: idx, root_package: dep.root_package },
+                    _ -> scan(pool, deps, alias_start, alias_len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProductQueryInputs::resolved_edges` immutability requirement.
+public machine validate_resolved_edges(
+    build_deps: @[QueryDependencyRow],
+    product_deps: @[QueryDependencyRow]
+) -> u8 {
+    transition all_resolved(build_deps, 0u64) {
+        true -> {
+            transition all_resolved(product_deps, 0u64) {
+                true -> QUERY_OK,
+                _ -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
+            }
+        },
+        _ -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
+    }
+    machine all_resolved(
+        deps: @[QueryDependencyRow],
+        idx: u64
+    ) -> bool
+        requires idx <= deps.length
+        terminates by deps.length - idx
+    {
+        transition idx == deps.length {
+            true -> true,
+            _ -> {
+                transition !deps[idx].has_immutable_resolution {
+                    true -> false,
+                    _ -> all_resolved(deps, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProductQueryInputs::validate_frontier`.
+public machine validate_query_frontier_entry(
+    entry: FrontierEntryCheck
+) -> u8 {
+    let allowed: bool = entry.is_under_default_root || entry.is_in_query_graph || entry.is_under_core_root || entry.is_installed_source;
+    transition !allowed {
+        true -> QUERY_ERR_FRONTIER_ESCAPES,
+        _ -> {
+            transition entry.is_foreign_dep_build_file {
+                true -> QUERY_ERR_DEPENDENCY_BUILD_ENTRY,
+                _ -> QUERY_OK
+            }
+        }
+    }
+}
