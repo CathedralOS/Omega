@@ -1,6 +1,80 @@
 //! Call-site Boolean specialization, invocation summary lookup, and actual-argument substitution.
 
 use super::*;
+use semantic_vocabulary::{ScalarTerm, ScalarType, ValueId};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A clear known bit means unknown. A known bit with a clear value means false.
+#[derive(Clone, Copy, Default)]
+struct BooleanWord {
+    known: u64,
+    true_values: u64,
+}
+
+/// Nested calls share the work allowance but each invocation has its own
+/// bindings. The argument table already stores sorted, unique formal IDs.
+pub(super) struct CallInputs<'a> {
+    pub(super) machine: MachineId,
+    arguments: &'a [(ValueId, ScalarTerm)],
+    first: BooleanWord,
+    additional: Box<[BooleanWord]>,
+    remaining: &'a AtomicUsize,
+}
+
+impl<'a> CallInputs<'a> {
+    fn capture(
+        machine: MachineId,
+        arguments: &'a [(ValueId, ScalarTerm)],
+        remaining: &'a AtomicUsize,
+        evaluate: impl Fn(&ScalarTerm) -> Option<bool>,
+    ) -> Option<Self> {
+        let mut first = BooleanWord::default();
+        let mut additional: Box<[BooleanWord]> = Box::default();
+        for (position, (_, actual)) in arguments.iter().enumerate() {
+            let Some(value) = evaluate(actual) else {
+                continue;
+            };
+            let word = if position < 64 {
+                &mut first
+            } else {
+                if additional.is_empty() {
+                    let count = arguments.len().div_ceil(64) - 1;
+                    additional = vec![BooleanWord::default(); count].into_boxed_slice();
+                }
+                &mut additional[position / 64 - 1]
+            };
+            let mask = 1u64 << (position % 64);
+            word.known |= mask;
+            if value {
+                word.true_values |= mask;
+            }
+        }
+        if first.known == 0 && additional.is_empty() {
+            return None;
+        }
+        Some(Self {
+            machine,
+            arguments,
+            first,
+            additional,
+            remaining,
+        })
+    }
+
+    fn boolean(&self, formal: ValueId) -> Option<bool> {
+        let position = self
+            .arguments
+            .binary_search_by_key(&formal, |(key, _)| *key)
+            .ok()?;
+        let word = if position < 64 {
+            &self.first
+        } else {
+            self.additional.get(position / 64 - 1)?
+        };
+        let mask = 1u64 << (position % 64);
+        (word.known & mask != 0).then_some(word.true_values & mask != 0)
+    }
+}
 
 /// A known Boolean may remove possible lenders. All other observations and
 /// obligations still come from the general summary.
@@ -62,26 +136,22 @@ fn specialized_result(general: Arc<Summary>, mut checked: Arc<Summary>) -> Arc<S
 }
 
 impl<'a> DescriptorDataflow<'a> {
-    pub(super) fn call_boolean(
-        &self,
-        machine: MachineId,
-        term: &semantic_vocabulary::ScalarTerm,
-    ) -> Option<bool> {
-        if term.scalar_type() != semantic_vocabulary::ScalarType::Boolean {
+    pub(super) fn call_boolean(&self, machine: MachineId, term: &ScalarTerm) -> Option<bool> {
+        if term.scalar_type() != ScalarType::Boolean {
             return None;
         }
-        let Some(inputs) = &self.call_inputs else {
+        let Some(inputs) = self.call_inputs.filter(|inputs| inputs.machine == machine) else {
             return term.boolean_value();
         };
-        if inputs.machine != machine {
-            return term.boolean_value();
+        if let ScalarTerm::Value { id, .. } = term {
+            return inputs.boolean(*id);
         }
+        static TRUE: ScalarTerm = ScalarTerm::Boolean(true);
+        static FALSE: ScalarTerm = ScalarTerm::Boolean(false);
         crate::substitution::substitute_scalar_term_values_with(term, &|formal| {
             inputs
-                .values
-                .binary_search_by_key(&formal, |entry| entry.0)
-                .ok()
-                .map(|i| &inputs.values[i].1)
+                .boolean(formal)
+                .map(|value| if value { &TRUE } else { &FALSE })
         })
         .boolean_value()
     }
@@ -108,19 +178,17 @@ impl<'a> DescriptorDataflow<'a> {
         {
             return general;
         }
-        let inputs: Vec<_> = call
-            .scalar_arguments
-            .iter()
-            .filter_map(|(formal, actual)| {
-                Some((
-                    *formal,
-                    semantic_vocabulary::ScalarTerm::Boolean(self.call_boolean(caller, actual)?),
-                ))
+        let allowance = AtomicUsize::new(DATAFLOW_CALL_DEPTH_LIMIT);
+        let remaining = self
+            .call_inputs
+            .map_or(&allowance, |inputs| inputs.remaining);
+        let Some(inputs) =
+            CallInputs::capture(callee, &call.scalar_arguments, remaining, |actual| {
+                self.call_boolean(caller, actual)
             })
-            .collect();
-        if inputs.is_empty() {
+        else {
             return general;
-        }
+        };
         let Some(body) = self.machine(callee) else {
             return general;
         };
@@ -131,12 +199,7 @@ impl<'a> DescriptorDataflow<'a> {
         {
             return general;
         }
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let allowance = AtomicUsize::new(DATAFLOW_CALL_DEPTH_LIMIT);
-        let remaining = self
-            .call_inputs
-            .as_ref()
-            .map_or(&allowance, |inputs| inputs.remaining);
+
         if remaining
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 count.checked_sub(1)
@@ -152,11 +215,7 @@ impl<'a> DescriptorDataflow<'a> {
             self.slot_kind,
         );
         specialized.follows_current_returns = self.follows_current_returns;
-        specialized.call_inputs = Some(CallInputs {
-            machine: callee,
-            values: inputs,
-            remaining,
-        });
+        specialized.call_inputs = Some(&inputs);
         let Some(checked) = specialized.summary(callee, depth) else {
             return general;
         };
@@ -719,6 +778,89 @@ impl<'a> DescriptorDataflow<'a> {
 #[cfg(test)]
 mod specialization_tests {
     use super::*;
+
+    fn boolean_formal(formal: ValueId) -> ScalarTerm {
+        ScalarTerm::Value {
+            id: formal,
+            scalar_type: ScalarType::Boolean,
+        }
+    }
+
+    #[test]
+    fn boolean_masks_follow_sorted_positions_across_word_boundaries() {
+        let machine = MachineId::new(1).unwrap();
+        let allowance = AtomicUsize::new(1);
+        let mut arguments: Vec<_> = (0..130)
+            .map(|position| {
+                let formal = ValueId::new(10 + 3 * position).unwrap();
+                (formal, boolean_formal(formal))
+            })
+            .collect();
+        assert!(
+            CallInputs::capture(machine, &arguments, &allowance, ScalarTerm::boolean_value)
+                .is_none()
+        );
+        arguments[129].1 = ScalarTerm::Boolean(false);
+        let late_only =
+            CallInputs::capture(machine, &arguments, &allowance, ScalarTerm::boolean_value)
+                .unwrap();
+        assert_eq!(late_only.boolean(arguments[0].0), None);
+        assert_eq!(late_only.boolean(arguments[129].0), Some(false));
+        arguments[129].1 = boolean_formal(arguments[129].0);
+
+        arguments[0].1 = ScalarTerm::Boolean(false);
+        arguments[63].1 = ScalarTerm::Boolean(true);
+        let inputs =
+            CallInputs::capture(machine, &arguments, &allowance, ScalarTerm::boolean_value)
+                .unwrap();
+        assert!(inputs.additional.is_empty());
+        assert_eq!(inputs.boolean(arguments[0].0), Some(false));
+        assert_eq!(inputs.boolean(arguments[63].0), Some(true));
+        assert_eq!(inputs.boolean(arguments[64].0), None);
+        assert_eq!(inputs.boolean(ValueId::new(11).unwrap()), None);
+
+        arguments[64].1 = ScalarTerm::Boolean(false);
+        arguments[129].1 = ScalarTerm::Boolean(true);
+        let inputs =
+            CallInputs::capture(machine, &arguments, &allowance, ScalarTerm::boolean_value)
+                .unwrap();
+        assert_eq!(inputs.additional.len(), 2);
+        for (formal, actual) in &arguments {
+            assert_eq!(inputs.boolean(*formal), actual.boolean_value());
+        }
+    }
+
+    #[test]
+    fn nested_boolean_inputs_are_scoped_to_their_machine() {
+        let caller = MachineId::new(1).unwrap();
+        let callee = MachineId::new(2).unwrap();
+        let formal = ValueId::new(9).unwrap();
+        let arguments = [(formal, ScalarTerm::Boolean(false))];
+        let allowance = AtomicUsize::new(2);
+        let inputs =
+            CallInputs::capture(caller, &arguments, &allowance, ScalarTerm::boolean_value).unwrap();
+        let mut analysis = DescriptorDataflow::new(&[], &[] as &[DescriptorMachine]);
+        analysis.call_inputs = Some(&inputs);
+        assert_eq!(
+            analysis.call_boolean(caller, &boolean_formal(formal)),
+            Some(false)
+        );
+        assert_eq!(analysis.call_boolean(callee, &boolean_formal(formal)), None);
+
+        let nested = [(
+            formal,
+            ScalarTerm::BooleanNot {
+                operand: Box::new(boolean_formal(formal)),
+            },
+        )];
+        let forwarded = CallInputs::capture(callee, &nested, inputs.remaining, |actual| {
+            analysis.call_boolean(caller, actual)
+        })
+        .unwrap();
+        assert_eq!(forwarded.boolean(formal), Some(true));
+        assert_eq!(inputs.boolean(formal), Some(false));
+        assert!(std::ptr::eq(inputs.remaining, forwarded.remaining));
+    }
 
     fn slot(positions: &[usize]) -> DescriptorResultSlot {
         DescriptorResultSlot {

@@ -144,6 +144,55 @@ public machine test_summary_adoption()
     assert_true(|ss|::classify_summary_adoption(maximum, |ss|::SummaryHeight::NoStates, 0u64, absent) == |ss|::SummaryAdoption::Reuse);
 }
 
+public machine test_boolean_argument_masks()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
+    mutable formals: [u64; 130];
+    fill_formals(@mutable formals[..], 0u64);
+    let empty: |ss|::BooleanWord = |ss|::BooleanWord { known: 0u64, true_values: 0u64 };
+    mutable words: [|ss|::BooleanWord; 3] = [empty, empty, empty];
+    let unknown: |ss|::BooleanInput = |ss|::BooleanInput::Unknown;
+    let known_false: |ss|::BooleanInput = |ss|::BooleanInput::KnownFalse;
+    let known_true: |ss|::BooleanInput = |ss|::BooleanInput::KnownTrue;
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], formals[0u64]) == unknown);
+    |ss|::record_boolean_input(@mutable words[..1u64], 0u64, false);
+    |ss|::record_boolean_input(@mutable words[..1u64], 63u64, true);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..1u64], formals[0u64]) == known_false);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..1u64], formals[63u64]) == known_true);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..1u64], formals[64u64]) == unknown);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], 11u64) == unknown);
+    assert_true(|ss|::call_boolean_input(1u64, 2u64, @formals[..], @words[..], formals[0u64]) == unknown);
+
+    assert_true(|ss|::call_boolean_input(0u64, 0u64, @formals[..], @words[..], formals[0u64]) == unknown);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], 0u64) == unknown);
+
+    |ss|::record_boolean_input(@mutable words[..], 64u64, false);
+    |ss|::record_boolean_input(@mutable words[..], 129u64, true);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], formals[64u64]) == known_false);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], formals[128u64]) == unknown);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], formals[129u64]) == known_true);
+    |ss|::record_boolean_input(@mutable words[..], 129u64, false);
+    assert_true(|ss|::call_boolean_input(1u64, 1u64, @formals[..], @words[..], formals[129u64]) == known_false);
+
+    machine fill_formals(
+        formals: @mutable [u64],
+        index: u64
+    )
+        requires index <= formals.length && formals.length == 130u64
+        terminates by formals.length - index
+    {
+        transition index < formals.length {
+            true -> {
+                formals[index] = 10u64 + 3u64 * index;
+                fill_formals(formals, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
 public machine test_result_specialization()
     satisfies DescriptorDataflowStatesSummariesTests::run
     crashes? Trap
