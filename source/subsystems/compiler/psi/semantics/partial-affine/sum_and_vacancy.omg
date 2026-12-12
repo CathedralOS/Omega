@@ -1,8 +1,8 @@
 /*
 Semantics/partial-affine/sum_and_vacancy.omg:
 1:1 Omega port of strict sortedness + prefix-free validation,
-`structural_region_is_vacant` preflight (overlap check + binary-search exact
-match), and `Sum`/`Mixed` active-case selection and common/payload residual
+`structural_region_is_vacant` preflight (overlap and exact coverage),
+and `Sum`/`Mixed` active-case selection and common/payload residual
 partitioning from `source-rust/subsystems/compiler/psi/semantics/src/structural/partial_affine.rs`.
 */
 
@@ -188,46 +188,8 @@ public machine static_paths_overlap(
     |core|::path_starts_with(segments, left, right) || |core|::path_starts_with(segments, right, left)
 }
 
-machine binary_search_path_slices(
-    segments: @[|core|::PathSeg],
-    sorted_paths: @[|core|::PathSlice],
-    target: |core|::PathSlice,
-    low_index: u64,
-    remaining_span: u64
-) -> bool
-    requires segments.length <= MAX_SEGMENT_BUFFER && low_index <= sorted_paths.length && remaining_span <= sorted_paths.length - low_index
-    reaches none
-    terminates by remaining_span
-{
-    match remaining_span == 0u64 {
-        true -> false,
-        false -> {
-            let remaining_minus_one: u64 = remaining_span - 1u64;
-            let half_span: u64 = remaining_span / 2u64;
-            match half_span <= remaining_minus_one && half_span < sorted_paths.length - low_index {
-                true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    let order: i8 = compare_path_slices(segments, sorted_paths[middle_index], target);
-                    transition order == 0i8 {
-                        true -> true,
-                        _ -> {
-                            transition order < 0i8 {
-                                true -> binary_search_path_slices(segments, sorted_paths, target, middle_index + 1u64, remaining_minus_one - half_span),
-                                _ -> binary_search_path_slices(segments, sorted_paths, target, low_index, half_span)
-                            }
-                        }
-                    }
-                },
-                false -> false
-            }
-        }
-    }
-}
-
-/// 1:1 port of `structural_region_is_vacant`'s preflight over flat sorted `missing_paths`:
-/// - refuses (`VACANCY_REFUSED_OVERLAP`) if any missing path overlaps `region` without being a descendant;
-/// - returns `VACANCY_EXACT_MATCH` via binary search if `region` itself is listed in `missing_paths`;
-/// - otherwise returns `VACANCY_CHECK_CHILDREN` to check the typed complement of descendants.
+/// Invalid spans, missing ancestors and competing cases prevent a
+/// vacancy proof even when another entry matches the region exactly.
 public machine check_region_vacancy_preflight(
     segments: @[|core|::PathSeg],
     missing_paths: @[|core|::PathSlice],
@@ -236,37 +198,71 @@ public machine check_region_vacancy_preflight(
     requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
-    transition has_non_descendant_overlap(segments, missing_paths, region, 0u64) {
-        true -> VACANCY_REFUSED_OVERLAP,
-        _ -> {
-            transition binary_search_path_slices(segments, missing_paths, region, 0u64, missing_paths.length) {
-                true -> VACANCY_EXACT_MATCH,
-                _ -> VACANCY_CHECK_CHILDREN
-            }
-        }
+    transition {
+        region.start > segments.length -> VACANCY_REFUSED_OVERLAP,
+        region.len > segments.length - region.start -> VACANCY_REFUSED_OVERLAP,
+        _ -> scan_missing(segments, missing_paths, region, 0u64, false)
     }
 
-    machine has_non_descendant_overlap(
+    machine scan_missing(
         segments: @[|core|::PathSeg],
         missing_paths: @[|core|::PathSlice],
         region: |core|::PathSlice,
-        path_index: u64
-    ) -> bool
+        path_index: u64,
+        exact_match: bool
+    ) -> u32
         requires segments.length <= MAX_SEGMENT_BUFFER && path_index <= missing_paths.length
+        requires region.start <= segments.length && region.len <= segments.length - region.start
         reaches none
         terminates by missing_paths.length - path_index
     {
-        transition path_index < missing_paths.length {
-            true -> {
-                let absent_path: |core|::PathSlice = missing_paths[path_index];
-                let overlaps: bool = static_paths_overlap(segments, absent_path, region);
-                let is_descendant: bool = |core|::path_starts_with(segments, absent_path, region);
-                transition overlaps && (!is_descendant) {
-                    true -> true,
-                    _ -> has_non_descendant_overlap(segments, missing_paths, region, path_index + 1u64)
+        transition {
+            path_index < missing_paths.length -> {
+                let absent: |core|::PathSlice = missing_paths[path_index];
+                transition {
+                    absent.start > segments.length -> VACANCY_REFUSED_OVERLAP,
+                    absent.len > segments.length - absent.start -> VACANCY_REFUSED_OVERLAP,
+                    _ -> {
+                        let coverage: u32 = classify_path(segments, region, absent, 0u64);
+                        transition coverage == VACANCY_REFUSED_OVERLAP {
+                            true -> VACANCY_REFUSED_OVERLAP,
+                            _ -> scan_missing(segments, missing_paths, region, path_index + 1u64, exact_match || coverage == VACANCY_EXACT_MATCH)
+                        }
+                    }
                 }
             },
-            _ -> false
+            exact_match -> VACANCY_EXACT_MATCH,
+            _ -> VACANCY_CHECK_CHILDREN
+        }
+    }
+
+    machine classify_path(
+        segments: @[|core|::PathSeg],
+        region: |core|::PathSlice,
+        absent: |core|::PathSlice,
+        depth: u64
+    ) -> u32
+        requires segments.length <= MAX_SEGMENT_BUFFER
+        requires region.start <= segments.length && region.len <= segments.length - region.start
+        requires absent.start <= segments.length && absent.len <= segments.length - absent.start
+        requires depth <= region.len && depth <= absent.len
+        reaches none
+        terminates by region.len - depth
+    {
+        transition {
+            depth == region.len && depth == absent.len -> VACANCY_EXACT_MATCH,
+            depth == absent.len -> VACANCY_REFUSED_OVERLAP,
+            depth == region.len -> VACANCY_CHECK_CHILDREN,
+            _ -> {
+                let selected: |core|::PathSeg = segments[region.start + depth];
+                let missing: |core|::PathSeg = segments[absent.start + depth];
+                transition {
+                    selected.kind != missing.kind -> VACANCY_CHECK_CHILDREN,
+                    selected.id == missing.id -> classify_path(segments, region, absent, depth + 1u64),
+                    selected.kind == |core|::SEG_CASE -> VACANCY_REFUSED_OVERLAP,
+                    _ -> VACANCY_CHECK_CHILDREN
+                }
+            }
         }
     }
 }

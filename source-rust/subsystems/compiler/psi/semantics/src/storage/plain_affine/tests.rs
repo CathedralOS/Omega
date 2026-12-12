@@ -2570,6 +2570,73 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
 }
 
 #[test]
+fn vacancy_requires_exact_or_complete_disjoint_coverage() {
+    use terminal_psi::{StructuralPathSegment as Path, TerminalIdentityIndex as Identity};
+
+    let types = reconvergence_types();
+    let root = StructuralTypeId::new(1).unwrap();
+    let field_path = |identity| Path::Field(Identity(identity));
+    let vacant = |missing: &[Vec<Path>], region: &[Path]| {
+        crate::structural_region_is_vacant(&types, root, missing, region, &|_, _| false)
+    };
+    let missing = [
+        vec![field_path(1)],
+        vec![field_path(2), field_path(3)],
+        vec![field_path(2), field_path(4)],
+    ];
+    assert!(vacant(&missing, &[]));
+    assert!(!vacant(&missing[..2], &[]));
+    assert!(vacant(&missing, &[field_path(1)]));
+    assert!(vacant(&missing, &[field_path(2)]));
+    assert!(!vacant(&missing[..2], &[field_path(2)]));
+    assert!(!vacant(&missing, &[field_path(1), field_path(3)]));
+    assert!(!vacant(&missing, &[field_path(9)]));
+    let overlapping = [Vec::new(), vec![field_path(1)]];
+    assert!(!vacant(&overlapping, &[field_path(1)]));
+    assert!(vacant(&overlapping, &[]));
+}
+
+#[test]
+fn nested_vacancy_uses_case_evidence_for_the_receiving_path() {
+    use semantic_vocabulary::StructuralCaseId;
+    use terminal_psi::{
+        StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
+        TerminalIdentityIndex as Identity,
+    };
+    let mut types = reconvergence_types();
+    let selected = StructuralCaseId::new(1).unwrap();
+    types[1].shape = StructuralTypeShape::Mixed {
+        fields: types[1].shape.direct_fields().unwrap().to_vec(),
+        cases: vec![StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: selected,
+            identity: Identity(10),
+            fields: Vec::new(),
+        }],
+    };
+    let root = StructuralTypeId::new(1).unwrap();
+    let region = [Path::Field(Identity(1))];
+    let missing = [
+        vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
+        vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
+    ];
+    assert!(!crate::structural_region_is_vacant(
+        &types,
+        root,
+        &missing,
+        &region,
+        &|_, _| false,
+    ));
+    assert!(crate::structural_region_is_vacant(
+        &types,
+        root,
+        &missing,
+        &region,
+        &|path, case| path == region && case == selected,
+    ));
+}
+
+#[test]
 fn rebuilt_children_cannot_be_erased_as_an_absent_ancestor() {
     let types = reconvergence_types();
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
@@ -2697,6 +2764,14 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
         ],
     ];
     assert!(crate::partial_affine_residuals(&types, root, &conflicting, 2).is_none());
+    // A different case may occupy the same storage even after an exact match.
+    assert!(!crate::structural_region_is_vacant(
+        &types,
+        root,
+        &conflicting,
+        &payload[0],
+        &|_, _| false,
+    ));
 }
 
 #[test]
