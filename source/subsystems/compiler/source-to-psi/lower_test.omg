@@ -316,6 +316,31 @@ machine lower_named_fixed_record_layout(
     require_true(lower_plain(@files[..], prog, mono, 5, ts, ir) && |chk|::check_machine(prog, ir, @mutable cs));
 }
 
+machine lower_fixed_layout_integer_policies(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // The second field lands at byte two only if addition wraps at u8
+    // before the offset is widened. Byte 258 is outside the four-byte plan.
+    let wrapping: @[u8] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}Good satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:0}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:((254u8 +% 4u8) as u64)}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:2}}}machine main()->u64{mutable s:LayoutStorage<Hdr,Good>;s.a=7u8;s.a as u64}";
+    require_true(|index|::scan_file(wrapping, ts, prog));
+    let valid: u64 = find_last_machine_did(prog);
+    require_true(valid > 0 && lower_plain(wrapping, prog, mono, valid, ts, ir) && ir.ok);
+
+    // A fabricated zero quotient puts the first field at a valid offset.
+    // The invocation must fail before its plan can be committed.
+    let undefined: @[u8] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}Good satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:(0u64 / (schema.field_count - 2u64))}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:2}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:2}}}machine main()->u64{mutable s:LayoutStorage<Hdr,Good>;s.a=7u8;s.a as u64}";
+    require_true(|index|::scan_file(undefined, ts, prog));
+    let invalid: u64 = find_last_machine_did(prog);
+    require_true(invalid > 0 && !lower_plain(undefined, prog, mono, invalid, ts, ir) && !ir.ok);
+}
+
 machine lower_fixed_layout_contract_projection(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
