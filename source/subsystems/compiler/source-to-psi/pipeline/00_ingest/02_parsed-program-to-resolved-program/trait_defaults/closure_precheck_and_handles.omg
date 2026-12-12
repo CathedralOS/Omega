@@ -196,3 +196,56 @@ public machine plan_supplied_alias_owner_updates(
             }
     }
 }
+
+public data LazyMemberCopyPlan [copy] {
+    should_clone_existing: bool;
+    total_members_written: u64;
+}
+
+/*
+    Mirrors `synthesize_trait_defaults_with_selection`: keeps synthesized
+    defaults/equality rows in a separate delta buffer so conformances with zero
+    added rows never clone their authored `ConformanceMember::Machine` trees.
+*/
+public machine plan_conformance_member_rewrite(
+    existing_member_count: u64,
+    synthesized_count: u64
+) -> LazyMemberCopyPlan
+    requires existing_member_count <= 1000000u64 && synthesized_count <= 1000000u64
+{
+    match synthesized_count == 0u64 {
+        true -> LazyMemberCopyPlan { should_clone_existing: false, total_members_written: 0u64 },
+        false -> LazyMemberCopyPlan {
+                should_clone_existing: true,
+                total_members_written: existing_member_count + synthesized_count
+            }
+    }
+}
+
+public data RefinementPrecheckOutcome [copy] {
+    case MissingBase;
+    case ArityMismatch;
+    case ReadyToInstantiate;
+}
+
+/*
+    Validates base trait selection and type/lifetime arity in
+    `inherit_refinement_telescopes` before cloning the refinement declaration
+    or its lifetime arguments.
+*/
+public machine check_refinement_base_application(
+    has_base_trait: bool,
+    expected_types: u64,
+    actual_types: u64,
+    expected_lifetimes: u64,
+    actual_lifetimes: u64
+) -> RefinementPrecheckOutcome {
+    match has_base_trait {
+        false -> RefinementPrecheckOutcome::MissingBase,
+        true ->
+            match expected_types == actual_types && expected_lifetimes == actual_lifetimes {
+                true -> RefinementPrecheckOutcome::ReadyToInstantiate,
+                false -> RefinementPrecheckOutcome::ArityMismatch
+            }
+    }
+}
