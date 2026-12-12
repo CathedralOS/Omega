@@ -714,16 +714,20 @@ impl PackageCompilationInputs {
                     }
                 }
             }
-            match attached.binary_search_by_key(&package, |(existing, _)| *existing) {
-                Ok(index) => {
-                    attached[index].1 = description;
-                    errors.push(
-                        PackageCompilationInputError::DuplicateIndependentComponentDescription {
-                            package,
-                        },
-                    );
+            if attached.last().is_none_or(|(last, _)| *last < package) {
+                attached.push((package, description));
+            } else {
+                match attached.binary_search_by_key(&package, |(existing, _)| *existing) {
+                    Ok(existing_index) => {
+                        attached[existing_index].1 = description;
+                        errors.push(
+                            PackageCompilationInputError::DuplicateIndependentComponentDescription {
+                                package,
+                            },
+                        );
+                    }
+                    Err(insert_index) => attached.insert(insert_index, (package, description)),
                 }
-                Err(index) => attached.insert(index, (package, description)),
             }
         }
         if errors.is_empty() {

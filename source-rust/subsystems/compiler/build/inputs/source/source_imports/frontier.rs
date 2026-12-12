@@ -343,7 +343,8 @@ impl SourceStorage {
         frontier: &[(PathBuf, source_provenance::DependencyScope)],
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        let mut nested_by_root: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        let mut nested_by_root: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> =
+            std::collections::BTreeMap::new();
         let mut discovered = Vec::new();
         for (path, scope) in frontier {
             if *scope != source_provenance::DependencyScope::Product {
@@ -358,15 +359,12 @@ impl SourceStorage {
             {
                 continue;
             }
-            let excluded = match nested_by_root
-                .binary_search_by(|(existing_root, _)| existing_root.as_path().cmp(root.as_path()))
-            {
-                Ok(existing_index) => nested_by_root[existing_index].1.clone(),
-                Err(insert_index) => {
-                    let computed = self.nested_package_roots(&root, catalogue);
-                    nested_by_root.insert(insert_index, (root.clone(), computed.clone()));
-                    computed
-                }
+            let excluded = if let Some(existing) = nested_by_root.get(&root) {
+                existing.clone()
+            } else {
+                let computed = self.nested_package_roots(&root, catalogue);
+                nested_by_root.insert(root.clone(), computed.clone());
+                computed
             };
             let paths = self.package_roots.operator_family_sources(
                 &root,

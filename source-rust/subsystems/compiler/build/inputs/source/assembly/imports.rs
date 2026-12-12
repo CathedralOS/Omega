@@ -9,6 +9,7 @@ use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_admission::SourceResolutionStratum;
 use source_compiler::SourceInput;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 pub(super) fn load_imports(
@@ -53,12 +54,12 @@ pub(super) fn load_provider_sources(
     if providers.is_empty() {
         return Ok(());
     }
-    let mut queued: Vec<PathBuf> = Vec::new();
+    let mut queued: BTreeSet<PathBuf> = BTreeSet::new();
     loop {
         let mut added = false;
         for path in providers.required_source_paths(&storage.sources)? {
-            if let Err(slot) = queued.binary_search(&path) {
-                queued.insert(slot, path.clone());
+            if !queued.contains(&path) {
+                queued.insert(path.clone());
                 imports.seed(path, source_provenance::DependencyScope::Build);
                 added = true;
             }
