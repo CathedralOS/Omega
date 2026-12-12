@@ -356,16 +356,53 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
     let row_inv: [|ver|::IdentityFormationRow; 1] = [|ver|::IdentityFormationRow { declaration: 0u32, has_owner_identity: true, has_carrier_identity: true, origins_start: 0u32, origins_len: 1u32, carriers_len: 1u32 }];
     require_true(|ver|::validate_identity_formation_rows(@row_inv[..], @spans_bad[..], true, 1u64) == |ver|::VERIFY_ERR_INVALID_ORIGINS);
 
-    // Theorem citation strict ordering and O(log N) site range partition points.
-    let cits: [|ver|::TheoremCitationKey; 4] = [
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
+    // Theorem citation strict ordering and O(1)/O(log N) site range partition points.
+    let no_cits: [|ver|::TheoremCitationKey; 0] = [];
+    let r_empty: |ver|::CitationRange = |ver|::citation_range_for_site(@no_cits[..], 1u64, 1u64);
+    require_true(r_empty.start == 0u64 && r_empty.end == 0u64);
+
+    let one_cit: [|ver|::TheoremCitationKey; 1] = [|ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 }];
+    let r_one_hit: |ver|::CitationRange = |ver|::citation_range_for_site(@one_cit[..], 2u64, 5u64);
+    require_true(r_one_hit.start == 0u64 && r_one_hit.end == 1u64);
+    let r_one_lo: |ver|::CitationRange = |ver|::citation_range_for_site(@one_cit[..], 2u64, 4u64);
+    require_true(r_one_lo.start == 0u64 && r_one_lo.end == 0u64);
+    let r_one_hi: |ver|::CitationRange = |ver|::citation_range_for_site(@one_cit[..], 2u64, 6u64);
+    require_true(r_one_hi.start == 1u64 && r_one_hi.end == 1u64);
+
+    let all_same_cits: [|ver|::TheoremCitationKey; 3] = [
         |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
         |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 2u32 }
+    ];
+    let r_all: |ver|::CitationRange = |ver|::citation_range_for_site(@all_same_cits[..], 2u64, 5u64);
+    require_true(r_all.start == 0u64 && r_all.end == 3u64);
+
+    let two_cits: [|ver|::TheoremCitationKey; 2] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
         |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 }
     ];
+    let r_two_first: |ver|::CitationRange = |ver|::citation_range_for_site(@two_cits[..], 1u64, 10u64);
+    require_true(r_two_first.start == 0u64 && r_two_first.end == 1u64);
+    let r_two_second: |ver|::CitationRange = |ver|::citation_range_for_site(@two_cits[..], 2u64, 9u64);
+    require_true(r_two_second.start == 1u64 && r_two_second.end == 2u64);
+    let r_two_gap: |ver|::CitationRange = |ver|::citation_range_for_site(@two_cits[..], 2u64, 5u64);
+    require_true(r_two_gap.start == r_two_gap.end);
+
+    let cits: [|ver|::TheoremCitationKey; 6] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 1u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 1u32 }
+    ];
     require_true(|ver|::validate_citation_order(@cits[..]) == |ver|::VERIFY_OK);
+    let r_prefix: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 1u64, 10u64);
+    require_true(r_prefix.start == 0u64 && r_prefix.end == 2u64);
     let r25: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 5u64);
-    require_true(r25.start == 1u64 && r25.end == 3u64);
+    require_true(r25.start == 2u64 && r25.end == 4u64);
+    let r_suffix: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 9u64);
+    require_true(r_suffix.start == 4u64 && r_suffix.end == 6u64);
     let r_miss: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 7u64);
     require_true(r_miss.start == r_miss.end);
 

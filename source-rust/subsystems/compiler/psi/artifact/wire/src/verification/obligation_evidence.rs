@@ -472,6 +472,83 @@ impl EncodedOperationEvidence {
     }
 }
 
+fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
+    let Some(&first) = sorted_ids.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = sorted_ids.len() - 1;
+    let last = sorted_ids[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted_ids[1..last_index].binary_search(&target).is_ok()
+}
+
+fn contains_machine_in_slice(
+    sorted_machines: &[terminal_psi::TerminalMachine],
+    target: MachineId,
+) -> bool {
+    let Some(first) = sorted_machines.first() else {
+        return false;
+    };
+    if target <= first.id {
+        return target == first.id;
+    }
+    let last_index = sorted_machines.len() - 1;
+    let last = &sorted_machines[last_index];
+    if target >= last.id {
+        return target == last.id;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_machines
+            .get(slot)
+            .is_some_and(|candidate| candidate.id == target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.id.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_machines
+            .get(offset)
+            .is_some_and(|candidate| candidate.id == target)
+    {
+        return true;
+    }
+    sorted_machines[1..last_index]
+        .binary_search_by_key(&target, |machine| machine.id)
+        .is_ok()
+}
+
 impl EvidenceSeals {
     fn validate_projection_scope(
         &self,
@@ -487,17 +564,23 @@ impl EvidenceSeals {
         if selected.is_empty() {
             return Ok(Vec::new());
         }
-        let mut available = module
-            .machines
-            .iter()
-            .map(|machine| machine.id)
-            .collect::<Vec<_>>();
-        if available.len() > 1 && !available.is_sorted() {
+        if module.machines.is_sorted_by_key(|machine| machine.id) {
+            for &machine in selected {
+                if !contains_machine_in_slice(&module.machines, machine) {
+                    return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
+                }
+            }
+        } else {
+            let mut available = module
+                .machines
+                .iter()
+                .map(|machine| machine.id)
+                .collect::<Vec<_>>();
             available.sort_unstable();
-        }
-        for &machine in selected {
-            if available.binary_search(&machine).is_err() {
-                return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
+            for &machine in selected {
+                if !contains_machine_id(&available, machine) {
+                    return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
+                }
             }
         }
         let mut selected = selected.to_vec();
@@ -515,13 +598,13 @@ impl EvidenceSeals {
             use worker_budget::prelude::*;
             self.seals
                 .par_iter()
-                .filter(|seal| selected.binary_search(&seal.machine).is_ok())
+                .filter(|seal| contains_machine_id(selected, seal.machine))
                 .cloned()
                 .collect()
         } else {
             self.seals
                 .iter()
-                .filter(|seal| selected.binary_search(&seal.machine).is_ok())
+                .filter(|seal| contains_machine_id(selected, seal.machine))
                 .cloned()
                 .collect()
         }
@@ -543,7 +626,7 @@ impl EvidenceSeals {
         let seals = if self
             .seals
             .iter()
-            .all(|seal| selected.binary_search(&seal.machine).is_ok())
+            .all(|seal| contains_machine_id(&selected, seal.machine))
         {
             self.seals.clone()
         } else {
@@ -579,7 +662,7 @@ impl EvidenceSeals {
         if evidence
             .seals
             .iter()
-            .all(|seal| selected.binary_search(&seal.machine).is_ok())
+            .all(|seal| contains_machine_id(selected, seal.machine))
         {
             return std::sync::Arc::clone(evidence);
         }
@@ -597,8 +680,31 @@ struct ExecutionEvidenceGoal {
 }
 
 fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Option<&T> {
-    let position = rows.partition_point(|row| key(row) < id);
-    let row = rows.get(position)?;
+    let first = rows.first()?;
+    let first_key = key(first);
+    if id < first_key {
+        return None;
+    }
+    if id == first_key {
+        return rows
+            .get(1)
+            .is_none_or(|next| key(next) != id)
+            .then_some(first);
+    }
+    let last_index = rows.len() - 1;
+    let last = &rows[last_index];
+    let last_key = key(last);
+    if id > last_key {
+        return None;
+    }
+    if id == last_key {
+        return (key(&rows[last_index - 1]) != id).then_some(last);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    let position = 1 + rows[1..last_index].partition_point(|row| key(row) < id);
+    let row = &rows[position];
     (key(row) == id && rows.get(position + 1).is_none_or(|next| key(next) != id)).then_some(row)
 }
 
@@ -1034,7 +1140,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         let selected_machines = module
             .machines
             .iter()
-            .filter(|machine| selected.binary_search(&machine.id).is_ok())
+            .filter(|machine| contains_machine_id(&selected, machine.id))
             .collect::<Vec<_>>();
         let build = |machine: &'module terminal_psi::TerminalMachine| {
             MachineEvidenceGoals::new(machine, module, &indexed_types)
@@ -1078,16 +1184,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
     }
 
     fn machine(&self, machine: MachineId) -> Option<&MachineEvidenceGoals<'module>> {
-        let position = self
-            .machines
-            .partition_point(|row| row.machine.id < machine);
-        let found = self.machines.get(position)?;
-        (found.machine.id == machine
-            && self
-                .machines
-                .get(position + 1)
-                .is_none_or(|next| next.machine.id != machine))
-        .then_some(found)
+        unique_by_id(&self.machines, machine, |row| row.machine.id)
     }
 
     /// Validates every seal against `module` without retaining
@@ -1292,19 +1389,52 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         site: impl Into<ExecutionSite>,
         obligation: ObligationId,
     ) -> Result<Option<(usize, [u8; 32])>, EvidenceSealValidationError> {
-        let site = site.into();
-        let coordinate = (machine, obligation);
-        let ordered = self.order.partition_point(|&position| {
-            let seal = &self.seals[position];
-            (seal.machine, seal.obligation) < coordinate
-        });
-        let Some(&position) = self.order.get(ordered) else {
+        let Some(&first_pos) = self.order.first() else {
             return Ok(None);
         };
-        let seal = &self.seals[position];
-        if (seal.machine, seal.obligation) != coordinate {
+        let site = site.into();
+        let coordinate = (machine, obligation);
+        let first_seal = &self.seals[first_pos];
+        let first_coord = (first_seal.machine, first_seal.obligation);
+        if coordinate < first_coord {
             return Ok(None);
         }
+        let position = if coordinate == first_coord {
+            first_pos
+        } else {
+            let last_index = self.order.len() - 1;
+            let last_pos = self.order[last_index];
+            let last_seal = &self.seals[last_pos];
+            let last_coord = (last_seal.machine, last_seal.obligation);
+            if coordinate > last_coord {
+                return Ok(None);
+            }
+            if coordinate == last_coord {
+                let prev_seal = &self.seals[self.order[last_index - 1]];
+                if (prev_seal.machine, prev_seal.obligation) < coordinate {
+                    last_pos
+                } else {
+                    let ordered = 1 + self.order[1..last_index].partition_point(|&position| {
+                        let seal = &self.seals[position];
+                        (seal.machine, seal.obligation) < coordinate
+                    });
+                    self.order[ordered]
+                }
+            } else if last_index <= 1 {
+                return Ok(None);
+            } else {
+                let ordered = 1 + self.order[1..last_index].partition_point(|&position| {
+                    let seal = &self.seals[position];
+                    (seal.machine, seal.obligation) < coordinate
+                });
+                let candidate_pos = self.order[ordered];
+                let seal = &self.seals[candidate_pos];
+                if (seal.machine, seal.obligation) != coordinate {
+                    return Ok(None);
+                }
+                candidate_pos
+            }
+        };
         self.validate_at(position, site)
             .map(|fingerprint| Some((position, fingerprint)))
     }
