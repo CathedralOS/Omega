@@ -437,8 +437,6 @@ public data RetainedProviderHome [copy] {
 }
 
 public data PsiExecState {
-    sync_held: [bool; 16];
-    sync_sent: [bool; 16];
     frame_depth: u64;
     frame_mid: [u64; 1024];
     frame_blk: [u64; 1024];
@@ -1841,14 +1839,6 @@ public machine reset_shapes(
         transition idx < PSI_MAX_MACHINES {
             true -> {
                 st.shapes[idx] = FrameShape { places: 0, values: 0 };
-                match idx < 16 {
-                    true -> {
-                        st.sync_held[idx] = false;
-                        st.sync_sent[idx] = false;
-                    },
-                    _ -> {
-                    }
-                };
                 loop_reset(st, idx + 1)
             },
             _ -> {

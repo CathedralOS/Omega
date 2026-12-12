@@ -1,5 +1,6 @@
-// Observe the ordinary interpreter. Admission and receipt verification live
-// in PsiSaved.lean. This process by itself issues no certificate.
+// Decode only. A leading zero selects the projection protocol and makes
+// old observer binaries refuse this input before interpreting the module.
+// The following bytes are the exact PSITERM image held by the Lean host.
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
@@ -13,12 +14,17 @@ machine entry_start()
     terminates?
 {
     mutable buf: |wire|::PsiBuffer;
-    buf.len = 0;
-    buf.pos = 0;
-    buf.err_code = 0;
+    |wire|::reset_psi_buffer(@mutable buf);
     buf.ok = true;
-    transition {
-        _ -> blocks? read(@mutable buf)
+    let selector: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition selector {
+        |console|::ByteRead::Byte { value } -> {
+            transition value == 0 {
+                true -> blocks? read(@mutable buf),
+                _ -> |process_exit|::ProcessExit::exit_process(1)
+            }
+        },
+        _ -> |process_exit|::ProcessExit::exit_process(1)
     }
     machine read(
         buf: @mutable |wire|::PsiBuffer
@@ -30,7 +36,7 @@ machine entry_start()
         transition input {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
             |console|::ByteRead::Byte { value } -> blocks? stage(buf, value),
-            |console|::ByteRead::Eof -> run(buf)
+            |console|::ByteRead::Eof -> project(buf)
         }
     }
     machine stage(
@@ -51,68 +57,31 @@ machine entry_start()
             _ -> |process_exit|::ProcessExit::exit_process(1)
         }
     }
-    machine run(
+    machine project(
         buf: @mutable |wire|::PsiBuffer
     ) {
         mutable m: |wire|::PsiModule;
-        mutable st: |wire|::PsiExecState;
         transition {
             !|psi|::decode_psi_module(buf, 2362, @mutable m) -> |process_exit|::ProcessExit::exit_process(1),
-            m.entry_machine_id != 1 || !|sync|::closed(@m) -> |process_exit|::ProcessExit::exit_process(1),
-            !|psi|::psi_exec_init_host(@m, 64, false, 0, 0, 0, @mutable st) -> |process_exit|::ProcessExit::exit_process(1),
-            _ -> execute(@m, @mutable st, 0)
+            !|sync|::admission_request(@m, buf) -> |process_exit|::ProcessExit::exit_process(1),
+            _ -> write_request(buf, 0)
         }
     }
 }
 
-machine observe(
-    st: @|wire|::PsiExecState,
-    x: u64
-)
-    reaches |process_authority|::StandardOutput
-    requires x <= 16
-    terminates by 16 - x
-{
-    transition x < 16 {
-        true -> {
-            |console|::Console::write_byte(
-                match st.sync_held[x] {
-                    true -> 1,
-                    _ -> 0
-                }
-            );
-            |console|::Console::write_byte(
-                match st.sync_sent[x] {
-                    true -> 1,
-                    _ -> 0
-                }
-            );
-            observe(st, x + 1)
-        },
-        _ -> {
-        }
-    }
-}
-
-machine execute(
-    m: @|wire|::PsiModule,
-    st: @mutable |wire|::PsiExecState,
-    pc: u64
+machine write_request(
+    buf: @|wire|::PsiBuffer,
+    i: u64
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-    requires pc <= 63
-    terminates by 63 - pc
+    requires i <= 138
+    terminates by 138 - i
 {
-    let current: bool = st.frame_depth == 1 && st.frame_blk[0] == 1 && st.frame_pc[0] == pc;
-    observe(st, 0);
-    let result: |wire|::PsiHostStep = |psi|::psi_exec_step_or_host(m, st);
     transition {
-        !current -> |process_exit|::ProcessExit::exit_process(1),
-        pc == m.op_count && result.status == |wire|::PSI_OUTCOME_RETURNED -> |process_exit|::ProcessExit::exit_process(0),
-        pc < m.op_count && pc < 63 && result.status == 0 && m.op_arg0[pc + 1] < 16 -> {
-            |console|::Console::write_byte(m.op_tag[pc + 1] as i32);
-            |console|::Console::write_byte(m.op_arg0[pc + 1] as i32);
-            execute(m, st, pc + 1)
+        i == buf.len -> |process_exit|::ProcessExit::exit_process(0),
+        i < 138 -> {
+            |console|::Console::write_byte(buf.bytes[i] as i32);
+            write_request(buf, i + 1)
         },
         _ -> |process_exit|::ProcessExit::exit_process(1)
     }

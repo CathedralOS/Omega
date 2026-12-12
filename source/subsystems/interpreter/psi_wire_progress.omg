@@ -337,11 +337,19 @@ machine settle(
     }
 }
 
+// The general interpreter has no certificate checker. Only the ordinary
+// vocabulary can enter it, including on a separately supplied resume state.
+public machine ordinary_execution(
+    module: @|wire|::PsiModule
+) -> bool {
+    module.ok && live_layout(module) && |wire|::progress_entry_matches(module) && |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER
+}
+
 public machine observations_bounded(
     module: @|wire|::PsiModule
 ) -> bool {
     match {
-        module.op_count >= |wire|::PSI_MAX_OPS || !live_layout(module) || !|wire|::progress_entry_matches(module) || !|sync_wire|::supported(module) -> false,
+        module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
         !has_observation(module, module.op_count) -> true,
         _ -> analyze(module)
     }

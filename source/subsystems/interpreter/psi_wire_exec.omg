@@ -2,7 +2,6 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_psi}/psi.omg;
-use psi_wire_sync.omg as sync_wire;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 
@@ -308,7 +307,7 @@ public machine eval_simple_op(
             let layout_handle: u64 = |pw_cod|::mem_read_le(st, pv, 8);
             read_layout_field(m, st, f, dst, layout_handle, imm)
         },
-        |pw_cod|::is_sync_op(tag) -> |sync_wire|::step(st, tag, a0),
+        |pw_cod|::is_sync_op(tag) -> false,
         tag <= 95 -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
         _ -> eval_hi(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv)
     }

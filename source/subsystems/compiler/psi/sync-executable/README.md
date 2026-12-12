@@ -1,7 +1,7 @@
 # PSISYNC v1 producers
 
 Both producers preserve complete, closed workers for the dedicated
-[PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/c36cfddcacec7d2bfc13c86610d776d079fbdcb3/soundness/synchronization/PSISYNC.md).
+[PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/23ee0e759ba1742975a203a3ed31e45ff9a4be1d/soundness/synchronization/PSISYNC.md).
 A successful encode establishes representability only. The independent
 Lean loader checks the exact translation, ownership and rank evidence
 before interpreting any worker.
@@ -73,26 +73,50 @@ The independent saved validator accepts entry 1, one unit machine, one
 block, 1–63 synchronization instructions and a unit return. It checks
 canonical bytes including the absence of extra declarations and metadata.
 It rejects callbacks, interrupt uses, try-locks, masked acquisitions,
-resets and nonzero secondary operands. Raw decoding and execution alone
-do not validate ranks or establish the theorem.
+resets and nonzero secondary operands. The general interpreter refuses
+these modules before starting, stepping or resuming. It has no local
+implementation of the four synchronization effects.
 
-Build the Linux x86-64 [observer](../../../../application/psi-sync-runner/main.omg)
-in this checkout. Set `PROOFS` to the companion omega-proofs checkout.
+## Execute an admitted worker
+
+Build the standalone Lean kernel in the companion omega-proofs checkout.
+The executable reads the independent reference, original image and ranks.
+The kernel checks the complete saved image, fetches the actual instructions
+from the validated bytes and runs the verified transition function. The
+standalone path has no observer, subprocess or guest I/O.
+
+```sh
+build=$(mktemp -d)
+python3 -B verify_soundness.py --psi-build "$build/omega-psi-kernel"
+ex=soundness/synchronization/examples
+"$build/omega-psi-kernel" psiterm "$ex/saved.sync" "$ex/saved.psiterm" "$ex/saved.ranks"
+"$build/omega-psi-kernel" psisync "$ex/two-workers.sync" "$ex/two-workers.psisync" "$ex/two-workers.ranks"
+```
+
+For one worker, `--psi-publish REFERENCE PSISYNC RANKS NEW-PSITERM`
+produces the ordinary image from either encoder. The theorem requires
+no observed execution. Running the host trusts compilation of the Lean
+kernel, the runtime, file I/O and host environment.
+
+## Compare ordinary decoding
+
+The optional Linux x86-64 [adapter](../../../../application/psi-sync-runner/main.omg)
+accepts a zero selector byte followed by the original saved image. It
+submits a complete PSISYNC request without executing any guest step.
+Lean rejects a failed decoder or any discrepancy with its verified fetch
+before dispatching the worker. Build the adapter in the Omega checkout
+and set `PROOFS` to the companion omega-proofs checkout.
 
 ```sh
 build=$(mktemp -d)
 omega --no-opt --target linux_x86_64 --build-dir "$build" source/application/psi-sync-runner/build.omg
 cd "$PROOFS"
 python3 -B verify_soundness.py --psi-sync --interpreter "$build/omega-program"
-ex=soundness/synchronization/examples/saved
-python3 -B verify_soundness.py --psi-saved "$ex.sync" "$ex.psiterm" "$ex.ranks" "$build/omega-program"
 ```
 
-For one worker, `--psi-publish REFERENCE PSISYNC RANKS NEW-PSITERM` can
-produce the same ordinary image from either encoder. The Lean validator
-passes the exact checked bytes over stdin to the observer. The observer
-uses the regular decoder and host step API and reports every instruction
-with the complete lock and signal tables. Lean checks the process exit
-and every snapshot against its verified transition model. The observer,
-its compilation and host I/O remain trusted. Rust portable artifacts use
-a different envelope and have no verified production execution path yet.
+Rust portable artifacts still use a different envelope. Run
+`mbx test -p source-compiler --test saved_sync_coverage -- --nocapture`
+in Omega to inspect all eight tracked fixtures. The inventory distinguishes
+retained machines from reachable ones and identifies provider demands.
+None qualifies for this profile. The unverified general launchers and
+guest native and Wasm execution remain outside the theorem.

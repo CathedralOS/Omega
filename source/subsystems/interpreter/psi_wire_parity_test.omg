@@ -10,6 +10,8 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_exec.omg as pw_exec;
+use psi_wire_sync.omg as sync_wire;
 use psi_memory.omg as pmem;
 use psi_host.omg as phost;
 use native_provider_abi.omg as provider_abi;
@@ -301,13 +303,19 @@ machine saved_sync_effects(
     require_true(|psi_wire|::encode_psi_module(prog, m, @mutable buf));
     require_true(same_sync_image(@buf, 0));
     require_true(|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
-    let ok: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 64, st);
-    require_true(ok.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && !st.sync_held[1] && st.sync_sent[2]);
-    // A different signal must not see the previous execution's publication.
+    // Decoding preserves the effects for certificate checking. Even this
+    // balanced worker cannot run in the general interpreter.
+    mutable request: |pw_cod|::PsiBuffer;
+    require_true(|sync_wire|::admission_request(m, @mutable request));
+    require_true(request.ok && request.len == 20 && request.bytes[9] == 5 && request.bytes[10] == 170 && request.bytes[11] == 1 && request.bytes[12] == 171
+        && request.bytes[13] == 1 && request.bytes[14] == 172 && request.bytes[15] == 2 && request.bytes[16] == 173 && request.bytes[17] == 2
+        && request.bytes[18] == 6 && request.bytes[19] == 0);
+    reject_raw_sync(m, st);
+    require_true(!|sync_wire|::admission_request(m, @mutable request) && request.len == 0);
     buf.bytes[164] = 3;
     require_true(|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
     let denied: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 64, st);
-    require_true(denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && !st.sync_sent[2]);
+    require_true(denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.steps_used == 0);
     buf.bytes[164] = 2;
     buf.bytes[10] = 143;
     require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
@@ -330,6 +338,54 @@ machine saved_sync_effects(
     |pw_cod|::reset_psi_module(m);
     ir.inst_flags[1] = |psi|::INST_ERASED;
     require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+}
+
+machine reject_raw_sync(
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    crashes? Trap
+{
+    let raw: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 64, st);
+    require_true(raw.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && raw.steps_used == 0);
+    mutable host: |pw_cod|::BuildPlanHost;
+    let build: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(m, 64, 7, st, @mutable host);
+    require_true(build.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && build.steps_used == 0);
+    require_true(!|psi_wire|::psi_exec_init_host(m, 64, false, 0, 0, 0, st));
+    require_true(!|pw_exec|::eval_simple_op(m, st, 0, 1));
+    // A stale frame at the terminator would skip every synchronization row.
+    st.frame_depth = 1;
+    st.frame_mid[0] = 1;
+    st.frame_blk[0] = 1;
+    st.frame_pc[0] = 4;
+    let stale: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(stale.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_depth == 1);
+    // A manually assembled mixed module must fault before its first host effect.
+    st.frame_pc[0] = 0;
+    m.op_tag[1] = |pw_cod|::P_OP_CALL_UNIT;
+    m.op_arg0[1] = |pw_cod|::HOST_SVC_CLOCK_NOW;
+    let mixed: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(mixed.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    let batch: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(m, st, 64);
+    require_true(batch.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    m.build_invocation = true;
+    m.op_build_request[1] = 1;
+    let request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
+    require_true(request.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.frame_pc[0] == 0);
+    m.build_invocation = false;
+    mutable mem: |pmem|::PsiMemArena;
+    mutable env: |phost|::PsiHostEnv;
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
+    mutable cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(64);
+    cfg.has_entry_ram = true;
+    let start: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    require_true(start.host_err == |phost|::CHK_HOST_DENIED && mem.ext_count == 0);
+    env.stream_output = true;
+    env.stdout_len = 1;
+    let paused: |phost|::PsiHostRunResult = |phost|::PsiHostRunResult { outcome: |pw_cod|::PSI_OUTCOME_PAUSED, .. };
+    let resumed: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, paused, st, @mutable mem, @mutable env);
+    require_true(resumed.host_err == |phost|::CHK_HOST_DENIED && env.stdout_len == 1);
 }
 
 // Require a closed check before appending a pending body.
@@ -1572,6 +1628,20 @@ machine native_provider_record_writeback(
         let repeated: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
         let stable_request: bool = repeated.status == request.status && repeated.oidx == request.oidx && state.steps == request_step;
         let before: u64 = state.frame_mem_end[0] as u64;
+        // An outstanding provider reply cannot authorize a changed module.
+        let original: u8 = module.op_tag[second_call];
+        module.op_tag[second_call] = |pw_cod|::P_OP_SIGNAL_WAIT;
+        let changed: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(
+            module,
+            suspended,
+            request,
+            "abcdefghABCDEFGH",
+            state,
+            @mutable memory,
+            @mutable environment
+        );
+        require_true(changed.host_err == |phost|::CHK_HOST_DENIED && state.pending_native_provider_step == request_step && (state.frame_mem_end[0] as u64) == before);
+        module.op_tag[second_call] = original;
         let short_result: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "short");
         let refused_without_allocation: bool = short_result == |phost|::CHK_HOST_DENIED && (state.frame_mem_end[0] as u64) == before;
         let completed: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(

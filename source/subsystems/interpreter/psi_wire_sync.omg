@@ -58,64 +58,50 @@ public machine supported(
     vocabulary(m) == |wire|::PSI_VOCAB_MARKER || closed(m)
 }
 
-// A refusal faults immediately. Only the independent certificate checker
-// can establish that this refusal is unreachable on an admitted image.
-machine permitted(
-    tag: u8,
-    held: bool,
-    sent: bool
+// Return the complete PSISYNC v1 request before any guest instruction.
+// Only the checked kernel may execute it. The module carries no authority
+// to run and no caller-controlled acceptance flag.
+public machine admission_request(
+    m: @|wire|::PsiModule,
+    out: @mutable |wire|::PsiBuffer
 ) -> bool {
-    match tag {
-        |wire|::P_OP_LOCK_ACQUIRE -> !held,
-        |wire|::P_OP_LOCK_RELEASE -> held,
-        |wire|::P_OP_SIGNAL_COMPLETE -> true,
-        |wire|::P_OP_SIGNAL_WAIT -> sent,
-        _ -> false
-    }
-}
-
-public machine step(
-    st: @mutable |wire|::PsiExecState,
-    tag: u8,
-    x: u64
-) -> bool {
-    transition x > 0 && x < 16 {
-        true -> {
-            transition permitted(tag, st.sync_held[x], st.sync_sent[x]) {
-                true -> {
-                    match tag == |wire|::P_OP_LOCK_ACQUIRE || tag == |wire|::P_OP_LOCK_RELEASE {
-                        true -> {
-                            st.sync_held[x] = tag == |wire|::P_OP_LOCK_ACQUIRE;
-                        },
-                        _ -> {
-                        }
-                    };
-                    match tag == |wire|::P_OP_SIGNAL_COMPLETE {
-                        true -> {
-                            st.sync_sent[x] = true;
-                        },
-                        _ -> {
-                        }
-                    };
-                    true
-                },
-                _ -> false
-            }
+    |wire|::reset_psi_buffer(out);
+    transition {
+        !m.ok || m.entry_machine_id != 1 || !closed(m) -> false,
+        m.op_count <= 63 -> {
+            let count: u64 = m.op_count;
+            let ok: bool = |wire|::w_u8(out, 80) && |wire|::w_u8(out, 83) && |wire|::w_u8(out, 73) && |wire|::w_u8(out, 83) && |wire|::w_u8(out, 89)
+                && |wire|::w_u8(out, 78) && |wire|::w_u8(out, 67) && |wire|::w_u8(out, 1) && |wire|::w_u8(out, 1) && |wire|::w_u8(out, (count + 1) as u8)
+                && emit(m, out, 1);
+            out.ok = ok;
+            ok
         },
         _ -> false
     }
-}
-
-public machine released(
-    st: @|wire|::PsiExecState,
-    count: u64
-) -> bool
-    requires count <= 16
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        st.sync_held[count - 1] -> false,
-        _ -> released(st, count - 1)
+    machine emit(
+        m: @|wire|::PsiModule,
+        out: @mutable |wire|::PsiBuffer,
+        i: u64
+    ) -> bool
+        requires i <= 64
+        terminates by 64 - i
+    {
+        transition {
+            i > m.op_count -> |wire|::w_u8(out, |psi|::OP_RETURN) && |wire|::w_u8(out, 0),
+            i >= 64 || m.op_arg0[i] > 15 -> false,
+            _ -> {
+                let op: u8 = match m.op_tag[i] {
+                    |wire|::P_OP_LOCK_ACQUIRE -> |psi|::OP_LOCK_ACQUIRE,
+                    |wire|::P_OP_LOCK_RELEASE -> |psi|::OP_LOCK_RELEASE,
+                    |wire|::P_OP_SIGNAL_COMPLETE -> |psi|::OP_SIGNAL_COMPLETE,
+                    |wire|::P_OP_SIGNAL_WAIT -> |psi|::OP_SIGNAL_WAIT,
+                    _ -> 0
+                };
+                transition op != 0 && |wire|::w_u8(out, op) && |wire|::w_u8(out, m.op_arg0[i] as u8) {
+                    true -> emit(m, out, i + 1),
+                    _ -> false
+                }
+            }
+        }
     }
 }

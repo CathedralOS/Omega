@@ -1413,14 +1413,7 @@ machine exec_one_step(
         let v0: u64 = |pw_cod|::get_val(st, f, a0);
         transition ttag {
             2 -> term_ret(st, f, a0, v0),
-            13 -> {
-                // Admitted synchronization bodies consist entirely of effect
-                // rows. Ordinary calls need no scan of the lock table.
-                transition m.op_count == 0 || !|pw_cod|::is_sync_op(m.op_tag[1]) || |sync_wire|::released(st, 16) {
-                    true -> term_ret(st, f, 0, 0),
-                    _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
-                }
-            },
+            13 -> term_ret(st, f, 0, 0),
             17 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_RETURNED, exit_code: v0 },
             14 -> term_jmp(m, st, f, a0),
             15 ->
@@ -2337,15 +2330,33 @@ public machine psi_exec_step_or_host(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState
 ) -> |pw_cod|::PsiHostStep {
-    transition m.build_invocation {
-        true -> |pw_cod|::PsiHostStep {
-                status: |pw_cod|::PSI_OUTCOME_FAULTED,
-                frame: 0,
-                oidx: 0,
-                cid: 0,
-                exit_code: 0
-            },
-        _ -> step_external_call(m, st)
+    psi_exec_until_host(m, st, 0)
+}
+
+// Check the immutable module once per public dispatch. The host driver can
+// keep stepping until a host effect, fault, budget stop or return. A caller
+// requesting zero additional steps retains the single-step interface.
+public machine psi_exec_until_host(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    additional: u64
+) -> |pw_cod|::PsiHostStep {
+    transition m.build_invocation || !|progress|::ordinary_execution(m) {
+        true -> |pw_cod|::PsiHostStep { status: |pw_cod|::PSI_OUTCOME_FAULTED, .. },
+        _ -> advance(m, st, additional)
+    }
+    machine advance(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        left: u64
+    ) -> |pw_cod|::PsiHostStep
+        terminates by left
+    {
+        let result: |pw_cod|::PsiHostStep = step_external_call(m, st);
+        transition result.status == 0 && left > 0 {
+            true -> advance(m, st, left - 1),
+            _ -> result
+        }
     }
 }
 
@@ -2355,7 +2366,7 @@ public machine psi_exec_step_for_build(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState
 ) -> |pw_cod|::PsiHostStep {
-    transition m.build_invocation && m.ok {
+    transition m.build_invocation && |progress|::ordinary_execution(m) {
         true -> step_external_call(m, st),
         _ -> |pw_cod|::PsiHostStep {
                 status: |pw_cod|::PSI_OUTCOME_FAULTED,
