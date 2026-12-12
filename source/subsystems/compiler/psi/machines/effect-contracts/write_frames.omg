@@ -233,7 +233,7 @@ public machine normalize_write_frame_paths(
 ) -> u64
     requires len <= paths.length
 {
-    transition len <= 1u64 {
+    transition len <= 1u64 || is_normalized_write_frame_paths(@paths[..], len) {
         true -> len,
         false -> {
             _ = sort_paths_loop(paths, 1u64, len);
@@ -735,13 +735,44 @@ machine dedup_mappings_loop(
     }
 }
 
+machine is_strictly_increasing_mappings_loop(
+    mappings: @[WriteFrameBinderMapping],
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= mappings.length
+    requires idx < len
+    terminates by len - idx
+{
+    transition idx + 1u64 >= len {
+        true -> true,
+        false ->
+            match mapping_less(mappings[idx], mappings[idx + 1u64]) {
+                true -> is_strictly_increasing_mappings_loop(mappings, idx + 1u64, len),
+                false -> false
+            }
+    }
+}
+
+public machine is_strictly_increasing_mappings(
+    mappings: @[WriteFrameBinderMapping],
+    len: u64
+) -> bool
+    requires len <= mappings.length
+{
+    transition len <= 1u64 {
+        true -> true,
+        false -> is_strictly_increasing_mappings_loop(mappings, 0u64, len)
+    }
+}
+
 public machine normalize_write_frame_mappings(
     mappings: @mutable [WriteFrameBinderMapping],
     len: u64
 ) -> u64
     requires len <= mappings.length
 {
-    transition len <= 1u64 {
+    transition len <= 1u64 || is_strictly_increasing_mappings(@mappings[..], len) {
         true -> len,
         false -> {
             _ = sort_mappings_loop(mappings, 1u64, len);

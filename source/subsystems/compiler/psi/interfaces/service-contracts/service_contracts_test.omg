@@ -205,6 +205,73 @@ machine non_observation_walk_test()
         @cases[..],
         @fields[..]
     ) && |nonobs|::requires_checked_non_observation(@p_live_arr[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+
+    // Exercise sparse visited set (IDs >= 64) with a cycle through head, interior, and tail IDs.
+    mutable sparse_types: [|nonobs|::TypeSummary; 4];
+    sparse_types[0u64] = |nonobs|::TypeSummary {
+        id: 200u64,
+        shape: |nonobs|::SHAPE_REFERENCE,
+        child_type: 100u64,
+        access: |nonobs|::ACCESS_SHARED,
+        has_access: true,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    sparse_types[1u64] = |nonobs|::TypeSummary {
+        id: 100u64,
+        shape: |nonobs|::SHAPE_REFERENCE,
+        child_type: 150u64,
+        access: |nonobs|::ACCESS_SHARED,
+        has_access: true,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    sparse_types[2u64] = |nonobs|::TypeSummary {
+        id: 150u64,
+        shape: |nonobs|::SHAPE_REFERENCE,
+        child_type: 200u64,
+        access: |nonobs|::ACCESS_SHARED,
+        has_access: true,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    sparse_types[3u64] = |nonobs|::TypeSummary {
+        id: 250u64,
+        shape: |nonobs|::SHAPE_REFERENCE,
+        child_type: 150u64,
+        access: |nonobs|::ACCESS_WRITE_ONLY,
+        has_access: true,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    mutable p_sparse_cycle: [|nonobs|::BoundaryParam; 1];
+    p_sparse_cycle[0u64] = |nonobs|::BoundaryParam { structural_type: 200u64, access: |nonobs|::ACCESS_SHARED };
+    mutable p_sparse_wo: [|nonobs|::BoundaryParam; 1];
+    p_sparse_wo[0u64] = |nonobs|::BoundaryParam { structural_type: 250u64, access: |nonobs|::ACCESS_SHARED };
+    require_true(!|nonobs|::requires_checked_non_observation(@p_sparse_cycle[..], 1u64, @sparse_types[..], 4u64, @cases[..], @fields[..]) && |nonobs|::requires_checked_non_observation(
+        @p_sparse_wo[..],
+        1u64,
+        @sparse_types[..],
+        4u64,
+        @cases[..],
+        @fields[..]
+    ));
 }
 
 machine reach_parameter_slot_and_arg_identity_test()

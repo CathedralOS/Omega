@@ -85,6 +85,25 @@ fn sort_and_dedup<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
+fn sorted_contains<T: Ord>(sorted: &[T], item: &T) -> bool {
+    if sorted.is_empty() {
+        return false;
+    }
+    let first = &sorted[0];
+    if item <= first {
+        return item == first;
+    }
+    let last_index = sorted.len() - 1;
+    let last = &sorted[last_index];
+    if item >= last {
+        return item == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(item).is_ok()
+}
+
 fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
     if let Some(last) = items.last() {
         match last.cmp(&item) {
@@ -99,8 +118,21 @@ fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
         items.push(item);
         return;
     }
-    if let Err(insert_index) = items.binary_search(&item) {
-        items.insert(insert_index, item);
+    match items[0].cmp(&item) {
+        std::cmp::Ordering::Greater => {
+            items.insert(0, item);
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = items.len() - 1;
+    if last_index == 1 {
+        items.insert(1, item);
+        return;
+    }
+    if let Err(insert_index) = items[1..last_index].binary_search(&item) {
+        items.insert(1 + insert_index, item);
     }
 }
 
@@ -118,12 +150,18 @@ fn extend_sorted_dedup<T: Ord + Copy>(dst: &mut Vec<T>, src: &[T]) {
             insert_unique_sorted(dst, src[0]);
             return;
         }
-        if src.iter().all(|item| dst.binary_search(item).is_ok()) {
+        if dst[dst.len() - 1] < src[0] && is_strictly_increasing(src) {
+            dst.extend_from_slice(src);
+            return;
+        }
+        if src.iter().all(|item| sorted_contains(dst, item)) {
             return;
         }
     }
     dst.extend_from_slice(src);
-    dst.sort_unstable();
+    if !dst.is_sorted() {
+        dst.sort_unstable();
+    }
     dst.dedup();
 }
 

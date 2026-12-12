@@ -25,16 +25,38 @@ impl DenseTypeSet {
             }
             self.dense[index] = true;
             true
-        } else if self.sparse.last().is_some_and(|&last| last < id) {
+        } else if self.sparse.is_empty() {
             self.sparse.push(id);
             true
         } else {
-            match self.sparse.binary_search(&id) {
-                Ok(_) => false,
-                Err(slot) => {
-                    self.sparse.insert(slot, id);
+            let last_index = self.sparse.len() - 1;
+            match self.sparse[last_index].cmp(&id) {
+                std::cmp::Ordering::Less => {
+                    self.sparse.push(id);
                     true
                 }
+                std::cmp::Ordering::Equal => false,
+                std::cmp::Ordering::Greater => match self.sparse[0].cmp(&id) {
+                    std::cmp::Ordering::Greater => {
+                        self.sparse.insert(0, id);
+                        true
+                    }
+                    std::cmp::Ordering::Equal => false,
+                    std::cmp::Ordering::Less => {
+                        if last_index == 1 {
+                            self.sparse.insert(1, id);
+                            true
+                        } else {
+                            match self.sparse[1..last_index].binary_search(&id) {
+                                Ok(_) => false,
+                                Err(slot) => {
+                                    self.sparse.insert(1 + slot, id);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                },
             }
         }
     }

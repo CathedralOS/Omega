@@ -83,23 +83,50 @@ machine scratch_push(
     }
 }
 
-machine contains_u64(
+machine sparse_lower_bound(
     items: @[u64],
-    idx: u64,
-    len: u64,
-    needle: u64
-) -> bool
-    requires idx <= len
-    requires len <= items.length
-    terminates by len - idx
+    needle: u64,
+    count: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires count <= items.length && lo <= count && span <= count - lo
+    ensures result <= count
+    terminates by span
 {
-    transition idx == len {
-        true -> false,
-        false -> {
-            transition items[idx] == needle {
-                true -> true,
-                false -> contains_u64(items, idx + 1u64, len, needle)
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half <= count - lo && rem >= 1u64 {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match items[mid] < needle {
+                        true -> sparse_lower_bound(items, needle, count, mid + 1u64, rem - 1u64),
+                        false -> sparse_lower_bound(items, needle, count, lo, half)
+                    }
+                },
+                false -> lo
             }
+        },
+        false -> lo
+    }
+}
+
+machine sparse_shift_up(
+    items: @mutable [u64],
+    slot: u64,
+    pos: u64
+)
+    requires slot <= pos && pos < items.length
+    terminates by pos - slot
+{
+    transition pos > slot {
+        true -> {
+            items[pos] = items[pos - 1u64];
+            sparse_shift_up(items, slot, pos - 1u64)
+        },
+        false -> {
         }
     }
 }
@@ -108,35 +135,84 @@ machine mark_visited(
     st: @mutable NonObsScratch,
     id: u64
 ) -> bool {
-    transition id < 64u64 {
-        true -> {
-            transition st.visited_dense[id] {
+    match id < 64u64 {
+        true ->
+            match st.visited_dense[id] {
                 true -> false,
                 false -> {
                     st.visited_dense[id] = true;
                     true
                 }
-            }
-        },
+            },
         false -> {
             let n: u64 = st.visited_sparse_len;
-            transition n <= 64u64 {
-                false -> false,
+            match n == 0u64 {
                 true -> {
-                    transition contains_u64(@st.visited_sparse[..], 0u64, n, id) {
-                        true -> false,
-                        false -> {
-                            transition n < 64u64 {
-                                true -> {
-                                    st.visited_sparse[n] = id;
-                                    st.visited_sparse_len = n + 1u64;
-                                    true
-                                },
-                                false -> false
+                    st.visited_sparse[0u64] = id;
+                    st.visited_sparse_len = 1u64;
+                    true
+                },
+                false ->
+                    match n <= 64u64 {
+                        false -> false,
+                        true -> {
+                            let last_index: u64 = n - 1u64;
+                            let last_id: u64 = st.visited_sparse[last_index];
+                            match id == last_id {
+                                true -> false,
+                                false ->
+                                    match id > last_id {
+                                        true ->
+                                            match n < 64u64 {
+                                                true -> {
+                                                    st.visited_sparse[n] = id;
+                                                    st.visited_sparse_len = n + 1u64;
+                                                    true
+                                                },
+                                                false -> false
+                                            },
+                                        false -> {
+                                            let first_id: u64 = st.visited_sparse[0u64];
+                                            match id == first_id {
+                                                true -> false,
+                                                false ->
+                                                    match id < first_id {
+                                                        true ->
+                                                            match n < 64u64 {
+                                                                true -> {
+                                                                    sparse_shift_up(@mutable st.visited_sparse[..], 0u64, n);
+                                                                    st.visited_sparse[0u64] = id;
+                                                                    st.visited_sparse_len = n + 1u64;
+                                                                    true
+                                                                },
+                                                                false -> false
+                                                            },
+                                                        false -> {
+                                                            let slot: u64 = match last_index <= 1u64 {
+                                                                true -> 1u64,
+                                                                false -> sparse_lower_bound(@st.visited_sparse[..], id, last_index, 1u64, last_index - 1u64)
+                                                            };
+                                                            match slot < n && st.visited_sparse[slot] == id {
+                                                                true -> false,
+                                                                false ->
+                                                                    match n < 64u64 && slot <= n {
+                                                                        true -> {
+                                                                            sparse_shift_up(@mutable st.visited_sparse[..], slot, n);
+                                                                            st.visited_sparse[slot] = id;
+                                                                            st.visited_sparse_len = n + 1u64;
+                                                                            true
+                                                                        },
+                                                                        false -> false
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
-                }
             }
         }
     }
