@@ -345,6 +345,48 @@ pub(super) fn enters_package(
     false
 }
 
+fn canonical_enters_package(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    mut owner: StructuralTypeId,
+    path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+    observed: Option<StructuralFieldId>,
+) -> bool {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Segment;
+
+    // Resolve only the steps since the previous record. A case selector
+    // and its payload field form one step and cannot own a package field.
+    let mut start = 0;
+    for position in 0..=path.len() {
+        let field_id = match path.get(position) {
+            Some(Segment::Field(id))
+                if !matches!(path[..position].last(), Some(Segment::Case(_))) =>
+            {
+                *id
+            }
+            None => match observed {
+                Some(id) => id,
+                None => return false,
+            },
+            _ => continue,
+        };
+        let Some(row) =
+            crate::canonical_structural_path_tip(type_index, owner, &path[start..position])
+        else {
+            return false;
+        };
+        if let StructuralTypeShape::Record { fields, .. } = &row.shape
+            && let Some(field) = fields.iter().find(|field| field.id == field_id)
+            && field_needs_opening(module, type_index, row.id, field)
+        {
+            return true;
+        }
+        owner = row.id;
+        start = position;
+    }
+    false
+}
+
 pub(super) fn check_field_accesses(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
@@ -405,33 +447,14 @@ pub(super) fn check_field_accesses(
                 return Err("element operation reads an unopened package field");
             }
             Use::Canonical { root, path } | Use::ObservedField { root, path, .. } => {
-                let Some(ty) = machine.structural_place_type(root) else {
-                    continue;
+                let observed = match operand {
+                    Use::ObservedField { field, .. } => Some(field),
+                    _ => None,
                 };
-                for i in 0..=path.len() {
-                    let field = match path.get(i) {
-                        Some(semantic_vocabulary::CanonicalStructuralPathSegment::Field(id)) => {
-                            Some(*id)
-                        }
-                        None => match operand {
-                            Use::ObservedField { field, .. } => Some(field),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    if let Some(id) = field
-                        && let Some(row) =
-                            crate::canonical_structural_path_tip(type_index, ty, &path[..i])
-                        && fields_indexed(type_index, row.id).is_ok_and(|fields| {
-                            fields.iter().find(|f| f.id == id).is_some_and(|field| {
-                                field_needs_opening(module, type_index, row.id, field)
-                            })
-                        })
-                    {
-                        return Err(
-                            "canonical operation enters a package field without its opening",
-                        );
-                    }
+                if let Some(owner) = machine.structural_place_type(root)
+                    && canonical_enters_package(module, type_index, owner, path, observed)
+                {
+                    return Err("canonical operation enters a package field without its opening");
                 }
             }
             _ => (),
