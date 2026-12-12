@@ -1,0 +1,942 @@
+// Self-host Omega port of encoding-and-layout/src/fragment_emission/{fragment_emission.rs, validate.rs}:
+// projects resolved instructions and fixups into framed function coordinates and independently
+// replays/validates emitted fragments in the row coordinate system.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const FE_OK: u8 = 0u8;
+public const FE_ERR_ROOT_MISMATCH: u8 = 1u8;
+public const FE_ERR_ARTIFACT_MISMATCH: u8 = 2u8;
+public const FE_ERR_MISSING_FUNCTION: u8 = 3u8;
+public const FE_ERR_MISSING_BLOCK: u8 = 4u8;
+public const FE_ERR_MISSING_INSTRUCTION: u8 = 5u8;
+public const FE_ERR_OFFSET_OVERFLOW: u8 = 6u8;
+public const FE_ERR_ROSTER_MISMATCH: u8 = 7u8;
+public const FE_ERR_CAPACITY: u8 = 8u8;
+
+public const CALL_STATE_IMPORT: u8 = 0u8;
+public const CALL_STATE_FIXED_ACTIVATION: u8 = 1u8;
+
+public const FIXUP_STATE_UNRESOLVED_ZERO_V1: u8 = 0u8;
+
+public const IMG_FIELDS_NONE: u8 = 0u8;
+public const IMG_FIELDS_X86_REL32: u8 = 1u8;
+public const IMG_FIELDS_AARCH64_PAGE_ADDR: u8 = 2u8;
+
+public const CB_ENC_X86_REL32: u8 = 0u8;
+public const CB_ENC_AARCH64_PAGE_ADDR: u8 = 1u8;
+
+public data RosterEntry [copy] {
+    machine_id: u64;
+    index: u64;
+}
+
+public data InternalFixupRow [copy] {
+    present: bool;
+    kind: u8;
+    state: u8;
+    callee: u64;
+    opcode_row_offset: u16;
+    patch_row_offset: u16;
+    reference_row_offset: u16;
+    patch_byte_width: u8;
+    addend: i64;
+}
+
+public data InternalFixupPlaced [copy] {
+    present: bool;
+    kind: u8;
+    state: u8;
+    callee: u64;
+    opcode_function_offset: u64;
+    patch_function_offset: u64;
+    reference_function_offset: u64;
+    patch_byte_width: u8;
+    addend: i64;
+}
+
+public data InternalFixupResult [copy] {
+    error: u8;
+    placed: InternalFixupPlaced;
+}
+
+public data CallbackRow [copy] {
+    destination_id: u64;
+    code_row_offset: u16;
+    code_byte_count: u16;
+    encoding_kind: u8;
+    patch_row_offset: u16;
+    page_offset_patch_row_offset: u16;
+}
+
+public data CallbackPlaced [copy] {
+    destination_id: u64;
+    code_function_offset: u64;
+    code_byte_count: u64;
+    encoding_kind: u8;
+    patch_function_offset: u64;
+    page_offset_patch_function_offset: u64;
+}
+
+public data ForeignFixupRow [copy] {
+    present: bool;
+    kind: u8;
+    state: u8;
+    boundary_id: u64;
+    ordinal: u32;
+    opcode_row_offset: u16;
+    patch_row_offset: u16;
+    reference_row_offset: u16;
+    patch_byte_width: u8;
+    addend: i64;
+    callback_count: u64;
+}
+
+public data ForeignFixupPlaced [copy] {
+    present: bool;
+    kind: u8;
+    state: u8;
+    boundary_id: u64;
+    ordinal: u32;
+    opcode_function_offset: u64;
+    patch_function_offset: u64;
+    reference_function_offset: u64;
+    patch_byte_width: u8;
+    addend: i64;
+    callback_count: u64;
+}
+
+public data ForeignFixupResult [copy] {
+    error: u8;
+    placed: ForeignFixupPlaced;
+}
+
+public data ImageFixupRow [copy] {
+    fields_kind: u8;
+    reference_id: u64;
+    patch_row_offset: u16;
+    page_offset_patch_row_offset: u16;
+}
+
+public data ImageFixupPlaced [copy] {
+    fields_kind: u8;
+    reference_id: u64;
+    patch_function_offset: u64;
+    page_offset_patch_function_offset: u64;
+}
+
+public data ImageFixupResult [copy] {
+    error: u8;
+    placed: ImageFixupPlaced;
+}
+
+public data InstructionOriginRow [copy] {
+    instruction_id: u32;
+    control_tag: u8;
+    provenance_tag: u64;
+    import_free: bool;
+    has_callee: bool;
+    callee: u64;
+    has_foreign: bool;
+    foreign_boundary: u64;
+    foreign_ordinal: u32;
+    has_image_ref: bool;
+    image_ref_id: u64;
+}
+
+public data ResolvedFormRow [copy] {
+    instruction_id: u32;
+    alternative: u32;
+    offset: u64;
+    bytes_start: u64;
+    bytes_len: u64;
+    has_branch: bool;
+    branch_tag: u64;
+    internal_fixup: InternalFixupRow;
+    foreign_fixup: ForeignFixupRow;
+    image_fixup: ImageFixupRow;
+}
+
+public data EmittedSpanRow [copy] {
+    instruction_id: u32;
+    alternative: u32;
+    offset: u64;
+    bytes_start: u64;
+    bytes_len: u64;
+    has_branch: bool;
+    branch_tag: u64;
+    control_tag: u8;
+    provenance_tag: u64;
+    internal_fixup: InternalFixupPlaced;
+    foreign_fixup: ForeignFixupPlaced;
+    image_fixup: ImageFixupPlaced;
+}
+
+public data BlockLayoutRow [copy] {
+    block_id: u32;
+    offset: u64;
+    byte_count: u64;
+    inst_start: u64;
+    inst_count: u64;
+}
+
+public data EmitSummary [copy] {
+    error: u8;
+    total_bytes: u64;
+    emitted_spans: u64;
+}
+
+// 1:1 port of fragment_emission::fragment_call_state.
+public machine fragment_call_state(
+    state: u8
+) -> u8 {
+    match state == CALL_STATE_IMPORT {
+        true -> CALL_STATE_IMPORT,
+        _ -> CALL_STATE_FIXED_ACTIVATION
+    }
+}
+
+machine aligned_strict_loop(
+    selected: @[u64],
+    layout: @[u64],
+    protocol: @[u64],
+    idx: u64
+) -> bool
+    requires selected.length == layout.length && selected.length == protocol.length && idx <= selected.length
+    terminates by selected.length - idx
+{
+    transition idx < selected.length {
+        true -> {
+            let m: u64 = selected[idx];
+            match m == layout[idx] && m == protocol[idx] {
+                true -> {
+                    let next: u64 = idx + 1u64;
+                    transition next < selected.length {
+                        true ->
+                            match m < selected[next] {
+                                true -> aligned_strict_loop(selected, layout, protocol, next),
+                                _ -> false
+                            },
+                        _ -> true
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// O(N) single-pass check that selected, layout, and protocol function rosters
+// share identical strictly-increasing machine IDs (enabling O(1) indexed access).
+public machine rosters_are_aligned_strict(
+    selected: @[u64],
+    layout: @[u64],
+    protocol: @[u64]
+) -> bool {
+    transition selected.length == layout.length && selected.length == protocol.length {
+        true -> aligned_strict_loop(selected, layout, protocol, 0u64),
+        _ -> false
+    }
+}
+
+machine empty_internal_placed(
+) -> InternalFixupPlaced {
+    InternalFixupPlaced {
+        present: false,
+        kind: 0u8,
+        state: 0u8,
+        callee: 0u64,
+        opcode_function_offset: 0u64,
+        patch_function_offset: 0u64,
+        reference_function_offset: 0u64,
+        patch_byte_width: 0u8,
+        addend: 0i64
+    }
+}
+
+machine empty_foreign_placed(
+) -> ForeignFixupPlaced {
+    ForeignFixupPlaced {
+        present: false,
+        kind: 0u8,
+        state: 0u8,
+        boundary_id: 0u64,
+        ordinal: 0u32,
+        opcode_function_offset: 0u64,
+        patch_function_offset: 0u64,
+        reference_function_offset: 0u64,
+        patch_byte_width: 0u8,
+        addend: 0i64,
+        callback_count: 0u64
+    }
+}
+
+machine empty_image_placed(
+) -> ImageFixupPlaced {
+    ImageFixupPlaced {
+        fields_kind: IMG_FIELDS_NONE,
+        reference_id: 0u64,
+        patch_function_offset: 0u64,
+        page_offset_patch_function_offset: 0u64
+    }
+}
+
+// 1:1 port of fragment_emission::translate_fixup.
+public machine translate_internal_fixup(
+    row: ResolvedFormRow,
+    origin: InstructionOriginRow,
+    offset: u64
+) -> InternalFixupResult {
+    let f: InternalFixupRow = row.internal_fixup;
+    match !f.present {
+        true ->
+            match origin.has_callee {
+                true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
+                _ -> InternalFixupResult { error: FE_OK, placed: empty_internal_placed() }
+            },
+        _ ->
+            match !origin.has_callee || f.state != FIXUP_STATE_UNRESOLVED_ZERO_V1 || f.callee != origin.callee || row.has_branch {
+                true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
+                _ -> {
+                    let op_off: u64 = f.opcode_row_offset as u64;
+                    let patch_off: u64 = f.patch_row_offset as u64;
+                    let ref_off: u64 = f.reference_row_offset as u64;
+                    match offset <= MAX_U64 - op_off && offset <= MAX_U64 - patch_off && offset <= MAX_U64 - ref_off {
+                        true ->
+                            InternalFixupResult {
+                                error: FE_OK,
+                                placed: InternalFixupPlaced {
+                                    present: true,
+                                    kind: f.kind,
+                                    state: FIXUP_STATE_UNRESOLVED_ZERO_V1,
+                                    callee: origin.callee,
+                                    opcode_function_offset: offset + op_off,
+                                    patch_function_offset: offset + patch_off,
+                                    reference_function_offset: offset + ref_off,
+                                    patch_byte_width: f.patch_byte_width,
+                                    addend: f.addend
+                                }
+                            },
+                        _ -> InternalFixupResult {
+                                error: FE_ERR_OFFSET_OVERFLOW,
+                                placed: empty_internal_placed()
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of fragment_emission::translate_foreign_fixup (scalar header; callbacks translated separately).
+public machine translate_foreign_fixup(
+    row: ResolvedFormRow,
+    origin: InstructionOriginRow,
+    offset: u64
+) -> ForeignFixupResult {
+    let f: ForeignFixupRow = row.foreign_fixup;
+    match origin.import_free {
+        true ->
+            match f.present || row.internal_fixup.present || row.has_branch {
+                true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
+                _ -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
+            },
+        _ ->
+            match !f.present {
+                true ->
+                    match origin.has_foreign {
+                        true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
+                        _ -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
+                    },
+                _ ->
+                    match !origin.has_foreign || f.boundary_id != origin.foreign_boundary || f.ordinal != origin.foreign_ordinal || row.has_branch
+                            || row.internal_fixup.present {
+                        true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
+                        _ -> {
+                            let op_off: u64 = f.opcode_row_offset as u64;
+                            let patch_off: u64 = f.patch_row_offset as u64;
+                            let ref_off: u64 = f.reference_row_offset as u64;
+                            match offset <= MAX_U64 - op_off && offset <= MAX_U64 - patch_off && offset <= MAX_U64 - ref_off {
+                                true ->
+                                    ForeignFixupResult {
+                                        error: FE_OK,
+                                        placed: ForeignFixupPlaced {
+                                            present: true,
+                                            kind: f.kind,
+                                            state: fragment_call_state(f.state),
+                                            boundary_id: origin.foreign_boundary,
+                                            ordinal: origin.foreign_ordinal,
+                                            opcode_function_offset: offset + op_off,
+                                            patch_function_offset: offset + patch_off,
+                                            reference_function_offset: offset + ref_off,
+                                            patch_byte_width: f.patch_byte_width,
+                                            addend: f.addend,
+                                            callback_count: f.callback_count
+                                        }
+                                    },
+                                _ -> ForeignFixupResult {
+                                        error: FE_ERR_OFFSET_OVERFLOW,
+                                        placed: empty_foreign_placed()
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public data CallbackTranslateResult [copy] {
+    error: u8;
+    placed: CallbackPlaced;
+}
+
+public machine translate_callback_materialization(
+    cb: CallbackRow,
+    offset: u64
+) -> CallbackTranslateResult {
+    let empty: CallbackPlaced = CallbackPlaced {
+        destination_id: 0u64,
+        code_function_offset: 0u64,
+        code_byte_count: 0u64,
+        encoding_kind: 0u8,
+        patch_function_offset: 0u64,
+        page_offset_patch_function_offset: 0u64
+    };
+    let code_off: u64 = cb.code_row_offset as u64;
+    let p_off: u64 = cb.patch_row_offset as u64;
+    let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
+    match offset <= MAX_U64 - code_off && offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
+        true ->
+            match cb.encoding_kind == CB_ENC_X86_REL32 {
+                true ->
+                    CallbackTranslateResult {
+                        error: FE_OK,
+                        placed: CallbackPlaced {
+                            destination_id: cb.destination_id,
+                            code_function_offset: offset + code_off,
+                            code_byte_count: cb.code_byte_count as u64,
+                            encoding_kind: CB_ENC_X86_REL32,
+                            patch_function_offset: offset + p_off,
+                            page_offset_patch_function_offset: 0u64
+                        }
+                    },
+                _ ->
+                    match cb.encoding_kind == CB_ENC_AARCH64_PAGE_ADDR {
+                        true ->
+                            CallbackTranslateResult {
+                                error: FE_OK,
+                                placed: CallbackPlaced {
+                                    destination_id: cb.destination_id,
+                                    code_function_offset: offset + code_off,
+                                    code_byte_count: cb.code_byte_count as u64,
+                                    encoding_kind: CB_ENC_AARCH64_PAGE_ADDR,
+                                    patch_function_offset: offset + p_off,
+                                    page_offset_patch_function_offset: offset + pageoff
+                                }
+                            },
+                        _ -> CallbackTranslateResult { error: FE_ERR_ROOT_MISMATCH, placed: empty }
+                    }
+            },
+        _ -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
+    }
+}
+
+// 1:1 port of fragment_emission::translate_byte_literal_fixup.
+public machine translate_image_address_fixup(
+    row: ResolvedFormRow,
+    origin: InstructionOriginRow,
+    offset: u64
+) -> ImageFixupResult {
+    let f: ImageFixupRow = row.image_fixup;
+    match f.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
+        true -> ImageFixupResult { error: FE_OK, placed: empty_image_placed() },
+        _ ->
+            match f.fields_kind != IMG_FIELDS_NONE && origin.has_image_ref && f.reference_id == origin.image_ref_id && !row.has_branch {
+                true -> {
+                    let p_off: u64 = f.patch_row_offset as u64;
+                    let pageoff: u64 = f.page_offset_patch_row_offset as u64;
+                    match f.fields_kind == IMG_FIELDS_X86_REL32 {
+                        true ->
+                            match offset <= MAX_U64 - p_off {
+                                true ->
+                                    ImageFixupResult {
+                                        error: FE_OK,
+                                        placed: ImageFixupPlaced {
+                                            fields_kind: IMG_FIELDS_X86_REL32,
+                                            reference_id: origin.image_ref_id,
+                                            patch_function_offset: offset + p_off,
+                                            page_offset_patch_function_offset: 0u64
+                                        }
+                                    },
+                                _ -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
+                            },
+                        _ ->
+                            match f.fields_kind == IMG_FIELDS_AARCH64_PAGE_ADDR {
+                                true ->
+                                    match offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
+                                        true ->
+                                            ImageFixupResult {
+                                                error: FE_OK,
+                                                placed: ImageFixupPlaced {
+                                                    fields_kind: IMG_FIELDS_AARCH64_PAGE_ADDR,
+                                                    reference_id: origin.image_ref_id,
+                                                    patch_function_offset: offset + p_off,
+                                                    page_offset_patch_function_offset: offset + pageoff
+                                                }
+                                            },
+                                        _ -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
+                                    },
+                                _ -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
+                            }
+                    }
+                },
+                _ -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
+            }
+    }
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    src_start: u64,
+    dst: @mutable [u8],
+    dst_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            dst[dst_start + idx] = src[src_start + idx];
+            copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+        },
+        _ -> true
+    }
+}
+
+machine emit_instructions_loop(
+    origins: @[InstructionOriginRow],
+    rows: @[ResolvedFormRow],
+    row_bytes: @[u8],
+    idx: u64,
+    remaining: u64,
+    source_off: u64,
+    out_bytes: @mutable [u8],
+    out_byte_pos: u64,
+    out_spans: @mutable [EmittedSpanRow],
+    out_span_pos: u64
+) -> EmitSummary
+    requires idx <= rows.length && idx <= origins.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
+    terminates by remaining
+{
+    transition remaining > 0u64 && idx < rows.length && idx < origins.length {
+        true -> {
+            let row: ResolvedFormRow = rows[idx];
+            let orig: InstructionOriginRow = origins[idx];
+            match orig.instruction_id != row.instruction_id {
+                true -> EmitSummary {
+                        error: FE_ERR_MISSING_INSTRUCTION,
+                        total_bytes: out_byte_pos,
+                        emitted_spans: out_span_pos
+                    },
+                _ ->
+                    match source_off != row.offset {
+                        true -> EmitSummary {
+                                error: FE_ERR_ROOT_MISMATCH,
+                                total_bytes: out_byte_pos,
+                                emitted_spans: out_span_pos
+                            },
+                        _ -> {
+                            let int_res: InternalFixupResult = translate_internal_fixup(row, orig, out_byte_pos);
+                            let for_res: ForeignFixupResult = translate_foreign_fixup(row, orig, out_byte_pos);
+                            let img_res: ImageFixupResult = translate_image_address_fixup(row, orig, out_byte_pos);
+                            match int_res.error != FE_OK {
+                                true -> EmitSummary {
+                                        error: int_res.error,
+                                        total_bytes: out_byte_pos,
+                                        emitted_spans: out_span_pos
+                                    },
+                                _ ->
+                                    match for_res.error != FE_OK {
+                                        true -> EmitSummary {
+                                                error: for_res.error,
+                                                total_bytes: out_byte_pos,
+                                                emitted_spans: out_span_pos
+                                            },
+                                        _ ->
+                                            match img_res.error != FE_OK {
+                                                true -> EmitSummary {
+                                                        error: img_res.error,
+                                                        total_bytes: out_byte_pos,
+                                                        emitted_spans: out_span_pos
+                                                    },
+                                                _ -> {
+                                                    let b_start: u64 = row.bytes_start;
+                                                    let b_len: u64 = row.bytes_len;
+                                                    transition b_start <= row_bytes.length && b_len <= row_bytes.length - b_start && b_len <= out_bytes.length - out_byte_pos
+                                                            && source_off <= MAX_U64 - b_len && out_span_pos < out_spans.length {
+                                                        true -> {
+                                                            _ = copy_bytes_loop(row_bytes, b_start, out_bytes, out_byte_pos, b_len, 0u64);
+                                                            out_spans[out_span_pos] = EmittedSpanRow {
+                                                                instruction_id: row.instruction_id,
+                                                                alternative: row.alternative,
+                                                                offset: out_byte_pos,
+                                                                bytes_start: out_byte_pos,
+                                                                bytes_len: b_len,
+                                                                has_branch: row.has_branch,
+                                                                branch_tag: row.branch_tag,
+                                                                control_tag: orig.control_tag,
+                                                                provenance_tag: orig.provenance_tag,
+                                                                internal_fixup: int_res.placed,
+                                                                foreign_fixup: for_res.placed,
+                                                                image_fixup: img_res.placed
+                                                            };
+                                                            emit_instructions_loop(
+                                                                origins,
+                                                                rows,
+                                                                row_bytes,
+                                                                idx + 1u64,
+                                                                remaining - 1u64,
+                                                                source_off + b_len,
+                                                                out_bytes,
+                                                                out_byte_pos + b_len,
+                                                                out_spans,
+                                                                out_span_pos + 1u64
+                                                            )
+                                                        },
+                                                        _ -> EmitSummary {
+                                                                error: FE_ERR_CAPACITY,
+                                                                total_bytes: out_byte_pos,
+                                                                emitted_spans: out_span_pos
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        _ ->
+            match remaining == 0u64 {
+                true -> EmitSummary {
+                        error: FE_OK,
+                        total_bytes: out_byte_pos,
+                        emitted_spans: out_span_pos
+                    },
+                _ -> EmitSummary {
+                        error: FE_ERR_MISSING_INSTRUCTION,
+                        total_bytes: out_byte_pos,
+                        emitted_spans: out_span_pos
+                    }
+            }
+    }
+}
+
+machine emit_blocks_loop(
+    blocks: @[BlockLayoutRow],
+    origins: @[InstructionOriginRow],
+    rows: @[ResolvedFormRow],
+    row_bytes: @[u8],
+    b_idx: u64,
+    source_off: u64,
+    out_bytes: @mutable [u8],
+    out_byte_pos: u64,
+    out_spans: @mutable [EmittedSpanRow],
+    out_span_pos: u64
+) -> EmitSummary
+    requires b_idx <=
+    blocks.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
+    terminates by
+    blocks.length - b_idx
+{
+    transition b_idx < blocks.length {
+        true -> {
+            let blk: BlockLayoutRow = blocks[b_idx];
+            match source_off != blk.offset {
+                true -> EmitSummary {
+                        error: FE_ERR_ROOT_MISMATCH,
+                        total_bytes: out_byte_pos,
+                        emitted_spans: out_span_pos
+                    },
+                _ -> {
+                    let start: u64 = blk.inst_start;
+                    let count: u64 = blk.inst_count;
+                    transition start <= rows.length && start <= origins.length {
+                        true -> {
+                            let res: EmitSummary = emit_instructions_loop(
+                                origins,
+                                rows,
+                                row_bytes,
+                                start,
+                                count,
+                                source_off,
+                                out_bytes,
+                                out_byte_pos,
+                                out_spans,
+                                out_span_pos
+                            );
+                            transition res.error == FE_OK && res.total_bytes >= out_byte_pos && res.total_bytes <= out_bytes.length && res.emitted_spans <= out_spans.length {
+                                true -> {
+                                    let wrote: u64 = res.total_bytes - out_byte_pos;
+                                    match wrote == blk.byte_count && source_off <= MAX_U64 - wrote {
+                                        true ->
+                                            emit_blocks_loop(
+                                                blocks,
+                                                origins,
+                                                rows,
+                                                row_bytes,
+                                                b_idx + 1u64,
+                                                source_off + wrote,
+                                                out_bytes,
+                                                res.total_bytes,
+                                                out_spans,
+                                                res.emitted_spans
+                                            ),
+                                        _ -> EmitSummary {
+                                                error: FE_ERR_ROOT_MISMATCH,
+                                                total_bytes: res.total_bytes,
+                                                emitted_spans: res.emitted_spans
+                                            }
+                                    }
+                                },
+                                _ -> res
+                            }
+                        },
+                        _ -> EmitSummary {
+                                error: FE_ERR_MISSING_BLOCK,
+                                total_bytes: out_byte_pos,
+                                emitted_spans: out_span_pos
+                            }
+                    }
+                }
+            }
+        },
+        _ -> EmitSummary {
+                error: FE_OK,
+                total_bytes: out_byte_pos,
+                emitted_spans: out_span_pos
+            }
+    }
+}
+
+// 1:1 port of fragment_emission::emit_function (ordinary unframed projection into fragment bytes & spans).
+public machine emit_function_fragment(
+    blocks: @[BlockLayoutRow],
+    origins: @[InstructionOriginRow],
+    rows: @[ResolvedFormRow],
+    row_bytes: @[u8],
+    expected_byte_count: u64,
+    out_bytes: @mutable [u8],
+    out_spans: @mutable [EmittedSpanRow]
+) -> EmitSummary {
+    let res: EmitSummary = emit_blocks_loop(blocks, origins, rows, row_bytes, 0u64, 0u64, out_bytes, 0u64, out_spans, 0u64);
+    match res.error == FE_OK && res.total_bytes != expected_byte_count {
+        true -> EmitSummary {
+                error: FE_ERR_ROOT_MISMATCH,
+                total_bytes: res.total_bytes,
+                emitted_spans: res.emitted_spans
+            },
+        _ -> res
+    }
+}
+
+// --- validate.rs 1:1 port (independent replay in row coordinate system) ---
+
+machine matches_relative_offset(
+    row_offset: u64,
+    relative: u16,
+    absolute: u64
+) -> bool {
+    match absolute >= row_offset {
+        true -> absolute - row_offset == (relative as u64),
+        _ -> false
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    a_off: u64,
+    b: @[u8],
+    b_off: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true ->
+            match a[a_off + idx] == b[b_off + idx] {
+                true -> bytes_equal_loop(a, a_off, b, b_off, len, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+// 1:1 port of validate::check_foreign_call_fixup (scalar fields).
+public machine validate_foreign_call_fixup(
+    origin: InstructionOriginRow,
+    row: ResolvedFormRow,
+    span: EmittedSpanRow
+) -> u8 {
+    let s: ForeignFixupRow = row.foreign_fixup;
+    let p: ForeignFixupPlaced = span.foreign_fixup;
+    match !s.present && !p.present {
+        true ->
+            match origin.import_free {
+                true ->
+                    match !row.has_branch && !row.internal_fixup.present {
+                        true -> FE_OK,
+                        _ -> FE_ERR_ARTIFACT_MISMATCH
+                    },
+                _ ->
+                    match !origin.has_foreign {
+                        true -> FE_OK,
+                        _ -> FE_ERR_ARTIFACT_MISMATCH
+                    }
+            },
+        _ ->
+            match s.present && p.present && !origin.import_free && origin.has_foreign && origin.foreign_boundary == s.boundary_id && origin.foreign_ordinal == s.ordinal
+                    && !row.has_branch && !row.internal_fixup.present && p.boundary_id == s.boundary_id && p.ordinal == s.ordinal && p.kind == s.kind
+                    && p.state == fragment_call_state(s.state) && matches_relative_offset(row.offset, s.opcode_row_offset, p.opcode_function_offset)
+                    && matches_relative_offset(row.offset, s.patch_row_offset, p.patch_function_offset) && matches_relative_offset(
+                    row.offset,
+                    s.reference_row_offset,
+                    p.reference_function_offset
+                ) && p.patch_byte_width == s.patch_byte_width && p.addend == s.addend && p.callback_count == s.callback_count {
+                true -> FE_OK,
+                _ -> FE_ERR_ARTIFACT_MISMATCH
+            }
+    }
+}
+
+// 1:1 port of validate::check_instruction_span.
+public machine validate_instruction_span(
+    origin: InstructionOriginRow,
+    row: ResolvedFormRow,
+    row_bytes: @[u8],
+    span: EmittedSpanRow,
+    claimed_bytes: @[u8]
+) -> u8 {
+    let header_ok: bool = span.instruction_id == row.instruction_id && span.alternative == row.alternative && span.offset == row.offset && span.bytes_len == row.bytes_len
+        && span.provenance_tag == origin.provenance_tag && span.control_tag == origin.control_tag && span.has_branch == row.has_branch && span.branch_tag == row.branch_tag;
+    match !header_ok {
+        true -> FE_ERR_ARTIFACT_MISMATCH,
+        _ -> {
+            let f_status: u8 = validate_foreign_call_fixup(origin, row, span);
+            match f_status != FE_OK {
+                true -> f_status,
+                _ -> {
+                    let img_s: ImageFixupRow = row.image_fixup;
+                    let img_p: ImageFixupPlaced = span.image_fixup;
+                    let img_ok: bool = match img_s.fields_kind == IMG_FIELDS_NONE && img_p.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
+                        true -> true,
+                        _ ->
+                            match img_s.fields_kind != IMG_FIELDS_NONE && img_p.fields_kind == img_s.fields_kind && origin.has_image_ref && img_s.reference_id == origin.image_ref_id
+                                    && img_p.reference_id == origin.image_ref_id {
+                                true ->
+                                    match img_s.fields_kind == IMG_FIELDS_X86_REL32 {
+                                        true -> matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset),
+                                        _ ->
+                                            matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset) && matches_relative_offset(
+                                                row.offset,
+                                                img_s.page_offset_patch_row_offset,
+                                                img_p.page_offset_patch_function_offset
+                                            )
+                                    },
+                                _ -> false
+                            }
+                    };
+                    let int_s: InternalFixupRow = row.internal_fixup;
+                    let int_p: InternalFixupPlaced = span.internal_fixup;
+                    let int_ok: bool = match !int_s.present && !int_p.present && !origin.has_callee {
+                        true -> true,
+                        _ ->
+                            int_s.present && int_p.present && origin.has_callee && !row.has_branch && int_s.callee == origin.callee && int_p.callee == origin.callee
+                                && int_s.state == FIXUP_STATE_UNRESOLVED_ZERO_V1 && int_p.state == FIXUP_STATE_UNRESOLVED_ZERO_V1 && int_s.kind == int_p.kind
+                                && matches_relative_offset(row.offset, int_s.opcode_row_offset, int_p.opcode_function_offset) && matches_relative_offset(
+                                row.offset,
+                                int_s.patch_row_offset,
+                                int_p.patch_function_offset
+                            ) && matches_relative_offset(row.offset, int_s.reference_row_offset, int_p.reference_function_offset) && int_p.patch_byte_width == int_s.patch_byte_width
+                                && int_p.addend == int_s.addend
+                    };
+                    match !img_ok || !int_ok {
+                        true -> FE_ERR_ARTIFACT_MISMATCH,
+                        _ -> {
+                            let r_start: u64 = row.bytes_start;
+                            let r_len: u64 = row.bytes_len;
+                            let c_start: u64 = span.offset;
+                            transition r_start <= row_bytes.length && r_len <= row_bytes.length - r_start && c_start <= claimed_bytes.length && r_len <= claimed_bytes.length - c_start {
+                                true ->
+                                    match bytes_equal_loop(row_bytes, r_start, claimed_bytes, c_start, r_len, 0u64) {
+                                        true -> FE_OK,
+                                        _ -> FE_ERR_ARTIFACT_MISMATCH
+                                    },
+                                _ -> FE_ERR_ARTIFACT_MISMATCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_spans_loop(
+    origins: @[InstructionOriginRow],
+    rows: @[ResolvedFormRow],
+    row_bytes: @[u8],
+    spans: @[EmittedSpanRow],
+    claimed_bytes: @[u8],
+    idx: u64,
+    offset: u64
+) -> u8
+    requires idx <= rows.length && rows.length == origins.length && rows.length == spans.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let row: ResolvedFormRow = rows[idx];
+            let orig: InstructionOriginRow = origins[idx];
+            let span: EmittedSpanRow = spans[idx];
+            match row.offset != offset || row.instruction_id != orig.instruction_id {
+                true -> FE_ERR_ARTIFACT_MISMATCH,
+                _ -> {
+                    let st: u8 = validate_instruction_span(orig, row, row_bytes, span, claimed_bytes);
+                    match st != FE_OK {
+                        true -> st,
+                        _ ->
+                            match offset <= MAX_U64 - span.bytes_len {
+                                true -> validate_spans_loop(origins, rows, row_bytes, spans, claimed_bytes, idx + 1u64, offset + span.bytes_len),
+                                _ -> FE_ERR_OFFSET_OVERFLOW
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            match offset == claimed_bytes.length {
+                true -> FE_OK,
+                _ -> FE_ERR_ARTIFACT_MISMATCH
+            }
+    }
+}
+
+// 1:1 port of validate::validate_resolved_function_fragments (single-function replay check).
+public machine validate_resolved_function_fragment(
+    origins: @[InstructionOriginRow],
+    rows: @[ResolvedFormRow],
+    row_bytes: @[u8],
+    spans: @[EmittedSpanRow],
+    claimed_bytes: @[u8]
+) -> u8 {
+    transition rows.length == origins.length && rows.length == spans.length {
+        true -> validate_spans_loop(origins, rows, row_bytes, spans, claimed_bytes, 0u64, 0u64),
+        _ -> FE_ERR_ARTIFACT_MISMATCH
+    }
+}
