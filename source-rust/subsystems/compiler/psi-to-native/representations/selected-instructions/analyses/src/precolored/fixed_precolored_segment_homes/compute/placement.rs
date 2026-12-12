@@ -160,19 +160,25 @@ fn incident_edges(incident: &AffinityAdjacency, domain_index: usize) -> &[(usize
 
 #[inline]
 fn view_count_increment(counts: &mut Vec<(RegisterViewId, usize)>, view: RegisterViewId) {
-    if let Some((_, count)) = counts.iter_mut().find(|(v, _)| *v == view) {
+    if let Some((last_view, count)) = counts.last_mut()
+        && *last_view == view
+    {
         *count += 1;
-    } else {
+    } else if counts.last().is_none_or(|&(last_view, _)| last_view < view) {
         counts.push((view, 1));
+    } else {
+        match counts.binary_search_by_key(&view, |&(existing_view, _)| existing_view) {
+            Ok(view_index) => counts[view_index].1 += 1,
+            Err(insert_index) => counts.insert(insert_index, (view, 1)),
+        }
     }
 }
 
 #[inline]
 fn view_count_get(counts: &[(RegisterViewId, usize)], view: RegisterViewId) -> usize {
     counts
-        .iter()
-        .find(|&&(v, _)| v == view)
-        .map_or(0, |&(_, c)| c)
+        .binary_search_by_key(&view, |&(existing_view, _)| existing_view)
+        .map_or(0, |view_index| counts[view_index].1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -301,7 +307,7 @@ fn assigned_partner_views(
             views.push((member, counts));
         }
     }
-    if views.len() > 1 {
+    if !views.is_sorted_by_key(|&(member, _)| member) {
         views.sort_unstable_by_key(|&(member, _)| member);
     }
     Ok(views)
@@ -369,9 +375,14 @@ fn partner_outlooks(
             && assigned.get(partner).copied().flatten().is_none()
             && !conflicts.domains(domains[partner].id, domains[domain_index].id)
         {
-            if let Some((_, outlook)) = outlooks.iter_mut().find(|(id, _)| *id == partner) {
+            if let Some((last_partner, outlook)) = outlooks.last_mut()
+                && *last_partner == partner
+            {
                 outlook.pending += 1;
-            } else {
+            } else if outlooks
+                .last()
+                .is_none_or(|&(last_partner, _)| last_partner < partner)
+            {
                 outlooks.push((
                     partner,
                     PartnerOutlook {
@@ -379,12 +390,26 @@ fn partner_outlooks(
                         ..PartnerOutlook::default()
                     },
                 ));
+            } else {
+                match outlooks
+                    .binary_search_by_key(&partner, |&(existing_partner, _)| existing_partner)
+                {
+                    Ok(partner_index) => outlooks[partner_index].1.pending += 1,
+                    Err(insert_index) => outlooks.insert(
+                        insert_index,
+                        (
+                            partner,
+                            PartnerOutlook {
+                                pending: 1,
+                                ..PartnerOutlook::default()
+                            },
+                        ),
+                    ),
+                }
             }
         }
     }
-    if outlooks.len() > 1 {
-        outlooks.sort_unstable_by_key(|&(member, _)| member);
-    }
+    debug_assert!(outlooks.is_sorted_by_key(|&(member, _)| member));
     for (member, outlook) in &mut outlooks {
         for &(lower, upper) in incident_edges(incident, *member) {
             work.validation_steps(1)?;

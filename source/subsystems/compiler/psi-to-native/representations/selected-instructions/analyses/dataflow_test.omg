@@ -13,6 +13,7 @@ public data DataflowTestBufs {
     rw_views: [|rw|::RegisterViewSpec; 8];
     rw_ops: [|rw|::OperandWriteSpec; 8];
     rw_imps: [|rw|::ImplicitWriteSpec; 8];
+    rw_units: [|rw|::CalleeSavedUnitCount; 8];
     lf_transfers: [|lf|::BlockTransferSummary; 8];
     lf_edges: [|lf|::LivenessEdge; 8];
     lf_subs: [|lf|::EdgeSubPair; 8];
@@ -46,8 +47,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -222,6 +222,21 @@ public machine test_register_writes_traversal_and_usage(
     );
     require_true(hw.status == |rw|::RW_OK);
     require_true(hw.modified_units_mask == 0u64);
+
+    // Sorted home binary search + sorted callee-saved unit table (1:1 with Rust state.rs).
+    require_true(|rw|::find_home_sorted(@bufs.rw_homes[..], 2u64, 2u32) == 0u64);
+    require_true(|rw|::find_home_sorted(@bufs.rw_homes[..], 2u64, 5u32) == 1u64);
+    require_true(|rw|::find_home_sorted(@bufs.rw_homes[..], 2u64, 9u32) == 2u64);
+
+    let u1: u64 = |rw|::record_callee_saved_unit_sorted(@mutable bufs.rw_units[..], 0u64, 12u16);
+    let u2: u64 = |rw|::record_callee_saved_unit_sorted(@mutable bufs.rw_units[..], u1, 4u16);
+    let u3: u64 = |rw|::record_callee_saved_unit_sorted(@mutable bufs.rw_units[..], u2, 12u16);
+    let u4: u64 = |rw|::record_callee_saved_unit_sorted(@mutable bufs.rw_units[..], u3, 8u16);
+    let u5: u64 = |rw|::record_callee_saved_unit_sorted(@mutable bufs.rw_units[..], u4, 8u16);
+    require_true(u5 == 3u64);
+    require_true(bufs.rw_units[0u64].unit_id == 4u16 && bufs.rw_units[0u64].witness_count == 1u64);
+    require_true(bufs.rw_units[1u64].unit_id == 8u16 && bufs.rw_units[1u64].witness_count == 2u64);
+    require_true(bufs.rw_units[2u64].unit_id == 12u16 && bufs.rw_units[2u64].witness_count == 2u64);
 }
 
 public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(

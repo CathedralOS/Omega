@@ -111,11 +111,9 @@ impl<'model> DirectTraversal<'model> {
     fn finish(
         &mut self,
         machine: semantic_vocabulary::MachineId,
-        mut units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
+        units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
     ) {
-        if units.len() > 1 {
-            units.sort_unstable_by_key(|(unit, _)| *unit);
-        }
+        debug_assert!(units.is_sorted_by_key(|(unit, _)| *unit));
         self.functions
             .push(FunctionAllocatedCalleeSavedRequirements {
                 machine,
@@ -255,10 +253,17 @@ impl<'model> DirectTraversal<'model> {
             self.write_count = add(self.write_count, 1)?;
             if self.is_callee_saved(unit) {
                 self.witness_count = add(self.witness_count, 1)?;
-                if let Some((_, witnesses)) = units.iter_mut().find(|(u, _)| *u == unit) {
+                if let Some((last_unit, witnesses)) = units.last_mut()
+                    && *last_unit == unit
+                {
                     witnesses.push(witness);
-                } else {
+                } else if units.last().is_none_or(|(last_unit, _)| *last_unit < unit) {
                     units.push((unit, vec![witness]));
+                } else {
+                    match units.binary_search_by_key(&unit, |(existing_unit, _)| *existing_unit) {
+                        Ok(unit_index) => units[unit_index].1.push(witness),
+                        Err(insert_index) => units.insert(insert_index, (unit, vec![witness])),
+                    }
                 }
             }
         }

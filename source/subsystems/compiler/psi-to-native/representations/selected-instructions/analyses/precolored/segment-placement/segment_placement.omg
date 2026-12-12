@@ -32,6 +32,16 @@ public data ViewScore [copy] {
     stolen: u64;
 }
 
+public data ViewCountEntry [copy] {
+    view: u16;
+    count: u64;
+}
+
+public data PartnerOutlookEntry [copy] {
+    partner: u32;
+    pending: u64;
+}
+
 public machine bit_u64(
     view: u16
 ) -> u64 {
@@ -658,4 +668,274 @@ public machine pick_preferred_view(
             stolen: 0u64
         }
     )
+}
+
+machine lower_bound_view_count_span(
+    entries: @[ViewCountEntry],
+    entry_count: u64,
+    view: u16,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= entry_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].view < view {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= entry_count && remaining_span <= entry_count - next_low {
+                                true -> lower_bound_view_count_span(entries, entry_count, view, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_view_count_span(entries, entry_count, view, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_view_counts_right_loop(
+    entries: @mutable [ViewCountEntry],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < entries.length && insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    transition (cursor_index == insert_index) {
+        true -> {},
+        false -> {
+            entries[cursor_index] = entries[cursor_index - 1u64];
+            shift_view_counts_right_loop(entries, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+public machine view_count_get_sorted(
+    entries: @[ViewCountEntry],
+    entry_count: u64,
+    view: u16
+) -> u64
+    requires entry_count <= entries.length
+{
+    let target_index: u64 = lower_bound_view_count_span(entries, entry_count, view, 0u64, entry_count);
+    match target_index < entry_count && entries[target_index].view == view {
+        true -> entries[target_index].count,
+        false -> 0u64
+    }
+}
+
+public machine view_count_increment_sorted(
+    entries: @mutable [ViewCountEntry],
+    entry_count: u64,
+    view: u16
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match entry_count > 0u64 {
+        true -> {
+            let last_index: u64 = entry_count - 1u64;
+            let last_entry: ViewCountEntry = entries[last_index];
+            match last_entry.view == view {
+                true -> {
+                    match last_entry.count < 1000000000u64 {
+                        true -> {
+                            entries[last_index] = ViewCountEntry { view: view, count: last_entry.count + 1u64 };
+                        },
+                        false -> {}
+                    };
+                    entry_count
+                },
+                false -> {
+                    match last_entry.view < view {
+                        true -> {
+                            match entry_count < entries.length {
+                                true -> {
+                                    entries[entry_count] = ViewCountEntry { view: view, count: 1u64 };
+                                    entry_count + 1u64
+                                },
+                                false -> entry_count
+                            }
+                        },
+                        false -> {
+                            let target_index: u64 = lower_bound_view_count_span(entries, entry_count, view, 0u64, entry_count);
+                            match target_index < entry_count && entries[target_index].view == view {
+                                true -> {
+                                    let existing_entry: ViewCountEntry = entries[target_index];
+                                    match existing_entry.count < 1000000000u64 {
+                                        true -> {
+                                            entries[target_index] = ViewCountEntry { view: view, count: existing_entry.count + 1u64 };
+                                        },
+                                        false -> {}
+                                    };
+                                    entry_count
+                                },
+                                false -> {
+                                    match entry_count < entries.length && target_index <= entry_count {
+                                        true -> {
+                                            shift_view_counts_right_loop(entries, target_index, entry_count);
+                                            entries[target_index] = ViewCountEntry { view: view, count: 1u64 };
+                                            entry_count + 1u64
+                                        },
+                                        false -> entry_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            match entry_count < entries.length {
+                true -> {
+                    entries[0u64] = ViewCountEntry { view: view, count: 1u64 };
+                    1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine lower_bound_partner_outlook_span(
+    entries: @[PartnerOutlookEntry],
+    entry_count: u64,
+    partner: u32,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= entry_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].partner < partner {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= entry_count && remaining_span <= entry_count - next_low {
+                                true -> lower_bound_partner_outlook_span(entries, entry_count, partner, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_partner_outlook_span(entries, entry_count, partner, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_partner_outlooks_right_loop(
+    entries: @mutable [PartnerOutlookEntry],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < entries.length && insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    transition (cursor_index == insert_index) {
+        true -> {},
+        false -> {
+            entries[cursor_index] = entries[cursor_index - 1u64];
+            shift_partner_outlooks_right_loop(entries, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+public machine partner_outlook_increment_sorted(
+    entries: @mutable [PartnerOutlookEntry],
+    entry_count: u64,
+    partner: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match entry_count > 0u64 {
+        true -> {
+            let last_index: u64 = entry_count - 1u64;
+            let last_entry: PartnerOutlookEntry = entries[last_index];
+            match last_entry.partner == partner {
+                true -> {
+                    match last_entry.pending < 1000000000u64 {
+                        true -> {
+                            entries[last_index] = PartnerOutlookEntry { partner: partner, pending: last_entry.pending + 1u64 };
+                        },
+                        false -> {}
+                    };
+                    entry_count
+                },
+                false -> {
+                    match last_entry.partner < partner {
+                        true -> {
+                            match entry_count < entries.length {
+                                true -> {
+                                    entries[entry_count] = PartnerOutlookEntry { partner: partner, pending: 1u64 };
+                                    entry_count + 1u64
+                                },
+                                false -> entry_count
+                            }
+                        },
+                        false -> {
+                            let target_index: u64 = lower_bound_partner_outlook_span(entries, entry_count, partner, 0u64, entry_count);
+                            match target_index < entry_count && entries[target_index].partner == partner {
+                                true -> {
+                                    let existing_entry: PartnerOutlookEntry = entries[target_index];
+                                    match existing_entry.pending < 1000000000u64 {
+                                        true -> {
+                                            entries[target_index] = PartnerOutlookEntry { partner: partner, pending: existing_entry.pending + 1u64 };
+                                        },
+                                        false -> {}
+                                    };
+                                    entry_count
+                                },
+                                false -> {
+                                    match entry_count < entries.length && target_index <= entry_count {
+                                        true -> {
+                                            shift_partner_outlooks_right_loop(entries, target_index, entry_count);
+                                            entries[target_index] = PartnerOutlookEntry { partner: partner, pending: 1u64 };
+                                            entry_count + 1u64
+                                        },
+                                        false -> entry_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            match entry_count < entries.length {
+                true -> {
+                    entries[0u64] = PartnerOutlookEntry { partner: partner, pending: 1u64 };
+                    1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
 }
