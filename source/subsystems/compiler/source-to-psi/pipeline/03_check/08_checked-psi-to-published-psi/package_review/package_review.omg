@@ -1,0 +1,421 @@
+// 1:1 port of Stage 07 `source/package_review.rs::NumericReviewInventory`:
+// - `normalize_review_roots`: merges optional entry + provider bodies, sorting
+//   and deduplicating with a strictly-ascending fast path
+// - `compute_numeric_requirements`: empty-roots early return, exact call-closure
+//   filtering over `NumericPrimitive` boundaries, and conservative fallback to
+//   all declared numeric boundaries when indirect call closure is unavailable
+// - `lookup_cached_root_set`: binary search over sorted root-set cache entries
+
+public const REVIEW_OK: u8 = 0u8;
+public const REVIEW_ERR_MISSING_TABLE: u8 = 1u8;
+public const REVIEW_ERR_CAPACITY: u8 = 2u8;
+
+public data BoundaryDecl [copy] {
+    boundary_id: u32;
+    is_numeric_primitive: bool;
+}
+
+public data MachineBoundaryCall [copy] {
+    machine_id: u32;
+    boundary_id: u32;
+}
+
+public data NumericReviewResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data CachedRootEntry [copy] {
+    root_hash: u64;
+    result_offset: u32;
+    result_count: u32;
+}
+
+public data CacheLookupResult [copy] {
+    found: bool;
+    slot: u64;
+    result_offset: u32;
+    result_count: u32;
+}
+
+machine insert_sorted_unique_u32(
+    buf: @mutable [u32],
+    count: u64,
+    value: u32
+) -> u64
+    requires count <= buf.length
+{
+    transition count == 0u64 {
+        true -> {
+            transition count < buf.length {
+                true -> {
+                    buf[0u64] = value;
+                    1u64
+                },
+                _ -> 0u64
+            }
+        },
+        _ -> {
+            let last_idx: u64 = count - 1u64;
+            let last_val: u32 = buf[last_idx];
+            transition {
+                last_val < value -> {
+                    transition count < buf.length {
+                        true -> {
+                            buf[count] = value;
+                            count + 1u64
+                        },
+                        _ -> count
+                    }
+                },
+                last_val == value -> count,
+                _ -> insert_middle(buf, count, value)
+            }
+        }
+    }
+
+    machine find_slot(
+        buf: @[u32],
+        lo: u64,
+        hi: u64,
+        target: u32,
+        rem: u64
+    ) -> u64
+        requires lo <= hi, hi <= buf.length
+        terminates by rem
+    {
+        transition rem == 0u64 || lo == hi {
+            true -> lo,
+            _ -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition mid >= lo && mid < hi {
+                    true -> {
+                        transition buf[mid] < target {
+                            true -> find_slot(buf, mid + 1u64, hi, target, rem - 1u64),
+                            _ -> find_slot(buf, lo, mid, target, rem - 1u64)
+                        }
+                    },
+                    _ -> lo
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        buf: @mutable [u32],
+        pos: u64,
+        slot: u64
+    )
+        requires slot <= pos, pos < buf.length
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                let prev: u64 = pos - 1u64;
+                buf[pos] = buf[prev];
+                shift_right(buf, prev, slot)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_middle(
+        buf: @mutable [u32],
+        count: u64,
+        value: u32
+    ) -> u64
+        requires count <= buf.length
+    {
+        let slot: u64 = find_slot(@buf[..], 0u64, count, value, 64u64);
+        let dup: bool = match slot < count {
+            true -> buf[slot] == value,
+            _ -> false
+        };
+        transition dup {
+            true -> count,
+            _ -> {
+                transition count < buf.length && slot <= count {
+                    true -> {
+                        shift_right(buf, count, slot);
+                        buf[slot] = value;
+                        count + 1u64
+                    },
+                    _ -> count
+                }
+            }
+        }
+    }
+}
+
+machine collect_bodies_loop(
+    provider_bodies: @[u32],
+    out_roots: @mutable [u32],
+    i: u64,
+    count: u64
+) -> u64
+    requires i <= provider_bodies.length, count <= out_roots.length
+    terminates by provider_bodies.length - i
+{
+    transition i < provider_bodies.length {
+        true -> {
+            let next_count: u64 = insert_sorted_unique_u32(out_roots, count, provider_bodies[i]);
+            transition next_count <= out_roots.length {
+                true -> collect_bodies_loop(provider_bodies, out_roots, i + 1u64, next_count),
+                _ -> count
+            }
+        },
+        _ -> count
+    }
+}
+
+// 1:1 port of `AcceptedTerminalSource::package_review_roots`.
+public machine normalize_review_roots(
+    has_entry: bool,
+    entry_id: u32,
+    provider_bodies: @[u32],
+    out_roots: @mutable [u32]
+) -> u64 {
+    let init_count: u64 = match has_entry {
+        true -> insert_sorted_unique_u32(out_roots, 0u64, entry_id),
+        _ -> 0u64
+    };
+    transition init_count <= out_roots.length {
+        true -> collect_bodies_loop(provider_bodies, out_roots, 0u64, init_count),
+        _ -> 0u64
+    }
+}
+
+machine contains_u32_sorted(
+    sorted: @[u32],
+    count: u64,
+    target: u32
+) -> bool {
+    let lim: u64 = match count <= sorted.length {
+        true -> count,
+        _ -> sorted.length
+    };
+    bsearch(sorted, 0u64, lim, target, 64u64)
+
+    machine bsearch(
+        items: @[u32],
+        lo: u64,
+        hi: u64,
+        target: u32,
+        rem: u64
+    ) -> bool
+        requires lo <= hi, hi <= items.length
+        terminates by rem
+    {
+        transition rem == 0u64 || lo == hi {
+            true -> false,
+            _ -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition mid >= lo && mid < hi {
+                    true -> {
+                        let v: u32 = items[mid];
+                        transition {
+                            v == target -> true,
+                            v < target -> bsearch(items, mid + 1u64, hi, target, rem - 1u64),
+                            _ -> bsearch(items, lo, mid, target, rem - 1u64)
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+machine collect_numeric_decls_loop(
+    boundaries: @[BoundaryDecl],
+    out_numeric: @mutable [u32],
+    i: u64,
+    count: u64
+) -> u64
+    requires i <= boundaries.length, count <= out_numeric.length
+    terminates by boundaries.length - i
+{
+    transition i < boundaries.length {
+        true -> {
+            let b: BoundaryDecl = boundaries[i];
+            transition b.is_numeric_primitive {
+                true -> {
+                    let next_count: u64 = insert_sorted_unique_u32(out_numeric, count, b.boundary_id);
+                    transition next_count <= out_numeric.length {
+                        true -> collect_numeric_decls_loop(boundaries, out_numeric, i + 1u64, next_count),
+                        _ -> count
+                    }
+                },
+                _ -> collect_numeric_decls_loop(boundaries, out_numeric, i + 1u64, count)
+            }
+        },
+        _ -> count
+    }
+}
+
+machine collect_reached_numeric_loop(
+    reached_machines: @[u32],
+    reached_count: u64,
+    calls: @[MachineBoundaryCall],
+    numeric_set: @[u32],
+    numeric_count: u64,
+    out_demanded: @mutable [u32],
+    i: u64,
+    demanded_count: u64
+) -> u64
+    requires i <= calls.length, demanded_count <= out_demanded.length
+    terminates by calls.length - i
+{
+    transition i < calls.length {
+        true -> {
+            let c: MachineBoundaryCall = calls[i];
+            let relevant: bool = contains_u32_sorted(reached_machines, reached_count, c.machine_id) && contains_u32_sorted(
+                numeric_set,
+                numeric_count,
+                c.boundary_id
+            );
+            transition relevant {
+                true -> {
+                    let next_count: u64 = insert_sorted_unique_u32(out_demanded, demanded_count, c.boundary_id);
+                    transition next_count <= out_demanded.length {
+                        true ->
+                            collect_reached_numeric_loop(reached_machines, reached_count, calls, numeric_set, numeric_count, out_demanded, i + 1u64, next_count),
+                        _ -> demanded_count
+                    }
+                },
+                _ -> collect_reached_numeric_loop(reached_machines, reached_count, calls, numeric_set, numeric_count, out_demanded, i + 1u64, demanded_count)
+            }
+        },
+        _ -> demanded_count
+    }
+}
+
+machine copy_u32_slice(
+    src: @[u32],
+    dst: @mutable [u32],
+    count: u64,
+    i: u64
+)
+    requires i <= count, count <= src.length, count <= dst.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            dst[i] = src[i];
+            copy_u32_slice(src, dst, count, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// 1:1 port of `AcceptedTerminalSource::compute_numeric_requirements`:
+// - empty roots fast-returns 0 without scanning declarations
+// - if `has_exact_closure` is false (indirect call closure unavailable), returns
+//   all declared `NumericPrimitive` boundaries in sorted order
+// - otherwise returns only numeric boundaries invoked by `reached_machines`
+public machine compute_numeric_requirements(
+    root_count: u64,
+    boundaries: @[BoundaryDecl],
+    has_exact_closure: bool,
+    reached_machines_sorted: @[u32],
+    reached_count: u64,
+    calls: @[MachineBoundaryCall],
+    scratch_numeric: @mutable [u32],
+    out_demanded: @mutable [u32]
+) -> NumericReviewResult {
+    transition root_count == 0u64 {
+        true -> NumericReviewResult { status: REVIEW_OK, count: 0u64 },
+        _ -> {
+            let num_count: u64 = collect_numeric_decls_loop(boundaries, scratch_numeric, 0u64, 0u64);
+            transition num_count == 0u64 {
+                true -> NumericReviewResult { status: REVIEW_OK, count: 0u64 },
+                _ -> {
+                    transition !has_exact_closure {
+                        true -> {
+                            transition num_count <= scratch_numeric.length && num_count <= out_demanded.length {
+                                true -> {
+                                    copy_u32_slice(@scratch_numeric[..], out_demanded, num_count, 0u64);
+                                    NumericReviewResult { status: REVIEW_OK, count: num_count }
+                                },
+                                _ -> NumericReviewResult { status: REVIEW_ERR_CAPACITY, count: 0u64 }
+                            }
+                        },
+                        _ -> {
+                            let dem_count: u64 = collect_reached_numeric_loop(
+                                reached_machines_sorted,
+                                reached_count,
+                                calls,
+                                @scratch_numeric[..],
+                                num_count,
+                                out_demanded,
+                                0u64,
+                                0u64
+                            );
+                            NumericReviewResult { status: REVIEW_OK, count: dem_count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `NumericReviewInventory::by_roots` sorted binary search lookup.
+public machine lookup_cached_root_set(
+    cache: @[CachedRootEntry],
+    count: u64,
+    root_hash: u64
+) -> CacheLookupResult {
+    let lim: u64 = match count <= cache.length {
+        true -> count,
+        _ -> cache.length
+    };
+    bsearch_cache(cache, 0u64, lim, root_hash, 64u64)
+
+    machine bsearch_cache(
+        entries: @[CachedRootEntry],
+        lo: u64,
+        hi: u64,
+        target: u64,
+        rem: u64
+    ) -> CacheLookupResult
+        requires lo <= hi, hi <= entries.length
+        terminates by rem
+    {
+        transition rem == 0u64 || lo == hi {
+            true -> CacheLookupResult {
+                    found: false,
+                    slot: lo,
+                    result_offset: 0u32,
+                    result_count: 0u32
+                },
+            _ -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition mid >= lo && mid < hi {
+                    true -> {
+                        let cur: CachedRootEntry = entries[mid];
+                        transition {
+                            cur.root_hash == target ->
+                                CacheLookupResult {
+                                    found: true,
+                                    slot: mid,
+                                    result_offset: cur.result_offset,
+                                    result_count: cur.result_count
+                                },
+                            cur.root_hash < target -> bsearch_cache(entries, mid + 1u64, hi, target, rem - 1u64),
+                            _ -> bsearch_cache(entries, lo, mid, target, rem - 1u64)
+                        }
+                    },
+                    _ -> CacheLookupResult {
+                            found: false,
+                            slot: lo,
+                            result_offset: 0u32,
+                            result_count: 0u32
+                        }
+                }
+            }
+        }
+    }
+}

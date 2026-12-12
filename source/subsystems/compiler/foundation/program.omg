@@ -3668,9 +3668,7 @@ public machine selected_provider(
     prov: @|ptab|::ProviderTable,
     slot: u64,
     arguments: u64
-) -> |ptab|::ProviderLookupRes
-    terminates?
-{
+) -> |ptab|::ProviderLookupRes {
     let direct: |ptab|::ProviderLookupRes = lookup_provider(prov, slot, arguments);
     transition {
         direct.found || direct.ambiguous || arguments != 0 || slot == 0 || slot >= MAX_DECLS -> direct,
@@ -3685,7 +3683,8 @@ public machine selected_provider(
         index: u64,
         selected: |ptab|::ProviderLookupRes
     ) -> |ptab|::ProviderLookupRes
-        terminates?
+        requires index <= MAX_TRAIT_PARENTS
+        terminates by MAX_TRAIT_PARENTS - index
     {
         transition index <= prog.trait_parent_count && index < MAX_TRAIT_PARENTS {
             true -> {

@@ -31,9 +31,7 @@ public data PublishedBodyMeta [copy] {
 }
 
 public machine empty_published_meta(
-) -> PublishedBodyMeta
-    terminates?
-{
+) -> PublishedBodyMeta {
     PublishedBodyMeta {
         ok: false,
         err_code: PUB_ERR_UNCHECKED,
@@ -50,9 +48,7 @@ public machine empty_published_meta(
 machine fail_meta(
     code: u8,
     did: u64
-) -> PublishedBodyMeta
-    terminates?
-{
+) -> PublishedBodyMeta {
     let did32: u32 = match did <= 4294967295u64 {
         true -> did as u32,
         _ -> 4294967295u32
@@ -73,9 +69,7 @@ machine fail_meta(
 machine boundary_owner_of_callee(
     prog: @|pops|::ProgramArena,
     callee_did: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition callee_did > 0 && callee_did < |arena|::MAX_DECLS && callee_did <= prog.decl_count {
         true -> inspect_decl(prog, callee_did),
         _ -> 0
@@ -85,7 +79,6 @@ machine boundary_owner_of_callee(
         did: u64
     ) -> u64
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
         let is_bop: bool = (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
@@ -100,7 +93,6 @@ machine boundary_owner_of_callee(
         par: u64
     ) -> u64
         requires par < |arena|::MAX_DECLS
-        terminates?
     {
         transition prog.decls[par].kind == |arena|::DECL_BOUNDARY {
             true -> par,
@@ -113,9 +105,7 @@ machine boundary_owner_of_callee(
 public machine count_provider_demands(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine
-) -> u32
-    terminates?
-{
+) -> u32 {
     walk(prog, ir, 1, 0)
     machine walk(
         prog: @|pops|::ProgramArena,
@@ -123,29 +113,21 @@ public machine count_provider_demands(
         i: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step(prog, ir, i, acc),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                let is_demand: bool = ins.op == |psi|::OP_CALL && boundary_owner_of_callee(prog, ins.arg0) > 0;
+                let next_acc: u32 = match is_demand && acc < 4294967295u32 {
+                    true -> acc + 1,
+                    _ -> acc
+                };
+                walk(prog, ir, i + 1, next_acc)
+            },
             _ -> acc
         }
-    }
-    machine step(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        i: u64,
-        acc: u32
-    ) -> u32
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[i];
-        let is_demand: bool = ins.op == |psi|::OP_CALL && boundary_owner_of_callee(prog, ins.arg0) > 0;
-        let next_acc: u32 = match is_demand && acc < 4294967295u32 {
-            true -> acc + 1,
-            _ -> acc
-        };
-        walk(prog, ir, i + 1, next_acc)
     }
 }
 
@@ -154,9 +136,7 @@ public machine verify_provider_demand_closure(
     prog: @|pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ir: @|psi|::TerminalMachine
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk(prog, prov, ir, 1)
     machine walk(
         prog: @|pops|::ProgramArena,
@@ -164,50 +144,32 @@ public machine verify_provider_demand_closure(
         ir: @|psi|::TerminalMachine,
         i: u64
     ) -> u8
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step(prog, prov, ir, i),
-            _ -> PUB_OK
-        }
-    }
-    machine step(
-        prog: @|pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ir: @|psi|::TerminalMachine,
-        i: u64
-    ) -> u8
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[i];
-        let owner: u64 = match ins.op == |psi|::OP_CALL {
-            true -> boundary_owner_of_callee(prog, ins.arg0),
-            _ -> 0
-        };
-        transition owner > 0 {
-            true -> check_slot(prog, prov, ir, i, owner),
-            _ -> walk(prog, prov, ir, i + 1)
-        }
-    }
-    machine check_slot(
-        prog: @|pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ir: @|psi|::TerminalMachine,
-        i: u64,
-        owner: u64
-    ) -> u8
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let res: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, owner, 0);
-        transition res.ambiguous {
-            true -> PUB_ERR_AMBIGUOUS_PROVIDER,
-            _ ->
-                match res.found {
-                    true -> walk(prog, prov, ir, i + 1),
-                    _ -> PUB_ERR_UNRESOLVED_PROVIDER
+            true -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                let owner: u64 = match ins.op == |psi|::OP_CALL {
+                    true -> boundary_owner_of_callee(prog, ins.arg0),
+                    _ -> 0
+                };
+                transition owner > 0 {
+                    true -> {
+                        let res: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, owner, 0);
+                        transition res.ambiguous {
+                            true -> PUB_ERR_AMBIGUOUS_PROVIDER,
+                            _ ->
+                                match res.found {
+                                    true -> walk(prog, prov, ir, i + 1),
+                                    _ -> PUB_ERR_UNRESOLVED_PROVIDER
+                                }
+                        }
+                    },
+                    _ -> walk(prog, prov, ir, i + 1)
                 }
+            },
+            _ -> PUB_OK
         }
     }
 }
@@ -218,9 +180,7 @@ public machine publish_checked_body(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> PublishedBodyMeta
-    terminates?
-{
+) -> PublishedBodyMeta {
     transition !cs.ok {
         true -> fail_meta(PUB_ERR_UNCHECKED, ir.decl_id),
         _ -> check_shape(prog, ir, cs)
@@ -229,9 +189,7 @@ public machine publish_checked_body(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState
-    ) -> PublishedBodyMeta
-        terminates?
-    {
+    ) -> PublishedBodyMeta {
         let decl_bad: bool = ir.decl_id == 0 || ir.decl_id >= |arena|::MAX_DECLS || (prog.decl_count > 0 && ir.decl_id > prog.decl_count);
         let body_empty: bool = ir.block_count == 0 || ir.inst_count == 0;
         transition decl_bad {
@@ -247,9 +205,7 @@ public machine publish_checked_body(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState
-    ) -> PublishedBodyMeta
-        terminates?
-    {
+    ) -> PublishedBodyMeta {
         let did32: u32 = match ir.decl_id <= 4294967295u64 {
             true -> ir.decl_id as u32,
             _ -> 4294967295u32
@@ -283,9 +239,7 @@ public machine publish_checked_body_with_providers(
     prov: @|ptab|::ProviderTable,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> PublishedBodyMeta
-    terminates?
-{
+) -> PublishedBodyMeta {
     let base: PublishedBodyMeta = publish_checked_body(prog, ir, cs);
     transition !base.ok {
         true -> base,
@@ -296,9 +250,7 @@ public machine publish_checked_body_with_providers(
         prov: @|ptab|::ProviderTable,
         ir: @|psi|::TerminalMachine,
         base: PublishedBodyMeta
-    ) -> PublishedBodyMeta
-        terminates?
-    {
+    ) -> PublishedBodyMeta {
         let rc: u8 = verify_provider_demand_closure(prog, prov, ir);
         transition rc == PUB_OK {
             true -> base,

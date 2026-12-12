@@ -254,7 +254,9 @@ impl PreparedTargetSupply {
             .enumerate()
             .map(|(requirement_index, row)| (row.boundary, requirement_index))
             .collect();
-        declared_by_boundary.sort_unstable();
+        if declared_by_boundary.len() > 1 && !declared_by_boundary.is_sorted() {
+            declared_by_boundary.sort_unstable();
+        }
         let (applicable_checked_selections, applicable_native_bindings) = match target {
             Some(target_name) => {
                 let checked = build
@@ -478,8 +480,14 @@ impl PreparedTargetSupply {
             return Err(refusals);
         }
         // Sort into module declaration order regardless of walk order.
-        requirements.sort_by_key(|requirement| requirement.reached.boundary);
-        numeric_machines.sort_by_key(|row| row.boundary);
+        if requirements.len() > 1
+            && !requirements.is_sorted_by_key(|requirement| requirement.reached.boundary)
+        {
+            requirements.sort_by_key(|requirement| requirement.reached.boundary);
+        }
+        if numeric_machines.len() > 1 && !numeric_machines.is_sorted_by_key(|row| row.boundary) {
+            numeric_machines.sort_by_key(|row| row.boundary);
+        }
         Ok(Self {
             target: target.map(str::to_owned),
             requirements,
@@ -505,6 +513,11 @@ pub enum UnchosenSupply<'a> {
 
 /// Returns the unique supply at the highest precedence level.
 pub fn choose_supply(supplies: &[ProviderSupply]) -> Result<&ProviderSupply, UnchosenSupply<'_>> {
+    match supplies {
+        [] => return Err(UnchosenSupply::Unsupplied),
+        [single] => return Ok(single),
+        _ => {}
+    }
     let mut best: Option<&ProviderSupply> = None;
     let mut competing = Vec::new();
     for supply in supplies {

@@ -20,8 +20,10 @@ impl crate::AcceptedTerminalSource {
         provider_bodies: impl IntoIterator<Item = MachineId>,
     ) -> Vec<MachineId> {
         let mut roots: Vec<_> = self.entry().into_iter().chain(provider_bodies).collect();
-        roots.sort_unstable();
-        roots.dedup();
+        if roots.len() > 1 && !roots.windows(2).all(|pair| pair[0] < pair[1]) {
+            roots.sort_unstable();
+            roots.dedup();
+        }
         roots
     }
 
@@ -67,6 +69,9 @@ impl crate::AcceptedTerminalSource {
     }
 
     fn compute_numeric_requirements(&self, roots: &[MachineId]) -> NumericRequirements {
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut numeric_boundaries = arena::IdSet::new();
         let mut numeric = Vec::new();
         for boundary in &self.module().interfaces.boundary_machines {
@@ -77,12 +82,14 @@ impl crate::AcceptedTerminalSource {
                 numeric.push(boundary.id);
             }
         }
-        if numeric.is_empty() || roots.is_empty() {
+        if numeric.is_empty() {
             return Ok(Vec::new());
         }
         let elaboration = &self.closure().elaboration();
         let Some(machines) = elaboration.call_closure(roots.iter().copied()) else {
-            numeric.sort_unstable();
+            if numeric.len() > 1 && !numeric.is_sorted() {
+                numeric.sort_unstable();
+            }
             return Ok(numeric);
         };
         let mut demanded_set = arena::IdSet::new();
@@ -104,7 +111,9 @@ impl crate::AcceptedTerminalSource {
                 }
             }
         }
-        demanded.sort_unstable();
+        if demanded.len() > 1 && !demanded.is_sorted() {
+            demanded.sort_unstable();
+        }
         Ok(demanded)
     }
 }
