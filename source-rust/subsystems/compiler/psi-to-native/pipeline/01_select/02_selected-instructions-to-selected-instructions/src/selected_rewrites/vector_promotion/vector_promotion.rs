@@ -1452,6 +1452,19 @@ fn promote_function(
     });
     let has_packed_op = function_has_packed_op(function);
     if has_foreign_call && !has_packed_op {
+        // Skip slot and vector rewrites, but keep independent scalar regions
+        // eligible. The graph treats foreign argument homes, call operations
+        // and result transport as barriers.
+        if crate::aegraph::optimize_function_aegraph(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges,
+        ) {
+            prune_dead_metadata(function);
+            renumber_function(function);
+        }
         return Ok(());
     }
 
