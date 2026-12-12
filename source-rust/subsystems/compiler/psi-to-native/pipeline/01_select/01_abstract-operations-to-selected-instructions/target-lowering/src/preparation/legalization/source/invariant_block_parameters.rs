@@ -35,45 +35,77 @@ pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) {
     if function.blocks.len() <= 1 {
         return;
     }
+    let mut has_non_entry_structural = false;
+    let mut has_non_entry_scalar = false;
+    for block in &function.blocks {
+        if block.id == function.entry_block {
+            continue;
+        }
+        has_non_entry_structural |= !block.structural_parameters.is_empty();
+        has_non_entry_scalar |= !block.parameters.is_empty();
+        if has_non_entry_structural && has_non_entry_scalar {
+            break;
+        }
+    }
+    if !has_non_entry_structural && !has_non_entry_scalar {
+        return;
+    }
     let Some(cfg) = CfgDominance::compute(function) else {
         return;
     };
-    eliminate_structural(function, &cfg);
-    eliminate_scalar(function, &cfg);
+    if has_non_entry_structural {
+        eliminate_structural(function, &cfg);
+    }
+    if has_non_entry_scalar {
+        eliminate_scalar(function, &cfg);
+    }
 }
 
 struct CfgDominance {
     entry_idx: usize,
+    entry_has_predecessors: bool,
     reachable: Vec<bool>,
-    predecessors: Vec<Vec<usize>>,
     dom_words: usize,
-    dom: Vec<Vec<u64>>,
+    dom_bits: Vec<u64>,
 }
 
 impl CfgDominance {
     fn compute(function: &LegalizedScalarFunction) -> Option<Self> {
         let n = function.blocks.len();
         let entry_idx = function.block_index(function.entry_block)?;
-        let mut successors = vec![Vec::<usize>::new(); n];
-        for (idx, block) in function.blocks.iter().enumerate() {
-            for target in terminator_targets(&block.terminator) {
-                let target_idx = function.block_index(target)?;
-                successors[idx].push(target_idx);
+        let mut succ_offsets = Vec::with_capacity(n + 1);
+        let mut succ_targets = Vec::with_capacity(n.saturating_mul(2));
+        succ_offsets.push(0);
+        for block in &function.blocks {
+            let mut missing_target = false;
+            visit_terminator_targets(&block.terminator, |target| {
+                if !missing_target {
+                    if let Some(target_idx) = function.block_index(target) {
+                        succ_targets.push(target_idx);
+                    } else {
+                        missing_target = true;
+                    }
+                }
+            });
+            if missing_target {
+                return None;
             }
+            succ_offsets.push(succ_targets.len());
         }
 
         // Compute reachability and postorder via iterative DFS from entry.
         let mut reachable = vec![false; n];
         let mut postorder = Vec::with_capacity(n);
-        let mut stack: Vec<(usize, usize)> = vec![(entry_idx, 0)];
+        let mut stack: Vec<(usize, usize)> = vec![(entry_idx, succ_offsets[entry_idx])];
         reachable[entry_idx] = true;
-        while let Some((node, next_edge)) = stack.pop() {
-            if next_edge < successors[node].len() {
-                stack.push((node, next_edge + 1));
-                let succ = successors[node][next_edge];
+        while let Some((node, edge_cursor)) = stack.pop() {
+            let edge_end = succ_offsets[node + 1];
+            if edge_cursor < edge_end {
+                stack.push((node, edge_cursor + 1));
+                let succ = succ_targets[edge_cursor];
                 if !reachable[succ] {
                     reachable[succ] = true;
-                    stack.push((succ, 0));
+                    stack.push((succ, succ_offsets[succ]));
                 }
             } else {
                 postorder.push(node);
@@ -81,13 +113,30 @@ impl CfgDominance {
         }
         postorder.reverse(); // reverse postorder
 
-        let mut predecessors = vec![Vec::<usize>::new(); n];
-        for (u, succs) in successors.iter().enumerate() {
-            if !reachable[u] {
-                continue;
+        let mut pred_counts = vec![0usize; n];
+        let mut total_reachable_edges = 0usize;
+        for &u in &postorder {
+            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
+                pred_counts[v] += 1;
+                total_reachable_edges += 1;
             }
-            for &v in succs {
-                predecessors[v].push(u);
+        }
+        let entry_has_predecessors = pred_counts[entry_idx] != 0;
+        let mut pred_offsets = Vec::with_capacity(n + 1);
+        let mut pred_cursor = Vec::with_capacity(n);
+        let mut running = 0usize;
+        pred_offsets.push(0);
+        for &count in &pred_counts {
+            pred_cursor.push(running);
+            running += count;
+            pred_offsets.push(running);
+        }
+        let mut pred_targets = vec![0usize; total_reachable_edges];
+        for &u in &postorder {
+            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
+                let slot = pred_cursor[v];
+                pred_targets[slot] = u;
+                pred_cursor[v] = slot + 1;
             }
         }
 
@@ -99,15 +148,16 @@ impl CfgDominance {
             }
         }
 
-        let mut dom = vec![vec![0u64; dom_words]; n];
+        let mut dom_bits = vec![0u64; n * dom_words];
         for (idx, &is_reach) in reachable.iter().enumerate() {
             if !is_reach {
                 continue;
             }
+            let base = idx * dom_words;
             if idx == entry_idx {
-                dom[idx][idx / 64] = 1u64 << (idx % 64);
+                dom_bits[base + idx / 64] = 1u64 << (idx % 64);
             } else {
-                dom[idx].clone_from(&all_reachable);
+                dom_bits[base..base + dom_words].copy_from_slice(&all_reachable);
             }
         }
 
@@ -119,19 +169,22 @@ impl CfgDominance {
                 if b == entry_idx {
                     continue;
                 }
-                let preds = &predecessors[b];
+                let preds = &pred_targets[pred_offsets[b]..pred_offsets[b + 1]];
                 if preds.is_empty() {
                     continue;
                 }
-                scratch.copy_from_slice(&dom[preds[0]]);
+                let first_base = preds[0] * dom_words;
+                scratch.copy_from_slice(&dom_bits[first_base..first_base + dom_words]);
                 for &p in &preds[1..] {
+                    let pred_base = p * dom_words;
                     for w in 0..dom_words {
-                        scratch[w] &= dom[p][w];
+                        scratch[w] &= dom_bits[pred_base + w];
                     }
                 }
                 scratch[b / 64] |= 1u64 << (b % 64);
-                if dom[b] != scratch {
-                    dom[b].copy_from_slice(&scratch);
+                let b_base = b * dom_words;
+                if dom_bits[b_base..b_base + dom_words] != scratch[..] {
+                    dom_bits[b_base..b_base + dom_words].copy_from_slice(&scratch);
                     changed = true;
                 }
             }
@@ -139,10 +192,10 @@ impl CfgDominance {
 
         Some(Self {
             entry_idx,
+            entry_has_predecessors,
             reachable,
-            predecessors,
             dom_words,
-            dom,
+            dom_bits,
         })
     }
 
@@ -150,7 +203,7 @@ impl CfgDominance {
         if !self.reachable[dominator] || !self.reachable[node] || self.dom_words == 0 {
             return false;
         }
-        (self.dom[node][dominator / 64] & (1u64 << (dominator % 64))) != 0
+        (self.dom_bits[node * self.dom_words + dominator / 64] & (1u64 << (dominator % 64))) != 0
     }
 
     fn strictly_dominates(&self, dominator: usize, node: usize) -> bool {
@@ -158,22 +211,29 @@ impl CfgDominance {
     }
 }
 
-fn terminator_targets(terminator: &Terminator) -> Vec<BlockId> {
+fn visit_terminator_targets(terminator: &Terminator, mut visit: impl FnMut(BlockId)) {
     match terminator {
-        Terminator::Jump { successor, .. } => vec![successor.target],
+        Terminator::Jump { successor, .. } => visit(successor.target),
         Terminator::Conditional {
             when_true,
             when_false,
             ..
-        } => vec![when_true.target, when_false.target],
-        Terminator::StructuralCase { cases, .. } => cases.iter().map(|case| case.target).collect(),
+        } => {
+            visit(when_true.target);
+            visit(when_false.target);
+        }
+        Terminator::StructuralCase { cases, .. } => {
+            for case in cases {
+                visit(case.target);
+            }
+        }
         Terminator::EliminateEmpty { .. }
         | Terminator::InvokeNoNormal { .. }
         | Terminator::ExternalCompletion { .. }
         | Terminator::Crash { .. }
         | Terminator::PrivilegeExit { .. }
         | Terminator::Return(_)
-        | Terminator::ReturnCleanup { .. } => Vec::new(),
+        | Terminator::ReturnCleanup { .. } => {}
     }
 }
 
@@ -406,7 +466,7 @@ fn collect_structural_roots(
 
     // Dominating owned local homes established once in an entry block with no
     // backedges (e.g., `let tbl: [u8; 128] = "..."` or `mutable st: S = ...`).
-    if cfg.predecessors[cfg.entry_idx].is_empty() {
+    if !cfg.entry_has_predecessors {
         let entry_block = &function.blocks[cfg.entry_idx];
         for instr in &entry_block.instructions {
             match &instr.kind {
@@ -604,12 +664,16 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
                         valid = false;
                         break;
                     }
-                    let src = unwrap_same_block_view_copy(
-                        binding.semantic.argument.place,
-                        pred_idx,
-                        param.structural_type,
-                        &transparent_view_copies,
-                    );
+                    let src = if transparent_view_copies.is_empty() {
+                        binding.semantic.argument.place
+                    } else {
+                        unwrap_same_block_view_copy(
+                            binding.semantic.argument.place,
+                            pred_idx,
+                            param.structural_type,
+                            &transparent_view_copies,
+                        )
+                    };
                     found = Some(src);
                 }
                 if valid && let Some(src) = found {
@@ -700,11 +764,11 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
             pass2.insert(place, Lattice::Top);
         }
     }
-    let mut changed2 = true;
+    let pass2_keys: Vec<PlaceId> = pass2.keys().collect();
+    let mut changed2 = !pass2_keys.is_empty();
     while changed2 {
         changed2 = false;
-        let keys: Vec<PlaceId> = pass2.keys().collect();
-        for place in keys {
+        for &place in &pass2_keys {
             let cur = pass2.get(&place).copied().unwrap_or(Lattice::Bottom);
             if cur == Lattice::Bottom {
                 continue;
@@ -746,6 +810,16 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
                 changed2 = true;
             }
         }
+    }
+
+    let has_any_candidate_root = candidates.keys().any(|place| {
+        matches!(
+            state.get(&place).copied().unwrap_or(Lattice::Bottom),
+            Lattice::Candidate(_)
+        ) || matches!(pass2.get(&place).copied(), Some(Lattice::Candidate(_)))
+    });
+    if !has_any_candidate_root {
+        return;
     }
 
     let roots = collect_structural_roots(function, contract, cfg);
@@ -1643,28 +1717,17 @@ fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) 
         }
     }
 
-    // Record defining block and ClosedScalarType of every scalar value.
-    let mut value_defs: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
-    for param in &function.parameters {
-        value_defs.insert(param.value, (cfg.entry_idx, param.scalar_type));
-    }
     let mut candidates: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        if !cfg.reachable[block_idx] {
+        if block_idx == cfg.entry_idx
+            || !cfg.reachable[block_idx]
+            || has_case_predecessor[block_idx]
+        {
             continue;
         }
         for param in &block.parameters {
-            value_defs.insert(param.value, (block_idx, param.scalar_type));
-            if block_idx != cfg.entry_idx
-                && !has_case_predecessor[block_idx]
-                && !case_payload_params.contains(&param.value)
-            {
+            if !case_payload_params.contains(&param.value) {
                 candidates.insert(param.value, (block_idx, param.scalar_type));
-            }
-        }
-        for instr in &block.instructions {
-            if let Some(result) = &instr.result {
-                value_defs.insert(result.value, (block_idx, result.scalar_type));
             }
         }
     }
@@ -1785,11 +1848,11 @@ fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) 
             pass2.insert(val, Lattice::Top);
         }
     }
-    let mut changed2 = true;
+    let pass2_keys: Vec<ValueId> = pass2.keys().collect();
+    let mut changed2 = !pass2_keys.is_empty();
     while changed2 {
         changed2 = false;
-        let keys: Vec<ValueId> = pass2.keys().collect();
-        for val in keys {
+        for &val in &pass2_keys {
             let cur = pass2.get(&val).copied().unwrap_or(Lattice::Bottom);
             if cur == Lattice::Bottom {
                 continue;
@@ -1828,6 +1891,35 @@ fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) 
             if acc != cur {
                 pass2.insert(val, acc);
                 changed2 = true;
+            }
+        }
+    }
+
+    let has_any_candidate_root = candidates.keys().any(|val| {
+        matches!(
+            state.get(&val).copied().unwrap_or(Lattice::Bottom),
+            Lattice::Candidate(_)
+        ) || matches!(pass2.get(&val).copied(), Some(Lattice::Candidate(_)))
+    });
+    if !has_any_candidate_root {
+        return;
+    }
+
+    // Record defining block and ClosedScalarType of every reachable scalar value.
+    let mut value_defs: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
+    for param in &function.parameters {
+        value_defs.insert(param.value, (cfg.entry_idx, param.scalar_type));
+    }
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        if !cfg.reachable[block_idx] {
+            continue;
+        }
+        for param in &block.parameters {
+            value_defs.insert(param.value, (block_idx, param.scalar_type));
+        }
+        for instr in &block.instructions {
+            if let Some(result) = &instr.result {
+                value_defs.insert(result.value, (block_idx, result.scalar_type));
             }
         }
     }
