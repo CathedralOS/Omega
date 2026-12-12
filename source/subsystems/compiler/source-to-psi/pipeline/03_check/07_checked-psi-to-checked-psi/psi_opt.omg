@@ -2716,13 +2716,12 @@ public machine opt_pass_proof_elision(
     stats: @mutable PsiOptStats
 ) {
     transition cs.ok {
-        true -> walk_i(ir, cs, stats, 1),
+        true -> walk_i(ir, stats, 1),
         _ -> {
         }
     }
     machine walk_i(
         ir: @mutable |psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
         stats: @mutable PsiOptStats,
         idx: u64
     )
@@ -2732,66 +2731,46 @@ public machine opt_pass_proof_elision(
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
-                try_elide(ir, cs, stats, idx, ins);
-                walk_i(ir, cs, stats, idx + 1)
+                try_elide(ir, stats, idx, ins);
+                walk_i(ir, stats, idx + 1)
             },
             _ -> {
             }
         }
     }
+    // A predicate can be true on the last checked path and unknown at an
+    // earlier use. Only a literal definition in the current body witnesses
+    // this rewrite. Tagged assertions and place assertions also update
+    // checker state, even when the predicate is a constant.
     machine try_elide(
         ir: @mutable |psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
         stats: @mutable PsiOptStats,
         idx: u64,
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS
     {
-        transition {
-            (ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS ->
-                elide_assert(ir, cs, stats, idx, ins.arg0),
-            ins.op == |psi|::OP_CRASH && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> elide_crash(ir, cs, stats, idx, ins.arg1),
-            _ -> {
-            }
-        }
-    }
-    machine elide_assert(
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        pred_v: u64
-    )
-        requires idx < |psi|::MAX_INSTS, pred_v < 1024
-    {
-        match cs.val_known[pred_v] == 1 && cs.val_lo[pred_v] == 1 && cs.val_hi[pred_v] == 1 && cs.val_lo_neg[pred_v] == 0 && cs.val_hi_neg[pred_v] == 0 {
-            true -> {
-                ir.insts[idx].op = |psi|::OP_NOP;
-                stats.proofs_elided = match stats.proofs_elided < 1000000 {
-                    true -> stats.proofs_elided + 1,
-                    _ -> stats.proofs_elided
-                };
-            },
-            _ -> {
-            }
+        let assertion: bool = (ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS) && ins.dst == 0 && ins.arg1 == 0 && ins.imm == |psi|::ASSERT_REQ_FATAL;
+        let predicate: u64 = match {
+            assertion -> ins.arg0,
+            ins.op == |psi|::OP_CRASH -> ins.arg1,
+            _ -> 0
         };
-    }
-    machine elide_crash(
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        guard_v: u64
-    )
-        requires idx < |psi|::MAX_INSTS, guard_v < 1024
-    {
-        match cs.val_known[guard_v] == 1 && cs.val_lo[guard_v] == 0 && cs.val_hi[guard_v] == 0 && cs.val_lo_neg[guard_v] == 0 && cs.val_hi_neg[guard_v] == 0 {
+        let definition: u64 = |psi|::defining_inst(ir, predicate, idx);
+        let expected: u64 = match assertion {
+            true -> 1,
+            _ -> 0
+        };
+        match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].type_id == |psi|::TY_BOOL
+                && ir.insts[definition].arg0 == 0 && ir.insts[definition].imm == expected {
             true -> {
                 ir.insts[idx].op = |psi|::OP_NOP;
-                stats.proofs_elided = match stats.proofs_elided < 1000000 {
-                    true -> stats.proofs_elided + 1,
-                    _ -> stats.proofs_elided
+                match stats.proofs_elided < 4294967295u32 {
+                    true -> {
+                        stats.proofs_elided = stats.proofs_elided + 1;
+                    },
+                    _ -> {
+                    }
                 };
             },
             _ -> {

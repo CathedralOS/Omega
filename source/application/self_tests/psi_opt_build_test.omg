@@ -940,6 +940,52 @@ machine test_g12_macho64_and_diags(
         && neg_sig.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC && !neg_hdr.ok && neg_hdr.err_code == |cst|::CHK_OBJ_HEADER && m182.length > 10 && m195.length > 10
 }
 
+machine proof_elision_preserves_establishment(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    build_opt_sample_ir(program, body);
+    state.ok = true;
+    state.val_known[1] = 1;
+    state.val_lo[1] = 1;
+    state.val_hi[1] = 1;
+    state.val_lo_neg[1] = 0;
+    state.val_hi_neg[1] = 0;
+    mutable stats: |popt|::PsiOptStats = |popt|::empty_opt_stats();
+    // The same true predicate may close an invariant, contribute to an
+    // establishment probe or be an ordinary, redundant requirement.
+    body.insts[11].arg1 = 1;
+    |popt|::opt_pass_proof_elision(body, state, @mutable stats);
+    |fix|::require_true(body.insts[11].op == |psi|::OP_ASSERT_REQ);
+    body.insts[11].arg1 = 0;
+    body.insts[11].imm = |psi|::EST_PROBE_CLAUSE;
+    |popt|::opt_pass_proof_elision(body, state, @mutable stats);
+    |fix|::require_true(body.insts[11].op == |psi|::OP_ASSERT_REQ);
+    body.insts[11].imm = |psi|::ASSERT_REQ_FATAL;
+    body.insts[1].imm = 0;
+    |popt|::opt_pass_proof_elision(body, state, @mutable stats);
+    |fix|::require_true(body.insts[11].op == |psi|::OP_ASSERT_REQ && stats.proofs_elided == 0);
+    body.insts[1].imm = 1;
+    |popt|::opt_pass_proof_elision(body, state, @mutable stats);
+    |fix|::require_true(body.insts[11].op == |psi|::OP_NOP && stats.proofs_elided == 1);
+
+    // The last checked path may see a false guard even when the current
+    // definition is true. Only a false literal removes a guarded crash.
+    body.insts[11] = mk_inst(|psi|::OP_CRASH, |psi|::TY_UNIT, 0, 1, 1, 0);
+    state.val_lo[1] = 0;
+    state.val_hi[1] = 0;
+    |popt|::opt_pass_proof_elision(body, state, @mutable stats);
+    |fix|::require_true(body.insts[11].op == |psi|::OP_CRASH);
+    body.insts[1].imm = 0;
+    |popt|::opt_pass_proof_elision(body, state, @mutable stats);
+    |fix|::require_true(body.insts[11].op == |psi|::OP_NOP && stats.proofs_elided == 2);
+}
+
 machine streamed_psi_optimization(
     program: @mutable |pops|::ProgramArena,
     body: @mutable |psi|::TerminalMachine,
