@@ -10,6 +10,8 @@ A required output already pays for its computation. For example, when both `valu
 
 For otherwise equal byte costs, the selector prefers to consume a proved constant as an immediate when doing so releases its register. This can avoid a preservation copy if another output reuses the input's home. The choice uses the graph's existing constant fact.
 
+Two consumers can also drop the same intermediate together. For example, `2 * index + 1` and `2 * index + 2` can share a shift. On x86-64 a scaled address can instead produce the first output and an increment can produce the second from it. For regions with shared computations and several outputs, the extractor prices one more proposal with only required outputs available. It charges every instruction in the resulting schedule. The regression in [the byte-cost tests](encoded_cost_tests.rs) checks all three scale factors and several offsets.
+
 ## Encoded size and latency
 
 Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.

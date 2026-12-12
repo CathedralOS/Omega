@@ -82,6 +82,30 @@ fn optimize_with_range<const REGISTERS: usize>(
 }
 
 #[test]
+fn a_live_sum_can_replace_both_consumers_of_a_shared_shift() {
+    // Folding the shift into a scaled address costs a literal, but it
+    // also lets the second output read the first instead of the shift.
+    for shift in 1..=3 {
+        for offset in [1, 3, 19] {
+            let nodes = [
+                (ENode::ShlImm(EClassId(0), shift), 1),
+                (ENode::AddImm(EClassId(1), offset), 2),
+                (ENode::AddImm(EClassId(2), 1), 3),
+            ];
+            let (before, after, _) = optimize_with_range(
+                NativeTarget::linux_x64(),
+                &nodes,
+                [1, 1, 2, 1],
+                [None; 4],
+                None,
+            );
+            assert_eq!(before, 15);
+            assert_eq!(after, 13, "shift {shift}, offset {offset}");
+        }
+    }
+}
+
+#[test]
 fn an_escaping_product_can_supply_a_scaled_sum_without_a_second_scale() {
     // The compiler's three-output region exposed a second LEA computing
     // the odd part of 24 although the full product was already an output.
