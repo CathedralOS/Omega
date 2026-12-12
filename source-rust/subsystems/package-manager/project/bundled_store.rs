@@ -26,7 +26,6 @@ use project_build::build_evaluation_result::bundled_record::{
     read_evaluated_build, write_evaluated_build,
 };
 use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 
@@ -70,11 +69,45 @@ pub(super) struct BundledStoreRecord {
     pub(super) transitive_children: Vec<StoredBundledChild>,
 }
 
-static RETAINED_BUNDLED_RECORDS: OnceLock<Mutex<BTreeMap<[u8; 32], Arc<BundledStoreRecord>>>> =
+/// Flat sorted table of in-process retained bundled records keyed by store digest.
+///
+/// Replaces `BTreeMap<[u8; 32], Arc<BundledStoreRecord>>` with one contiguous
+/// allocation and binary-search lookup.
+struct RetainedEntries<V> {
+    entries: Vec<([u8; 32], V)>,
+}
+
+impl<V> RetainedEntries<V> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn get(&self, key: &[u8; 32]) -> Option<&V> {
+        let slot = self
+            .entries
+            .binary_search_by_key(key, |(entry_key, _)| *entry_key)
+            .ok()?;
+        Some(&self.entries[slot].1)
+    }
+
+    fn insert(&mut self, key: [u8; 32], value: V) {
+        match self
+            .entries
+            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+        {
+            Ok(slot) => self.entries[slot].1 = value,
+            Err(slot) => self.entries.insert(slot, (key, value)),
+        }
+    }
+}
+
+static RETAINED_BUNDLED_RECORDS: OnceLock<Mutex<RetainedEntries<Arc<BundledStoreRecord>>>> =
     OnceLock::new();
 
-fn retained_records() -> &'static Mutex<BTreeMap<[u8; 32], Arc<BundledStoreRecord>>> {
-    RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(BTreeMap::new()))
+fn retained_records() -> &'static Mutex<RetainedEntries<Arc<BundledStoreRecord>>> {
+    RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(RetainedEntries::new()))
 }
 
 pub(super) fn backing_is_empty(
@@ -767,5 +800,29 @@ machine build(builder: @mutable BuildPlan) {
         )
         .unwrap();
         assert!(products_2.select(host).is_ok());
+    }
+
+    #[test]
+    fn retained_entries_keep_sorted_order_and_overwrite_in_place() {
+        let mut retained = RetainedEntries::new();
+        let key_a = [1u8; 32];
+        let key_b = [2u8; 32];
+        let key_c = [3u8; 32];
+        let key_missing = [4u8; 32];
+
+        retained.insert(key_c, 30u64);
+        retained.insert(key_a, 10u64);
+        retained.insert(key_b, 20u64);
+        assert_eq!(retained.get(&key_a), Some(&10u64));
+        assert_eq!(retained.get(&key_b), Some(&20u64));
+        assert_eq!(retained.get(&key_c), Some(&30u64));
+        assert_eq!(retained.get(&key_missing), None);
+
+        retained.insert(key_b, 25u64);
+        assert_eq!(retained.get(&key_b), Some(&25u64));
+        assert_eq!(retained.entries.len(), 3);
+        assert_eq!(retained.entries[0].0, key_a);
+        assert_eq!(retained.entries[1].0, key_b);
+        assert_eq!(retained.entries[2].0, key_c);
     }
 }
