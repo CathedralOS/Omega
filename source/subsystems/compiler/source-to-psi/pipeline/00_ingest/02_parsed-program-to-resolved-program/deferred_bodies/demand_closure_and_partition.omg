@@ -1,0 +1,333 @@
+// Stage 02 deferred-body incremental demand-closure cursor state and
+// zero-clone pending-body partitioning.
+
+public const PENDING_SLOT_NONE: u32 = 4294967295u32;
+
+public data PendingKeyRun [copy] {
+    is_sorted: bool;
+    has_duplicates: bool;
+}
+
+public data PartitionCounts [copy] {
+    taken_count: u32;
+    remaining_count: u32;
+    fallback_checks: u32;
+}
+
+public data ClosureCursorState [copy] {
+    float_visited_cursor: u64;
+    trait_sources_cursor: u32;
+    naturals_cursor: u64;
+    prev_demanded_traits_len: u32;
+    naturals_found: bool;
+    naturals_scanned: bool;
+    first_iteration: bool;
+}
+
+public data ClosureStepPlan [copy] {
+    scan_provider_defaults: bool;
+    scan_naturals: bool;
+    scan_float_sources: bool;
+    scan_machines: bool;
+    new_float_source_count: u32;
+}
+
+public machine new_closure_cursor_state(
+) -> ClosureCursorState {
+    ClosureCursorState {
+        float_visited_cursor: 0u64,
+        trait_sources_cursor: 0u32,
+        naturals_cursor: 0u64,
+        prev_demanded_traits_len: 0u32,
+        naturals_found: false,
+        naturals_scanned: false,
+        first_iteration: true
+    }
+}
+
+machine inspect_key_order_loop(
+    keys: @[u32],
+    index: u64,
+    is_sorted: bool,
+    has_adjacent_dup: bool
+) -> PendingKeyRun
+    requires index <= keys.length
+    terminates by keys.length - index
+{
+    match index < keys.length {
+        false -> PendingKeyRun { is_sorted: is_sorted, has_duplicates: has_adjacent_dup },
+        true ->
+            match index == 0u64 {
+                true -> inspect_key_order_loop(keys, index + 1u64, is_sorted, has_adjacent_dup),
+                false -> {
+                    let prev: u32 = keys[index - 1u64];
+                    let curr: u32 = keys[index];
+                    let next_sorted: bool = is_sorted && (prev <= curr);
+                    let next_dup: bool = has_adjacent_dup || (prev == curr);
+                    inspect_key_order_loop(keys, index + 1u64, next_sorted, next_dup)
+                }
+            }
+    }
+}
+
+// Single-pass scan over pending symbol keys checking monotonic order and
+// adjacent duplicates (used to skip sorting/deduping and fallback checks).
+public machine inspect_pending_key_order(
+    keys: @[u32]
+) -> PendingKeyRun {
+    inspect_key_order_loop(keys, 0u64, true, false)
+}
+
+machine write_u32_checked(
+    buf: @mutable [u32],
+    index: u64,
+    value: u32
+) {
+    transition index < buf.length {
+        true -> {
+            buf[index] = value;
+        },
+        false -> {
+        }
+    }
+}
+
+machine partition_by_mask_loop(
+    body_ordinals: @[u32],
+    demanded_mask: @[u8],
+    out_taken: @mutable [u32],
+    out_remaining: @mutable [u32],
+    index: u64,
+    taken: u32,
+    remaining: u32
+) -> PartitionCounts
+    requires index <= body_ordinals.length
+    terminates by body_ordinals.length - index
+{
+    match index < body_ordinals.length {
+        false -> PartitionCounts {
+                taken_count: taken,
+                remaining_count: remaining,
+                fallback_checks: 0u32
+            },
+        true -> {
+            let ord: u32 = body_ordinals[index];
+            let slot: u64 = ord as u64;
+            let is_demanded: bool = match slot < demanded_mask.length {
+                true -> demanded_mask[slot] != 0u8,
+                false -> false
+            };
+            match is_demanded {
+                true -> {
+                    write_u32_checked(out_taken, taken as u64, ord);
+                    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, index + 1u64, taken +% 1u32, remaining)
+                },
+                false -> {
+                    write_u32_checked(out_remaining, remaining as u64, ord);
+                    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, index + 1u64, taken, remaining +% 1u32)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass partition of pending machine bodies into demanded and remaining
+// buffers without cloning bodies or running a second retain pass.
+public machine partition_pending_by_demanded_mask(
+    body_ordinals: @[u32],
+    demanded_mask: @[u8],
+    out_taken: @mutable [u32],
+    out_remaining: @mutable [u32]
+) -> PartitionCounts {
+    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, 0u64, 0u32, 0u32)
+}
+
+machine contains_u32_loop(
+    haystack: @[u32],
+    needle: u32,
+    index: u64
+) -> bool
+    requires index <= haystack.length
+    terminates by haystack.length - index
+{
+    match index < haystack.length {
+        false -> false,
+        true ->
+            match haystack[index] == needle {
+                true -> true,
+                false -> contains_u32_loop(haystack, needle, index + 1u64)
+            }
+    }
+}
+
+machine partition_by_slot_order_loop(
+    body_symbols: @[u32],
+    slot_order: @[u32],
+    taken_symbols: @[u32],
+    has_duplicates: bool,
+    out_taken: @mutable [u32],
+    out_remaining: @mutable [u32],
+    index: u64,
+    taken: u32,
+    remaining: u32,
+    fallback_checks: u32
+) -> PartitionCounts
+    requires index <= body_symbols.length
+    terminates by body_symbols.length - index
+{
+    match index < body_symbols.length {
+        false -> PartitionCounts {
+                taken_count: taken,
+                remaining_count: remaining,
+                fallback_checks: fallback_checks
+            },
+        true -> {
+            let sym: u32 = body_symbols[index];
+            let order: u32 = match index < slot_order.length {
+                true -> slot_order[index],
+                false -> PENDING_SLOT_NONE
+            };
+            match order != PENDING_SLOT_NONE {
+                true -> {
+                    write_u32_checked(out_taken, order as u64, sym);
+                    partition_by_slot_order_loop(
+                        body_symbols,
+                        slot_order,
+                        taken_symbols,
+                        has_duplicates,
+                        out_taken,
+                        out_remaining,
+                        index + 1u64,
+                        taken +% 1u32,
+                        remaining,
+                        fallback_checks
+                    )
+                },
+                false ->
+                    match has_duplicates {
+                        false -> {
+                            write_u32_checked(out_remaining, remaining as u64, sym);
+                            partition_by_slot_order_loop(
+                                body_symbols,
+                                slot_order,
+                                taken_symbols,
+                                has_duplicates,
+                                out_taken,
+                                out_remaining,
+                                index + 1u64,
+                                taken,
+                                remaining +% 1u32,
+                                fallback_checks
+                            )
+                        },
+                        true -> {
+                            let is_dup_taken: bool = contains_u32_loop(taken_symbols, sym, 0u64);
+                            let next_remaining: u32 = match is_dup_taken {
+                                true -> remaining,
+                                false -> {
+                                    write_u32_checked(out_remaining, remaining as u64, sym);
+                                    remaining +% 1u32
+                                }
+                            };
+                            partition_by_slot_order_loop(
+                                body_symbols,
+                                slot_order,
+                                taken_symbols,
+                                has_duplicates,
+                                out_taken,
+                                out_remaining,
+                                index + 1u64,
+                                taken,
+                                next_remaining,
+                                fallback_checks +% 1u32
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Partition pending bodies by pre-assigned slot order; when `has_duplicates` is
+// false, unselected slots skip the taken-set membership check completely.
+public machine partition_pending_by_slot_order(
+    body_symbols: @[u32],
+    slot_order: @[u32],
+    taken_symbols: @[u32],
+    has_duplicates: bool,
+    out_taken: @mutable [u32],
+    out_remaining: @mutable [u32]
+) -> PartitionCounts {
+    partition_by_slot_order_loop(body_symbols, slot_order, taken_symbols, has_duplicates, out_taken, out_remaining, 0u64, 0u32, 0u32, 0u32)
+}
+
+machine scan_new_flags_loop(
+    flags: @[u8],
+    cursor: u64,
+    hits: u32
+) -> u32
+    requires cursor <= flags.length
+    terminates by flags.length - cursor
+{
+    match cursor < flags.length {
+        false -> hits,
+        true -> {
+            let next_hits: u32 = match flags[cursor] != 0u8 {
+                true -> hits +% 1u32,
+                false -> hits
+            };
+            scan_new_flags_loop(flags, cursor + 1u64, next_hits)
+        }
+    }
+}
+
+// Advance incremental demand-closure cursors and decide which machine-table
+// scans are required on this fixed-point iteration.
+public machine plan_closure_machine_scan(
+    state: @mutable ClosureCursorState,
+    visited_float_flags: @[u8],
+    demanded_traits_len: u32,
+    demanded_type_natural_flags: @[u8],
+    has_subject_sources: bool
+) -> ClosureStepPlan {
+    let float_start: u64 = match
+    state.float_visited_cursor <= visited_float_flags.length {
+        true -> state.float_visited_cursor, false -> visited_float_flags.length
+    }
+    ;
+    let new_floats: u32 = scan_new_flags_loop(visited_float_flags, float_start, 0u32);
+    state.float_visited_cursor = visited_float_flags.length;
+
+    let traits_grew: bool = demanded_traits_len > state.prev_demanded_traits_len;
+    state.prev_demanded_traits_len = demanded_traits_len;
+    state.trait_sources_cursor = demanded_traits_len;
+
+    let natural_start: u64 = match
+    state.naturals_cursor <= demanded_type_natural_flags.length {
+        true -> state.naturals_cursor, false -> demanded_type_natural_flags.length
+    }
+    ;
+    let found_new_natural: bool = match
+    state.naturals_found {
+        true -> false, false -> scan_new_flags_loop(demanded_type_natural_flags, natural_start, 0u32) > 0u32
+    }
+    ;
+    state.naturals_cursor = demanded_type_natural_flags.length;
+    let naturals_now: bool = state.naturals_found || found_new_natural;
+    state.naturals_found = naturals_now;
+
+    let scan_provider: bool = (state.first_iteration && (has_subject_sources || demanded_traits_len > 0u32)) || traits_grew;
+    let scan_naturals: bool = naturals_now && !state.naturals_scanned;
+    let scan_floats: bool = new_floats > 0u32;
+
+    state.first_iteration = false;
+    state.naturals_scanned = state.naturals_scanned || scan_naturals;
+
+    ClosureStepPlan {
+        scan_provider_defaults: scan_provider,
+        scan_naturals: scan_naturals,
+        scan_float_sources: scan_floats,
+        scan_machines: scan_provider || scan_naturals || scan_floats,
+        new_float_source_count: new_floats
+    }
+}

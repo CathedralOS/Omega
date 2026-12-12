@@ -1,4 +1,5 @@
 use deferred_bodies.omg as db;
+use demand_closure_and_partition.omg as dcp;
 
 public trait Stage02DeferredBodiesTests {
     machine run()
@@ -197,4 +198,132 @@ public machine test_transactional_pending_batch_partitioning()
         @mutable out_remaining[..]
     );
     assert_equal_u32(failed.status as u32, |db|::PARTITION_MISSING_PENDING as u32);
+}
+
+// 5. Single-pass key order check and zero-clone pending partitioning skip
+// fallback scans when no duplicate pending symbols exist.
+public machine test_zero_clone_pending_partition_and_dup_fast_path()
+    satisfies Stage02DeferredBodiesTests::run
+    crashes? Trap
+{
+    mutable sorted_unique: [u32; 4];
+    sorted_unique[0u64] = 10u32;
+    sorted_unique[1u64] = 20u32;
+    sorted_unique[2u64] = 30u32;
+    sorted_unique[3u64] = 40u32;
+    let unique_run: |dcp|::PendingKeyRun = |dcp|::inspect_pending_key_order(@sorted_unique[..]);
+    assert_equal_bool(unique_run.is_sorted, true);
+    assert_equal_bool(unique_run.has_duplicates, false);
+
+    mutable with_dup: [u32; 4];
+    with_dup[0u64] = 10u32;
+    with_dup[1u64] = 20u32;
+    with_dup[2u64] = 20u32;
+    with_dup[3u64] = 40u32;
+    let dup_run: |dcp|::PendingKeyRun = |dcp|::inspect_pending_key_order(@with_dup[..]);
+    assert_equal_bool(dup_run.is_sorted, true);
+    assert_equal_bool(dup_run.has_duplicates, true);
+
+    // Mask-based single-pass partition (callable-type dependency completion).
+    mutable ordinals: [u32; 4];
+    ordinals[0u64] = 0u32;
+    ordinals[1u64] = 1u32;
+    ordinals[2u64] = 2u32;
+    ordinals[3u64] = 3u32;
+    mutable mask: [u8; 4];
+    mask[0u64] = 0u8;
+    mask[1u64] = 1u8;
+    mask[2u64] = 0u8;
+    mask[3u64] = 1u8;
+    mutable out_taken: [u32; 4];
+    mutable out_remaining: [u32; 4];
+    let masked: |dcp|::PartitionCounts = |dcp|::partition_pending_by_demanded_mask(@ordinals[..], @mask[..], @mutable out_taken[..], @mutable out_remaining[..]);
+    assert_equal_u32(masked.taken_count, 2u32);
+    assert_equal_u32(masked.remaining_count, 2u32);
+    assert_equal_u32(out_taken[0u64], 1u32);
+    assert_equal_u32(out_taken[1u64], 3u32);
+    assert_equal_u32(out_remaining[0u64], 0u32);
+    assert_equal_u32(out_remaining[1u64], 2u32);
+
+    // Slot-order partition skips taken-set fallback when has_duplicates == false.
+    mutable slot_order: [u32; 4];
+    slot_order[0u64] = |dcp|::PENDING_SLOT_NONE;
+    slot_order[1u64] = 0u32;
+    slot_order[2u64] = |dcp|::PENDING_SLOT_NONE;
+    slot_order[3u64] = |dcp|::PENDING_SLOT_NONE;
+    mutable taken_syms: [u32; 1];
+    taken_syms[0u64] = 20u32;
+    let fast_part: |dcp|::PartitionCounts = |dcp|::partition_pending_by_slot_order(
+        @sorted_unique[..],
+        @slot_order[..],
+        @taken_syms[..],
+        false,
+        @mutable out_taken[..],
+        @mutable out_remaining[..]
+    );
+    assert_equal_u32(fast_part.taken_count, 1u32);
+    assert_equal_u32(fast_part.remaining_count, 3u32);
+    assert_equal_u32(fast_part.fallback_checks, 0u32);
+
+    // When has_duplicates == true, unselected duplicate slot is dropped.
+    let dup_part: |dcp|::PartitionCounts = |dcp|::partition_pending_by_slot_order(
+        @with_dup[..],
+        @slot_order[..],
+        @taken_syms[..],
+        true,
+        @mutable out_taken[..],
+        @mutable out_remaining[..]
+    );
+    assert_equal_u32(dup_part.taken_count, 1u32);
+    assert_equal_u32(dup_part.remaining_count, 2u32);
+    assert_equal_u32(dup_part.fallback_checks, 3u32);
+    assert_equal_u32(out_remaining[0u64], 10u32);
+    assert_equal_u32(out_remaining[1u64], 40u32);
+}
+
+// 6. Incremental demand-closure cursors skip redundant machine scans across iterations.
+public machine test_incremental_demand_closure_cursor_planning()
+    satisfies Stage02DeferredBodiesTests::run
+    crashes? Trap
+{
+    mutable state: |dcp|::ClosureCursorState = |dcp|::new_closure_cursor_state();
+
+    // Iteration 1: 1 visited non-float machine, 1 trait, 1 non-natural type -> scan provider defaults only.
+    mutable visited_1: [u8; 1];
+    visited_1[0u64] = 0u8;
+    mutable naturals_1: [u8; 1];
+    naturals_1[0u64] = 0u8;
+    let step1: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_1[..], 1u32, @naturals_1[..], false);
+    assert_equal_bool(step1.scan_provider_defaults, true);
+    assert_equal_bool(step1.scan_naturals, false);
+    assert_equal_bool(step1.scan_float_sources, false);
+    assert_equal_bool(step1.scan_machines, true);
+
+    // Iteration 2: nothing new discovered -> entire machine scan skipped.
+    let step2: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_1[..], 1u32, @naturals_1[..], false);
+    assert_equal_bool(step2.scan_provider_defaults, false);
+    assert_equal_bool(step2.scan_naturals, false);
+    assert_equal_bool(step2.scan_float_sources, false);
+    assert_equal_bool(step2.scan_machines, false);
+
+    // Iteration 3: newly visited float op + ProofNatural type -> scans both once.
+    mutable visited_3: [u8; 2];
+    visited_3[0u64] = 0u8;
+    visited_3[1u64] = 1u8;
+    mutable naturals_3: [u8; 2];
+    naturals_3[0u64] = 0u8;
+    naturals_3[1u64] = 1u8;
+    let step3: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_3[..], 1u32, @naturals_3[..], false);
+    assert_equal_bool(step3.scan_provider_defaults, false);
+    assert_equal_bool(step3.scan_naturals, true);
+    assert_equal_bool(step3.scan_float_sources, true);
+    assert_equal_bool(step3.scan_machines, true);
+    assert_equal_u32(step3.new_float_source_count, 1u32);
+
+    // Iteration 4: no further changes -> naturals already scanned, floats cursor caught up -> skip scan.
+    let step4: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_3[..], 1u32, @naturals_3[..], false);
+    assert_equal_bool(step4.scan_provider_defaults, false);
+    assert_equal_bool(step4.scan_naturals, false);
+    assert_equal_bool(step4.scan_float_sources, false);
+    assert_equal_bool(step4.scan_machines, false);
 }
