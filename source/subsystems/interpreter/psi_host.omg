@@ -109,6 +109,21 @@ public data PsiHostEnv {
     process_exited: bool;
 }
 
+// A linked target must fit in a live place and outlive the borrowed root.
+// Older frames have smaller indices. This also keeps retained links valid
+// until their root's owning frame is released.
+public machine provider_link_is_live(
+    state: @|pw_cod|::PsiExecState,
+    root: u64,
+    root_size: u64,
+    target: u64,
+    target_size: u64
+) -> bool {
+    let owner: u64 = find_borrow_owner(state, root, root_size, 0);
+    owner < |pw_cod|::PSI_MAX_FRAMES && target >= 64 && target_size > 0 && target <= |pw_cod|::PSI_MAX_MEM && target_size <= |pw_cod|::PSI_MAX_MEM - target
+        && find_borrow_owner(state, target, target_size, 0) <= owner
+}
+
 // --- Initialization & Capability Checking ---
 
 public machine reset_psi_host_env(
@@ -1548,15 +1563,13 @@ public machine retain_native_provider_argument(
             let owner_frame: u64 = find_borrow_owner(state, argument.guest_address, byte_count, 0);
             transition owner_frame < |pw_cod|::PSI_MAX_FRAMES {
                 true -> {
-                    state.retained_provider_homes[home_count] = |pw_cod|::RetainedProviderHome {
-                        provider_instance: provider_instance,
-                        occurrence: occurrence,
-                        token_type: 0,
-                        token: 0,
-                        guest_address: argument.guest_address,
-                        byte_count: byte_count,
-                        owner_frame: owner_frame
-                    };
+                    mutable home: |pw_cod|::RetainedProviderHome;
+                    home.provider_instance = provider_instance;
+                    home.occurrence = occurrence;
+                    home.guest_address = argument.guest_address;
+                    home.byte_count = byte_count;
+                    home.owner_frame = owner_frame;
+                    state.retained_provider_homes[home_count] = home;
                     state.retained_provider_home_count = home_count + 1;
                     argument
                 },

@@ -156,6 +156,8 @@ public const NAT_SYM_LLDIV: u8 = 7;
 public const NAT_SYM_MEMSET: u8 = 8;
 // A field dispatch carries a table provenance obligation, never a host service ID.
 public const NAT_BIND_FUNCTION_FIELD: u8 = 9;
+// A Linux kernel write has different linkage from a library symbol named write.
+public const NAT_BIND_WRITE_SYSCALL: u8 = 10;
 
 // Canonical collision-free stdlib authority & service trait bits (0..42) for `excl_std_mask`.
 public const STD_BIT_PROCESS_EXIT: u8 = 0;

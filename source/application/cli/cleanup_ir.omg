@@ -779,6 +779,7 @@ public machine rewrite_psi_mod_nat_ffi(
                     _ -> 0
                 },
             sym == |sa_cor|::NAT_BIND_FUNCTION_FIELD -> 0,
+            sym == |sa_cor|::NAT_BIND_WRITE_SYSCALL -> |pw_cod|::HOST_SVC_FOREIGN_WRITE,
             sym > 0 -> |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64),
             _ -> 0
         };
@@ -849,26 +850,52 @@ machine selected_elf_locator(
     terminates?
 {
     mutable absent: |pw_cod|::NativeProviderLocator;
-    transition import_index < 32 && import_index < (specification.import_count as u64) && specification.needed_count == 1 {
+    transition import_index < 32 && import_index < (specification.import_count as u64) {
         true -> {
-            // The compact ELF linker currently records one object in this roster.
-            let object_offset: u64 = specification.needed_off[0] as u64;
-            let object_end: u64 = object_offset + (specification.needed_len[0] as u64);
-            let symbol_offset: u64 = specification.imp_name_off[import_index] as u64;
-            let symbol_end: u64 = symbol_offset + (specification.imp_name_len[import_index] as u64);
-            let version_offset: u64 = specification.imp_ver_off[import_index] as u64;
-            let version_end: u64 = version_offset + (specification.imp_ver_len[import_index] as u64);
-            let pool_end: u64 = specification.pool_len as u64;
-            transition pool_end <= 2048 && object_end <= pool_end && symbol_end <= pool_end && version_end <= pool_end {
-                true ->
-                    |pw_cod|::native_provider_locator(
-                        @specification.pool[object_offset..object_end],
-                        @specification.pool[symbol_offset..symbol_end],
-                        @specification.pool[version_offset..version_end]
-                    ),
+            let needed_index: u64 = specification.imp_needed_idx[import_index] as u64;
+            transition needed_index < (specification.needed_count as u64) && needed_index < 8 {
+                true -> {
+                    let object_offset: u64 = specification.needed_off[needed_index] as u64;
+                    let object_end: u64 = object_offset + (specification.needed_len[needed_index] as u64);
+                    let symbol_offset: u64 = specification.imp_name_off[import_index] as u64;
+                    let symbol_end: u64 = symbol_offset + (specification.imp_name_len[import_index] as u64);
+                    let version_offset: u64 = specification.imp_ver_off[import_index] as u64;
+                    let version_end: u64 = version_offset + (specification.imp_ver_len[import_index] as u64);
+                    let pool_end: u64 = specification.pool_len as u64;
+                    transition pool_end <= |elf64|::ELF_POOL_CAP {
+                        true ->
+                            locator_from_pool(
+                                @specification.pool[..pool_end],
+                                object_offset,
+                                object_end,
+                                symbol_offset,
+                                symbol_end,
+                                version_offset,
+                                version_end
+                            ),
+                        _ -> absent
+                    }
+                },
                 _ -> absent
             }
         },
+        _ -> absent
+    }
+}
+
+machine locator_from_pool(
+    pool: @[u8],
+    object_start: u64,
+    object_end: u64,
+    symbol_start: u64,
+    symbol_end: u64,
+    version_start: u64,
+    version_end: u64
+) -> |pw_cod|::NativeProviderLocator {
+    mutable absent: |pw_cod|::NativeProviderLocator;
+    transition object_start <= object_end && object_end <= pool.length && symbol_start <= symbol_end && symbol_end <= pool.length && version_start <= version_end
+            && version_end <= pool.length {
+        true -> |pw_cod|::native_provider_locator(@pool[object_start..object_end], @pool[symbol_start..symbol_end], @pool[version_start..version_end]),
         _ -> absent
     }
 }

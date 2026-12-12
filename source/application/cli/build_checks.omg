@@ -1555,6 +1555,7 @@ public machine pol_resolve_all_nat(
                 let supports_host_call: bool = match sym {
                     |sa_cor|::NAT_SYM_LLDIV -> has_division_parameters(psrc, prog, req_did),
                     |sa_cor|::NAT_SYM_MEMSET -> has_borrowed_fill_parameters(psrc, prog, req_did),
+                    |sa_cor|::NAT_BIND_WRITE_SYSCALL -> has_write_parameters(psrc, prog, req_did),
                     _ -> true
                 };
                 match !check_dead && sym > 0 && supports_host_call {
@@ -1566,6 +1567,34 @@ public machine pol_resolve_all_nat(
             _ -> {
             }
         };
+    }
+
+    machine has_write_parameters(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        requirement: u64
+    ) -> bool
+        requires requirement < |arena|::MAX_DECLS
+        terminates?
+    {
+        let signature: |ptab|::Decl = prog.decls[requirement];
+        let first: u64 = signature.first_param;
+        transition signature.param_count == 3 && first > 0 && first < |arena|::MAX_PARAMS - 2 {
+            true -> {
+                let buffer: u16 = native_param_type(src, prog, signature.file_id, prog.params[first + 1]);
+                let result: u16 = match signature.ret_type_len > 0 {
+                    true -> |lcor|::resolve_base_type_in_file(src, prog, signature.file_id, signature.ret_type_start, signature.ret_type_len),
+                    _ -> prog.callables.ret_ty[requirement]
+                };
+                result == |psi|::TY_I64 && (buffer == |psi|::TY_BORROW || buffer == |psi|::TY_BORROW_MUT) && native_param_type(
+                    src,
+                    prog,
+                    signature.file_id,
+                    prog.params[first]
+                ) == |psi|::TY_I32 && native_param_type(src, prog, signature.file_id, prog.params[first + 2]) == |psi|::TY_U64
+            },
+            _ -> false
+        }
     }
 
     machine has_division_parameters(
@@ -2876,6 +2905,64 @@ machine cp_first_op_ret_size(
             |sa_cor|::span_eq(s, rs, rl, "u32") || |sa_cor|::span_eq(s, rs, rl, "i32") || |sa_cor|::span_eq(s, rs, rl, "f32") -> 4,
             |sa_cor|::span_eq(s, rs, rl, "u16") || |sa_cor|::span_eq(s, rs, rl, "i16") -> 2,
             |sa_cor|::span_eq(s, rs, rl, "u8") || |sa_cor|::span_eq(s, rs, rl, "i8") || |sa_cor|::span_eq(s, rs, rl, "bool") -> 1,
+            _ -> 0
+        }
+    }
+}
+
+// The hosted write adapter implements only the system byte-view plans with
+// SupervisorCall entry. A matching operation name or number alone is insufficient.
+// Return the resolved package so the loader can verify its bundled provenance.
+public machine write_policy_package(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    requirement: u64,
+    target: u8
+) -> u16
+    terminates?
+{
+    let owner: u64 = match requirement > 0 && requirement < |arena|::MAX_DECLS {
+        true -> prog.decls[requirement].parent_decl,
+        _ -> 0
+    };
+    transition owner > 0 && owner < |arena|::MAX_DECLS {
+        true -> {
+            let boundary: |ptab|::Decl = prog.decls[owner];
+            let first: u64 = boundary.first_req;
+            transition boundary.kind == |arena|::DECL_BOUNDARY && boundary.req_count == 1 && first > 0 && first < |arena|::MAX_TRAIT_PARENTS {
+                true -> resolve(src, prog, boundary.file_id, prog.trait_parents[first], target),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine resolve(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        parent: |ptab|::TraitParent,
+        target: u8
+    ) -> u16
+        terminates?
+    {
+        let name: |index_core|::NameArgsSpan = |index_core|::strip_qual_span(src, parent.type_args_start, parent.type_args_len);
+        let policy: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, file, name.args_s, name.args_l, name.name_s, name.name_l, |arena|::DECL_SATISFIES);
+        let calling: u64 = parent.parent_trait;
+        transition calling > 0 && calling < |arena|::MAX_DECLS && policy > 0 && policy < |arena|::MAX_DECLS {
+            true -> {
+                let trait_decl: |ptab|::Decl = prog.decls[calling];
+                let plan: |ptab|::Decl = prog.decls[policy];
+                let expected: bool = match target {
+                    |sa_cor|::TGT_LINUX_X86_64 -> |sa_cor|::span_eq(src, plan.name_start, plan.name_len, "LinuxX86ByteViewCalling"),
+                    |sa_cor|::TGT_LINUX_ARM64 -> |sa_cor|::span_eq(src, plan.name_start, plan.name_len, "LinuxArm64ByteViewCalling"),
+                    _ -> false
+                };
+                match expected && |sa_cor|::span_eq(src, trait_decl.name_start, trait_decl.name_len, "Calling") && trait_decl.file_id < |arena|::MAX_FILES
+                        && plan.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[trait_decl.file_id] == prog.mods.file_pkg_id[plan.file_id] {
+                    true -> prog.mods.file_pkg_id[plan.file_id],
+                    _ -> 0
+                }
+            },
             _ -> 0
         }
     }

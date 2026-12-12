@@ -805,6 +805,7 @@ public data ElfLinkSpec {
     imp_name_len: [u16; 32];
     imp_ver_off: [u16; 32];
     imp_ver_len: [u16; 32];
+    imp_needed_idx: [u8; 32];
     exp_name_off: [u16; 32];
     exp_name_len: [u16; 32];
     exp_code_off: [u32; 32];
@@ -1007,6 +1008,7 @@ public machine elf_link_add_import(
     ) -> u8
         requires idx < ELF_MAX_IMPORTS
     {
+        spec.imp_needed_idx[idx] = 0;
         spec.imp_name_off[idx] = soff;
         spec.imp_name_len[idx] = slen;
         spec.imp_ver_off[idx] = voff;
@@ -1016,7 +1018,8 @@ public machine elf_link_add_import(
     }
 }
 
-// The compact ELF writer has one version requirement shared by the imports.
+// Imports share one version string. Each distinct object owns a version
+// requirement and the corresponding symbol version index.
 public data ElfImportBindings {
     spec: ElfLinkSpec;
     decls: [u64; 32];
@@ -1059,23 +1062,48 @@ public machine bind_versioned_import(
     ) -> bool
         requires count < ELF_MAX_IMPORTS
     {
-        let object_ok: bool = match count == 0 {
-            true -> elf_link_add_needed(@mutable bindings.spec, object),
-            _ ->
-                pool_matches(@bindings.spec.pool[..], bindings.spec.needed_off[0] as u64, bindings.spec.needed_len[0] as u64, object, 0) && pool_matches(
-                    @bindings.spec.pool[..],
-                    bindings.spec.imp_ver_off[0] as u64,
-                    bindings.spec.imp_ver_len[0] as u64,
-                    version,
-                    0
-                )
+        let existing_needed: u64 = find_needed(@bindings.spec, object, 0);
+        let needed_count: u64 = bindings.spec.needed_count as u64;
+        let needed_index: u64 = match existing_needed < needed_count {
+            true -> existing_needed,
+            _ -> needed_count
         };
-        transition object_ok && elf_link_add_import(@mutable bindings.spec, symbol, version) < 32 {
+        let version_ok: bool = match count == 0 {
+            true -> true,
+            _ -> pool_matches(@bindings.spec.pool[..], bindings.spec.imp_ver_off[0] as u64, bindings.spec.imp_ver_len[0] as u64, version, 0)
+        };
+        let object_bytes: u64 = match existing_needed < needed_count {
+            true -> 0,
+            _ -> object.length
+        };
+        let used: u64 = bindings.spec.pool_len as u64;
+        let fits: bool = object.length <= 255 && symbol.length <= 255 && version.length <= 255 && object_bytes <= 255 && used <= ELF_POOL_CAP
+            && object_bytes + symbol.length + version.length <= ELF_POOL_CAP - used;
+        transition version_ok && fits && needed_index < ELF_MAX_NEEDED && (existing_needed < needed_count || elf_link_add_needed(@mutable bindings.spec, object))
+                && elf_link_add_import(@mutable bindings.spec, symbol, version) < 32 {
             true -> {
+                bindings.spec.imp_needed_idx[count] = needed_index as u8;
                 bindings.decls[count] = decl;
                 true
             },
             _ -> false
+        }
+    }
+    machine find_needed(
+        spec: @ElfLinkSpec,
+        object: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - index
+    {
+        transition index < (spec.needed_count as u64) && index < ELF_MAX_NEEDED {
+            true ->
+                match pool_matches(@spec.pool[..], spec.needed_off[index] as u64, spec.needed_len[index] as u64, object, 0) {
+                    true -> index,
+                    _ -> find_needed(spec, object, index + 1)
+                },
+            _ -> ELF_MAX_NEEDED
         }
     }
     machine pool_matches(
@@ -1484,7 +1512,7 @@ public machine compute_elf64_linked_layout(
             _ -> 0
         };
         let vn_sz: u64 = match has_v {
-            true -> 32,
+            true -> nc * 32,
             _ -> 0
         };
         let rp_off: u64 = match vn_off <= 131072 {
@@ -2040,7 +2068,7 @@ public machine write_elf64_linked_metadata(
             _ -> 0
         };
         let ver_idx: u16 = match spec.imp_ver_len[i] > 0 {
-            true -> 2,
+            true -> (2 + (spec.imp_needed_idx[i] as u64)) as u16,
             _ -> 1
         };
         let ok: bool = cur <= 65536 && lay.dynstr_off <= 65536 && copy_pool_to_img(
@@ -2229,35 +2257,66 @@ public machine write_elf64_linked_metadata(
     {
         let cur: u64 = dc.str_cur;
         let vh: u32 = elf_sysv_hash(@spec.pool[..], spec.imp_ver_off[vi] as u64, spec.imp_ver_len[vi] as u64);
-        let vn: u64 = lay.verneed_off;
-        let ok: bool = cur <= 65536 && lay.dynstr_off <= 65536 && vn <= 65536 && copy_pool_to_img(
+        let ok_str: bool = cur <= 65536 && lay.dynstr_off <= 65536 && copy_pool_to_img(
             spec,
             spec.imp_ver_off[vi],
             spec.imp_ver_len[vi],
             img,
             b,
             lay.dynstr_off + cur
-        ) && |slab|::img_view_put_u16_le(img, b, vn, 1) && |slab|::img_view_put_u16_le(img, b, vn + 2, 1) && |slab|::img_view_put_u32_le(
-            img,
-            b,
-            vn + 4,
-            dc.needed_off[0]
-        ) && |slab|::img_view_put_u32_le(img, b, vn + 8, 16) && |slab|::img_view_put_u32_le(img, b, vn + 12, 0) && |slab|::img_view_put_u32_le(
-            img,
-            b,
-            vn + 16,
-            vh
-        ) && |slab|::img_view_put_u16_le(img, b, vn + 20, 0) && |slab|::img_view_put_u16_le(img, b, vn + 22, 2) && |slab|::img_view_put_u32_le(
-            img,
-            b,
-            vn + 24,
-            cur as u32
-        ) && |slab|::img_view_put_u32_le(img, b, vn + 28, 0);
+        );
+        let ok: bool = ok_str && write_vn_entries(spec, lay, img, b, dc, vh, cur as u32, 0);
         dc.str_cur = match cur <= 65536 {
             true -> cur + (spec.imp_ver_len[vi] as u64) + 1,
             _ -> cur
         };
         ok
+    }
+    machine write_vn_entries(
+        spec: @ElfLinkSpec,
+        lay: Elf64LinkedLayout,
+        img: @mutable |slab|::ImageView,
+        b: @mutable [u8],
+        dc: @ElfDynCursor,
+        vh: u32,
+        ver_str_off: u32,
+        needed_index: u64
+    ) -> bool
+        requires needed_index <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - needed_index
+    {
+        let needed_count: u64 = spec.needed_count as u64;
+        transition needed_index < needed_count && needed_index < ELF_MAX_NEEDED {
+            true -> {
+                let vn: u64 = match lay.verneed_off <= 65536 {
+                    true -> lay.verneed_off + needed_index * 32,
+                    _ -> 0
+                };
+                let next_offset: u32 = match needed_index + 1 < needed_count {
+                    true -> 32,
+                    _ -> 0
+                };
+                let vna_other: u16 = (2 + needed_index) as u16;
+                let ok_one: bool = lay.verneed_off <= 65536 && |slab|::img_view_put_u16_le(img, b, vn, 1) && |slab|::img_view_put_u16_le(img, b, vn + 2, 1)
+                    && |slab|::img_view_put_u32_le(img, b, vn + 4, dc.needed_off[needed_index]) && |slab|::img_view_put_u32_le(img, b, vn + 8, 16)
+                    && |slab|::img_view_put_u32_le(img, b, vn + 12, next_offset) && |slab|::img_view_put_u32_le(img, b, vn + 16, vh) && |slab|::img_view_put_u16_le(
+                    img,
+                    b,
+                    vn + 20,
+                    0
+                ) && |slab|::img_view_put_u16_le(img, b, vn + 22, vna_other) && |slab|::img_view_put_u32_le(img, b, vn + 24, ver_str_off) && |slab|::img_view_put_u32_le(
+                    img,
+                    b,
+                    vn + 28,
+                    0
+                );
+                transition ok_one {
+                    true -> write_vn_entries(spec, lay, img, b, dc, vh, ver_str_off, needed_index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 
     machine write_hashes(
@@ -2393,7 +2452,7 @@ public machine write_elf64_linked_metadata(
             _ -> true
         };
         let ok5: bool = ok4 && match lay.has_ver {
-            true -> put_dyn(img, b, dc, 1879048176, vs_v) && put_dyn(img, b, dc, 1879048190, vn_v) && put_dyn(img, b, dc, 1879048191, 1),
+            true -> put_dyn(img, b, dc, 1879048176, vs_v) && put_dyn(img, b, dc, 1879048190, vn_v) && put_dyn(img, b, dc, 1879048191, spec.needed_count as u64),
             _ -> true
         };
         let ok6: bool = ok5 && put_dyn(img, b, dc, 0, 0);

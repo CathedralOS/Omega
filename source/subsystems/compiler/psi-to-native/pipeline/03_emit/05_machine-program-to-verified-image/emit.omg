@@ -5212,6 +5212,70 @@ public machine emit_win64_prologue_checked(
     |xops|::emit_win64_prologue_checked(out, frame_bytes)
 }
 
+// A Linux write binding already passes its three arguments in the kernel's
+// registers. Give the selected requirement a leaf body so ordinary call and
+// tail-call fixups keep the same target identity and code layout metadata.
+public machine bind_linux_write(
+    output: @mutable |obuf|::OutputBuffer,
+    program: @|pops|::ProgramArena,
+    requirement: u64,
+    index: u64
+) -> bool
+    requires index <= |obuf|::OUT_MAX_FIXUPS
+    terminates by |obuf|::OUT_MAX_FIXUPS - index
+{
+    transition {
+        requirement == 0 || requirement >= |arena|::MAX_DECLS -> false,
+        index >= output.fixup_count -> true,
+        index < |obuf|::OUT_MAX_FIXUPS -> {
+            let fixup: |obuf|::Fixup = output.fixups[index];
+            let callee: u64 = fixup.target_id as u64;
+            let selected: bool = fixup.kind == |obuf|::FIXUP_CALL && |pops|::foreign_binding_requirement(program, callee) == requirement;
+            transition !selected || (callee > 0 && callee < |arena|::MAX_DECLS && emit_leaf(output, callee)) {
+                true -> bind_linux_write(output, program, requirement, index + 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine emit_leaf(
+        output: @mutable |obuf|::OutputBuffer,
+        callee: u64
+    ) -> bool
+        requires callee < |arena|::MAX_DECLS
+    {
+        let start: u64 = output.len;
+        let first_fixup: u64 = output.fixup_count;
+        transition {
+            output.decl_needs_result_issuer[callee] -> false,
+            output.decl_emitted[callee] == 1 -> true,
+            first_fixup <= |obuf|::OUT_MAX_FIXUPS && start <= |obuf|::OUT_BUF_CAP - 8 && |xops|::push_u8(output, 184) && |xops|::push_u32_le(output, 1u32) && |xops|::push_u8(output, 15) && |xops|::push_u8(output, 5) && |xops|::push_u8(output, 195) -> {
+                output.decl_offsets[callee] = start;
+                output.decl_code_lengths[callee] = 8u32;
+                output.decl_emitted[callee] = 1;
+                output.decl_fixup_first[callee] = first_fixup as u16;
+                output.decl_fixup_end[callee] = first_fixup as u16;
+                match callee > output.dirty_decl_max {
+                    true -> {
+                        output.dirty_decl_max = callee;
+                    },
+                    _ -> {
+                    }
+                };
+                match output.tracked_code_end == start && output.tracked_fixup_end == first_fixup {
+                    true -> {
+                        output.tracked_code_end = output.len;
+                    },
+                    _ -> {
+                    }
+                };
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
 data EntryCallQueue {
     seen: [u8; 4096];
     decls: [u16; 4096];
