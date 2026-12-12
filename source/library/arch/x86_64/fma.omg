@@ -1,0 +1,45 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 FMA3 fused multiply-add instructions (128-bit and 256-bit).
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::Fma)` (and `Avx2` for 256-bit)
+// with zero `Unsafe`.
+
+// Fused multiply-add: `multiplicand * multiplier + addend` with single rounding.
+public machine mm_fmadd_ps(
+    multiplicand: @|reg|::M128,
+    multiplier: @|reg|::M128,
+    addend: @|reg|::M128
+) -> |reg|::M128
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
+{
+    mutable output: [f32; 4];
+    asm { vfmaddps output, multiplicand.lanes, multiplier.lanes, addend.lanes }
+    |reg|::M128 { lanes: output }
+}
+
+// Fused multiply-add: `multiplicand * multiplier + addend` with single rounding.
+public machine mm_fmadd_pd(
+    multiplicand: @|reg|::M128d,
+    multiplier: @|reg|::M128d,
+    addend: @|reg|::M128d
+) -> |reg|::M128d
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
+{
+    mutable output: [f64; 2];
+    asm { vfmaddpd output, multiplicand.lanes, multiplier.lanes, addend.lanes }
+    |reg|::M128d { lanes: output }
+}
+
+// 256-bit fused multiply-add: `multiplicand * multiplier + addend` (Intel operand order).
+public machine mm256_fmadd_ps(
+    multiplicand: @|reg|::M256,
+    multiplier: @|reg|::M256,
+    addend: @|reg|::M256
+) -> |reg|::M256
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
+{
+    mutable output: [f32; 8];
+    asm { fma_f32x8 output, addend.lanes, multiplicand.lanes, multiplier.lanes }
+    |reg|::M256 { lanes: output }
+}

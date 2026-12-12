@@ -1,0 +1,6 @@
+// Bundled per-architecture SIMD libraries (Layer 1 over checked Layer 0 `asm`).
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "arch" };
+}

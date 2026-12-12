@@ -1,0 +1,21 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "arch_x86_64_simd_dispatch" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "arch" }));
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::ArchX86SimdTests::check>();
+}

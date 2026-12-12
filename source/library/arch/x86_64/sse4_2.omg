@@ -1,0 +1,18 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 SSE4.2 vector instructions.
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2)` with zero `Unsafe`.
+
+public machine mm_cmpgt_epi64(
+    left: @|reg|::M128i,
+    right: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2)
+{
+    let left_lanes: [u64; 2] = |reg|::m128i_to_u64x2(left);
+    let right_lanes: [u64; 2] = |reg|::m128i_to_u64x2(right);
+    mutable output: [u64; 2];
+    asm { vpcmpgtq output, left_lanes, right_lanes }
+    |reg|::u64x2_to_m128i(@output)
+}

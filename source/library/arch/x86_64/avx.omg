@@ -1,0 +1,59 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 AVX vector instructions (256-bit floating-point arithmetic).
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::Avx)` with zero `Unsafe`.
+
+public machine mm256_set1_ps(
+    value: f32
+) -> |reg|::M256
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    let scalar: [f32; 1] = [value];
+    mutable output: [f32; 8];
+    asm { splat_f32x8 output, scalar }
+    |reg|::M256 { lanes: output }
+}
+
+public machine mm256_add_ps(
+    left: @|reg|::M256,
+    right: @|reg|::M256
+) -> |reg|::M256
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    mutable output: [f32; 8];
+    asm { add_f32x8 output, left.lanes, right.lanes }
+    |reg|::M256 { lanes: output }
+}
+
+public machine mm256_sub_ps(
+    left: @|reg|::M256,
+    right: @|reg|::M256
+) -> |reg|::M256
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    mutable output: [f32; 8];
+    asm { sub_f32x8 output, left.lanes, right.lanes }
+    |reg|::M256 { lanes: output }
+}
+
+public machine mm256_mul_ps(
+    left: @|reg|::M256,
+    right: @|reg|::M256
+) -> |reg|::M256
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    mutable output: [f32; 8];
+    asm { mul_f32x8 output, left.lanes, right.lanes }
+    |reg|::M256 { lanes: output }
+}
+
+public machine mm256_hsum_ps(
+    source: @|reg|::M256
+) -> f32
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    mutable output: [f32; 1];
+    asm { hsum_f32x8 output, source.lanes }
+    output[0]
+}

@@ -1,0 +1,375 @@
+use {arch}/x86_64/avx.omg;
+use {arch}/x86_64/avx2.omg;
+use {arch}/x86_64/avx512.omg;
+use {arch}/x86_64/f16c.omg;
+use {arch}/x86_64/fma.omg;
+use {arch}/x86_64/pclmulqdq.omg as pclmul;
+use {arch}/x86_64/sse2.omg;
+use {arch}/x86_64/sse4_1.omg;
+use {arch}/x86_64/sse4_2.omg;
+use {arch}/x86_64/ssse3.omg;
+use {arch}/x86_64/x86_64.omg as reg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine assert_equal_i32(
+    actual: i32,
+    expected: i32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine check_sse2_and_memory()
+    crashes? Trap
+{
+    let raw_input: [u8; 20] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8
+    ];
+    let loaded: |reg|::M128i = |reg|::mm_loadu_si128(@raw_input[..], 2u64);
+    let ones: |reg|::M128i = |reg|::mm_set1_epi8(1i8);
+    let incremented: |reg|::M128i = |sse2|::mm_add_epi8(@loaded, @ones);
+    mutable stored: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    |reg|::mm_storeu_si128(@mutable stored[..], 1u64, @incremented);
+    assert_equal_u32(stored[1] as u32, 3u32);
+    assert_equal_u32(stored[16] as u32, 18u32);
+
+    let left_i32: |reg|::M128i = |reg|::mm_setr_epi32(10i32, 20i32, 30i32, 40i32);
+    let right_i32: |reg|::M128i = |reg|::mm_setr_epi32(1i32, 2i32, 3i32, 4i32);
+    let sum_i32: |reg|::M128i = |sse2|::mm_add_epi32(@left_i32, @right_i32);
+    let sum_lanes: [i32; 4] = |reg|::m128i_to_i32x4(@sum_i32);
+    assert_equal_i32(sum_lanes[0], 11i32);
+    assert_equal_i32(sum_lanes[3], 44i32);
+
+    let mask_lt: |reg|::M128i = |sse2|::mm_cmplt_epi32(@right_i32, @left_i32);
+    assert_equal_u32(|sse2|::mm_movemask_epi8(@mask_lt), 65535u32);
+
+    let zero: |reg|::M128i = |reg|::mm_setzero_si128();
+    assert_true(|sse2|::mm_testz_si128(@left_i32, @zero));
+
+    let float_left: |reg|::M128 = |reg|::mm_setr_ps(1.5f32, 2.5f32, 3.5f32, 4.5f32);
+    let float_right: |reg|::M128 = |reg|::mm_set1_ps(0.5f32);
+    let float_sum: |reg|::M128 = |sse2|::mm_add_ps(@float_left, @float_right);
+    let roundtrip_int: |reg|::M128i = |reg|::mm_castps_si128(@float_sum);
+    let roundtrip_float: |reg|::M128 = |reg|::mm_castsi128_ps(@roundtrip_int);
+    let truncated: |reg|::M128i = |sse2|::mm_cvttps_epi32(@roundtrip_float);
+    let truncated_lanes: [i32; 4] = |reg|::m128i_to_i32x4(@truncated);
+    assert_equal_i32(truncated_lanes[0], 2i32);
+    assert_equal_i32(truncated_lanes[3], 5i32);
+}
+
+machine check_ssse3()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+        true -> run(),
+        false -> skip()
+    }
+
+    machine run()
+        requires |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        crashes? Trap
+    {
+        let negative: |reg|::M128i = |reg|::mm_setr_epi32(-7i32, 12i32, -99i32, 4i32);
+        let magnitude: |reg|::M128i = |ssse3|::mm_abs_epi32(@negative);
+        let lanes: [i32; 4] = |reg|::m128i_to_i32x4(@magnitude);
+        assert_equal_i32(lanes[0], 7i32);
+        assert_equal_i32(lanes[2], 99i32);
+
+        let table: |reg|::M128i = |reg|::mm_load_si128(@[10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 100u8, 110u8, 120u8, 130u8, 140u8, 150u8, 160u8]);
+        let indices: |reg|::M128i = |reg|::mm_load_si128(@[3u8, 2u8, 1u8, 0u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 15u8]);
+        let shuffled: |reg|::M128i = |ssse3|::mm_shuffle_epi8(@table, @indices);
+        assert_equal_u32(shuffled.bytes[0] as u32, 40u32);
+        assert_equal_u32(shuffled.bytes[4] as u32, 0u32);
+        assert_equal_u32(shuffled.bytes[15] as u32, 160u32);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_sse4()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::Sse4_2) {
+        true -> run(),
+        false -> skip()
+    }
+
+    machine run()
+        requires |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        crashes? Trap
+    {
+        let left: |reg|::M128i = |reg|::mm_setr_epi32(2i32, -3i32, 5i32, 7i32);
+        let right: |reg|::M128i = |reg|::mm_setr_epi32(10i32, 4i32, -2i32, 6i32);
+        let product: |reg|::M128i = |sse4_1|::mm_mullo_epi32(@left, @right);
+        let lanes: [i32; 4] = |reg|::m128i_to_i32x4(@product);
+        assert_equal_i32(lanes[0], 20i32);
+        assert_equal_i32(lanes[1], -12i32);
+        assert_equal_i32(lanes[2], -10i32);
+        assert_equal_i32(lanes[3], 42i32);
+
+        let left64: |reg|::M128i = |reg|::mm_setr_epi64x(100i64, -5i64);
+        let right64: |reg|::M128i = |reg|::mm_setr_epi64x(50i64, 5i64);
+        let gt64: |reg|::M128i = |sse4_2|::mm_cmpgt_epi64(@left64, @right64);
+        let gt_lanes: [u64; 2] = |reg|::m128i_to_u64x2(@gt64);
+        assert_true(gt_lanes[0] == 18446744073709551615u64);
+        assert_true(gt_lanes[1] == 0u64);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_avx2_and_fma()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+        true -> run_avx2(),
+        false -> skip()
+    }
+
+    machine run_avx2()
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2)
+        crashes? Trap
+    {
+        let left: |reg|::M256i = |reg|::mm256_setr_epi32(1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32);
+        let right: |reg|::M256i = |reg|::mm256_set1_epi32(10i32);
+        let sum: |reg|::M256i = |avx2|::mm256_add_epi32(@left, @right);
+        let sum_lanes: [i32; 8] = |reg|::m256i_to_i32x8(@sum);
+        assert_equal_i32(sum_lanes[0], 11i32);
+        assert_equal_i32(sum_lanes[7], 18i32);
+
+        let reverse_idx: |reg|::M256i = |reg|::mm256_setr_epi32(7i32, 6i32, 5i32, 4i32, 3i32, 2i32, 1i32, 0i32);
+        let permuted: |reg|::M256i = |avx2|::mm256_permutevar8x32_epi32(@sum, @reverse_idx);
+        let perm_lanes: [i32; 8] = |reg|::m256i_to_i32x8(@permuted);
+        assert_equal_i32(perm_lanes[0], 18i32);
+        assert_equal_i32(perm_lanes[7], 11i32);
+
+        let splat_f: |reg|::M256 = |avx|::mm256_set1_ps(2.0f32);
+        let added_f: |reg|::M256 = |avx|::mm256_add_ps(@splat_f, @splat_f);
+        let total: f32 = |avx|::mm256_hsum_ps(@added_f);
+        assert_true(total == 32.0f32);
+
+        transition |x86|::cpu_supports(|x86|::Feature::Fma) {
+            true -> run_fma(@splat_f, @added_f),
+            false -> skip()
+        }
+    }
+
+    machine run_fma(
+        multiplicand: @|reg|::M256,
+        multiplier: @|reg|::M256
+    )
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Fma)
+        crashes? Trap
+    {
+        let addend: |reg|::M256 = |avx|::mm256_set1_ps(1.0f32);
+        let fused: |reg|::M256 = |fma|::mm256_fmadd_ps(multiplicand, multiplier, @addend);
+        assert_true(fused.lanes[0] == 9.0f32);
+        assert_true(fused.lanes[7] == 9.0f32);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_pclmul()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::Pclmulqdq) {
+        true -> run_pclmul(),
+        false -> skip()
+    }
+
+    machine run_pclmul()
+        requires |x86|::cpu_supports(|x86|::Feature::Pclmulqdq)
+        crashes? Trap
+    {
+        let accumulator: |reg|::M128i = |reg|::mm_setr_epi64x(3i64, 0i64);
+        let constants: |reg|::M128i = |reg|::mm_setr_epi64x(5i64, 0i64);
+        let folded: |reg|::M128i = |pclmul|::mm_clmul_fold_si128(@accumulator, @constants);
+        let lanes: [u64; 2] = |reg|::m128i_to_u64x2(@folded);
+        // 0b11 * 0b101 in GF(2)[x] = 0b1111 = 15.
+        assert_true(lanes[0] == 15u64);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_f16c()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::F16c) {
+        true -> run_f16c(),
+        false -> skip()
+    }
+
+    machine run_f16c()
+        requires |x86|::cpu_supports(|x86|::Feature::F16c)
+        crashes? Trap
+    {
+        let input: |reg|::M128 = |reg|::mm_setr_ps(1.0f32, -2.0f32, 0.5f32, 4.0f32);
+        let halfs: [u16; 4] = |f16c|::mm_cvtps_ph(@input);
+        let back: |reg|::M128 = |f16c|::mm_cvtph_ps(@halfs);
+        assert_true(back.lanes[0] == 1.0f32);
+        assert_true(back.lanes[1] == -2.0f32);
+        assert_true(back.lanes[2] == 0.5f32);
+        assert_true(back.lanes[3] == 4.0f32);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_avx512()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::Avx512f) {
+        true -> run_avx512(),
+        false -> skip()
+    }
+
+    machine run_avx512()
+        requires |x86|::cpu_supports(|x86|::Feature::Avx512f)
+        crashes? Trap
+    {
+        let left: |reg|::M512 = |reg|::mm512_set1_ps(3.0f32);
+        let right: |reg|::M512 = |reg|::mm512_set1_ps(4.0f32);
+        let addend: |reg|::M512 = |reg|::mm512_set1_ps(2.0f32);
+        let fused: |reg|::M512 = |avx512|::mm512_fmadd_ps(@left, @right, @addend);
+        assert_true(fused.lanes[0] == 14.0f32);
+        assert_true(fused.lanes[15] == 14.0f32);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_optional_extensions()
+    crashes? Trap
+{
+    check_pclmul();
+    check_f16c();
+    check_avx512();
+}
+
+machine main()
+    crashes? Trap
+{
+    check_sse2_and_memory();
+    check_ssse3();
+    check_sse4();
+    check_avx2_and_fma();
+    check_optional_extensions();
+}
+
+trait ArchX86SimdTests {
+    machine check()
+        crashes? Trap;
+}
+
+machine layer1_x86_64_simd_dispatch()
+    satisfies ArchX86SimdTests::check
+    crashes? Trap
+{
+    check_sse2_and_memory();
+    check_ssse3();
+    check_sse4();
+    check_avx2_and_fma();
+    check_optional_extensions();
+}

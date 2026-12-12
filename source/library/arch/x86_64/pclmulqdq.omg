@@ -1,0 +1,16 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 PCLMULQDQ carryless polynomial multiplication instructions.
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::Pclmulqdq)` with zero `Unsafe`.
+
+public machine mm_clmul_fold_si128(
+    accumulator: @|reg|::M128i,
+    constants: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Pclmulqdq)
+{
+    mutable output: [u8; 16];
+    asm { vclmul_step output, accumulator.bytes, constants.bytes }
+    |reg|::M128i { bytes: output }
+}

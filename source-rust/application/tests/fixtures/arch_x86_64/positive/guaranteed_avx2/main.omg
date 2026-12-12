@@ -1,0 +1,44 @@
+use {arch}/x86_64/avx.omg;
+use {arch}/x86_64/avx2.omg;
+use {arch}/x86_64/fma.omg;
+use {arch}/x86_64/x86_64.omg as reg;
+
+machine main() {
+    let left: |reg|::M256i = |reg|::mm256_setr_epi32(1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32);
+    let right: |reg|::M256i = |reg|::mm256_set1_epi32(5i32);
+    _ = |avx2|::mm256_add_epi32(@left, @right);
+}
+
+trait GuaranteedTests {
+    machine check()
+        crashes? Trap;
+}
+
+machine guaranteed_avx2_and_fma()
+    satisfies GuaranteedTests::check
+    crashes? Trap
+{
+    let left: |reg|::M256i = |reg|::mm256_setr_epi32(1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32);
+    let right: |reg|::M256i = |reg|::mm256_set1_epi32(5i32);
+    let sum: |reg|::M256i = |avx2|::mm256_add_epi32(@left, @right);
+    let lanes: [i32; 8] = |reg|::m256i_to_i32x8(@sum);
+
+    let multiplicand: |reg|::M256 = |avx|::mm256_set1_ps(3.0f32);
+    let multiplier: |reg|::M256 = |avx|::mm256_set1_ps(4.0f32);
+    let addend: |reg|::M256 = |avx|::mm256_set1_ps(2.0f32);
+    let fused: |reg|::M256 = |fma|::mm256_fmadd_ps(@multiplicand, @multiplier, @addend);
+
+    transition lanes[0] == 6i32 && lanes[7] == 13i32 && fused.lanes[0] == 14.0f32 {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
