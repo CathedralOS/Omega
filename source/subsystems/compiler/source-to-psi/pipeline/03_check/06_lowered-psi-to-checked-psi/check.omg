@@ -509,6 +509,7 @@ machine check_contract_group(
         let saved_sub: u8 = cs.has_subterm;
         let saved_bobs_cnt: u8 = cs.bobs_count;
         let saved_ma_cnt: u8 = cs.math_app_count;
+        let saved_nonzero: u8 = cs.nonzero_count;
         let saved_dead: u8 = cs.blk_dead;
         |ccfg|::store_cfg_state(ir, 0, cs);
         let c_start: u64 = c.start_inst as u64;
@@ -539,6 +540,7 @@ machine check_contract_group(
                 cs.has_subterm = saved_sub;
                 cs.bobs_count = saved_bobs_cnt;
                 cs.math_app_count = saved_ma_cnt;
+                cs.nonzero_count = saved_nonzero;
                 cs.blk_dead = saved_dead;
                 cs.ok = true;
                 cs.err_kind = 0;
@@ -1035,6 +1037,7 @@ machine check_one_cfg_block(
         let s_cgc: u8 = cs.cg_cnt;
         let s_cvm: u64 = cs.cur_val_max;
         cs.tb_save_math_app = cs.math_app_active;
+        cs.tb_save_nonzero = cs.nonzero_active;
         cs.tb_save_bobs = cs.bobs_active;
         cs.tb_uv_cnt = 0;
         cs.tb_up_cnt = 0;
@@ -1070,6 +1073,7 @@ machine check_one_cfg_block(
                 cs.cg_cnt = s_cgc;
                 cs.cur_val_max = s_cvm;
                 cs.math_app_active = cs.tb_save_math_app;
+                cs.nonzero_active = cs.tb_save_nonzero;
                 cs.bobs_active = cs.tb_save_bobs;
                 true
             }

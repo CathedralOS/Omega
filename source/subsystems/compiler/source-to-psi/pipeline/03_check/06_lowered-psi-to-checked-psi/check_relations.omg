@@ -4,6 +4,96 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 
+// A nonzero signed value may still have a negative lower bound and a
+// positive upper bound. Retain that single hole by the checker's existing
+// scalar identity. Only lossless policy wrappers preserve the subject.
+machine nonzero_key(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> u16
+    terminates by before
+{
+    transition value > 0 && value < |psi|::MAX_VALS && state.val_known[value] == 1 {
+        true -> {
+            let key: u16 = state.val_key[value];
+            let definition: u64 = body.vals[value].def_inst;
+            transition key > 0 && key < 32768 && definition > 0 && definition < before && definition < |psi|::MAX_INSTS {
+                true -> {
+                    let producer: |psi|::Inst = body.insts[definition];
+                    let source: u64 = producer.arg0;
+                    transition {
+                        producer.dst != value -> 0,
+                        producer.op == |psi|::OP_READ && source > 0 && source < |psi|::MAX_PLACES && |cint|::place_val_key(body, state, source) == key -> key,
+                        (producer.op == |psi|::OP_STRIP_DOMAIN || producer.op == |psi|::OP_ADMIT_DOMAIN) && source > 0 && source < |psi|::MAX_VALS && state.val_key[source] == key ->
+                            nonzero_key(body, state, source, definition),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine nonzero_slot(
+    state: @|cst|::CheckState,
+    key: u16,
+    index: u64
+) -> u64
+    requires index <= 32
+    terminates by 32 - index
+{
+    transition {
+        index >= 32 || index >= (state.nonzero_count as u64) -> index,
+        state.nonzero_keys[index] == key -> index,
+        _ -> nonzero_slot(state, key, index + 1)
+    }
+}
+
+// Keep the registry append-only for the machine. Branches restore the
+// active mask, joins intersect it and a full table drops new proof only.
+public machine record_nonzero(
+    body: @|psi|::TerminalMachine,
+    value: u64,
+    state: @mutable |cst|::CheckState
+) {
+    let key: u16 = nonzero_key(body, state, value, |psi|::MAX_INSTS);
+    let index: u64 = nonzero_slot(state, key, 0);
+    match key != 0 && index < 32 {
+        true -> {
+            match index == (state.nonzero_count as u64) {
+                true -> {
+                    state.nonzero_keys[index] = key;
+                    state.nonzero_count = (index + 1) as u8;
+                },
+                _ -> {
+                }
+            };
+            state.nonzero_active = state.nonzero_active | (1u32 << (index as u32));
+        },
+        _ -> {
+        }
+    };
+}
+
+public machine known_nonzero(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    value: u64
+) -> bool {
+    transition state.nonzero_active != 0 {
+        true -> {
+            let key: u16 = nonzero_key(body, state, value, |psi|::MAX_INSTS);
+            let index: u64 = nonzero_slot(state, key, 0);
+            key != 0 && index < (state.nonzero_count as u64) && index < 32 && ((state.nonzero_active >>(index as u32)) & 1) != 0
+        },
+        _ -> false
+    }
+}
+
 public machine record_val_alias(
     dst: u64,
     src_v: u64,
