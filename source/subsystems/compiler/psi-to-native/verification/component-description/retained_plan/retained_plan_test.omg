@@ -1,0 +1,271 @@
+use retained_plan.omg as rp;
+
+public trait RetainedPlanTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine valid_header(
+) -> |rp|::ProviderPlanHeader {
+    |rp|::ProviderPlanHeader {
+        bytes_len: 1024,
+        cursor_end: 1024,
+        actual_commitment: 999111,
+        expected_commitment: 999111,
+        domain_tag: |rp|::PROVIDER_PLAN_DOMAIN_TAG,
+        provider_id: 42,
+        target_id: 7,
+        has_provider_package: 1,
+        provider_package_id: 500,
+        has_origin_package: 1,
+        origin_package_id: 501
+    }
+}
+
+public machine test_valid_plan_and_checked_adapter_extraction()
+    satisfies RetainedPlanTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable methods: [|rp|::MethodSchema; 16];
+    methods[0] = |rp|::MethodSchema {
+        name_id: 10,
+        requirement_id: 100,
+        parameter_count: 2,
+        has_result: 1,
+        claim_start: 0,
+        claim_count: 2,
+        result_claim_start: 0,
+        result_claim_count: 1,
+        membership_start: 0,
+        membership_count: 2,
+        invocation_start: 0,
+        invocation_count: 2,
+        premise_start: 0,
+        premise_count: 1,
+        calling_app_start: 0,
+        calling_app_count: 1
+    };
+    methods[1] = |rp|::MethodSchema {
+        name_id: 20,
+        requirement_id: 200,
+        parameter_count: 1,
+        has_result: 0,
+        claim_start: 2,
+        claim_count: 0,
+        result_claim_start: 1,
+        result_claim_count: 0,
+        membership_start: 2,
+        membership_count: 0,
+        invocation_start: 2,
+        invocation_count: 0,
+        premise_start: 1,
+        premise_count: 0,
+        calling_app_start: 1,
+        calling_app_count: 0
+    };
+
+    mutable entry_claims: [|rp|::EntryClaim; 16];
+    entry_claims[0] = |rp|::EntryClaim { position: 0, carrier_id: 11, domain_id: 1, carry_valid: 1 };
+    entry_claims[1] = |rp|::EntryClaim { position: 1, carrier_id: 12, domain_id: 1, carry_valid: 1 };
+
+    mutable result_claims: [|rp|::ResultClaim; 16];
+    result_claims[0] = |rp|::ResultClaim { domain_id: 5, carry_valid: 1 };
+
+    mutable memberships: [|rp|::DomainMembership; 16];
+    memberships[0] = |rp|::DomainMembership {
+        subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
+        subject_index: 0,
+        path_hash: 1,
+        domain_id: 5
+    };
+    memberships[1] = |rp|::DomainMembership {
+        subject_kind: |rp|::SUBJECT_INPUT,
+        subject_index: 1,
+        path_hash: 2,
+        domain_id: 6
+    };
+
+    mutable invocations: [|rp|::SyncInvocation; 16];
+    invocations[0] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_PARAMETER,
+        parameter_index: 0,
+        service_id: 0,
+        path_hash: 0
+    };
+    invocations[1] = |rp|::SyncInvocation {
+        kind: |rp|::INVOCATION_SERVICE,
+        parameter_index: 0,
+        service_id: 88,
+        path_hash: 0
+    };
+
+    mutable premises: [|rp|::ProgressPremise; 16];
+    premises[0] = |rp|::ProgressPremise {
+        profile_id: 30,
+        subject_tag: 1,
+        parameter: 0,
+        projections_hash: 7,
+        routes_ordered: 1
+    };
+
+    mutable apps: [|rp|::CallingApplication; 16];
+    apps[0] = |rp|::CallingApplication {
+        actual_requirement: 100,
+        declaring_application: 300,
+        operands_hash: 9,
+        operands_valid: 1,
+        report_coordinate: 1,
+        commitment_len: 32,
+        commitment_nonzero: 1
+    };
+
+    mutable rows: [|rp|::RawProviderRow; 16];
+    rows[0] = |rp|::RawProviderRow {
+        name_id: 10,
+        requirement_id: 101,
+        declared_requirement_id: 100,
+        has_calling_signature: 1,
+        calling_signature: 77,
+        partition_hash: 1,
+        binding_tag: |rp|::BINDING_EVALUATED,
+        evaluated_subtag: 2,
+        evaluated_commitment_len: 32,
+        adapter_machine_id: 0,
+        has_adapter_package: 0,
+        adapter_package_id: 0
+    };
+    rows[1] = |rp|::RawProviderRow {
+        name_id: 20,
+        requirement_id: 200,
+        declared_requirement_id: 200,
+        has_calling_signature: 0,
+        calling_signature: 0,
+        partition_hash: 1,
+        binding_tag: |rp|::BINDING_CHECKED_ADAPTER,
+        evaluated_subtag: 0,
+        evaluated_commitment_len: 0,
+        adapter_machine_id: 900,
+        has_adapter_package: 1,
+        adapter_package_id: 901
+    };
+
+    let res: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods,
+        2,
+        @entry_claims,
+        2,
+        @result_claims,
+        1,
+        @memberships,
+        2,
+        @invocations,
+        2,
+        @premises,
+        1,
+        @apps,
+        1,
+        @rows,
+        2
+    );
+    require_true(res.status == |rp|::STATUS_OK);
+    require_true(res.provider_id == 42);
+    require_true(res.target_id == 7);
+    require_true(res.row_count == 2);
+    require_true(res.rows[0].requirement_id == 101);
+    require_true(res.rows[0].declared_requirement_id == 100);
+    require_true(res.rows[0].calling_signature == 77);
+    require_true(res.rows[0].has_checked_adapter == 0);
+    require_true(res.rows[1].has_checked_adapter == 1);
+    require_true(res.rows[1].adapter_machine_id == 900);
+    require_true(res.rows[1].adapter_package_id == 901);
+
+    require_true(|rp|::binary_search_method(@methods, 2, 10, 100) == 0);
+    require_true(|rp|::binary_search_method(@methods, 2, 20, 200) == 1);
+    require_true(|rp|::binary_search_method(@methods, 2, 15, 150) == |rp|::MAX_METHODS);
+}
+
+public machine test_refusals_for_tampering_and_schema_violations()
+    satisfies RetainedPlanTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable methods: [|rp|::MethodSchema; 16];
+    methods[0].name_id = 10;
+    methods[0].requirement_id = 100;
+    methods[0].parameter_count = 1;
+    methods[1].name_id = 20;
+    methods[1].requirement_id = 200;
+    methods[1].parameter_count = 1;
+
+    mutable ec: [|rp|::EntryClaim; 16];
+    mutable rc: [|rp|::ResultClaim; 16];
+    mutable ms: [|rp|::DomainMembership; 16];
+    mutable iv: [|rp|::SyncInvocation; 16];
+    mutable pr: [|rp|::ProgressPremise; 16];
+    mutable ca: [|rp|::CallingApplication; 16];
+
+    mutable rows: [|rp|::RawProviderRow; 16];
+    rows[0].name_id = 10;
+    rows[0].requirement_id = 100;
+    rows[0].declared_requirement_id = 100;
+    rows[0].partition_hash = 1;
+    rows[0].binding_tag = |rp|::BINDING_SCALAR;
+
+    // 1. Over-budget / commitment mismatch refused.
+    mutable bad_hdr: |rp|::ProviderPlanHeader = valid_header();
+    bad_hdr.bytes_len = |rp|::MAX_BYTES + 1;
+    let r1: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(bad_hdr, @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 1);
+    require_true(r1.status == |rp|::ERR_COMMITMENT_OR_BOUNDS);
+
+    // 2. Missing coverage of method[1] refused.
+    let r2: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 1);
+    require_true(r2.status == |rp|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
+
+    // 3. Retired binding tag refused.
+    rows[1].name_id = 20;
+    rows[1].requirement_id = 200;
+    rows[1].declared_requirement_id = 200;
+    rows[1].partition_hash = 1;
+    rows[1].binding_tag = |rp|::BINDING_RETIRED;
+    let r3: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
+    require_true(r3.status == |rp|::ERR_RETIRED_BINDING_TAG);
+
+    // 4. Closed provider row without calling signature refused.
+    rows[1].binding_tag = |rp|::BINDING_CHECKED_ADAPTER;
+    rows[1].requirement_id = 201;
+    rows[1].adapter_machine_id = 77;
+    let r4: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
+    require_true(r4.status == |rp|::ERR_CLOSED_ROW_CALLING_APP);
+
+    // 5. Trailing bytes refused.
+    rows[1].requirement_id = 200;
+    mutable trail_hdr: |rp|::ProviderPlanHeader = valid_header();
+    trail_hdr.cursor_end = 1020;
+    let r5: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(trail_hdr, @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
+    require_true(r5.status == |rp|::ERR_TRAILING_BYTES);
+}

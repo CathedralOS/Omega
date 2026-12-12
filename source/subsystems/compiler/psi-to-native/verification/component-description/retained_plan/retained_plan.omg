@@ -1,0 +1,992 @@
+/*
+1:1 structurally total Omega port of `component-description/retained_plan.rs`.
+
+Provides a bounded receiving view (`ProviderPlanInput`) over the v8
+provider-plan commitment preimage: authenticates the complete commitment,
+validates canonical schema and row ordering, searches the strictly sorted
+method roster via binary search, checks O(1) schema coverage, and exposes
+checked-adapter row coordinates without minting execution authority.
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_BYTES: u64 = 67108864;
+public const MAX_METHODS: u64 = 16;
+public const MAX_PLAN_ROWS: u64 = 16;
+public const MAX_CLAIMS: u64 = 16;
+public const MAX_MEMBERSHIPS: u64 = 16;
+public const MAX_INVOCATIONS: u64 = 16;
+public const MAX_PREMISES: u64 = 16;
+public const MAX_CALLING_APPS: u64 = 16;
+
+public const PROVIDER_PLAN_DOMAIN_TAG: u64 = 8;
+
+public const SUBJECT_NORMAL_RESULT: u64 = 0;
+public const SUBJECT_INPUT: u64 = 1;
+public const SUBJECT_NORMAL_INPUT: u64 = 2;
+
+public const INVOCATION_PARAMETER: u64 = 1;
+public const INVOCATION_SERVICE: u64 = 2;
+public const INVOCATION_PROJECTED_PARAMETER: u64 = 3;
+
+public const BINDING_EVALUATED: u64 = 0;
+public const BINDING_RETIRED: u64 = 1;
+public const BINDING_SCALAR: u64 = 2;
+public const BINDING_NAMED: u64 = 3;
+public const BINDING_INDEXED: u64 = 4;
+public const BINDING_IMPORT_A: u64 = 5;
+public const BINDING_IMPORT_B: u64 = 6;
+public const BINDING_CHECKED_ADAPTER: u64 = 7;
+
+public const STATUS_OK: u64 = 0;
+public const ERR_COMMITMENT_OR_BOUNDS: u64 = 1;
+public const ERR_UNKNOWN_SCHEMA: u64 = 2;
+public const ERR_METHOD_ORDER_OR_DUP: u64 = 3;
+public const ERR_ENTRY_CLAIM_ORDER: u64 = 4;
+public const ERR_RESULT_CLAIM_ORDER: u64 = 5;
+public const ERR_MEMBERSHIP_SUBJECT: u64 = 6;
+public const ERR_MEMBERSHIP_ORDER: u64 = 7;
+public const ERR_INVOCATION_INVALID: u64 = 8;
+public const ERR_PROGRESS_PREMISE_ORDER: u64 = 9;
+public const ERR_CALLING_APP_INVALID: u64 = 10;
+public const ERR_ROW_ORDER_OR_SCHEMA: u64 = 11;
+public const ERR_CALLING_SIGNATURE_INVALID: u64 = 12;
+public const ERR_RETIRED_BINDING_TAG: u64 = 13;
+public const ERR_BINDING_INVALID: u64 = 14;
+public const ERR_CLOSED_ROW_CALLING_APP: u64 = 15;
+public const ERR_INCOMPLETE_SCHEMA_COVERAGE: u64 = 16;
+public const ERR_TRAILING_BYTES: u64 = 17;
+
+public data MethodSchema [copy] {
+    name_id: u64;
+    requirement_id: u64;
+    parameter_count: u64;
+    has_result: u64;
+    claim_start: u64;
+    claim_count: u64;
+    result_claim_start: u64;
+    result_claim_count: u64;
+    membership_start: u64;
+    membership_count: u64;
+    invocation_start: u64;
+    invocation_count: u64;
+    premise_start: u64;
+    premise_count: u64;
+    calling_app_start: u64;
+    calling_app_count: u64;
+}
+
+public data EntryClaim [copy] {
+    position: u64;
+    carrier_id: u64;
+    domain_id: u64;
+    carry_valid: u64;
+}
+
+public data ResultClaim [copy] {
+    domain_id: u64;
+    carry_valid: u64;
+}
+
+public data DomainMembership [copy] {
+    subject_kind: u64;
+    subject_index: u64;
+    path_hash: u64;
+    domain_id: u64;
+}
+
+public data SyncInvocation [copy] {
+    kind: u64;
+    parameter_index: u64;
+    service_id: u64;
+    path_hash: u64;
+}
+
+public data ProgressPremise [copy] {
+    profile_id: u64;
+    subject_tag: u64;
+    parameter: u64;
+    projections_hash: u64;
+    routes_ordered: u64;
+}
+
+public data CallingApplication [copy] {
+    actual_requirement: u64;
+    declaring_application: u64;
+    operands_hash: u64;
+    operands_valid: u64;
+    report_coordinate: u64;
+    commitment_len: u64;
+    commitment_nonzero: u64;
+}
+
+public data RawProviderRow [copy] {
+    name_id: u64;
+    requirement_id: u64;
+    declared_requirement_id: u64;
+    has_calling_signature: u64;
+    calling_signature: u64;
+    partition_hash: u64;
+    binding_tag: u64;
+    evaluated_subtag: u64;
+    evaluated_commitment_len: u64;
+    adapter_machine_id: u64;
+    has_adapter_package: u64;
+    adapter_package_id: u64;
+}
+
+public data RetainedPlanRow [copy] {
+    requirement_id: u64;
+    declared_requirement_id: u64;
+    has_calling_signature: u64;
+    calling_signature: u64;
+    has_checked_adapter: u64;
+    adapter_machine_id: u64;
+    has_adapter_package: u64;
+    adapter_package_id: u64;
+}
+
+public data ProviderPlanHeader [copy] {
+    bytes_len: u64;
+    cursor_end: u64;
+    actual_commitment: u64;
+    expected_commitment: u64;
+    domain_tag: u64;
+    provider_id: u64;
+    target_id: u64;
+    has_provider_package: u64;
+    provider_package_id: u64;
+    has_origin_package: u64;
+    origin_package_id: u64;
+}
+
+public data ProviderPlanInput [copy] {
+    status: u64;
+    provider_id: u64;
+    target_id: u64;
+    has_provider_package: u64;
+    provider_package_id: u64;
+    has_origin_package: u64;
+    origin_package_id: u64;
+    row_count: u64;
+    rows: [RetainedPlanRow; 16];
+}
+
+machine fail_plan(
+    code: u64
+) -> ProviderPlanInput {
+    mutable out: ProviderPlanInput;
+    out.status = code;
+    out
+}
+
+machine tuple2_lt(
+    a0: u64,
+    a1: u64,
+    b0: u64,
+    b1: u64
+) -> bool {
+    match a0 < b0 {
+        true -> true,
+        _ ->
+            match a0 > b0 {
+                true -> false,
+                _ -> a1 < b1
+            }
+    }
+}
+
+machine tuple3_lt(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64
+) -> bool {
+    match a0 < b0 {
+        true -> true,
+        _ ->
+            match a0 > b0 {
+                true -> false,
+                _ -> tuple2_lt(a1, a2, b1, b2)
+            }
+    }
+}
+
+machine tuple4_lt(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64,
+    b3: u64
+) -> bool {
+    match a0 < b0 {
+        true -> true,
+        _ ->
+            match a0 > b0 {
+                true -> false,
+                _ -> tuple3_lt(a1, a2, a3, b1, b2, b3)
+            }
+    }
+}
+
+machine has_method_requirement_prefix(
+    methods: @[MethodSchema; 16],
+    limit: u64,
+    req_id: u64,
+    idx: u64
+) -> bool
+    requires limit <= MAX_METHODS && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true ->
+            match methods[idx].requirement_id == req_id {
+                true -> true,
+                _ -> has_method_requirement_prefix(methods, limit, req_id, idx + 1)
+            },
+        _ -> false
+    }
+}
+
+machine has_row_requirement_prefix(
+    rows: @[RetainedPlanRow; 16],
+    limit: u64,
+    req_id: u64,
+    idx: u64
+) -> bool
+    requires limit <= MAX_PLAN_ROWS && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true ->
+            match rows[idx].requirement_id == req_id {
+                true -> true,
+                _ -> has_row_requirement_prefix(rows, limit, req_id, idx + 1)
+            },
+        _ -> false
+    }
+}
+
+// Binary search over the strictly sorted method roster `(name_id, requirement_id)`.
+// Returns `MAX_METHODS` when absent, or the exact index `< count`.
+public machine binary_search_method(
+    methods: @[MethodSchema; 16],
+    count: u64,
+    name_id: u64,
+    requirement_id: u64
+) -> u64
+    requires count <= MAX_METHODS
+    ensures result <= MAX_METHODS
+{
+    binary_search_method_range(methods, 0, count, name_id, requirement_id)
+}
+
+machine binary_search_method_range(
+    methods: @[MethodSchema; 16],
+    lo: u64,
+    hi: u64,
+    name_id: u64,
+    requirement_id: u64
+) -> u64
+    requires lo <= hi && hi <= MAX_METHODS
+    ensures result <= MAX_METHODS
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let cur: MethodSchema = methods[mid];
+                    match cur.name_id == name_id && cur.requirement_id == requirement_id {
+                        true -> mid,
+                        _ ->
+                            match tuple2_lt(cur.name_id, cur.requirement_id, name_id, requirement_id) {
+                                true -> binary_search_method_range(methods, mid + 1, hi, name_id, requirement_id),
+                                _ -> binary_search_method_range(methods, lo, mid, name_id, requirement_id)
+                            }
+                    }
+                },
+                _ -> MAX_METHODS
+            }
+        },
+        _ -> MAX_METHODS
+    }
+}
+
+machine validate_entry_claims(
+    claims: @[EntryClaim; 16],
+    total: u64,
+    start: u64,
+    end: u64,
+    idx: u64
+) -> u64
+    requires total <= MAX_CLAIMS && start <= idx && idx <= end && end <= total
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let cur: EntryClaim = claims[idx];
+            match cur.carrier_id == 0 || cur.carry_valid == 0 {
+                true -> ERR_ENTRY_CLAIM_ORDER,
+                _ ->
+                    match idx > start {
+                        true -> {
+                            let prev: EntryClaim = claims[idx - 1];
+                            match tuple3_lt(prev.position, prev.carrier_id, prev.domain_id, cur.position, cur.carrier_id, cur.domain_id) {
+                                true -> validate_entry_claims(claims, total, start, end, idx + 1),
+                                _ -> ERR_ENTRY_CLAIM_ORDER
+                            }
+                        },
+                        _ -> validate_entry_claims(claims, total, start, end, idx + 1)
+                    }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_result_claims(
+    claims: @[ResultClaim; 16],
+    total: u64,
+    start: u64,
+    end: u64,
+    idx: u64
+) -> u64
+    requires total <= MAX_CLAIMS && start <= idx && idx <= end && end <= total
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let cur: ResultClaim = claims[idx];
+            match cur.carry_valid == 0 {
+                true -> ERR_RESULT_CLAIM_ORDER,
+                _ ->
+                    match idx > start {
+                        true -> {
+                            let prev: ResultClaim = claims[idx - 1];
+                            match prev.domain_id < cur.domain_id {
+                                true -> validate_result_claims(claims, total, start, end, idx + 1),
+                                _ -> ERR_RESULT_CLAIM_ORDER
+                            }
+                        },
+                        _ -> validate_result_claims(claims, total, start, end, idx + 1)
+                    }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine membership_has_subject(
+    m: DomainMembership,
+    parameter_count: u64,
+    has_result: u64
+) -> bool {
+    match m.subject_kind == SUBJECT_NORMAL_RESULT {
+        true -> has_result == 1,
+        _ ->
+            match m.subject_kind == SUBJECT_INPUT || m.subject_kind == SUBJECT_NORMAL_INPUT {
+                true -> m.subject_index < parameter_count,
+                _ -> false
+            }
+    }
+}
+
+machine validate_memberships(
+    memberships: @[DomainMembership; 16],
+    total: u64,
+    start: u64,
+    end: u64,
+    parameter_count: u64,
+    has_result: u64,
+    idx: u64
+) -> u64
+    requires total <= MAX_MEMBERSHIPS && start <= idx && idx <= end && end <= total
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let cur: DomainMembership = memberships[idx];
+            match cur.domain_id == 0 || !membership_has_subject(cur, parameter_count, has_result) {
+                true -> ERR_MEMBERSHIP_SUBJECT,
+                _ ->
+                    match idx > start {
+                        true -> {
+                            let prev: DomainMembership = memberships[idx - 1];
+                            match tuple4_lt(
+                                    prev.subject_kind,
+                                    prev.subject_index,
+                                    prev.path_hash,
+                                    prev.domain_id,
+                                    cur.subject_kind,
+                                    cur.subject_index,
+                                    cur.path_hash,
+                                    cur.domain_id
+                                ) {
+                                true -> validate_memberships(memberships, total, start, end, parameter_count, has_result, idx + 1),
+                                _ -> ERR_MEMBERSHIP_ORDER
+                            }
+                        },
+                        _ -> validate_memberships(memberships, total, start, end, parameter_count, has_result, idx + 1)
+                    }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_invocations(
+    invocations: @[SyncInvocation; 16],
+    total: u64,
+    start: u64,
+    end: u64,
+    parameter_count: u64,
+    idx: u64
+) -> u64
+    requires total <= MAX_INVOCATIONS && start <= idx && idx <= end && end <= total
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let cur: SyncInvocation = invocations[idx];
+            let valid_item: bool = match cur.kind == INVOCATION_PARAMETER {
+                true -> cur.parameter_index < parameter_count,
+                _ ->
+                    match cur.kind == INVOCATION_SERVICE {
+                        true -> cur.service_id != 0,
+                        _ ->
+                            match cur.kind == INVOCATION_PROJECTED_PARAMETER {
+                                true -> cur.parameter_index < parameter_count,
+                                _ -> false
+                            }
+                    }
+            };
+            match valid_item {
+                true ->
+                    match idx > start {
+                        true -> {
+                            let prev: SyncInvocation = invocations[idx - 1];
+                            match tuple4_lt(
+                                    prev.kind,
+                                    prev.parameter_index,
+                                    prev.service_id,
+                                    prev.path_hash,
+                                    cur.kind,
+                                    cur.parameter_index,
+                                    cur.service_id,
+                                    cur.path_hash
+                                ) {
+                                true -> validate_invocations(invocations, total, start, end, parameter_count, idx + 1),
+                                _ -> ERR_INVOCATION_INVALID
+                            }
+                        },
+                        _ -> validate_invocations(invocations, total, start, end, parameter_count, idx + 1)
+                    },
+                _ -> ERR_INVOCATION_INVALID
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_premises(
+    premises: @[ProgressPremise; 16],
+    total: u64,
+    start: u64,
+    end: u64,
+    idx: u64
+) -> u64
+    requires total <= MAX_PREMISES && start <= idx && idx <= end && end <= total
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let cur: ProgressPremise = premises[idx];
+            match cur.profile_id == 0 || cur.subject_tag != 1 || cur.routes_ordered == 0 {
+                true -> ERR_PROGRESS_PREMISE_ORDER,
+                _ ->
+                    match idx > start {
+                        true -> {
+                            let prev: ProgressPremise = premises[idx - 1];
+                            match tuple3_lt(prev.profile_id, prev.parameter, prev.projections_hash, cur.profile_id, cur.parameter, cur.projections_hash) {
+                                true -> validate_premises(premises, total, start, end, idx + 1),
+                                _ -> ERR_PROGRESS_PREMISE_ORDER
+                            }
+                        },
+                        _ -> validate_premises(premises, total, start, end, idx + 1)
+                    }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_calling_apps(
+    apps: @[CallingApplication; 16],
+    total: u64,
+    start: u64,
+    end: u64,
+    method_req: u64,
+    idx: u64
+) -> u64
+    requires total <= MAX_CALLING_APPS && start <= idx && idx <= end && end <= total
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let cur: CallingApplication = apps[idx];
+            match cur.actual_requirement != method_req || cur.declaring_application == 0 || cur.operands_valid == 0 || cur.report_coordinate == 0
+                    || cur.commitment_len != 32 || cur.commitment_nonzero == 0 {
+                true -> ERR_CALLING_APP_INVALID,
+                _ ->
+                    match idx > start {
+                        true -> {
+                            let prev: CallingApplication = apps[idx - 1];
+                            match tuple3_lt(
+                                    prev.actual_requirement,
+                                    prev.declaring_application,
+                                    prev.operands_hash,
+                                    cur.actual_requirement,
+                                    cur.declaring_application,
+                                    cur.operands_hash
+                                ) {
+                                true -> validate_calling_apps(apps, total, start, end, method_req, idx + 1),
+                                _ -> ERR_CALLING_APP_INVALID
+                            }
+                        },
+                        _ -> validate_calling_apps(apps, total, start, end, method_req, idx + 1)
+                    }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_single_method_subtables(
+    m: MethodSchema,
+    entry_claims: @[EntryClaim; 16],
+    entry_claim_total: u64,
+    result_claims: @[ResultClaim; 16],
+    result_claim_total: u64,
+    memberships: @[DomainMembership; 16],
+    membership_total: u64,
+    invocations: @[SyncInvocation; 16],
+    invocation_total: u64,
+    premises: @[ProgressPremise; 16],
+    premise_total: u64,
+    calling_apps: @[CallingApplication; 16],
+    calling_app_total: u64
+) -> u64
+    requires entry_claim_total <= MAX_CLAIMS
+        && result_claim_total <= MAX_CLAIMS
+        && membership_total <= MAX_MEMBERSHIPS
+        && invocation_total <= MAX_INVOCATIONS
+        && premise_total <= MAX_PREMISES
+        && calling_app_total <= MAX_CALLING_APPS
+{
+    match m.claim_start <= entry_claim_total && m.claim_count <= entry_claim_total - m.claim_start {
+        true -> {
+            let c_rc: u64 = validate_entry_claims(entry_claims, entry_claim_total, m.claim_start, m.claim_start + m.claim_count, m.claim_start);
+            match c_rc != STATUS_OK {
+                true -> c_rc,
+                _ ->
+                    match m.result_claim_start <= result_claim_total && m.result_claim_count <= result_claim_total - m.result_claim_start {
+                        true -> {
+                            let r_rc: u64 = validate_result_claims(
+                                result_claims,
+                                result_claim_total,
+                                m.result_claim_start,
+                                m.result_claim_start + m.result_claim_count,
+                                m.result_claim_start
+                            );
+                            match r_rc != STATUS_OK {
+                                true -> r_rc,
+                                _ ->
+                                    match m.membership_start <= membership_total && m.membership_count <= membership_total - m.membership_start {
+                                        true -> {
+                                            let m_rc: u64 = validate_memberships(
+                                                memberships,
+                                                membership_total,
+                                                m.membership_start,
+                                                m.membership_start + m.membership_count,
+                                                m.parameter_count,
+                                                m.has_result,
+                                                m.membership_start
+                                            );
+                                            match m_rc != STATUS_OK {
+                                                true -> m_rc,
+                                                _ ->
+                                                    match m.invocation_start <= invocation_total && m.invocation_count <= invocation_total - m.invocation_start {
+                                                        true -> {
+                                                            let i_rc: u64 = validate_invocations(
+                                                                invocations,
+                                                                invocation_total,
+                                                                m.invocation_start,
+                                                                m.invocation_start + m.invocation_count,
+                                                                m.parameter_count,
+                                                                m.invocation_start
+                                                            );
+                                                            match i_rc != STATUS_OK {
+                                                                true -> i_rc,
+                                                                _ ->
+                                                                    match m.premise_start <= premise_total && m.premise_count <= premise_total - m.premise_start {
+                                                                        true -> {
+                                                                            let p_rc: u64 = validate_premises(
+                                                                                premises,
+                                                                                premise_total,
+                                                                                m.premise_start,
+                                                                                m.premise_start + m.premise_count,
+                                                                                m.premise_start
+                                                                            );
+                                                                            match p_rc != STATUS_OK {
+                                                                                true -> p_rc,
+                                                                                _ ->
+                                                                                    match m.calling_app_start <= calling_app_total && m.calling_app_count <= calling_app_total - m.calling_app_start {
+                                                                                        true ->
+                                                                                            validate_calling_apps(
+                                                                                                calling_apps,
+                                                                                                calling_app_total,
+                                                                                                m.calling_app_start,
+                                                                                                m.calling_app_start + m.calling_app_count,
+                                                                                                m.requirement_id,
+                                                                                                m.calling_app_start
+                                                                                            ),
+                                                                                        _ -> ERR_CALLING_APP_INVALID
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        _ -> ERR_PROGRESS_PREMISE_ORDER
+                                                                    }
+                                                            }
+                                                        },
+                                                        _ -> ERR_INVOCATION_INVALID
+                                                    }
+                                            }
+                                        },
+                                        _ -> ERR_MEMBERSHIP_ORDER
+                                    }
+                            }
+                        },
+                        _ -> ERR_RESULT_CLAIM_ORDER
+                    }
+            }
+        },
+        _ -> ERR_ENTRY_CLAIM_ORDER
+    }
+}
+
+machine validate_methods_loop(
+    methods: @[MethodSchema; 16],
+    method_count: u64,
+    entry_claims: @[EntryClaim; 16],
+    entry_claim_total: u64,
+    result_claims: @[ResultClaim; 16],
+    result_claim_total: u64,
+    memberships: @[DomainMembership; 16],
+    membership_total: u64,
+    invocations: @[SyncInvocation; 16],
+    invocation_total: u64,
+    premises: @[ProgressPremise; 16],
+    premise_total: u64,
+    calling_apps: @[CallingApplication; 16],
+    calling_app_total: u64,
+    idx: u64
+) -> u64
+    requires method_count <= MAX_METHODS
+        && entry_claim_total <= MAX_CLAIMS
+        && result_claim_total <= MAX_CLAIMS
+        && membership_total <= MAX_MEMBERSHIPS
+        && invocation_total <= MAX_INVOCATIONS
+        && premise_total <= MAX_PREMISES
+        && calling_app_total <= MAX_CALLING_APPS
+        && idx <= method_count
+    terminates by method_count - idx
+{
+    transition idx < method_count {
+        true -> {
+            let m: MethodSchema = methods[idx];
+            match m.name_id == 0 || m.requirement_id == 0 {
+                true -> ERR_METHOD_ORDER_OR_DUP,
+                _ -> {
+                    let order_ok: bool = match idx > 0 {
+                        true -> tuple2_lt(methods[idx - 1].name_id, methods[idx - 1].requirement_id, m.name_id, m.requirement_id),
+                        _ -> true
+                    };
+                    match !order_ok || has_method_requirement_prefix(methods, idx, m.requirement_id, 0) {
+                        true -> ERR_METHOD_ORDER_OR_DUP,
+                        _ -> {
+                            let sub_rc: u64 = validate_single_method_subtables(
+                                m,
+                                entry_claims,
+                                entry_claim_total,
+                                result_claims,
+                                result_claim_total,
+                                memberships,
+                                membership_total,
+                                invocations,
+                                invocation_total,
+                                premises,
+                                premise_total,
+                                calling_apps,
+                                calling_app_total
+                            );
+                            match sub_rc != STATUS_OK {
+                                true -> sub_rc,
+                                _ ->
+                                    validate_methods_loop(
+                                        methods,
+                                        method_count,
+                                        entry_claims,
+                                        entry_claim_total,
+                                        result_claims,
+                                        result_claim_total,
+                                        memberships,
+                                        membership_total,
+                                        invocations,
+                                        invocation_total,
+                                        premises,
+                                        premise_total,
+                                        calling_apps,
+                                        calling_app_total,
+                                        idx + 1
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_binding(
+    row: RawProviderRow
+) -> u64 {
+    match row.binding_tag == BINDING_RETIRED {
+        true -> ERR_RETIRED_BINDING_TAG,
+        _ ->
+            match row.binding_tag > BINDING_CHECKED_ADAPTER {
+                true -> ERR_BINDING_INVALID,
+                _ ->
+                    match row.binding_tag == BINDING_EVALUATED {
+                        true ->
+                            match row.evaluated_subtag > 3 || row.evaluated_commitment_len != 32 {
+                                true -> ERR_BINDING_INVALID,
+                                _ -> STATUS_OK
+                            },
+                        _ ->
+                            match row.binding_tag == BINDING_CHECKED_ADAPTER {
+                                true ->
+                                    match row.adapter_machine_id == 0 || row.has_adapter_package > 1 {
+                                        true -> ERR_BINDING_INVALID,
+                                        _ -> STATUS_OK
+                                    },
+                                _ -> STATUS_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_rows_loop(
+    methods: @[MethodSchema; 16],
+    method_count: u64,
+    raw_rows: @[RawProviderRow; 16],
+    row_count: u64,
+    out_rows: @mutable [RetainedPlanRow; 16],
+    covered: @mutable [u64; 16],
+    covered_count: u64,
+    idx: u64
+) -> u64
+    requires method_count <= MAX_METHODS && row_count <= MAX_PLAN_ROWS && idx <= row_count && covered_count <= idx
+    terminates by row_count - idx
+{
+    transition idx < row_count {
+        true -> {
+            let r: RawProviderRow = raw_rows[idx];
+            match r.name_id == 0 || r.requirement_id == 0 || r.declared_requirement_id == 0 {
+                true -> ERR_ROW_ORDER_OR_SCHEMA,
+                _ ->
+                    match r.has_calling_signature > 1 || (r.has_calling_signature == 1 && r.calling_signature == 0) {
+                        true -> ERR_CALLING_SIGNATURE_INVALID,
+                        _ -> {
+                            let order_ok: bool = match idx > 0 {
+                                true ->
+                                    tuple3_lt(
+                                        raw_rows[idx - 1].name_id,
+                                        raw_rows[idx - 1].requirement_id,
+                                        raw_rows[idx - 1].partition_hash,
+                                        r.name_id,
+                                        r.requirement_id,
+                                        r.partition_hash
+                                    ),
+                                _ -> true
+                            };
+                            match !order_ok || has_row_requirement_prefix(out_rows, idx, r.requirement_id, 0) {
+                                true -> ERR_ROW_ORDER_OR_SCHEMA,
+                                _ -> {
+                                    let method_idx: u64 = binary_search_method(methods, method_count, r.name_id, r.declared_requirement_id);
+                                    match method_idx < method_count {
+                                        true -> {
+                                            let brc: u64 = validate_binding(r);
+                                            match brc != STATUS_OK {
+                                                true -> brc,
+                                                _ -> {
+                                                    let closed_mismatch: bool = r.requirement_id != r.declared_requirement_id && (r.has_calling_signature == 0
+                                                        || (r.binding_tag != BINDING_EVALUATED && r.binding_tag != BINDING_SCALAR));
+                                                    match closed_mismatch {
+                                                        true -> ERR_CLOSED_ROW_CALLING_APP,
+                                                        _ -> {
+                                                            let is_adapter: u64 = match r.binding_tag == BINDING_CHECKED_ADAPTER {
+                                                                true -> 1,
+                                                                _ -> 0
+                                                            };
+                                                            out_rows[idx] = RetainedPlanRow {
+                                                                requirement_id: r.requirement_id,
+                                                                declared_requirement_id: r.declared_requirement_id,
+                                                                has_calling_signature: r.has_calling_signature,
+                                                                calling_signature: match r.has_calling_signature == 1 {
+                                                                    true -> r.calling_signature,
+                                                                    _ -> 0
+                                                                },
+                                                                has_checked_adapter: is_adapter,
+                                                                adapter_machine_id: match is_adapter == 1 {
+                                                                    true -> r.adapter_machine_id,
+                                                                    _ -> 0
+                                                                },
+                                                                has_adapter_package: match is_adapter == 1 {
+                                                                    true -> r.has_adapter_package,
+                                                                    _ -> 0
+                                                                },
+                                                                adapter_package_id: match is_adapter == 1 && r.has_adapter_package == 1 {
+                                                                    true -> r.adapter_package_id,
+                                                                    _ -> 0
+                                                                }
+                                                            };
+                                                            let next_covered: u64 = match covered[method_idx] == 0 {
+                                                                true -> {
+                                                                    covered[method_idx] = 1;
+                                                                    covered_count + 1
+                                                                },
+                                                                _ -> covered_count
+                                                            };
+                                                            validate_rows_loop(
+                                                                methods,
+                                                                method_count,
+                                                                raw_rows,
+                                                                row_count,
+                                                                out_rows,
+                                                                covered,
+                                                                next_covered,
+                                                                idx + 1
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> ERR_ROW_ORDER_OR_SCHEMA
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ ->
+            match covered_count != method_count {
+                true -> ERR_INCOMPLETE_SCHEMA_COVERAGE,
+                _ -> STATUS_OK
+            }
+    }
+}
+
+public machine read_provider_plan_input(
+    header: ProviderPlanHeader,
+    methods: @[MethodSchema; 16],
+    method_count: u64,
+    entry_claims: @[EntryClaim; 16],
+    entry_claim_total: u64,
+    result_claims: @[ResultClaim; 16],
+    result_claim_total: u64,
+    memberships: @[DomainMembership; 16],
+    membership_total: u64,
+    invocations: @[SyncInvocation; 16],
+    invocation_total: u64,
+    premises: @[ProgressPremise; 16],
+    premise_total: u64,
+    calling_apps: @[CallingApplication; 16],
+    calling_app_total: u64,
+    raw_rows: @[RawProviderRow; 16],
+    row_count: u64
+) -> ProviderPlanInput
+    requires method_count <= MAX_METHODS
+        && entry_claim_total <= MAX_CLAIMS
+        && result_claim_total <= MAX_CLAIMS
+        && membership_total <= MAX_MEMBERSHIPS
+        && invocation_total <= MAX_INVOCATIONS
+        && premise_total <= MAX_PREMISES
+        && calling_app_total <= MAX_CALLING_APPS
+        && row_count <= MAX_PLAN_ROWS
+{
+    match header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment {
+        true -> fail_plan(ERR_COMMITMENT_OR_BOUNDS),
+        _ ->
+            match header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG {
+                true -> fail_plan(ERR_UNKNOWN_SCHEMA),
+                _ -> {
+                    let mrc: u64 = validate_methods_loop(
+                        methods,
+                        method_count,
+                        entry_claims,
+                        entry_claim_total,
+                        result_claims,
+                        result_claim_total,
+                        memberships,
+                        membership_total,
+                        invocations,
+                        invocation_total,
+                        premises,
+                        premise_total,
+                        calling_apps,
+                        calling_app_total,
+                        0
+                    );
+                    match mrc != STATUS_OK {
+                        true -> fail_plan(mrc),
+                        _ -> {
+                            mutable out_rows: [RetainedPlanRow; 16];
+                            mutable covered: [u64; 16];
+                            let rrc: u64 = validate_rows_loop(methods, method_count, raw_rows, row_count, @mutable out_rows, @mutable covered, 0, 0);
+                            match rrc != STATUS_OK {
+                                true -> fail_plan(rrc),
+                                _ ->
+                                    match header.cursor_end != header.bytes_len {
+                                        true -> fail_plan(ERR_TRAILING_BYTES),
+                                        _ ->
+                                            ProviderPlanInput {
+                                                status: STATUS_OK,
+                                                provider_id: header.provider_id,
+                                                target_id: header.target_id,
+                                                has_provider_package: header.has_provider_package,
+                                                provider_package_id: header.provider_package_id,
+                                                has_origin_package: header.has_origin_package,
+                                                origin_package_id: header.origin_package_id,
+                                                row_count: row_count,
+                                                rows: out_rows
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

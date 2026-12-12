@@ -1,0 +1,8 @@
+use retained_plan_test.omg as rptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "component_description_retained_plan" };
+    _ = builder.tests.group::<|rptest|::RetainedPlanTests::run>();
+}
