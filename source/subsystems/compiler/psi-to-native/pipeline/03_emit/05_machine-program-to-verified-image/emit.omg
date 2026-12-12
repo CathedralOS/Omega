@@ -4,6 +4,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/regalloc_plan.omg as ra;
+use representations/regalloc_peephole.omg as peep;
 use representations/verify_plan.omg as vplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 use representations/output_buffer.omg as obuf;
@@ -1325,7 +1326,24 @@ machine emit_binop_plan(
     }
 }
 
-// Register-aware exact IMUL
+machine emit_immediate_product(
+    ir: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    base: u64,
+    destination: u8,
+    operand: u64,
+    constant: u64
+) -> bool {
+    let source: u8 = |ra|::get_val_reg(plan, operand);
+    let factor: u64 = |ra|::val_const_bits(ir, plan, constant);
+    transition source != |ra|::REG_NONE {
+        true -> |xpln|::x64_imul_ri(out, destination, source, factor),
+        _ -> |xpln|::x64_load_val_gpr(ir, plan, out, base, operand, destination) && |xpln|::x64_imul_ri(out, destination, destination, factor)
+    }
+}
+
+// Register-aware exact and full-width wrapping IMUL
 machine emit_mul_plan(
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
@@ -1346,8 +1364,10 @@ machine emit_mul_plan(
         true -> |xops|::val_off(plan, vb, a1),
         _ -> 0
     };
-    let ok: bool = match r1 != |ra|::REG_NONE {
-        true ->
+    let ok: bool = match {
+        |ra|::is_const_imm(plan, a1) -> emit_immediate_product(ir, plan, out, vb, target, a0, a1),
+        |ra|::is_const_imm(plan, a0) -> emit_immediate_product(ir, plan, out, vb, target, a1, a0),
+        r1 != |ra|::REG_NONE ->
             match target == r1 && target != r0 {
                 true ->
                     match r0 != |ra|::REG_NONE {
@@ -4667,7 +4687,7 @@ public machine emit_x64_with_ready_plan(
                 17 -> |xpln|::emit_index_write(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm, bty), // OP_INDEX_WRITE
                 18 -> |xops|::emit_borrow(ir, out, plan, vb, ins.dst, ins.arg0), // OP_BORROW
                 19 ->
-                    match ins.imm == 0 {
+                    match |peep|::x64_register_product(ins) {
                         true -> emit_mul_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1),
                         _ -> |xpln|::emit_policy_arith(out, plan, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty)
                     }, // OP_MUL_TRAP

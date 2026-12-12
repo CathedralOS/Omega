@@ -238,6 +238,107 @@ machine check_hosted_targets(
     }
 }
 
+// Decode an IMUL with a signed byte (0x6B) or signed 32-bit immediate (0x69).
+// Zero denotes a case that must keep the factor materialized.
+machine product_immediate_x64_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_U64, |psi|::ARITH_EXACT, 127, false, 107);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_U64, |psi|::ARITH_WRAP, 128, true, 105);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 6, |psi|::TY_I64, |psi|::ARITH_WRAP, 18446744073709551488, false, 107);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_I64, |psi|::ARITH_EXACT, 18446744073709551487, true, 105);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_U64, |psi|::ARITH_WRAP, 4294967295, false, 0);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_U32, |psi|::ARITH_WRAP, 127, false, 0);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_U64, |psi|::ARITH_SAT, 127, false, 0);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_U64, |psi|::ARITH_TRAP, 127, false, 0);
+}
+
+machine check_immediate_product(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    target: u8,
+    carrier: u16,
+    policy: u64,
+    factor: u64,
+    constant_first: bool,
+    opcode: u8
+)
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 10;
+    ir.ret_type = carrier;
+    ir.ok = true;
+    let source: u64 = read_operand(ir, carrier, 1);
+    let constant: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: carrier, def_inst: 2, src_tok: 0 }, 0);
+    let negative: u64 = match carrier == |psi|::TY_I64 && factor >= 9223372036854775808u64 {
+        true -> 1,
+        _ -> 0
+    };
+    let magnitude: u64 = match negative == 1 && factor > 0 {
+        true -> (18446744073709551615u64 - factor) + 1u64,
+        _ -> factor
+    };
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: carrier, dst: constant, arg0: negative, arg1: 0, imm: magnitude, src_tok: 0 }, 0);
+    let left: u64 = match constant_first {
+        true -> constant,
+        _ -> source
+    };
+    let right: u64 = match constant_first {
+        true -> source,
+        _ -> constant
+    };
+    let product: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MUL_TRAP, type_id: carrier, dst: product, arg0: left, arg1: right, imm: policy, src_tok: 0 }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: carrier, dst: 0, arg0: product, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out));
+    require_true(|ra|::is_folded_all(plan, constant) == (opcode != 0));
+    require_true(has_immediate_product(out, 0, 107, factor) == (opcode == 107));
+    require_true(has_immediate_product(out, 0, 105, factor) == (opcode == 105));
+}
+
+machine has_immediate_product(
+    out: @|obuf|::OutputBuffer,
+    offset: u64,
+    opcode: u8,
+    factor: u64
+) -> bool
+    requires offset <= 65536u64
+    terminates by 65536u64 - offset
+{
+    transition offset <= 65532 && offset + 4 <= out.len {
+        true -> {
+            let product: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            let expected: u32 = 0x00C00048u32 | ((opcode as u32) << 8u32) | (((factor & 255) as u32) << 24u32);
+            transition {
+                (product & 0xFFC0FFF8u32) != expected -> has_immediate_product(out, offset + 1, opcode, factor),
+                opcode == 107 -> true,
+                offset <= 65529 && offset + 7 <= out.len -> |lp|::read_u32_le(@out.bytes[..], offset + 3) == ((factor & 4294967295) as u32),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 // The two single-use 64-bit operations may share one AArch64 instruction.
 // Narrow wrapping arithmetic must normalize the product before its consumer.
 machine product_combine_arm64_emit(
