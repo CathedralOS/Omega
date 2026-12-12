@@ -94,6 +94,7 @@ machine place_private_ram_loop(
     out_placements: @mutable [PrivateRamPlacement]
 ) -> AlignResult
     requires idx <= recipes.length
+    requires !write_placements || out_placements.length >= recipes.length
     terminates by recipes.length - idx
 {
     match idx >= recipes.length {
@@ -115,13 +116,7 @@ machine place_private_ram_loop(
                                     let next_end: u64 = header_offset + recipe.observation_header_bytes;
                                     match write_placements {
                                         true -> {
-                                            match idx < out_placements.length {
-                                                true -> {
-                                                    out_placements[idx] = PrivateRamPlacement { offset: offset, header_offset: header_offset, end: next_end };
-                                                },
-                                                false -> {
-                                                }
-                                            };
+                                            out_placements[idx] = PrivateRamPlacement { offset: offset, header_offset: header_offset, end: next_end };
                                         },
                                         false -> {
                                         }
@@ -238,16 +233,6 @@ public machine compute_bss_alignment(
     max_alignment_loop(recipes, 0u64, base)
 }
 
-machine aligned16_addr(
-    bss_address: u64,
-    offset: u64
-) -> bool {
-    match offset > MAX_U64 - bss_address {
-        true -> false,
-        false -> ((bss_address + offset) & 15u64) == 0u64
-    }
-}
-
 public machine validate_hosted_entry_partitions(
     has_demand_ceiling: bool,
     demand_ceiling_bytes: u64,
@@ -274,12 +259,14 @@ public machine validate_hosted_entry_partitions(
                                             || partitions.end_offset != output_bss_bytes {
                                         true -> ERR_INVALID_BACKING,
                                         false ->
-                                            match !aligned16_addr(bss_address, partitions.saved_continuation_offset) || !aligned16_addr(
-                                                    bss_address,
-                                                    partitions.stack_offset
-                                                ) || !aligned16_addr(bss_address, partitions.allocation_offset) || partitions.end_offset > MAX_U64 - bss_address {
+                                            match partitions.end_offset > MAX_U64 - bss_address {
                                                 true -> ERR_INVALID_BACKING,
-                                                false -> STATUS_OK
+                                                false ->
+                                                    match ((bss_address + partitions.saved_continuation_offset) & 15u64) != 0u64 || ((bss_address + partitions.stack_offset) & 15u64) != 0u64
+                                                            || ((bss_address + partitions.allocation_offset) & 15u64) != 0u64 {
+                                                        true -> ERR_INVALID_BACKING,
+                                                        false -> STATUS_OK
+                                                    }
                                             }
                                     }
                             }
