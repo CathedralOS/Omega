@@ -9,4 +9,12 @@ publish = false
 path = "source.rs"
 
 [dependencies]
+application-identity = { path = "../compiler/psi/identities/applications", optional = true }
+terminal-semantics = { path = "../compiler/psi/semantics", optional = true }
 source-syntax = { path = "../compiler/source-to-psi/source-syntax" }
+semantic-vocabulary = { path = "../compiler/foundation/semantic-records", optional = true }
+terminal-psi = { path = "../compiler/psi", optional = true }
+terminal-work = { path = "../compiler/psi/semantics/work", optional = true }
+
+[features]
+complexity = ["dep:application-identity", "dep:terminal-semantics", "dep:semantic-vocabulary", "dep:terminal-psi", "dep:terminal-work"]

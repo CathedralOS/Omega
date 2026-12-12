@@ -22,6 +22,26 @@ use crate::inspection::{
 
 use crate::diagnostic_output::DiagnosticOutput;
 
+pub(crate) fn complexity(
+    arguments: crate::arguments::source::ComplexityArguments,
+    diagnostics: DiagnosticOutput,
+) {
+    let inspection = crate::inspection::inspect_source(
+        &arguments.root_path,
+        arguments.target_name.as_deref(),
+        arguments.machine.as_deref(),
+    )
+    .unwrap_or_else(|error| std::process::exit(inspection_error_exit_status(&error, diagnostics)));
+    print!(
+        "{}",
+        omega_source::complexity::report(
+            inspection.artifact.semantic_module(),
+            arguments.budget,
+            arguments.analysis_limit,
+        )
+    );
+}
+
 pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOutput) {
     let (selected, result, output) = match arguments {
         InspectTerminalArguments::Source {
