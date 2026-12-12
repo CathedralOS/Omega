@@ -34,43 +34,188 @@ enum LeafKey {
     ProgramRoot(TerminalAuthorityClosureLeafOrigin),
 }
 
+impl LeafKey {
+    fn fnv_bytes(state: &mut u64, bytes: &[u8]) {
+        for &byte in bytes {
+            *state ^= u64::from(byte);
+            *state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn fnv_u64(state: &mut u64, value: u64) {
+        Self::fnv_bytes(state, &value.to_le_bytes());
+    }
+
+    fn hash_origin(state: &mut u64, origin: TerminalAuthorityClosureLeafOrigin) {
+        use semantic_vocabulary::InvocationSite;
+        match origin {
+            TerminalAuthorityClosureLeafOrigin::SelectedBoundary => Self::fnv_u64(state, 1),
+            TerminalAuthorityClosureLeafOrigin::CheckedBoundary {
+                machine,
+                site,
+                context,
+            } => {
+                Self::fnv_u64(state, 2);
+                Self::fnv_u64(state, machine.get());
+                match site {
+                    InvocationSite::Operation(operation) => {
+                        Self::fnv_u64(state, 1);
+                        Self::fnv_u64(state, operation.get());
+                    }
+                    InvocationSite::InvokeNoNormal(edge) => {
+                        Self::fnv_u64(state, 2);
+                        Self::fnv_u64(state, edge.get());
+                    }
+                    InvocationSite::ExternalCompletion(edge) => {
+                        Self::fnv_u64(state, 3);
+                        Self::fnv_u64(state, edge.get());
+                    }
+                    InvocationSite::Cleanup {
+                        edge,
+                        action_ordinal,
+                    } => {
+                        Self::fnv_u64(state, 4);
+                        Self::fnv_u64(state, edge.get());
+                        Self::fnv_u64(state, u64::from(action_ordinal));
+                    }
+                }
+                Self::fnv_bytes(state, &context);
+            }
+            TerminalAuthorityClosureLeafOrigin::CheckedPhysical { machine, operation } => {
+                Self::fnv_u64(state, 3);
+                Self::fnv_u64(state, machine.get());
+                Self::fnv_u64(state, operation.get());
+            }
+            TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic { machine, operation } => {
+                Self::fnv_u64(state, 4);
+                Self::fnv_u64(state, machine.get());
+                Self::fnv_u64(state, operation.get());
+            }
+            TerminalAuthorityClosureLeafOrigin::CheckedTerminator { machine, edge } => {
+                Self::fnv_u64(state, 5);
+                Self::fnv_u64(state, machine.get());
+                Self::fnv_u64(state, edge.get());
+            }
+        }
+    }
+
+    fn hash_value(&self) -> usize {
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        match self {
+            Self::SelectedRequirement(schema, requirement, digest, origin) => {
+                Self::fnv_u64(&mut state, 1);
+                Self::fnv_bytes(&mut state, schema.as_bytes());
+                Self::fnv_bytes(&mut state, requirement.as_bytes());
+                Self::fnv_bytes(&mut state, digest.as_bytes());
+                Self::hash_origin(&mut state, *origin);
+            }
+            Self::NativeBinding(schema, requirement, digest, origin) => {
+                Self::fnv_u64(&mut state, 2);
+                Self::fnv_bytes(&mut state, schema.as_bytes());
+                Self::fnv_bytes(&mut state, requirement.as_bytes());
+                Self::fnv_bytes(&mut state, digest);
+                Self::hash_origin(&mut state, *origin);
+            }
+            Self::ProgramRoot(origin) => {
+                Self::fnv_u64(&mut state, 3);
+                Self::hash_origin(&mut state, *origin);
+            }
+        }
+        (state ^ (state >> 33)) as usize
+    }
+}
+
 pub(super) struct Reviewer<'a> {
     context: ReviewContext<'a>,
     expanded: arena::IdSet<BoundaryMachineId>,
     leaves: Vec<(LeafKey, TerminalAuthorityClosureLeaf)>,
+    leaf_buckets: Vec<usize>,
     identities: terminal_psi::TerminalIdentityTableBuilder,
 }
 
 impl<'a> Reviewer<'a> {
+    const EMPTY_BUCKET: usize = usize::MAX;
+
     pub(super) fn new(context: ReviewContext<'a>) -> Self {
         Self {
             identities: context.input.plan().identities.clone().into_builder(),
             context,
             expanded: arena::IdSet::default(),
             leaves: Vec::new(),
+            leaf_buckets: Vec::new(),
+        }
+    }
+
+    fn rebuild_leaf_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.leaf_buckets.clear();
+        self.leaf_buckets.resize(bucket_count, Self::EMPTY_BUCKET);
+        for (entry_index, (key, _)) in self.leaves.iter().enumerate() {
+            let mut slot = key.hash_value() & mask;
+            while self.leaf_buckets[slot] != Self::EMPTY_BUCKET {
+                slot = (slot + 1) & mask;
+            }
+            self.leaf_buckets[slot] = entry_index;
         }
     }
 
     fn insert_leaf(&mut self, key: LeafKey, leaf: TerminalAuthorityClosureLeaf) -> bool {
-        match self
-            .leaves
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-        {
-            Ok(index) => self.leaves[index].1 == leaf,
-            Err(position) => {
-                self.leaves.insert(position, (key, leaf));
-                true
+        if self.leaf_buckets.is_empty() {
+            match self.leaves.last() {
+                None => {
+                    self.leaves.push((key, leaf));
+                    return true;
+                }
+                Some((last_key, _)) if *last_key < key => {
+                    self.leaves.push((key, leaf));
+                    return true;
+                }
+                Some((last_key, last_leaf)) if *last_key == key => return *last_leaf == leaf,
+                Some(_) => {
+                    let target_buckets = self
+                        .leaves
+                        .capacity()
+                        .max(self.leaves.len() + 1)
+                        .saturating_mul(2);
+                    self.rebuild_leaf_buckets(target_buckets);
+                }
             }
+        } else if (self.leaves.len() + 1).saturating_mul(2) > self.leaf_buckets.len() {
+            self.rebuild_leaf_buckets(self.leaf_buckets.len().saturating_mul(2));
+        }
+
+        let mask = self.leaf_buckets.len() - 1;
+        let mut slot = key.hash_value() & mask;
+        loop {
+            let existing_index = self.leaf_buckets[slot];
+            if existing_index == Self::EMPTY_BUCKET {
+                let entry_index = self.leaves.len();
+                self.leaves.push((key, leaf));
+                self.leaf_buckets[slot] = entry_index;
+                return true;
+            }
+            if self.leaves[existing_index].0 == key {
+                return self.leaves[existing_index].1 == leaf;
+            }
+            slot = (slot + 1) & mask;
         }
     }
 
     pub(super) fn into_leaves(
-        self,
+        mut self,
     ) -> (
         Vec<TerminalAuthorityClosureLeaf>,
         terminal_psi::TerminalIdentityTable,
         terminal_authority_receipts::TerminalAuthorityPolicyIdentity,
     ) {
+        if !self.leaf_buckets.is_empty()
+            && self.leaves.len() > 1
+            && !self.leaves.is_sorted_by(|left, right| left.0 <= right.0)
+        {
+            self.leaves
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
         (
             self.leaves.into_iter().map(|(_, leaf)| leaf).collect(),
             self.identities.build(),

@@ -474,8 +474,7 @@ fn assumed_installation_sites(
     }
     registration_sites.truncate(write);
 
-    let mut assumed_installations: Vec<((MachineId, OperationId), Option<super::OperationSite>)> =
-        Vec::new();
+    let mut raw_installations: Vec<((MachineId, OperationId), super::OperationSite)> = Vec::new();
     for (entry, closure) in assumed_entries {
         for machine in &closure.machines {
             for operation in machine.operations() {
@@ -490,16 +489,24 @@ fn assumed_installation_sites(
                 {
                     continue;
                 }
-                let key = (*entry, operation.id);
-                match assumed_installations.binary_search_by_key(&key, |(existing, _)| *existing) {
-                    Ok(index) => {
-                        if assumed_installations[index].1 != Some(site) {
-                            assumed_installations[index].1 = None;
-                        }
-                    }
-                    Err(position) => assumed_installations.insert(position, (key, Some(site))),
-                }
+                raw_installations.push(((*entry, operation.id), site));
             }
+        }
+    }
+    if raw_installations.len() > 1 && !raw_installations.is_sorted_by_key(|(key, _)| *key) {
+        raw_installations.sort_unstable_by_key(|(key, _)| *key);
+    }
+    let mut assumed_installations: Vec<((MachineId, OperationId), Option<super::OperationSite>)> =
+        Vec::with_capacity(raw_installations.len());
+    for (key, site) in raw_installations {
+        if let Some(last) = assumed_installations.last_mut()
+            && last.0 == key
+        {
+            if last.1 != Some(site) {
+                last.1 = None;
+            }
+        } else {
+            assumed_installations.push((key, Some(site)));
         }
     }
     assumed_installations

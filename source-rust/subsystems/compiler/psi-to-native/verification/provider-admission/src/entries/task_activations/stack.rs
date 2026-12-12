@@ -210,18 +210,20 @@ pub(super) fn compose_task_stack_demand(
     control_header: (u64, u64),
     summaries: impl IntoIterator<Item = ValidatedTaskStackFrameSummary>,
 ) -> Result<ComposedTaskStackDemand, TaskPlanDiagnostic> {
-    let mut frames: Vec<(u64, ValidatedTaskStackFrameSummary)> = Vec::new();
-    for summary in summaries {
-        let frame = summary.summary().frame;
-        match frames.binary_search_by_key(&frame, |(id, _)| *id) {
-            Ok(_) => {
-                return Err(TaskPlanDiagnostic(format!(
-                    "task WCSU graph duplicates frame 0x{:016x}",
-                    frame
-                )));
-            }
-            Err(pos) => frames.insert(pos, (frame, summary)),
-        }
+    let summaries_iter = summaries.into_iter();
+    let mut frames: Vec<(u64, ValidatedTaskStackFrameSummary)> =
+        Vec::with_capacity(summaries_iter.size_hint().0);
+    for summary in summaries_iter {
+        frames.push((summary.summary().frame, summary));
+    }
+    if frames.len() > 1 && !frames.is_sorted_by_key(|(id, _)| *id) {
+        frames.sort_unstable_by_key(|(id, _)| *id);
+    }
+    if let Some(pair) = frames.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+        return Err(TaskPlanDiagnostic(format!(
+            "task WCSU graph duplicates frame 0x{:016x}",
+            pair[0].0
+        )));
     }
     let Some(root_idx) = find_frame_index(&frames, root) else {
         return Err(TaskPlanDiagnostic(format!(

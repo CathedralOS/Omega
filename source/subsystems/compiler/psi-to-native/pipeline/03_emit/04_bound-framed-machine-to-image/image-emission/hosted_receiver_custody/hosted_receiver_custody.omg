@@ -1,0 +1,219 @@
+// 1:1 port of image-emission/src/entries/hosted_receiver/hosted_receiver.rs:
+// - `elf_entry_points_to` (64-bit ELF `e_entry` field at bytes 24..32)
+// - `validate_hosted_receiver_binding`
+// - `validate_hosted_receiver_image`
+
+public const OBJECT_FORMAT_ELF: u32 = 0u32;
+public const OBJECT_FORMAT_COFF: u32 = 1u32;
+public const OBJECT_FORMAT_MACHO: u32 = 2u32;
+public const OBJECT_FORMAT_WASM_MODULE: u32 = 3u32;
+public const OBJECT_FORMAT_WASM_COMPONENT: u32 = 4u32;
+
+public const BACKING_LINUX_ARGUMENTS: u32 = 0u32;
+public const BACKING_RECEIVER: u32 = 1u32;
+public const BACKING_OTHER: u32 = 2u32;
+
+public const TARGET_LINUX_X64: u32 = 0u32;
+public const TARGET_WINDOWS_X64: u32 = 1u32;
+public const TARGET_MACOS_X64: u32 = 2u32;
+public const TARGET_LINUX_ARM64: u32 = 3u32;
+public const TARGET_WINDOWS_ARM64: u32 = 4u32;
+public const TARGET_MACOS_ARM64: u32 = 5u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_BINDING_INVALID: u32 = 1u32;
+public const STATUS_SHIM_OR_OBJECT_MISMATCH: u32 = 2u32;
+public const STATUS_UNIQUE_REGION_FAILED: u32 = 3u32;
+public const STATUS_ENTRY_SELECTION_FAILED: u32 = 4u32;
+public const STATUS_BACKING_MISMATCH: u32 = 5u32;
+public const STATUS_PARTITIONS_FAILED: u32 = 6u32;
+public const STATUS_ADDRESS_OVERFLOW: u32 = 7u32;
+public const STATUS_INSTRUCTIONS_INVALID: u32 = 8u32;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data HostedReceiverBindingCheck [copy] {
+    physical_contract_matches: bool;
+    profile_matches_slot_owner: bool;
+    physical_slot_matches_source_slot: bool;
+    owner_target_matches_artifact: bool;
+    stack_demand_matches_hosted_entry: bool;
+    entry_arguments_valid: bool;
+}
+
+public data HostedReceiverImageCheck [copy] {
+    target_kind: u32;
+    object_format: u32;
+    has_binding: bool;
+    binding_check: HostedReceiverBindingCheck;
+    has_prepared_shim: bool;
+    shim_matches_expected: bool;
+    object_matches_expected: bool;
+    base_text_len: u64;
+    expected_shim_len: u64;
+    actual_text_len: u64;
+    prefix_text_matches: bool;
+    tail_text_matches_expected_shim: bool;
+    relocations_match_expected: bool;
+    shim_offset: u64;
+    unique_region_valid: bool;
+    final_text_len: u64;
+    macho_main_points_to_offset: bool;
+    pe_entry_points_to_offset: bool;
+    has_hosted_entry: bool;
+    backing_kind: u32;
+    final_shim_matches_expected_bytes: bool;
+    partitions_valid: bool;
+    text_address: u64;
+    entry_function_text_offset: u64;
+    windows_x64_instructions_valid: bool;
+    windows_arm64_instructions_valid: bool;
+    aarch64_instructions_valid: bool;
+    x86_64_instructions_valid: bool;
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    byte_offset: u64
+) -> u64
+    requires byte_offset <= MAX_U64 - 8u64 && byte_offset + 8u64 <= bytes.length
+{
+    let b0: u64 = bytes[byte_offset] as u64;
+    let b1: u64 = bytes[byte_offset + 1u64] as u64;
+    let b2: u64 = bytes[byte_offset + 2u64] as u64;
+    let b3: u64 = bytes[byte_offset + 3u64] as u64;
+    let b4: u64 = bytes[byte_offset + 4u64] as u64;
+    let b5: u64 = bytes[byte_offset + 5u64] as u64;
+    let b6: u64 = bytes[byte_offset + 6u64] as u64;
+    let b7: u64 = bytes[byte_offset + 7u64] as u64;
+    let low: u64 = b0 + b1 * 256u64 + b2 * 65536u64 + b3 * 16777216u64;
+    let high: u64 = b4 + b5 * 256u64 + b6 * 65536u64 + b7 * 16777216u64;
+    low + high * 4294967296u64
+}
+
+public machine elf_entry_points_to(
+    text_address: u64,
+    shim_offset: u64,
+    image_bytes: @[u8]
+) -> bool {
+    let fits_address: bool = text_address <= MAX_U64 - shim_offset;
+    let has_header: bool = image_bytes.length >= 32u64;
+    match fits_address && has_header {
+        false -> false,
+        _ -> {
+            let expected_entry: u64 = text_address + shim_offset;
+            let encoded_entry: u64 = read_le_u64(image_bytes, 24u64);
+            encoded_entry == expected_entry
+        }
+    }
+}
+
+public machine validate_hosted_receiver_binding(
+    check: HostedReceiverBindingCheck
+) -> u32 {
+    let valid: bool = check.physical_contract_matches && check.profile_matches_slot_owner && check.physical_slot_matches_source_slot && check.owner_target_matches_artifact
+        && check.stack_demand_matches_hosted_entry && check.entry_arguments_valid;
+    match valid {
+        true -> STATUS_OK,
+        _ -> STATUS_BINDING_INVALID
+    }
+}
+
+machine target_instructions_valid(
+    check: HostedReceiverImageCheck
+) -> bool {
+    match check.target_kind == TARGET_WINDOWS_X64 {
+        true -> check.windows_x64_instructions_valid,
+        _ -> {
+            match check.target_kind == TARGET_WINDOWS_ARM64 {
+                true -> check.windows_arm64_instructions_valid,
+                _ -> {
+                    match check.target_kind == TARGET_LINUX_ARM64 || check.target_kind == TARGET_MACOS_ARM64 {
+                        true -> check.aarch64_instructions_valid,
+                        _ -> check.x86_64_instructions_valid
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_hosted_receiver_image(
+    check: HostedReceiverImageCheck,
+    image_bytes: @[u8]
+) -> u32 {
+    match check.has_binding && validate_hosted_receiver_binding(check.binding_check) == STATUS_OK {
+        false -> STATUS_BINDING_INVALID,
+        _ -> {
+            let expected_total_ok: bool = check.base_text_len <= MAX_U64 - check.expected_shim_len && check.actual_text_len == check.base_text_len + check.expected_shim_len;
+            let shim_object_ok: bool = check.has_prepared_shim && check.shim_matches_expected && check.object_matches_expected && expected_total_ok
+                && check.prefix_text_matches && check.tail_text_matches_expected_shim && check.relocations_match_expected;
+            match shim_object_ok {
+                false -> STATUS_SHIM_OR_OBJECT_MISMATCH,
+                _ -> {
+                    let span_ok: bool = check.actual_text_len >= check.shim_offset && check.actual_text_len <= check.final_text_len && check.unique_region_valid;
+                    match span_ok {
+                        false -> STATUS_UNIQUE_REGION_FAILED,
+                        _ -> {
+                            let entry_selected: bool = match check.object_format == OBJECT_FORMAT_MACHO {
+                                true -> check.macho_main_points_to_offset,
+                                _ -> {
+                                    match check.object_format == OBJECT_FORMAT_COFF {
+                                        true -> check.pe_entry_points_to_offset,
+                                        _ -> {
+                                            match check.object_format == OBJECT_FORMAT_ELF {
+                                                true -> elf_entry_points_to(check.text_address, check.shim_offset, image_bytes),
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match entry_selected {
+                                false -> STATUS_ENTRY_SELECTION_FAILED,
+                                _ -> {
+                                    match check.has_hosted_entry {
+                                        false -> STATUS_BACKING_MISMATCH,
+                                        _ -> {
+                                            match check.backing_kind == BACKING_LINUX_ARGUMENTS {
+                                                true -> {
+                                                    match check.final_shim_matches_expected_bytes {
+                                                        true -> STATUS_OK,
+                                                        _ -> STATUS_SHIM_OR_OBJECT_MISMATCH
+                                                    }
+                                                },
+                                                _ -> {
+                                                    match check.backing_kind == BACKING_RECEIVER {
+                                                        false -> STATUS_BACKING_MISMATCH,
+                                                        _ -> {
+                                                            match check.partitions_valid {
+                                                                false -> STATUS_PARTITIONS_FAILED,
+                                                                _ -> {
+                                                                    let addresses_ok: bool = check.text_address <= MAX_U64 - check.entry_function_text_offset
+                                                                        && check.text_address <= MAX_U64 - check.shim_offset;
+                                                                    match addresses_ok {
+                                                                        false -> STATUS_ADDRESS_OVERFLOW,
+                                                                        _ -> {
+                                                                            match target_instructions_valid(check) {
+                                                                                true -> STATUS_OK,
+                                                                                _ -> STATUS_INSTRUCTIONS_INVALID
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
