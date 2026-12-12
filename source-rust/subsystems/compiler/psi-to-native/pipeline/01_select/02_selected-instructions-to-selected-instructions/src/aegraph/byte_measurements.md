@@ -1,0 +1,77 @@
+# Measuring instruction selection in encoded bytes
+
+A fast instruction can be larger than two slow ones. A minimum under the [latency reference](dag_oracle.rs) therefore cannot answer how often the selected graph has minimum encoded size.
+
+Compare the production extraction plan and an independent demand search on the same saturated graph. Measure both with the target encoder under the same fixed register convention. Charge one instruction per demanded class, including a shared class only once. Keep root multiplicity in the input. Track emitted copies and the final decision to retain the original region separately.
+
+The denominator includes every pure region visited. A missing graph, an unknown encoding or a search limit costs coverage. A million visits to one graph still represent one unique graph. A decision with a smaller cost than an established minimum invalidates the comparison.
+
+These results concern choices exposed to the graph extractor. Earlier missed facts, absent legal alternatives, physical register allocation and program correctness need separate checks. A perfect extraction score would leave all four questions open.
+
+## First paired run
+
+The Windows host compiled every non-negative application manifest in `samples/programs/algorithms` and `samples/programs/arithmetic` that declared both Linux architectures at base `3db0383b1367`. Of 33 manifests, 32 completed for both targets. The ordinary compiler timed out on `dutch_flag` for both. That is a missing input, so these data cannot qualify a release. The before and after binaries used the same source tree apart from the work here. The correction was tested at `b24715919f70` before the final rebase.
+
+A duplicated external result exposed an uncharged preservation copy. For two live outputs, the graph has a single free input. The emitter needs three copies when it routes both destinations through a temporary. The original two instructions were cheaper. [The regression](dag_tests.rs) failed before the fix. Selection now plans the scratch copies once, charges them before committing and uses that plan in emission. It declines a pressure-only tie when the graph does not represent the preservation lifetime.
+
+| Metric | Linux x86-64 | Linux Arm64 |
+| --- | ---: | ---: |
+| Visited regions | 3,302 | 3,292 |
+| Distinct captured extraction graphs | 288 | 292 |
+| Distinct graphs with choices | 28 | 26 |
+| Proposals at minimum among scored keys | 286 / 286 | 292 / 292 |
+| Uncaptured visits | 26 | 26 |
+| Ineligible proposals | 2 | 0 |
+| Rewrites larger than input, before → after | 28 → 0 | 18 → 0 |
+| Retained model bytes, before → after | 17,895 → 17,799 | 19,372 → 19,288 |
+| Certified unique region decisions, before → after at minimum | 254 / 260 → 260 / 260 | 266 / 272 → 272 / 272 |
+| Certified unique coverage, charging uncaptured visits | 260 / 346 | 272 / 343 |
+| Certified visits, before → after at minimum | 3,025 / 3,034 → 3,034 / 3,034 | 3,086 / 3,095 → 3,095 / 3,095 |
+| Certified excess bytes across visits, before → after | 33 → 0 | 44 → 0 |
+| Unproved placements across visits | 242 | 171 |
+| Remaining gap to relaxed bound across visits | 777 bytes | 808 bytes |
+
+A region can have different fallback costs for the same graph. The 320 and 317 distinct region keys therefore outnumber the graph keys. The unresolved placements are 60 x86-64 and 45 Arm64 keys. Each still has a witness for the relaxed problem. After the correction, the reference has no witnessed miss among the certified cases. That result depends heavily on which placements can be certified. The target of 99% coverage is unmet and the million-graph corpus is still open.
+
+The ordinary and traced compilers produced identical images in all 64 initial pairs. Summed build times across the 32 samples were 44.139 s ordinary and 43.914 s instrumented on x86-64, 42.814 s and 43.130 s on Arm64. These are single paired runs with alternating order and fresh output directories. Timing noise and cache effects preclude a precise overhead estimate. The search ran separately.
+
+After the correction the total sizes of published files fell by 32 bytes per architecture. The Linux VM ran the x86-64 images directly and Arm64 images under QEMU. All 64 agreed with the corresponding Psi run on exit status, stdout and stderr with closed stdin. Differential agreement leaves shared errors possible.
+
+## How to reproduce a comparison
+
+Build the instrumented compiler in an isolated checkout. The default compiler omits capture and the encoder dependencies here. Only the test executable contains the search. The separate `dag-profile` feature is unnecessary.
+
+```sh
+timeout 1200 mbx build -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-bytes < /dev/null
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+manifest=samples/programs/arithmetic/dot_product/build.omg
+timeout 120 target/debug/omega build --target linux_x86_64 --build-dir target/x64-probe "$manifest" < /dev/null 2>target/x64.trace &&
+timeout 120 target/debug/omega build --target linux_arm64 --build-dir target/arm-probe "$manifest" < /dev/null 2>target/arm.trace &&
+export OMEGA_DAG_TRACES="$PWD/target/x64.trace:$PWD/target/arm.trace" &&
+timeout 600 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+```
+
+Without a path list the test replays the [paired dot product fixture](../../tests/fixtures/byte_oracle/positive/dot_product/selection.trace) captured in the first run. Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
+
+Set `OMEGA_DAG_ENFORCE=1` for qualification. Each architecture needs at least one million distinct captured graphs, 99% coverage, 99.7% optimal selections among solved cases and no more than 0.1% excess bytes. Both unique and visit-weighted scores must pass, for proposals and for certified regions. Invalid comparisons fail even without enforcement. Qualification also requires an independent corpus manifest check for missing builds and semantic tests. A trace alone cannot count a build that never started.
+
+## What the numbers mean
+
+[Capture](byte_capture.rs) records one line per visited pure region. It takes the real root list, merged classes, alternatives that pass the emitter's constraint and live-unit checks, scheduled choices, original rows and retained rows. It skips the diagnostic joined-block replay. A winning lookback crosses region boundaries and counts as uncaptured. Early exits, including regions without live outputs, also cost coverage.
+
+[Pricing](byte_cost.rs) calls the target encoders with a distinct low destination register, low source registers and one view per distinct operand. A repeated input uses the same view twice. These are per-instruction bindings. There is no globally allocated register assignment in this model. An unknown encoding even on an unused reachable alternative prevents certification. The model excludes spills, physical coalescing, branch layout and other downstream effects.
+
+[Replay](byte_replay.rs) groups by the complete serialized graph separately per architecture. It renumbers classes in first-use order from ordered roots, normalizes external register numbers and sorts alternatives by opcode and parameters. Constants, operand order, sharing, output multiplicity and alternative costs survive. Equal-shaped choices retain insertion order. Permuting roots or tied alternatives can therefore produce separate keys. This definition does not establish arbitrary graph isomorphism. Each visit is a static compilation observation. Unique scores take the worst visit and require all visits of the key to be scorable.
+
+The [oracle](byte_oracle.rs) checks for cycles and searches combinations of alternatives on demand, charging every reachable class once. It bounds a partial solution by the minimum individual costs of outstanding demands. A second traversal validates the returned witness and the production choices. The search has a 100,000-step budget per problem. [Reporting](byte_report.rs) keeps unknowns and limits visible and charges each uncaptured visit as a separate unknown graph in the unique coverage denominator.
+
+| Output | Question |
+| --- | --- |
+| `proposal` | How close is the extractor's chosen cover to the independent minimum over the supplied candidates, before assigning outputs? |
+| `relaxed` | How close are retained bytes to a lower bound that includes copies for external and repeated outputs and the original sequence as an alternative? The fallback cost is part of this decision's key. |
+| `region` | Was that bound attained by the original or retained sequence? Only those decisions have a witnessed minimum. Others are reported as `placement_unproved`. |
+| `retained` | How many rows of the trace have comparable input and output sequences and how many rewrites grew? Byte totals here include every comparable region, even without a graph. |
+
+The capture format is `DAGBYTES1 architecture outcome input_bytes retained_bytes choices roots classes`. A question mark marks unknown cost. Choices are zero-based positions, a dash means unused and an exclamation mark means the proposed plan used an ineligible alternative. An uncaptured region has the single field `uncaptured` after the two costs. Roots and choices are comma-separated. Classes use a vertical bar, alternatives a semicolon. Each alternative has the form `opcode~latency@bytes,child,...`. The latency annotation uses the standard target table and never drives the byte search.
+
+A `latency_tradeoff` proposal has lower summed latency than the reported byte witness. Other more expensive proposals are `selection_gap`. Region records identify retained originals, larger rewrites and remaining rewrite gaps. A lower bound alone cannot establish that an alternative schedule is legal. Missing patterns, lost facts and register-allocation regressions outside this region require separate evidence.

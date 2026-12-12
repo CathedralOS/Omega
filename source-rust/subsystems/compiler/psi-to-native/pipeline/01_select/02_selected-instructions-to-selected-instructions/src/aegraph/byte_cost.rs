@@ -1,0 +1,187 @@
+//! Measure one selected scalar row with a fresh low register for the result.
+//! These are real encoding lengths under a fixed binding. The allocator can
+//! later coalesce operands, choose higher registers or insert spills.
+use super::*;
+use register_environment::baseline_target_register_environment;
+use register_model::RegisterViewId;
+use selected_instruction_analyses::machine_effects::{
+    machine_semantic_kind, prepared_machine_effect_catalog,
+};
+use selected_instructions::{MachineAlternativeApplicability, MachineBarrier, MachineMemoryEffect};
+use target::NativeTarget;
+
+pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
+    // Scalar DAG rows have no ABI operands. Use the same baseline environment
+    // on every host, including when comparing two targets in one process.
+    let (target, names) = match arch {
+        Architecture::X86_64 => (NativeTarget::linux_x64(), ["rax", "rcx", "rdx", "rbx"]),
+        Architecture::Aarch64 => (NativeTarget::linux_arm64(), ["x0", "x1", "x2", "x3"]),
+        Architecture::Wasm32 | Architecture::Wasm64 => return None,
+    };
+    let environment = baseline_target_register_environment(target).ok()?;
+    let physical = environment.physical();
+    let operands = &instruction.operands;
+    let (result, inputs) = operands.split_last()?;
+    if result.access != RegisterOperandAccess::Def
+        || inputs.iter().any(|input| {
+            input.access != RegisterOperandAccess::Use
+                || input.virtual_register == result.virtual_register
+        })
+    {
+        return None;
+    }
+    let mut views = [RegisterViewId(0); 4];
+    let views = views.get_mut(..operands.len())?;
+    for (index, operand) in operands.iter().enumerate() {
+        if usize::from(operand.operand) != index
+            || operand.fixed_view.is_some()
+            || operand.tied_to.is_some()
+        {
+            return None;
+        }
+        let slot = operands[..index]
+            .iter()
+            .position(|earlier| earlier.virtual_register == operand.virtual_register)
+            .unwrap_or(index);
+        let view = physical.model().view_named(names[slot])?.id;
+        if !physical.model().class(operand.class)?.views.contains(&view) {
+            return None;
+        }
+        views[index] = view;
+    }
+
+    // Read the baseline alternative from the ISA catalog. In particular,
+    // x86 subtraction and multiplication have distinct alias partitions.
+    // An optimization-selected alternative needs separate evidence.
+    let effects = prepared_machine_effect_catalog(target, environment.constraints()).ok()?;
+    let declaration = effects
+        .catalog()
+        .declaration_by_semantic(machine_semantic_kind(instruction.kind))?;
+    if declaration.constraint != instruction.constraint
+        || declaration.barrier != MachineBarrier::None
+        || declaration.memory != MachineMemoryEffect::NoneV1
+    {
+        return None;
+    }
+    let mut alternatives = declaration.alternatives.iter().filter(|alternative| {
+        matches!(
+            alternative.applicability,
+            MachineAlternativeApplicability::Always
+                | MachineAlternativeApplicability::ResultDistinctFromOperands { .. }
+        )
+    });
+    let key = alternatives.next()?.key;
+    if alternatives.next().is_some() {
+        return None;
+    }
+
+    let length = match arch {
+        Architecture::X86_64 => {
+            isa_x86_64::encode_x86_64_selected_form(physical, instruction.kind, key, views)
+                .ok()?
+                .bytes()
+                .len()
+        }
+        Architecture::Aarch64 => {
+            isa_aarch64::encode_aarch64_selected_form(physical, instruction.kind, key, views)
+                .ok()?
+                .bytes()
+                .len()
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => return None,
+    };
+    u32::try_from(length).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn selected(target: NativeTarget, node: ENode) -> SelectedInstruction {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        rows.build_instruction(
+            node,
+            VirtualRegisterId(3),
+            SelectedInstructionId(0),
+            SelectedInstructionProvenance::default(),
+            |class| Some(VirtualRegisterId(class.0)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn distinct_product_uses_move_and_imul_on_x86_and_one_word_on_arm() {
+        for (target, expected) in [
+            (NativeTarget::linux_x64(), 7),
+            (NativeTarget::macos_arm64(), 4),
+        ] {
+            for right in [EClassId(0), EClassId(1)] {
+                let product = selected(target, ENode::Mul(EClassId(0), right));
+                assert_eq!(encoded_bytes(target.architecture, &product), Some(expected));
+            }
+        }
+        let fused = selected(
+            NativeTarget::macos_arm64(),
+            ENode::Madd {
+                lhs: EClassId(0),
+                rhs: EClassId(1),
+                addend: EClassId(2),
+            },
+        );
+        assert_eq!(encoded_bytes(Architecture::Aarch64, &fused), Some(4));
+        assert_eq!(encoded_bytes(Architecture::X86_64, &fused), None);
+    }
+
+    #[test]
+    fn immediate_bits_change_the_measured_length() {
+        for (target, small, large) in [
+            (NativeTarget::linux_x64(), 5, 10),
+            (NativeTarget::linux_arm64(), 4, 12),
+        ] {
+            let measure =
+                |value| encoded_bytes(target.architecture, &selected(target, ENode::Const(value)));
+            assert_eq!(measure(0), Some(small));
+            assert_eq!(measure(0x1234_0000_5678_9abc), Some(large));
+        }
+    }
+
+    #[test]
+    fn output_copy_prices_match_replay() {
+        for (target, expected) in [
+            (NativeTarget::linux_x64(), 3),
+            (NativeTarget::linux_arm64(), 4),
+        ] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let rows = EmitRows::resolve(
+                &environment,
+                &environment.selected_keys(),
+                target.architecture,
+            )
+            .unwrap();
+            let copy = rows.build_copy(
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                SelectedInstructionId(0),
+                SelectedInstructionProvenance::default(),
+            );
+            assert_eq!(encoded_bytes(target.architecture, &copy), Some(expected));
+        }
+    }
+
+    #[test]
+    fn unsupported_bindings_have_no_byte_count() {
+        let target = NativeTarget::linux_x64();
+        let mut product = selected(target, ENode::Mul(EClassId(0), EClassId(1)));
+        assert_eq!(encoded_bytes(Architecture::Wasm32, &product), None);
+        product.operands[2].tied_to = Some(0);
+        assert_eq!(encoded_bytes(target.architecture, &product), None);
+        let packed = selected(NativeTarget::macos_arm64(), ENode::VecZero);
+        assert_eq!(encoded_bytes(Architecture::Aarch64, &packed), None);
+    }
+}

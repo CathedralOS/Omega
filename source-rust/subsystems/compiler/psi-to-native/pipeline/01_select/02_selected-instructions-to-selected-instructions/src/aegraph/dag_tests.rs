@@ -6,6 +6,53 @@ use register_environment::baseline_target_register_environment;
 use target::NativeTarget;
 
 #[test]
+fn repeated_live_outputs_charge_the_preservation_copy() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let class = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let region = [1, 2].map(|destination| {
+            rows.build_copy(
+                VirtualRegisterId(0),
+                VirtualRegisterId(destination),
+                SelectedInstructionId(destination - 1),
+                SelectedInstructionProvenance::default(),
+            )
+        });
+        // The schedule has one free input. Issuing the two output copies
+        // through a scratch would turn two instructions into three.
+        let mut registers = Vec::new();
+        let proposal = optimize_pure_region(
+            &region,
+            None,
+            3,
+            &[2, 1, 1],
+            &[None; 3],
+            &[None; 3],
+            &[false; 3],
+            &rows,
+            &TargetCostModel::for_architecture(target.architecture),
+            class,
+            &mut 2,
+            &mut 3,
+            &mut registers,
+            &mut RegionScratch::new(3),
+            #[cfg(feature = "dag-profile")]
+            None,
+            #[cfg(feature = "dag-bytes")]
+            None,
+        );
+        assert!(proposal.is_none());
+        assert!(registers.is_empty());
+    }
+}
+
+#[test]
 fn a_rejoined_diamond_emits_one_product_and_two_adds() {
     use selected_instructions::SelectedInstructionKind::*;
     let target = NativeTarget::macos_arm64();

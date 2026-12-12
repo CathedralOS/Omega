@@ -23,6 +23,16 @@
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
+#[cfg(feature = "dag-bytes")]
+mod byte_capture;
+#[cfg(feature = "dag-bytes")]
+mod byte_cost;
+#[cfg(test)]
+mod byte_oracle;
+#[cfg(test)]
+mod byte_replay;
+#[cfg(test)]
+mod byte_report;
 #[cfg(test)]
 pub(crate) mod cost_calibrator;
 #[cfg(any(test, feature = "dag-profile"))]
@@ -412,12 +422,14 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 None
             };
 
+            #[cfg(feature = "dag-bytes")]
+            let mut capture = byte_capture::Capture::default();
             let mut solve =
                 |input: &[SelectedInstruction],
                  instruction_id: &mut u32,
                  register_id: &mut u32,
                  registers: &mut Vec<VirtualRegister>,
-                 #[cfg(feature = "dag-profile")] trace: bool| {
+                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))] trace: bool| {
                     optimize_pure_region(
                         input,
                         known_flags,
@@ -435,6 +447,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
                         scratch,
                         #[cfg(feature = "dag-profile")]
                         trace.then_some(&mut profile),
+                        #[cfg(feature = "dag-bytes")]
+                        trace.then_some(&mut capture),
                     )
                 };
             // Charge the fallback after local optimization. A fold must save
@@ -447,7 +461,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut next_inst_id,
                 &mut next_vreg_id,
                 &mut new_scratch_vregs,
-                #[cfg(feature = "dag-profile")]
+                #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
                 true,
             );
             if cfg!(feature = "region-lookback")
@@ -480,7 +494,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     &mut trial_instruction,
                     &mut trial_register,
                     &mut trial_registers,
-                    #[cfg(feature = "dag-profile")]
+                    #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
                     false,
                 ) && folded.len() <= local_count
                     && saving >= local_saving
@@ -501,10 +515,20 @@ pub(crate) fn optimize_function_aegraph_with_model(
                         instructions[position].kind,
                         local_count + 1 - folded.len()
                     );
+                    #[cfg(feature = "dag-bytes")]
+                    {
+                        capture.joined = true;
+                    }
                     selected = Some((folded, saving));
                 }
             }
             previous_end = end;
+            #[cfg(feature = "dag-bytes")]
+            capture.finish(
+                model.arch,
+                region_slice,
+                selected.as_ref().map(|(rows, _)| rows.as_slice()),
+            );
             if let Some((rewritten, _)) = selected {
                 #[cfg(feature = "dag-profile")]
                 {
@@ -546,6 +570,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut Vec::new(),
                 &mut RegionScratch::new(vreg_cap),
                 Some(&mut profile),
+                #[cfg(feature = "dag-bytes")]
+                None,
             );
         }
         if let Some(insts) = new_block_insts {
@@ -1278,6 +1304,7 @@ fn optimize_pure_region(
     new_scratch_vregs: &mut Vec<VirtualRegister>,
     scratch: &mut RegionScratch,
     #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
+    #[cfg(feature = "dag-bytes")] capture: Option<&mut byte_capture::Capture>,
 ) -> Option<(Vec<SelectedInstruction>, i64)> {
     scratch.reset_touched();
 
@@ -1798,6 +1825,17 @@ fn optimize_pure_region(
     );
     let dp = DpExtraction::solve_roots(&eg, model, &scratch.root_classes);
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
+    #[cfg(feature = "dag-bytes")]
+    if let Some(capture) = capture {
+        capture.record(
+            &eg,
+            &scratch.root_classes,
+            &dp,
+            &schedule,
+            emit_rows,
+            &scratch.region_live_units,
+        );
+    }
     #[cfg(feature = "dag-profile")]
     if let Some(profile) = profile
         && profile.record(&eg, model, &scratch.root_classes, &dp, &schedule)
@@ -1871,19 +1909,18 @@ fn optimize_pure_region(
     // simplifies to an External vreg or shares an e-class with an earlier live-out root.
     let mut primary_root_for_class: Vec<Option<(VirtualRegisterId, usize)>> =
         vec![None; eg.class_count()];
-    let mut extra_copies = 0usize;
+    let mut external_copies = Vec::new();
+    let mut internal_outputs = Vec::new();
     for &(dst_vreg, orig_pos) in &scratch.live_out_vregs {
         let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
         let cost = dp.class_cost(&eg, rc)?;
-        let is_external = matches!(
-            eg.node(cost.best_node),
-            ENode::External(_) | ENode::ExternalVec(_)
-        );
-        if is_external {
+        if let ENode::External(source) | ENode::ExternalVec(source) = eg.node(cost.best_node) {
             if is_vec128[dst_vreg.0 as usize] && emit_rows.vec.copy_128.is_none() {
                 return None;
             }
-            extra_copies += 1;
+            if source != dst_vreg {
+                external_copies.push((source, dst_vreg, orig_pos));
+            }
         } else if primary_root_for_class[rc.0 as usize].is_none()
             && let Some(sched_idx) = class_sched_pos[rc.0 as usize]
             && !scratch.used_ext_vregs.iter().any(|&v| {
@@ -1897,10 +1934,33 @@ fn optimize_pure_region(
             if is_vec128[dst_vreg.0 as usize] && emit_rows.vec.copy_128.is_none() {
                 return None;
             }
-            extra_copies += 1;
+            internal_outputs.push((rc, dst_vreg, orig_pos));
         }
     }
 
+    // A later external source can overlap an earlier output. Preserve the
+    // sources before writing any such outputs. A repeated input also needs
+    // one preservation copy, shared across all its destinations.
+    let needs_ext_scratch = external_copies
+        .iter()
+        .enumerate()
+        .any(|(index, &(_, _, position))| {
+            external_copies[index + 1..].iter().any(|&(source, _, _)| {
+                scratch.orig_last_ext_use[source.0 as usize].is_some_and(|last| last <= position)
+            })
+        });
+    let mut preserved = Vec::new();
+    for (index, &(source, _, _)) in external_copies.iter().enumerate() {
+        if (needs_ext_scratch
+            || external_copies[index + 1..]
+                .iter()
+                .any(|&(later, _, _)| later == source))
+            && !preserved.iter().any(|&(prior, _)| prior == source)
+        {
+            preserved.push((source, None));
+        }
+    }
+    let extra_copies = external_copies.len() + internal_outputs.len() + preserved.len();
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
 
@@ -1909,7 +1969,11 @@ fn optimize_pure_region(
         || (new_cycles == baseline_cycles && total_new_insts < region.len())
     {
         true
-    } else if new_cycles == baseline_cycles && total_new_insts == region.len() {
+    } else if new_cycles == baseline_cycles
+        && total_new_insts == region.len()
+        && preserved.is_empty()
+    {
+        // The graph peak does not account for scratch lifetimes.
         let old_peak = region_peak_live_regs(
             region,
             vreg_cap,
@@ -1989,41 +2053,12 @@ fn optimize_pure_region(
     // vreg is copied to multiple live-out roots or an earlier live-out copy
     // would overlap a later external source) so no live-out root overlaps an
     // external register that died earlier in the original region.
-    let mut ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
-    let mut internal_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
-    for &(dst_vreg, orig_pos) in &scratch.live_out_vregs {
-        let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
-        let src_vreg = class_vreg[rc.0 as usize]?;
-        if src_vreg == dst_vreg {
-            continue;
-        }
-        let is_ext_src =
-            (src_vreg.0 as usize) < vreg_cap && !scratch.defined_in_region[src_vreg.0 as usize];
-        if is_ext_src {
-            ext_copies.push((src_vreg, dst_vreg, orig_pos));
-        } else {
-            internal_copies.push((src_vreg, dst_vreg, orig_pos));
-        }
-    }
-    let needs_ext_scratch = ext_copies
-        .iter()
-        .enumerate()
-        .any(|(i, &(_, _, orig_pos_i))| {
-            ext_copies[i + 1..].iter().any(|&(src_j, _, _)| {
-                let vi = src_j.0 as usize;
-                vi < vreg_cap && scratch.orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos_i)
-            })
-        });
-    let mut ext_scratch_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
     let mut deferred_ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
-    for i in 0..ext_copies.len() {
-        let (src_vreg, dst_vreg, orig_pos) = ext_copies[i];
-        let mut actual_src = ext_scratch_map
-            .iter()
-            .find(|&&(ext, _)| ext == src_vreg)
-            .map(|&(_, scratch)| scratch);
-        if actual_src.is_none()
-            && (needs_ext_scratch || ext_copies[i + 1..].iter().any(|&(s, _, _)| s == src_vreg))
+    for (src_vreg, dst_vreg, orig_pos) in external_copies {
+        let slot = preserved.iter_mut().find(|(source, _)| *source == src_vreg);
+        let mut actual_src = slot.as_ref().and_then(|entry| entry.1);
+        if let Some((_, register)) = slot
+            && actual_src.is_none()
         {
             let id = alloc_inst_id(next_inst_id);
             let scratch = if is_vec128[dst_vreg.0 as usize] {
@@ -2053,7 +2088,7 @@ fn optimize_pure_region(
                 )
             };
             emitted.push(scratch_copy);
-            ext_scratch_map.push((src_vreg, scratch));
+            *register = Some(scratch);
             actual_src = Some(scratch);
         }
         if let Some(scratch) = actual_src
@@ -2076,7 +2111,10 @@ fn optimize_pure_region(
         };
         emitted.push(copy_inst);
     }
-    for (src_vreg, dst_vreg, orig_pos) in deferred_ext_copies.into_iter().chain(internal_copies) {
+    for (class, destination, position) in internal_outputs {
+        deferred_ext_copies.push((class_vreg[class.0 as usize]?, destination, position));
+    }
+    for (src_vreg, dst_vreg, orig_pos) in deferred_ext_copies {
         let orig = &region[orig_pos];
         let mut prov = orig.provenance.clone();
         if !attached_merged_prov {
@@ -2091,11 +2129,8 @@ fn optimize_pure_region(
         emitted.push(copy_inst);
     }
 
-    let extra = emitted.len().saturating_sub(total_new_insts);
-    Some((
-        emitted,
-        i64::from(baseline_cycles) - i64::from(new_cycles) - extra as i64,
-    ))
+    debug_assert_eq!(emitted.len(), total_new_insts);
+    Some((emitted, i64::from(baseline_cycles) - i64::from(new_cycles)))
 }
 
 /// Measures peak live registers inside the original instruction sequence of a pure region.

@@ -2427,6 +2427,8 @@ name = "selected-instructions-to-selected-instructions"
 version = "0.1.0"
 dependencies = [
  "calling-conventions",
+ "isa-aarch64",
+ "isa-x86_64",
  "operation-evidence",
  "operation-operands",
  "optimization-core",
