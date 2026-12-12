@@ -3,8 +3,7 @@ use fixed_bytes.omg as fb;
 
 public trait Stage05ByteObservationsAndFixedBytesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -32,7 +31,7 @@ machine check_edge_1_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates?
+    terminates by edges.length - idx
 {
     match idx < edges.length {
         false -> true,
@@ -60,7 +59,7 @@ machine check_edge_2_inner(
     j: u64
 ) -> bool
     requires j <= edges.length
-    terminates?
+    terminates by edges.length - j
 {
     match j < edges.length {
         false -> true,
@@ -88,7 +87,7 @@ machine check_edge_2_outer(
     i: u64
 ) -> bool
     requires i <= edges.length
-    terminates?
+    terminates by edges.length - i
 {
     match i < edges.length {
         false -> true,
@@ -111,7 +110,6 @@ machine verify_seq_3(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     mutable buf: [u64; 3];
     buf[0u64] = b0;
@@ -135,7 +133,6 @@ machine verify_seq_4(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     mutable buf: [u64; 4];
     buf[0u64] = b0;
@@ -151,7 +148,6 @@ machine verify_seq_4(
 public machine test_byte_observation_runtime_and_clause_calls()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
     crashes? Trap
-    terminates?
 {
     mutable decls: [|obs|::ByteObservationDecl; 2];
     decls[0u64] = |obs|::ByteObservationDecl {
@@ -364,7 +360,6 @@ public machine test_byte_observation_runtime_and_clause_calls()
 public machine test_fixed_byte_validation_and_single_bound_fastpaths()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|fb|::PropNode; 64];
     mutable children: [u64; 64];
@@ -509,7 +504,6 @@ public machine test_fixed_byte_validation_and_single_bound_fastpaths()
 public machine test_fixed_byte_predicates_match_oracle_1_and_2_bytes()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
     crashes? Trap
-    terminates?
 {
     mutable edges: [u64; 18];
     edges[0u64] = 0u64;
@@ -601,7 +595,6 @@ public machine test_fixed_byte_predicates_match_oracle_1_and_2_bytes()
 public machine test_fixed_byte_utf8_3_and_4_byte_sequences_match_oracle()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|fb|::PropNode; 512];
     mutable children: [u64; 512];

@@ -3,8 +3,7 @@ use signatures.omg as msig;
 
 public trait Stage05MachineSignaturesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_static_requirement_admission_and_owner_first_retain()
     satisfies Stage05MachineSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let no_binders: [u64; 0] = [];
     let invalid_binders: [u64; 2] = [0u64, 0u64];
@@ -60,7 +58,6 @@ public machine test_static_requirement_admission_and_owner_first_retain()
 public machine test_enclosing_const_binder_gating_and_remap()
     satisfies Stage05MachineSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let empty_const: [|csig|::ConstScopeEntry; 0] = [];
     let bound: [u64; 1] = [50u64];
@@ -139,7 +136,6 @@ public machine test_enclosing_const_binder_gating_and_remap()
 public machine test_machine_scope_plan_and_fastpaths()
     satisfies Stage05MachineSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     // Closed machine with no source alternatives skips all rigid/premise/const/alt work.
     let closed: |msig|::MachineScopePlan = |msig|::plan_machine_scope(|msig|::READING_CLOSED, false, false, false, 0u64);
@@ -161,7 +157,6 @@ public machine test_machine_scope_plan_and_fastpaths()
 public machine test_applied_and_alternative_scope_building()
     satisfies Stage05MachineSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let params: [|msig|::MachineParam; 3] = [
         |msig|::MachineParam {

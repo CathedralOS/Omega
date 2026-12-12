@@ -99,7 +99,7 @@ machine scope_has_binder(
 ) -> bool
     requires len <= scope.length
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false -> false,
@@ -118,7 +118,7 @@ machine validate_scope_loop(
 ) -> u64
     requires len <= scope.length
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false -> MSIG_OK,
@@ -136,7 +136,6 @@ public machine validate_scope_symbols(
     len: u64
 ) -> u64
     requires len <= scope.length
-    terminates?
 {
     validate_scope_loop(scope, len, 0u64)
 }
@@ -153,7 +152,7 @@ machine applied_params_loop(
     requires a_idx <= args.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by params.length - p_idx
 {
     match p_idx < params.length && a_idx < args.length {
         false -> out_len,
@@ -184,7 +183,7 @@ machine merge_outer_rigid_loop(
     requires idx <= outer.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by outer.length - idx
 {
     match idx < outer.length {
         false -> out_len,
@@ -210,7 +209,6 @@ public machine build_applied_scope(
     out: @mutable [ScopeBinding]
 ) -> AppliedScopeResult
     ensures result.out_len <= out.length
-    terminates?
 {
     let base_len: u64 = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
     let final_len: u64 = match is_rigid {
@@ -242,7 +240,7 @@ machine alt_scope_loop(
     requires open_quals <= p_idx
     requires rigid_carriers <= p_idx
     ensures result.scope_len <= out.length
-    terminates?
+    terminates by params.length - p_idx
 {
     match p_idx < params.length && a_idx < args.length {
         false -> {
@@ -317,7 +315,6 @@ public machine build_alternative_scope(
 ) -> AlternativeScopeResult
     requires params.length <= 128u64
     ensures result.scope_len <= out.length
-    terminates?
 {
     alt_scope_loop(params, 0u64, args, 0u64, out, 0u64, 0u64, 0u64, 0u64, 0u64)
 }

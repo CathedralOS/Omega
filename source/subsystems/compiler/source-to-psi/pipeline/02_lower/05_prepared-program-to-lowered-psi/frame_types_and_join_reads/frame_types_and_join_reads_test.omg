@@ -3,8 +3,7 @@ use join_read_eligibility.omg;
 
 public trait Stage05FrameTypesAndJoinReadsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_sorted_frame_identifier_lookup()
     satisfies Stage05FrameTypesAndJoinReadsTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|frame_type_mapping|::IdentifierMappingEntry; 3];
     entries[0u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 10u32, target_identifier: 100u32 };
@@ -55,7 +53,6 @@ public machine test_sorted_frame_identifier_lookup()
 public machine test_path_rebinding_check_and_rewrite()
     satisfies Stage05FrameTypesAndJoinReadsTests::run
     crashes? Trap
-    terminates?
 {
     mutable field_map: [|frame_type_mapping|::IdentifierMappingEntry; 1];
     field_map[0u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 5u32, target_identifier: 55u32 };
@@ -93,7 +90,6 @@ public machine test_path_rebinding_check_and_rewrite()
 public machine test_join_read_ancestor_write_lifting()
     satisfies Stage05FrameTypesAndJoinReadsTests::run
     crashes? Trap
-    terminates?
 {
     let context: |join_read_eligibility|::JoinReadContext = |join_read_eligibility|::JoinReadContext {
         is_integer_carrier: true,
@@ -131,7 +127,6 @@ public machine test_join_read_ancestor_write_lifting()
 public machine test_join_read_selector_dominance_and_invalidation()
     satisfies Stage05FrameTypesAndJoinReadsTests::run
     crashes? Trap
-    terminates?
 {
     let clean_context: |join_read_eligibility|::JoinReadContext = |join_read_eligibility|::JoinReadContext {
         is_integer_carrier: true,
