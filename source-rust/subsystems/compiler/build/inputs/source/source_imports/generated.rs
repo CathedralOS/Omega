@@ -47,18 +47,39 @@ impl<'source> GeneratedFiles<'source> {
             ]
         })?;
         let filesystem = inputs.source_filesystem();
+        let generated_root = root.join(source_admission::GENERATED_SOURCE_DIRECTORY);
         for source in sources {
-            let logical_path = generated_file_path(root, source)?;
-            let filename = logical_path
-                .strip_prefix(root.join(source_admission::GENERATED_SOURCE_DIRECTORY))
-                .expect("generated coordinates are relative to their package");
-            let occupied_pos = self.occupied.binary_search_by(|&existing| {
-                let entry = &self.entries[existing];
-                entry
-                    .logical_path
-                    .cmp(&logical_path)
-                    .then_with(|| entry.scope.cmp(&scope))
-            });
+            let filename_str = std::str::from_utf8(source.relative_path()).map_err(|_| {
+                vec![
+                    Diagnostic::error("generated source path is not valid UTF-8")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
+            let filename = Path::new(filename_str);
+            let logical_path = generated_root.join(filename);
+            let occupied_pos = match self.occupied.last() {
+                Some(&last_idx) => {
+                    let last = &self.entries[last_idx];
+                    match last
+                        .logical_path
+                        .cmp(&logical_path)
+                        .then_with(|| last.scope.cmp(&scope))
+                    {
+                        std::cmp::Ordering::Less => Err(self.occupied.len()),
+                        std::cmp::Ordering::Equal => Ok(self.occupied.len() - 1),
+                        std::cmp::Ordering::Greater => {
+                            self.occupied.binary_search_by(|&existing| {
+                                let entry = &self.entries[existing];
+                                entry
+                                    .logical_path
+                                    .cmp(&logical_path)
+                                    .then_with(|| entry.scope.cmp(&scope))
+                            })
+                        }
+                    }
+                }
+                None => Err(0),
+            };
             if super::files::captured_file(root, filename, filesystem)?.is_some()
                 || filesystem.exists(&logical_path)
                 || occupied_pos.is_ok()
@@ -127,16 +148,26 @@ impl<'source> GeneratedFiles<'source> {
         for dependency in inputs.build_dependencies() {
             if let Some(handoff) = &dependency.generated
                 && !handoff.sources().is_empty()
-                && let Err(insert_at) = mounted.binary_search(&dependency.inputs.root())
             {
-                mounted.insert(insert_at, dependency.inputs.root());
-                files.mount(
-                    &dependency.inputs,
-                    dependency.inputs.root(),
-                    source_provenance::DependencyScope::Build,
-                    source_admission::SourceResolutionStratum::DependencyActivationExtension,
-                    handoff.sources(),
-                )?;
+                let dep_root = dependency.inputs.root();
+                let is_new = if mounted.last().is_some_and(|&last| last < dep_root) {
+                    mounted.push(dep_root);
+                    true
+                } else if let Err(insert_at) = mounted.binary_search(&dep_root) {
+                    mounted.insert(insert_at, dep_root);
+                    true
+                } else {
+                    false
+                };
+                if is_new {
+                    files.mount(
+                        &dependency.inputs,
+                        dep_root,
+                        source_provenance::DependencyScope::Build,
+                        source_admission::SourceResolutionStratum::DependencyActivationExtension,
+                        handoff.sources(),
+                    )?;
+                }
             }
         }
         Ok(files)

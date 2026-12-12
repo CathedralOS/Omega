@@ -116,35 +116,58 @@ fn bind_admitted(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        let owner_index = match selected.binary_search_by(|(existing, _)| existing.cmp(&owner)) {
-            Ok(index) => index,
-            Err(index) => {
-                selected.insert(
-                    index,
-                    (
-                        owner,
-                        SelectedFiles {
-                            root: &file.package_root,
-                            by_filename: Vec::new(),
-                        },
-                    ),
-                );
-                index
+        let owner_index = match selected.last() {
+            Some((last_owner, _)) if *last_owner == owner => selected.len() - 1,
+            Some((last_owner, _)) if *last_owner < owner => {
+                selected.push((
+                    owner,
+                    SelectedFiles {
+                        root: &file.package_root,
+                        by_filename: Vec::new(),
+                    },
+                ));
+                selected.len() - 1
             }
+            _ => match selected.binary_search_by(|(existing, _)| existing.cmp(&owner)) {
+                Ok(index) => index,
+                Err(index) => {
+                    selected.insert(
+                        index,
+                        (
+                            owner,
+                            SelectedFiles {
+                                root: &file.package_root,
+                                by_filename: Vec::new(),
+                            },
+                        ),
+                    );
+                    index
+                }
+            },
         };
         let files = &mut selected[owner_index].1;
-        let logical_path = PathBuf::from(&logical);
-        match files
-            .by_filename
-            .binary_search_by(|(existing, _)| existing.cmp(&logical_path))
-        {
+        let logical_as_path = Path::new(&logical);
+        let file_lookup = match files.by_filename.last() {
+            Some((last_path, _)) if last_path.as_path() < logical_as_path => {
+                Err(files.by_filename.len())
+            }
+            Some((last_path, _)) if last_path.as_path() == logical_as_path => {
+                Ok(files.by_filename.len() - 1)
+            }
+            _ => files
+                .by_filename
+                .binary_search_by(|(existing, _)| existing.as_path().cmp(logical_as_path)),
+        };
+        match file_lookup {
             Ok(_) => {
                 return Err(vec![
                     Diagnostic::error(format!("multiple sources map to file `{logical}`"))
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]);
             }
-            Err(insert_at) => files.by_filename.insert(insert_at, (logical_path, file)),
+            Err(insert_at) => files
+                .by_filename
+                .insert(insert_at, (PathBuf::from(&logical), file)),
         }
     }
     let mut bindings = Vec::new();

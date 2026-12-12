@@ -133,7 +133,7 @@ pub(crate) fn target_contract_root() -> Result<PathBuf, Vec<Diagnostic>> {
     Ok(super::bundled_omega_root()?.join(".target-entry-contracts"))
 }
 
-fn insert_captured_file(
+fn push_captured_file(
     entries: &mut Vec<(PathBuf, CapturedSourceNode)>,
     relative: &str,
     bytes: &[u8],
@@ -144,29 +144,41 @@ fn insert_captured_file(
         if dir.as_os_str().is_empty() {
             break;
         }
-        if let Err(index) = entries.binary_search_by(|(existing, _)| existing.as_path().cmp(dir)) {
-            entries.insert(index, (dir.to_path_buf(), CapturedSourceNode::Directory));
-        }
+        entries.push((dir.to_path_buf(), CapturedSourceNode::Directory));
         ancestor = dir.parent();
     }
-    let node = CapturedSourceNode::File {
-        bytes: Arc::from(bytes),
-        executable: false,
-    };
-    match entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
-        Ok(index) => entries[index].1 = node,
-        Err(index) => entries.insert(index, (path, node)),
-    }
+    entries.push((
+        path,
+        CapturedSourceNode::File {
+            bytes: Arc::from(bytes),
+            executable: false,
+        },
+    ));
+}
+
+fn finalize_captured_entries(
+    mut entries: Vec<(PathBuf, CapturedSourceNode)>,
+) -> Vec<(PathBuf, CapturedSourceNode)> {
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    entries.dedup_by(|later, kept| {
+        if later.0 == kept.0 {
+            std::mem::swap(kept, later);
+            true
+        } else {
+            false
+        }
+    });
+    entries
 }
 
 fn embedded_target_contract_tree() -> Result<Arc<CapturedSourceTree>, Vec<Diagnostic>> {
     let mut entries = Vec::new();
     for contract in ALL_CONTRACT_PACKAGES {
         for &(relative, bytes) in contract_closure_sources(contract) {
-            insert_captured_file(&mut entries, relative, bytes);
+            push_captured_file(&mut entries, relative, bytes);
         }
     }
-    CapturedSourceTree::new(entries)
+    CapturedSourceTree::new(finalize_captured_entries(entries))
         .map(Arc::new)
         .map_err(|error| {
             vec![
@@ -287,12 +299,12 @@ mod tests {
     ) -> Arc<CapturedSourceTree> {
         let mut entries = Vec::new();
         for &(relative, bytes) in contract_closure_sources(contract) {
-            insert_captured_file(&mut entries, relative, bytes);
+            push_captured_file(&mut entries, relative, bytes);
         }
         for &(relative, text) in extra {
-            insert_captured_file(&mut entries, relative, text.as_bytes());
+            push_captured_file(&mut entries, relative, text.as_bytes());
         }
-        Arc::new(CapturedSourceTree::new(entries).unwrap())
+        Arc::new(CapturedSourceTree::new(finalize_captured_entries(entries)).unwrap())
     }
 
     #[test]
