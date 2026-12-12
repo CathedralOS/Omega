@@ -1,10 +1,5 @@
-/*
-Semantics/descriptor-dataflow-state-write-frames/root_destinations.omg:
-1:1 Omega port of:
-- `descriptors/dataflow/engine/states.rs::RankTable` (flat sorted `(block_id, op_index) -> rank` lookup),
-- `descriptors/dataflow/engine/transfer.rs::{WeakParams, DestEntry, RootDestinations}` (flat sorted
-  `all` and `strong_only` tables with exact, prefix, and sorted-successor descendant overlap checks).
-*/
+// Sorted rank lookups and per-root write conflicts mirror the descriptor
+// dataflow engine. Each root stores its exact paths once in caller storage.
 
 public const RD_MAX_ENTRIES: u64 = 16u64;
 public const RD_MAX_SEGMENTS: u64 = 4u64;
@@ -173,48 +168,39 @@ public machine rank_table_get(
     }
 }
 
-// WeakParams state encoding: 0 = None, 1 = One(param), 2 = Multiple.
 public data WeakParams [copy] {
-    kind: u64;
-    param: u64;
-}
-
-public machine weak_params_none(
-) -> WeakParams
-    reaches none
-{
-    WeakParams { kind: 0u64, param: 0u64 }
+    case None;
+    case One(parameter: u64);
+    case Multiple;
 }
 
 public machine weak_params_insert(
-    wp: WeakParams,
-    param: u64
+    previous: WeakParams,
+    parameter: u64
 ) -> WeakParams
     reaches none
 {
-    match wp.kind == 0u64 {
-        true -> WeakParams { kind: 1u64, param: param },
-        false ->
-            match wp.kind == 1u64 && wp.param == param {
-                true -> wp,
-                false -> WeakParams { kind: 2u64, param: 0u64 }
-            }
+    match previous {
+        WeakParams::None -> WeakParams::One { parameter: parameter },
+        WeakParams::One { parameter as existing } ->
+            match existing == parameter {
+                true -> previous,
+                false -> WeakParams::Multiple
+            },
+        WeakParams::Multiple -> previous
     }
 }
 
 public machine weak_params_has_other_than(
-    wp: WeakParams,
-    param: u64
+    previous: WeakParams,
+    parameter: u64
 ) -> bool
     reaches none
 {
-    match wp.kind == 0u64 {
-        true -> false,
-        false ->
-            match wp.kind == 1u64 {
-                true -> wp.param != param,
-                false -> true
-            }
+    match previous {
+        WeakParams::None -> false,
+        WeakParams::One { parameter as existing } -> existing != parameter,
+        WeakParams::Multiple -> true
     }
 }
 
@@ -224,19 +210,17 @@ public data DestPath [copy] {
 }
 
 public machine dest_path_make(
-    len: u64,
-    s0: u64,
-    s1: u64,
-    s2: u64,
-    s3: u64
+    length: u64,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64
 ) -> DestPath
+    requires length <= RD_MAX_SEGMENTS
+    ensures result.len == length
     reaches none
 {
-    let clamped: u64 = match len > RD_MAX_SEGMENTS {
-        true -> RD_MAX_SEGMENTS,
-        false -> len
-    };
-    DestPath { len: clamped, segs: [s0, s1, s2, s3] }
+    DestPath { len: length, segs: [first, second, third, fourth] }
 }
 
 public machine dest_path_prefix(
@@ -354,381 +338,193 @@ public machine dest_path_starts_with(
     }
 }
 
-public data DestEntry [copy] {
-    has_strong: bool;
-    strong_param: u64;
-    weak: WeakParams;
+public data DestinationWrites [copy] {
+    case Weak(parameters: WeakParams);
+    case Strong(parameter: u64);
 }
 
-public data DestAllEntry [copy] {
+public data Destination [copy] {
     path: DestPath;
-    entry: DestEntry;
+    writes: DestinationWrites;
 }
 
-public data RootDestinations [copy] {
-    all: [DestAllEntry; 16];
-    all_len: u64;
-    strong_only: [DestPath; 16];
-    strong_len: u64;
+public data DestinationInsert [copy] {
+    inserted: bool;
+    count: u64;
 }
 
-public machine root_destinations_reset(
-    rd: @mutable RootDestinations
-)
-    reaches none
-{
-    rd.all_len = 0u64;
-    rd.strong_len = 0u64;
-}
-
-machine dest_all_lower_bound(
-    entries: @[DestAllEntry],
-    lo: u64,
+machine lower_bound(
+    rows: @[Destination],
+    start: u64,
     span: u64,
     path: DestPath
 ) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
+    requires start <= rows.length && span <= rows.length - start
+    ensures result <= rows.length
     reaches none
     terminates by span
 {
-    match span == 0u64 {
-        true -> lo,
+    transition span == 0u64 {
+        true -> start,
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let remaining: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
+            transition half <= remaining && half < rows.length - start {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match dest_path_cmp(entries[mid].path, path) < 0i8 {
-                        true -> dest_all_lower_bound(entries, mid + 1u64, span_m1 - half, path),
-                        false -> dest_all_lower_bound(entries, lo, half, path)
+                    let middle: u64 = start + half;
+                    match dest_path_cmp(rows[middle].path, path) < 0i8 {
+                        true -> lower_bound(rows, middle + 1u64, remaining - half, path),
+                        false -> lower_bound(rows, start, half, path)
                     }
                 },
-                false -> lo
+                false -> start
             }
         }
     }
 }
 
-machine dest_strong_lower_bound(
-    entries: @[DestPath],
-    lo: u64,
-    span: u64,
-    path: DestPath
-) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
-    reaches none
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match dest_path_cmp(entries[mid], path) < 0i8 {
-                        true -> dest_strong_lower_bound(entries, mid + 1u64, span_m1 - half, path),
-                        false -> dest_strong_lower_bound(entries, lo, half, path)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine dest_all_shift_right(
-    rd: @mutable RootDestinations,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < RD_MAX_ENTRIES
-    reaches none
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            rd.all[cur] = rd.all[cur - 1u64];
-            dest_all_shift_right(rd, pos, cur - 1u64)
-        },
-        _ -> {
-        }
-    }
-}
-
-machine dest_strong_shift_right(
-    rd: @mutable RootDestinations,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < RD_MAX_ENTRIES
-    reaches none
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            rd.strong_only[cur] = rd.strong_only[cur - 1u64];
-            dest_strong_shift_right(rd, pos, cur - 1u64)
-        },
-        _ -> {
-        }
-    }
-}
-
-machine dest_all_contains(
-    rd: @RootDestinations,
-    path: DestPath
-) -> bool
-    reaches none
-{
-    let len: u64 = rd.all_len;
-    match len <= RD_MAX_ENTRIES {
-        true -> {
-            let pos: u64 = dest_all_lower_bound(@rd.all[0u64..len], 0u64, len, path);
-            match pos < len {
-                true -> dest_path_cmp(rd.all[pos].path, path) == 0i8,
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-machine dest_strong_contains(
-    rd: @RootDestinations,
-    path: DestPath
-) -> bool
-    reaches none
-{
-    let len: u64 = rd.strong_len;
-    match len <= RD_MAX_ENTRIES {
-        true -> {
-            let pos: u64 = dest_strong_lower_bound(@rd.strong_only[0u64..len], 0u64, len, path);
-            match pos < len {
-                true -> dest_path_cmp(rd.strong_only[pos], path) == 0i8,
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-machine insert_strong_only(
-    rd: @mutable RootDestinations,
-    path: DestPath
-) -> bool
-    reaches none
-{
-    let s_len: u64 = rd.strong_len;
-    transition s_len <= RD_MAX_ENTRIES {
-        true -> {
-            let s_pos: u64 = dest_strong_lower_bound(@rd.strong_only[0u64..s_len], 0u64, s_len, path);
-            let hit: bool = match s_pos < s_len {
-                true -> dest_path_cmp(rd.strong_only[s_pos], path) == 0i8,
-                _ -> false
-            };
-            transition hit {
-                true -> true,
-                _ -> {
-                    transition s_len < RD_MAX_ENTRIES && s_pos <= s_len {
-                        true -> {
-                            dest_strong_shift_right(rd, s_pos, s_len);
-                            rd.strong_only[s_pos] = path;
-                            rd.strong_len = s_len + 1u64;
-                            true
-                        },
-                        _ -> false
-                    }
-                }
-            }
-        },
-        _ -> false
-    }
-}
-
+// Record a previously checked write. Updating a known path needs no free slot.
+// A failed insertion leaves the sorted prefix and its count unchanged.
 public machine root_destinations_insert(
-    rd: @mutable RootDestinations,
+    rows: @mutable [Destination],
+    count: u64,
     path: DestPath,
     strong: bool,
     parameter: u64
-) -> bool
+) -> DestinationInsert
+    requires count <= rows.length
+    ensures result.count <= rows.length
     reaches none
 {
-    let strong_ok: bool = match strong {
-        true -> insert_strong_only(rd, path),
-        false -> true
-    };
-    transition strong_ok {
-        false -> false,
-        true -> {
-            let a_len: u64 = rd.all_len;
-            transition a_len <= RD_MAX_ENTRIES {
-                true -> {
-                    let a_pos: u64 = dest_all_lower_bound(@rd.all[0u64..a_len], 0u64, a_len, path);
-                    let hit: bool = match a_pos < a_len {
-                        true -> dest_path_cmp(rd.all[a_pos].path, path) == 0i8,
-                        _ -> false
-                    };
-                    transition hit {
-                        true -> {
-                            match strong {
-                                true -> {
-                                    rd.all[a_pos].entry.has_strong = true;
-                                    rd.all[a_pos].entry.strong_param = parameter;
-                                },
-                                false -> {
-                                    rd.all[a_pos].entry.weak = weak_params_insert(rd.all[a_pos].entry.weak, parameter);
-                                }
-                            };
-                            true
-                        },
-                        _ -> {
-                            transition a_len < RD_MAX_ENTRIES && a_pos <= a_len {
-                                true -> {
-                                    dest_all_shift_right(rd, a_pos, a_len);
-                                    let new_entry: DestEntry = match strong {
-                                        true -> DestEntry {
-                                                has_strong: true,
-                                                strong_param: parameter,
-                                                weak: weak_params_none()
-                                            },
-                                        false -> DestEntry {
-                                                has_strong: false,
-                                                strong_param: 0u64,
-                                                weak: weak_params_insert(weak_params_none(), parameter)
-                                            }
-                                    };
-                                    rd.all[a_pos] = DestAllEntry { path: path, entry: new_entry };
-                                    rd.all_len = a_len + 1u64;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        }
+    let position: u64 = lower_bound(@rows[..count], 0u64, count, path);
+    transition {
+        path.len > RD_MAX_SEGMENTS -> DestinationInsert { inserted: false, count: count },
+        position < count && dest_path_cmp(rows[position].path, path) == 0i8 -> {
+            let previous: DestinationWrites = rows[position].writes;
+            rows[position].writes = match strong {
+                true -> DestinationWrites::Strong { parameter: parameter },
+                false ->
+                    match previous {
+                        DestinationWrites::Strong { parameter as existing } -> previous,
+                        DestinationWrites::Weak { parameters as weak } -> DestinationWrites::Weak { parameters: weak_params_insert(weak, parameter) }
                     }
-                },
-                _ -> false
+            };
+            DestinationInsert { inserted: true, count: count }
+        },
+        count == rows.length -> DestinationInsert { inserted: false, count: count },
+        _ -> {
+            let writes: DestinationWrites = match strong {
+                true -> DestinationWrites::Strong { parameter: parameter },
+                false -> DestinationWrites::Weak { parameters: WeakParams::One { parameter: parameter } }
+            };
+            shift_right(rows, position, count);
+            rows[position] = Destination { path: path, writes: writes };
+            DestinationInsert { inserted: true, count: count + 1u64 }
+        }
+    }
+
+    machine shift_right(
+        rows: @mutable [Destination],
+        position: u64,
+        cursor: u64
+    )
+        requires position <= cursor && cursor < rows.length
+        reaches none
+        terminates by cursor - position
+    {
+        transition cursor > position {
+            true -> {
+                let previous: u64 = cursor - 1u64;
+                rows[cursor] = rows[previous];
+                shift_right(rows, position, previous)
+            },
+            false -> {
             }
         }
     }
 }
 
-machine any_all_prefix_loop(
-    rd: @RootDestinations,
-    path: DestPath,
-    prefix_len: u64,
-    limit: u64
+machine overlaps_strict_path(
+    writes: DestinationWrites,
+    strong: bool
 ) -> bool
-    requires prefix_len <= limit && limit <= RD_MAX_SEGMENTS
     reaches none
-    terminates by limit - prefix_len
 {
-    match prefix_len < limit {
-        true ->
-            match dest_all_contains(rd, dest_path_prefix(path, prefix_len)) {
-                true -> true,
-                false -> any_all_prefix_loop(rd, path, prefix_len + 1u64, limit)
-            },
-        false -> false
+    match writes {
+        DestinationWrites::Strong { parameter as existing } -> true,
+        DestinationWrites::Weak { parameters as weak } -> strong
     }
 }
 
-machine any_strong_prefix_loop(
-    rd: @RootDestinations,
-    path: DestPath,
-    prefix_len: u64,
-    limit: u64
-) -> bool
-    requires prefix_len <= limit && limit <= RD_MAX_SEGMENTS
-    reaches none
-    terminates by limit - prefix_len
-{
-    match prefix_len < limit {
-        true ->
-            match dest_strong_contains(rd, dest_path_prefix(path, prefix_len)) {
-                true -> true,
-                false -> any_strong_prefix_loop(rd, path, prefix_len + 1u64, limit)
-            },
-        false -> false
-    }
-}
-
+// Pass the active prefix of one root's rows. Exact matches can be selected
+// alternatives of the same parameter. Strict overlaps allow only weak writes.
 public machine root_destinations_accepts(
-    rd: @RootDestinations,
+    rows: @[Destination],
     path: DestPath,
     strong: bool,
     parameter: u64
 ) -> bool
     reaches none
 {
-    let a_len: u64 = rd.all_len;
-    let s_len: u64 = rd.strong_len;
-    transition a_len <= RD_MAX_ENTRIES && s_len <= RD_MAX_ENTRIES {
-        true -> {
-            let exact_pos: u64 = dest_all_lower_bound(@rd.all[0u64..a_len], 0u64, a_len, path);
-            let exact_hit: bool = match exact_pos < a_len {
-                true -> dest_path_cmp(rd.all[exact_pos].path, path) == 0i8,
-                _ -> false
+    let position: u64 = lower_bound(rows, 0u64, rows.length, path);
+    transition {
+        path.len > RD_MAX_SEGMENTS -> false,
+        ancestor_conflict(rows, path, strong, 0u64) -> false,
+        position < rows.length && dest_path_cmp(rows[position].path, path) == 0i8 -> {
+            let current: DestinationWrites = rows[position].writes;
+            let compatible: bool = match current {
+                DestinationWrites::Strong { parameter as existing } -> !strong && existing == parameter,
+                DestinationWrites::Weak { parameters as weak } -> !strong || !weak_params_has_other_than(weak, parameter)
             };
-            let exact_ok: bool = match exact_hit {
-                true -> {
-                    let entry: DestEntry = rd.all[exact_pos].entry;
-                    match strong {
-                        true -> !entry.has_strong && !weak_params_has_other_than(entry.weak, parameter),
-                        false -> !entry.has_strong || entry.strong_param == parameter
-                    }
-                },
-                false -> true
-            };
-            transition exact_ok {
-                false -> false,
-                true -> {
-                    let p_len: u64 = match path.len > RD_MAX_SEGMENTS {
-                        true -> RD_MAX_SEGMENTS,
-                        false -> path.len
-                    };
-                    transition strong {
-                        true -> {
-                            transition any_all_prefix_loop(rd, path, 0u64, p_len) {
-                                true -> false,
-                                false -> {
-                                    let next_idx: u64 = match exact_hit && exact_pos < a_len {
-                                        true -> exact_pos + 1u64,
-                                        false -> exact_pos
-                                    };
-                                    match next_idx < a_len {
-                                        true -> !dest_path_starts_with(rd.all[next_idx].path, path),
-                                        _ -> true
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition any_strong_prefix_loop(rd, path, 0u64, p_len) {
-                                true -> false,
-                                false -> {
-                                    let s_pos: u64 = dest_strong_lower_bound(@rd.strong_only[0u64..s_len], 0u64, s_len, path);
-                                    let s_hit: bool = match s_pos < s_len {
-                                        true -> dest_path_cmp(rd.strong_only[s_pos], path) == 0i8,
-                                        _ -> false
-                                    };
-                                    let next_s: u64 = match s_hit && s_pos < s_len {
-                                        true -> s_pos + 1u64,
-                                        false -> s_pos
-                                    };
-                                    match next_s < s_len {
-                                        true -> !dest_path_starts_with(rd.strong_only[next_s], path),
-                                        _ -> true
-                                    }
-                                }
-                            }
-                        }
-                    }
+            compatible && !descendant_conflict(rows, path, strong, position + 1u64)
+        },
+        _ -> {
+            !descendant_conflict(rows, path, strong, position)
+        }
+    }
+
+    machine ancestor_conflict(
+        rows: @[Destination],
+        path: DestPath,
+        strong: bool,
+        length: u64
+    ) -> bool
+        requires length <= path.len
+        reaches none
+        terminates by path.len - length
+    {
+        transition length < path.len {
+            false -> false,
+            true -> {
+                let prefix: DestPath = dest_path_prefix(path, length);
+                let position: u64 = lower_bound(rows, 0u64, rows.length, prefix);
+                transition position < rows.length && dest_path_cmp(rows[position].path, prefix) == 0i8 && overlaps_strict_path(rows[position].writes, strong) {
+                    true -> true,
+                    false -> ancestor_conflict(rows, path, strong, length + 1u64)
                 }
             }
-        },
-        _ -> false
+        }
+    }
+
+    // Descendants are contiguous. Skip weak children until a strong child
+    // conflicts or the first unrelated path ends the range.
+    machine descendant_conflict(
+        rows: @[Destination],
+        path: DestPath,
+        strong: bool,
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        reaches none
+        terminates by rows.length - index
+    {
+        transition index < rows.length && dest_path_starts_with(rows[index].path, path) {
+            false -> false,
+            true ->
+                match overlaps_strict_path(rows[index].writes, strong) {
+                    true -> true,
+                    false -> descendant_conflict(rows, path, strong, index + 1u64)
+                }
+        }
     }
 }
