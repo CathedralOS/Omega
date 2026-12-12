@@ -1,0 +1,112 @@
+use dynamic_elf.omg as delf;
+
+public trait DynamicElfTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_requested_check(
+) -> |delf|::RequestedDynamicElfCheck {
+    |delf|::RequestedDynamicElfCheck {
+        artifact_object_format: |delf|::OBJECT_FORMAT_ELF,
+        normalized_import_count: 2u64,
+        artifact_matches: true,
+        emission: |delf|::DynamicElfEmissionCheck {
+            fragment_replay_valid: true,
+            entry_preparation_valid: true,
+            target_check: |delf|::DynamicElfTargetCheck {
+                artifact_target_id: 1u32,
+                image_target_id: 1u32,
+                object_format: |delf|::OBJECT_FORMAT_ELF,
+                architecture: |delf|::ARCH_X86_64
+            },
+            terminal_image_valid: true,
+            entry_image_build_valid: true,
+            replayed_image_matches: true,
+            replayed_symbol_digest: 99123u64,
+            admitted_symbol_digest: 99123u64
+        }
+    }
+}
+
+public machine test_requested_dynamic_elf_custody_positive_and_negative_twins()
+    satisfies DynamicElfTests::run
+    crashes? Trap
+{
+    assert_true(|delf|::require_ordinary_image_root(false) == |delf|::STATUS_OK);
+    assert_true(|delf|::require_ordinary_image_root(true) == |delf|::STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN);
+
+    let ok_check: |delf|::RequestedDynamicElfCheck = valid_requested_check();
+    assert_true(|delf|::validate_requested_dynamic_elf_image(ok_check) == |delf|::STATUS_OK);
+
+    // AArch64 ELF also accepted
+    let arm64_target: |delf|::DynamicElfTargetCheck = |delf|::DynamicElfTargetCheck {
+        artifact_target_id: 2u32,
+        image_target_id: 2u32,
+        object_format: |delf|::OBJECT_FORMAT_ELF,
+        architecture: |delf|::ARCH_AARCH64
+    };
+    assert_true(|delf|::validate_dynamic_elf_target(arm64_target) == |delf|::STATUS_OK);
+
+    // Wasm architecture rejected
+    let wasm_target: |delf|::DynamicElfTargetCheck = |delf|::DynamicElfTargetCheck {
+        artifact_target_id: 2u32,
+        image_target_id: 2u32,
+        object_format: |delf|::OBJECT_FORMAT_ELF,
+        architecture: |delf|::ARCH_WASM32
+    };
+    assert_true(|delf|::validate_dynamic_elf_target(wasm_target) == |delf|::STATUS_TARGET_MISMATCH);
+
+    // Empty imports or non-ELF object format rejected
+    let no_imports: |delf|::RequestedDynamicElfCheck = |delf|::RequestedDynamicElfCheck {
+        artifact_object_format: |delf|::OBJECT_FORMAT_ELF,
+        normalized_import_count: 0u64,
+        artifact_matches: true,
+        emission: ok_check.emission
+    };
+    assert_true(|delf|::validate_requested_dynamic_elf_image(no_imports) == |delf|::STATUS_REQUIRES_NORMALIZED_ELF_IMPORTS);
+
+    // Symbol digest mismatch rejected
+    let bad_digest_emission: |delf|::DynamicElfEmissionCheck = |delf|::DynamicElfEmissionCheck {
+        fragment_replay_valid: true,
+        entry_preparation_valid: true,
+        target_check: ok_check.emission.target_check,
+        terminal_image_valid: true,
+        entry_image_build_valid: true,
+        replayed_image_matches: true,
+        replayed_symbol_digest: 99123u64,
+        admitted_symbol_digest: 99124u64
+    };
+    let bad_digest: |delf|::RequestedDynamicElfCheck = |delf|::RequestedDynamicElfCheck {
+        artifact_object_format: |delf|::OBJECT_FORMAT_ELF,
+        normalized_import_count: 2u64,
+        artifact_matches: true,
+        emission: bad_digest_emission
+    };
+    assert_true(|delf|::validate_requested_dynamic_elf_image(bad_digest) == |delf|::STATUS_REPLAYED_IMAGE_MISMATCH);
+}
+
+public machine test_dynamic_elf_orchestration_owner_attribution()
+    satisfies DynamicElfTests::run
+    crashes? Trap
+{
+    assert_true(|delf|::dynamic_elf_orchestration_owner(true, true, true, true, true) == |delf|::ORCHESTRATION_OWNER_PRODUCTION_BRIDGE);
+    assert_true(|delf|::dynamic_elf_orchestration_owner(false, false, true, true, true) == |delf|::ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP);
+    assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, false, true, true) == |delf|::ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP);
+    assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, true, false, true) == |delf|::ORCHESTRATION_OWNER_ELF);
+    assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, true, true, false) == |delf|::ORCHESTRATION_OWNER_PRODUCTION_BRIDGE);
+}

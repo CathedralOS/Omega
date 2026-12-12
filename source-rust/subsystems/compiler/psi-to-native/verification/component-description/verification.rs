@@ -809,12 +809,15 @@ fn check_providers(
         .iter()
         .map(String::as_str)
         .collect();
-    called.sort_unstable();
+    if called.len() > 1 && !called.is_sorted() {
+        called.sort_unstable();
+    }
     called.dedup();
-    let mut claimed_requirements: Vec<&str> = Vec::new();
-    let mut seen_plan_digests: Vec<[u8; 32]> = Vec::with_capacity(description.providers.len());
+    let mut claimed_requirements: FlatUniqueSet<&str> = FlatUniqueSet::with_capacity(called.len());
+    let mut seen_plan_digests: FlatUniqueSet<[u8; 32]> =
+        FlatUniqueSet::with_capacity(description.providers.len());
     for provider in &description.providers {
-        if !insert_unique_sorted(&mut seen_plan_digests, provider.plan_digest) {
+        if !seen_plan_digests.insert(provider.plan_digest) {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                 "two retained providers share one plan digest",
             ));
@@ -832,7 +835,9 @@ fn check_providers(
         let plan = ProviderPlanInput::read(&provider.plan_input, &provider.plan_digest)
             .map_err(ComponentVerificationRejection::InconsistentProviderClosure)?;
         let mut planned: Vec<&str> = plan.rows.iter().map(|row| row.requirement).collect();
-        planned.sort_unstable();
+        if planned.len() > 1 && !planned.is_sorted() {
+            planned.sort_unstable();
+        }
         planned.dedup();
         if provider
             .requirement_identities
@@ -874,7 +879,7 @@ fn check_providers(
                     requirement.to_owned(),
                 ));
             }
-            if !insert_unique_sorted(&mut claimed_requirements, requirement) {
+            if !claimed_requirements.insert(requirement) {
                 return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                     "two providers claim the same requirement",
                 ));
@@ -889,16 +894,96 @@ fn check_providers(
     Ok(())
 }
 
-fn insert_unique_sorted<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
-    if sorted.last().is_some_and(|last| *last < value) {
-        sorted.push(value);
-        return true;
+struct FnvHasher(u64);
+
+impl std::hash::Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 33)
     }
-    match sorted.binary_search(&value) {
-        Ok(_) => false,
-        Err(slot) => {
-            sorted.insert(slot, value);
-            true
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+struct FlatUniqueSet<T> {
+    entries: Vec<T>,
+    buckets: Vec<usize>,
+}
+
+impl<T: Ord + Eq + std::hash::Hash> FlatUniqueSet<T> {
+    const EMPTY: usize = usize::MAX;
+
+    fn with_capacity(expected_len: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(expected_len),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_value(value: &T) -> usize {
+        use std::hash::Hasher;
+        let mut hasher = FnvHasher(0xcbf2_9ce4_8422_2325);
+        value.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_value(entry) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, value: T) -> bool {
+        if self.buckets.is_empty() {
+            match self.entries.last() {
+                None => {
+                    self.entries.push(value);
+                    return true;
+                }
+                Some(last) if *last < value => {
+                    self.entries.push(value);
+                    return true;
+                }
+                Some(last) if *last == value => return false,
+                Some(_) => {
+                    let target_buckets = self
+                        .entries
+                        .capacity()
+                        .max(self.entries.len() + 1)
+                        .saturating_mul(2);
+                    self.rebuild_buckets(target_buckets);
+                }
+            }
+        } else if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_value(&value) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(value);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == value {
+                return false;
+            }
+            slot = (slot + 1) & mask;
         }
     }
 }
@@ -1171,11 +1256,12 @@ mod outgoing_premises {
         let sealed = check_outgoing(&description, &inventory).expect("sealed outgoing passes");
         assert_eq!(sealed, vec![(req_a, digest_second), (req_b, digest_first)]);
 
-        let mut seen = Vec::new();
-        assert!(insert_unique_sorted(&mut seen, 20u32));
-        assert!(insert_unique_sorted(&mut seen, 10u32));
-        assert!(insert_unique_sorted(&mut seen, 30u32));
-        assert!(!insert_unique_sorted(&mut seen, 20u32));
-        assert_eq!(seen, vec![10, 20, 30]);
+        let mut seen = FlatUniqueSet::with_capacity(4);
+        assert!(seen.insert(20u32));
+        assert!(seen.insert(10u32));
+        assert!(seen.insert(30u32));
+        assert!(!seen.insert(20u32));
+        assert!(!seen.insert(10u32));
+        assert_eq!(seen.entries.len(), 3);
     }
 }
