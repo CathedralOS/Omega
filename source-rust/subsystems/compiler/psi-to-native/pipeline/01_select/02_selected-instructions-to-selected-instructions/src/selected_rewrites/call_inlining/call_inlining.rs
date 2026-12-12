@@ -90,19 +90,20 @@ impl<K: Ord, V> FromIterator<(K, V)> for SortedMap<K, V> {
         if !entries.is_sorted_by(|(a, _), (b, _)| a <= b) {
             entries.sort_by(|(a, _), (b, _)| a.cmp(b));
         }
-        // Keep last value for any duplicate key, matching HashMap::from_iter.
-        if entries.windows(2).any(|w| w[0].0 == w[1].0) {
-            let mut deduped: Vec<(K, V)> = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
-                if let Some(last) = deduped.last_mut()
-                    && last.0 == k
-                {
-                    last.1 = v;
+        // Keep last value for any duplicate key, matching HashMap::from_iter, in place.
+        if entries.len() > 1 && entries.windows(2).any(|w| w[0].0 == w[1].0) {
+            let mut write = 0usize;
+            for read in 0..entries.len() {
+                if write > 0 && entries[write - 1].0 == entries[read].0 {
+                    entries.swap(write - 1, read);
                 } else {
-                    deduped.push((k, v));
+                    if write != read {
+                        entries.swap(write, read);
+                    }
+                    write += 1;
                 }
             }
-            entries = deduped;
+            entries.truncate(write);
         }
         Self { entries }
     }
@@ -575,26 +576,32 @@ fn compute_callee_cycles(
     callee: &SelectedFunction,
     index_by_id: &SortedMap<SelectedBlockId, usize>,
 ) -> Option<(Vec<usize>, Vec<bool>)> {
+    const UNVISITED: usize = usize::MAX;
     let n = callee.blocks.len();
     let mut pred_counts = vec![0usize; n];
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut edge_offsets = Vec::with_capacity(n + 1);
+    edge_offsets.push(0);
+    let mut edge_targets = Vec::with_capacity(n.saturating_mul(2));
     let mut has_self_loop = vec![false; n];
     for (src_idx, block) in callee.blocks.iter().enumerate() {
+        let row_start = edge_targets.len();
         for succ in terminator_successors(&block.terminator) {
             let &dst_idx = index_by_id.get(&succ.block)?;
             pred_counts[dst_idx] += 1;
             if dst_idx == src_idx {
                 has_self_loop[src_idx] = true;
-            } else if !adj[src_idx].contains(&dst_idx) {
-                adj[src_idx].push(dst_idx);
+            } else if !edge_targets[row_start..].contains(&dst_idx) {
+                edge_targets.push(dst_idx);
             }
         }
+        edge_offsets.push(edge_targets.len());
     }
 
     struct TarjanState<'a> {
-        adj: &'a [Vec<usize>],
-        index: usize,
-        indices: Vec<Option<usize>>,
+        edge_offsets: &'a [usize],
+        edge_targets: &'a [usize],
+        next_discovery: usize,
+        discovery_index: Vec<usize>,
         lowlink: Vec<usize>,
         on_stack: Vec<bool>,
         stack: Vec<usize>,
@@ -603,50 +610,56 @@ fn compute_callee_cycles(
     }
 
     fn strongconnect(v: usize, state: &mut TarjanState<'_>) {
-        let v_idx = state.index;
-        state.indices[v] = Some(v_idx);
+        let v_idx = state.next_discovery;
+        state.discovery_index[v] = v_idx;
         state.lowlink[v] = v_idx;
-        state.index += 1;
+        state.next_discovery += 1;
         state.stack.push(v);
         state.on_stack[v] = true;
-        for &w in &state.adj[v] {
-            if state.indices[w].is_none() {
+        let edge_range = state.edge_offsets[v]..state.edge_offsets[v + 1];
+        for edge_pos in edge_range {
+            let w = state.edge_targets[edge_pos];
+            let w_discovery = state.discovery_index[w];
+            if w_discovery == UNVISITED {
                 strongconnect(w, state);
                 state.lowlink[v] = state.lowlink[v].min(state.lowlink[w]);
             } else if state.on_stack[w] {
-                state.lowlink[v] = state.lowlink[v].min(state.indices[w].unwrap());
+                state.lowlink[v] = state.lowlink[v].min(w_discovery);
             }
         }
         if state.lowlink[v] == v_idx {
-            let mut scc = Vec::new();
-            while let Some(w) = state.stack.pop() {
+            let mut scc_start = state.stack.len();
+            while scc_start > 0 {
+                scc_start -= 1;
+                let w = state.stack[scc_start];
                 state.on_stack[w] = false;
-                scc.push(w);
                 if w == v {
                     break;
                 }
             }
-            let cyclic = scc.len() > 1 || (scc.len() == 1 && state.has_self_loop[scc[0]]);
-            if cyclic {
-                for w in scc {
+            let scc_slice = &state.stack[scc_start..];
+            if scc_slice.len() > 1 || (scc_slice.len() == 1 && state.has_self_loop[scc_slice[0]]) {
+                for &w in scc_slice {
                     state.in_cycle[w] = true;
                 }
             }
+            state.stack.truncate(scc_start);
         }
     }
 
     let mut state = TarjanState {
-        adj: &adj,
-        index: 0,
-        indices: vec![None; n],
+        edge_offsets: &edge_offsets,
+        edge_targets: &edge_targets,
+        next_discovery: 0,
+        discovery_index: vec![UNVISITED; n],
         lowlink: vec![0; n],
         on_stack: vec![false; n],
-        stack: Vec::new(),
+        stack: Vec::with_capacity(n.min(64)),
         in_cycle: vec![false; n],
         has_self_loop: &has_self_loop,
     };
     for v in 0..n {
-        if state.indices[v].is_none() {
+        if state.discovery_index[v] == UNVISITED {
             strongconnect(v, &mut state);
         }
     }
@@ -690,15 +703,13 @@ fn check_inline_eligibility(
     call_site_id: u32,
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
+    if !callee.normalized_foreign_calls.is_empty()
+        || !callee.boundary_settlements.is_empty()
+        || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
+    {
+        return None;
+    }
     let callee_inst_count = total_instructions(callee);
-    let callee_local_bytes: u64 = callee
-        .local_storage_slots
-        .iter()
-        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
-    let caller_local_bytes: u64 = caller
-        .local_storage_slots
-        .iter()
-        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
     let is_small_leaf = callee.calls.is_empty()
         && callee_inst_count <= SMALL_LEAF_CALLEE_INSTRUCTIONS
         && callee.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS;
@@ -708,11 +719,22 @@ fn check_inline_eligibility(
         MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
     };
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
-        || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
         || total_instructions(caller) + callee_inst_count > caller_inst_limit
     {
         return None;
     }
+    let callee_local_bytes: u64 = callee
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let caller_local_bytes: u64 = caller
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
+        .checked_sub(caller_local_bytes)?
+        .min(MAX_INLINED_CALLEE_LOCAL_BYTES)
+        .checked_sub(callee_local_bytes)?;
     if callee_has_byte_literal(callee) {
         let total_growth = callee_inst_count.saturating_mul(callee_call_count.max(1));
         let allowed = callee.calls.is_empty()
@@ -728,13 +750,6 @@ fn check_inline_eligibility(
         if !allowed {
             return None;
         }
-    }
-    let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
-        .checked_sub(caller_local_bytes)?
-        .min(MAX_INLINED_CALLEE_LOCAL_BYTES)
-        .checked_sub(callee_local_bytes)?;
-    if !callee.normalized_foreign_calls.is_empty() || !callee.boundary_settlements.is_empty() {
-        return None;
     }
 
     let caller_block = &caller.blocks[caller_block_idx];
@@ -794,6 +809,19 @@ fn check_inline_eligibility(
     let CallSiteOwner::Operation(call_op) = contract.owner else {
         return None;
     };
+    // Keep calls un-inlined when a foreign call reads their scalar result via a durable home;
+    // Stage 09 (`scalar_call_result_producer`) checks that `call_op` stays in `caller.calls`.
+    if caller.normalized_foreign_calls.iter().any(|record| {
+        record.call.scalar_arguments.iter().any(|argument| {
+            matches!(
+                argument.source,
+                target_vocabulary::TargetUnitScalarArgumentSource::Home(home)
+                    if home.defining_operation == call_op
+            )
+        })
+    }) {
+        return None;
+    }
     // Collect stack-passed outgoing arguments for this call and check all caller uses.
     let call_site = semantic_vocabulary::InvocationSite::Operation(call_op);
     // Guard against inlining a call whose `call_op` is already shared with another remaining
@@ -905,19 +933,6 @@ fn check_inline_eligibility(
             | SelectedMemoryAccessRole::AddressLocal { .. } => true,
         });
     if !caller_inst_outgoing_ok || !caller_mem_outgoing_ok {
-        return None;
-    }
-    // Keep calls un-inlined when a foreign call reads their scalar result via a durable home;
-    // Stage 09 (`scalar_call_result_producer`) checks that `call_op` stays in `caller.calls`.
-    if caller.normalized_foreign_calls.iter().any(|record| {
-        record.call.scalar_arguments.iter().any(|argument| {
-            matches!(
-                argument.source,
-                target_vocabulary::TargetUnitScalarArgumentSource::Home(home)
-                    if home.defining_operation == call_op
-            )
-        })
-    }) {
         return None;
     }
 
@@ -1192,15 +1207,15 @@ fn check_inline_eligibility(
                     }
                 }
             }
-            let target_param_set: SortedSet<VirtualRegisterId> = block_params[target_idx]
-                .iter()
-                .map(|&r_idx| callee.virtual_registers[r_idx].id)
-                .collect();
-            if seen_params.len() != target_param_set.len() {
+            let target_params = &block_params[target_idx];
+            if seen_params.len() != target_params.len() {
                 return None;
             }
             for &(argument, parameter) in &transfers {
-                if !target_param_set.contains(&parameter) {
+                if !target_params
+                    .iter()
+                    .any(|&r_idx| callee.virtual_registers[r_idx].id == parameter)
+                {
                     return None;
                 }
                 let arg_reg = callee.virtual_registers.get(argument.0 as usize)?;
@@ -1565,19 +1580,19 @@ fn apply_inline(
     let tail_return_edge = plan.tail_return_edge;
 
     // 1. Add mapped local storage slots, outgoing-arg slots, and multi-pred join slots to caller.
-    let mut new_slots: Vec<SelectedLocalStorageSlot> = callee
+    caller
         .local_storage_slots
-        .iter()
-        .map(|slot| SelectedLocalStorageSlot {
+        .reserve(callee.local_storage_slots.len() + plan.extra_inlined_slots.len());
+    for slot in &callee.local_storage_slots {
+        caller.local_storage_slots.push(SelectedLocalStorageSlot {
             id: plan.slot_map[&slot.id],
             byte_size: slot.byte_size,
             alignment: slot.alignment,
-        })
-        .collect();
-    for (_, slot) in &plan.extra_inlined_slots {
-        new_slots.push(slot.clone());
+        });
     }
-    caller.local_storage_slots.append(&mut new_slots);
+    for (_, slot) in &plan.extra_inlined_slots {
+        caller.local_storage_slots.push(slot.clone());
+    }
 
     // 1b. Rewrite stack-passed outgoing arguments for this call site into local inlined slots.
     if !plan.outgoing_map.is_empty() {
@@ -1647,6 +1662,9 @@ fn apply_inline(
 
     // 2. Allocate fresh virtual registers for all callee registers in caller.
     let reg_base = caller.virtual_registers.len() as u32;
+    caller
+        .virtual_registers
+        .reserve(callee.virtual_registers.len());
     let mut param_source_values: SortedMap<VirtualRegisterId, semantic_vocabulary::ValueId> =
         SortedMap::new();
     for (idx, reg) in callee.virtual_registers.iter().enumerate() {
