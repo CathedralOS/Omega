@@ -84,10 +84,26 @@ public machine test_byte_slice_array_alias_plan()
     require_true(alias.sequence_place_id == 2u32 && alias.base_offset == 12u32);
     require_true(matched_ops[0u64] == 100u32 && matched_ops[3u64] == 103u32);
 
-    // Non-consecutive offset rejects alias.
+    // Candidate shape gate rejects non-u8 / misaligned / mismatched-size arrays.
+    require_true(|svt|::is_byte_slice_array_candidate_shape(4u64, true, 4u64, 1u64));
+    require_true(!|svt|::is_byte_slice_array_candidate_shape(0u64, true, 0u64, 1u64));
+    require_true(!|svt|::is_byte_slice_array_candidate_shape(4u64, false, 4u64, 1u64));
+    require_true(!|svt|::is_byte_slice_array_candidate_shape(4u64, true, 8u64, 1u64));
+    require_true(!|svt|::is_byte_slice_array_candidate_shape(4u64, true, 4u64, 4u64));
+
+    // Binary-search matcher agrees identically on sorted block reads.
+    mutable sorted_matched_ops: [u32; 4];
+    let sorted_alias: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads_sorted(@elements[..], @reads[..], @mutable sorted_matched_ops[..]);
+    require_true(sorted_alias.matched);
+    require_true(sorted_alias.sequence_place_id == 2u32 && sorted_alias.base_offset == 12u32);
+    require_true(sorted_matched_ops[0u64] == 100u32 && sorted_matched_ops[3u64] == 103u32);
+
+    // Non-consecutive offset rejects alias in both linear and sorted matchers.
     reads[2u64].constant_offset = 19u64;
     let mismatch: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@elements[..], @reads[..], @mutable matched_ops[..]);
     require_true(!mismatch.matched);
+    let sorted_mismatch: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads_sorted(@elements[..], @reads[..], @mutable sorted_matched_ops[..]);
+    require_true(!sorted_mismatch.matched);
 }
 
 public machine test_required_values_bitset_and_elidability()

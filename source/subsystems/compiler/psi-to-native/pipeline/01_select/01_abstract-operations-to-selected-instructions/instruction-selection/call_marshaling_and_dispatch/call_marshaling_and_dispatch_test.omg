@@ -328,3 +328,26 @@ public machine test_scalar_and_structural_call_arguments()
     let empty_res: |cmd|::OrderedOperandsResult = |args|::register_ordered_operands_fast(@id_order[..], @id_ops[0u64..0u64], @mutable fast_out[..]);
     assert_true(empty_res.ok && empty_res.count == 0u64);
 }
+
+public machine test_aggregate_return_routing_and_slot_validation()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    assert_true(|cmd|::check_unit_call_result_length(2u64, 2u64));
+    assert_true(!|cmd|::check_unit_call_result_length(2u64, 1u64));
+
+    // Empty return skips local slot and pointer/fragment checks.
+    assert_true(|cmd|::validate_aggregate_return_local_slot(true, true, true, 0u64, false, true) == |cmd|::LOCAL_SLOT_DECISION_NONE);
+    assert_true(|cmd|::validate_aggregate_return_local_slot(false, true, true, 1u64, false, true) == |cmd|::LOCAL_SLOT_DECISION_USE_SLOT);
+    assert_true(|cmd|::validate_aggregate_return_local_slot(false, true, true, 0u64, true, false) == |cmd|::LOCAL_SLOT_DECISION_ERROR);
+    assert_true(|cmd|::validate_aggregate_return_local_slot(false, true, true, 2u64, true, false) == |cmd|::LOCAL_SLOT_DECISION_ERROR);
+    assert_true(|cmd|::validate_aggregate_return_local_slot(false, true, false, 0u64, true, true) == |cmd|::LOCAL_SLOT_DECISION_NONE);
+    assert_true(|cmd|::validate_aggregate_return_local_slot(false, true, false, 0u64, false, true) == |cmd|::LOCAL_SLOT_DECISION_ERROR);
+    assert_true(|cmd|::validate_aggregate_return_local_slot(false, true, false, 0u64, false, false) == |cmd|::LOCAL_SLOT_DECISION_NONE);
+
+    // Aggregate return kind classification.
+    assert_true(|cmd|::classify_aggregate_return_kind(true, true, false, false) == |cmd|::AGGREGATE_RETURN_UNIT);
+    assert_true(|cmd|::classify_aggregate_return_kind(false, true, true, false) == |cmd|::AGGREGATE_RETURN_INDIRECT);
+    assert_true(|cmd|::classify_aggregate_return_kind(false, false, false, true) == |cmd|::AGGREGATE_RETURN_SCALAR);
+    assert_true(|cmd|::classify_aggregate_return_kind(false, false, true, true) == |cmd|::AGGREGATE_RETURN_AGGREGATE);
+}

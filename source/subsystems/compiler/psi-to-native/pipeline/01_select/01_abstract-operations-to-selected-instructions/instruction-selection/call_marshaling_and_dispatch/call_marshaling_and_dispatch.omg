@@ -26,6 +26,15 @@ public const RESULT_INTEGER_CARRIER: u64 = 4u64;
 public const CALL_KIND_UNIT: u64 = 0u64;
 public const CALL_KIND_AGGREGATE: u64 = 1u64;
 
+public const AGGREGATE_RETURN_INDIRECT: u64 = 0u64;
+public const AGGREGATE_RETURN_UNIT: u64 = 1u64;
+public const AGGREGATE_RETURN_SCALAR: u64 = 2u64;
+public const AGGREGATE_RETURN_AGGREGATE: u64 = 3u64;
+
+public const LOCAL_SLOT_DECISION_NONE: u64 = 0u64;
+public const LOCAL_SLOT_DECISION_USE_SLOT: u64 = 1u64;
+public const LOCAL_SLOT_DECISION_ERROR: u64 = 2u64;
+
 public data ArgRegPair [copy] {
     arg_index: u64;
     vreg: u64;
@@ -223,8 +232,64 @@ public machine can_retain_direct_fragments(
     is_view_descriptor: bool,
     is_fragment_eligible: bool
 ) -> bool {
-    !has_scalar_reference && location_count > 0u64 && location_count == result_reg_count && !is_vector128 && direct_fragments && !has_claims && !has_qualifications
-        && is_unrestricted_or_affine && !is_view_descriptor && is_fragment_eligible
+    !has_scalar_reference && location_count > 0u64 && location_count == result_reg_count && !is_vector128 && !has_claims && !has_qualifications
+        && is_unrestricted_or_affine && is_fragment_eligible && direct_fragments && !is_view_descriptor
+}
+
+public machine check_unit_call_result_length(
+    location_count: u64,
+    result_register_count: u64
+) -> bool {
+    location_count == result_register_count
+}
+
+// Mirrors `aggregate_return::build` single-pass local-slot / backing validation
+// with O(1) short-circuit on empty aggregate returns.
+public machine validate_aggregate_return_local_slot(
+    empty_return: bool,
+    has_candidate_slot: bool,
+    matching_slot_id_present: bool,
+    matching_shape_count: u64,
+    has_pointer_or_fragment: bool,
+    require_backing_when_missing: bool
+) -> u64 {
+    match empty_return || !has_candidate_slot {
+        true -> LOCAL_SLOT_DECISION_NONE,
+        false ->
+            match matching_slot_id_present {
+                true ->
+                    match matching_shape_count == 1u64 {
+                        true -> LOCAL_SLOT_DECISION_USE_SLOT,
+                        false -> LOCAL_SLOT_DECISION_ERROR
+                    },
+                false ->
+                    match require_backing_when_missing && !has_pointer_or_fragment {
+                        true -> LOCAL_SLOT_DECISION_ERROR,
+                        false -> LOCAL_SLOT_DECISION_NONE
+                    }
+            }
+    }
+}
+
+// Mirrors `aggregate_return::build` return instruction routing.
+public machine classify_aggregate_return_kind(
+    empty_return: bool,
+    is_indirect: bool,
+    has_return_aggregate_keys: bool,
+    is_single_i64_register_shape: bool
+) -> u64 {
+    match empty_return {
+        true -> AGGREGATE_RETURN_UNIT,
+        false ->
+            match is_indirect {
+                true -> AGGREGATE_RETURN_INDIRECT,
+                false ->
+                    match !has_return_aggregate_keys && is_single_i64_register_shape {
+                        true -> AGGREGATE_RETURN_SCALAR,
+                        false -> AGGREGATE_RETURN_AGGREGATE
+                    }
+            }
+    }
 }
 
 machine shift_right_loop(
