@@ -1,0 +1,171 @@
+// Parity and behavioral tests for `stage07_accepted_production`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs`.
+
+use accepted_production.omg as accepted;
+
+public data Trap {}
+
+public trait Stage07AcceptedProductionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_requirement_review_partition_and_agreement()
+    satisfies Stage07AcceptedProductionTests::run
+    crashes? Trap
+{
+    mutable rows: [|accepted|::RequirementReviewRow; 16];
+    let decl_a: |accepted|::SymbolKey = |accepted|::SymbolKey { arena_index: 2u64, generation: 1u64 };
+    let decl_b: |accepted|::SymbolKey = |accepted|::SymbolKey { arena_index: 5u64, generation: 1u64 };
+    let decl_missing: |accepted|::SymbolKey = |accepted|::SymbolKey { arena_index: 9u64, generation: 1u64 };
+
+    rows[0u64] = |accepted|::RequirementReviewRow {
+        declaration: decl_b,
+        metadata_digest: 500u64,
+        is_error: false,
+        error_code: 0u64
+    };
+    rows[1u64] = |accepted|::RequirementReviewRow {
+        declaration: decl_a,
+        metadata_digest: 100u64,
+        is_error: false,
+        error_code: 0u64
+    };
+    rows[2u64] = |accepted|::RequirementReviewRow {
+        declaration: decl_b,
+        metadata_digest: 501u64,
+        is_error: false,
+        error_code: 0u64
+    };
+    rows[3u64] = |accepted|::RequirementReviewRow {
+        declaration: decl_a,
+        metadata_digest: 100u64,
+        is_error: false,
+        error_code: 0u64
+    };
+
+    assert_true(|accepted|::sort_requirement_reviews_guarded(@mutable rows[..], 4u64));
+    assert_true(!|accepted|::sort_requirement_reviews_guarded(@mutable rows[..], 4u64));
+
+    let agreed: |accepted|::RequirementReviewOutcome = |accepted|::lookup_requirement_review(@rows[..], 4u64, decl_a);
+    assert_true(agreed.status_code == 0u64 && agreed.metadata_digest == 100u64);
+
+    let competing: |accepted|::RequirementReviewOutcome = |accepted|::lookup_requirement_review(@rows[..], 4u64, decl_b);
+    assert_true(competing.status_code == 2u64);
+
+    let missing: |accepted|::RequirementReviewOutcome = |accepted|::lookup_requirement_review(@rows[..], 4u64, decl_missing);
+    assert_true(missing.status_code == 1u64);
+}
+
+public machine test_generic_reach_unique_origin_and_schema_index()
+    satisfies Stage07AcceptedProductionTests::run
+    crashes? Trap
+{
+    mutable all_origins: [|accepted|::StaticReachOriginRow; 16];
+    mutable entry_origins: [|accepted|::StaticReachOriginRow; 16];
+
+    all_origins[0u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 10u64,
+        requirement_machine: 30u64,
+        parameter_index: 2u64
+    };
+    all_origins[1u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 99u64,
+        requirement_machine: 20u64,
+        parameter_index: 7u64
+    };
+    all_origins[2u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 10u64,
+        requirement_machine: 20u64,
+        parameter_index: 1u64
+    };
+    all_origins[3u64] = |accepted|::StaticReachOriginRow {
+        owner_machine: 10u64,
+        requirement_machine: 30u64,
+        parameter_index: 3u64
+    };
+
+    let entry_count: u64 = |accepted|::collect_and_sort_entry_origins(@all_origins[..], 4u64, 10u64, @mutable entry_origins[..]);
+    assert_true(entry_count == 3u64);
+
+    let unique_origin: |accepted|::UniqueOriginLookup = |accepted|::find_unique_entry_origin(@entry_origins[..], entry_count, 20u64);
+    assert_true(unique_origin.status_code == 0u64 && unique_origin.parameter_index == 1u64);
+
+    let dup_origin: |accepted|::UniqueOriginLookup = |accepted|::find_unique_entry_origin(@entry_origins[..], entry_count, 30u64);
+    assert_true(dup_origin.status_code == 2u64);
+
+    mutable instances: [|accepted|::SchemaInstanceRow; 16];
+    let param_a: |accepted|::SymbolKey = |accepted|::SymbolKey { arena_index: 4u64, generation: 1u64 };
+    let param_b: |accepted|::SymbolKey = |accepted|::SymbolKey { arena_index: 3u64, generation: 1u64 };
+
+    instances[0u64] = |accepted|::SchemaInstanceRow {
+        parameter_symbol: param_a,
+        requirement_machine: 50u64,
+        member_id: 11u64,
+        instance_id: 101u64
+    };
+    instances[1u64] = |accepted|::SchemaInstanceRow {
+        parameter_symbol: param_b,
+        requirement_machine: 40u64,
+        member_id: 12u64,
+        instance_id: 102u64
+    };
+    instances[2u64] = |accepted|::SchemaInstanceRow {
+        parameter_symbol: param_a,
+        requirement_machine: 50u64,
+        member_id: 13u64,
+        instance_id: 103u64
+    };
+
+    assert_true(|accepted|::sort_schema_instances_guarded(@mutable instances[..], 3u64));
+    let unique_inst: |accepted|::UniqueSchemaInstanceLookup = |accepted|::find_unique_schema_instance(@instances[..], 3u64, param_b, 40u64);
+    assert_true(unique_inst.status_code == 0u64 && unique_inst.member_id == 12u64 && unique_inst.instance_id == 102u64);
+
+    let dup_inst: |accepted|::UniqueSchemaInstanceLookup = |accepted|::find_unique_schema_instance(@instances[..], 3u64, param_a, 50u64);
+    assert_true(dup_inst.status_code == 2u64);
+
+    mutable direct: [u64; 16];
+    direct[0u64] = 4u64;
+    direct[1u64] = 1u64;
+    direct[2u64] = 4u64;
+    direct[3u64] = 2u64;
+    let direct_count: u64 = |accepted|::canonicalize_direct_parameters(@mutable direct[..], 4u64);
+    assert_true(direct_count == 3u64 && direct[0u64] == 1u64 && direct[1u64] == 2u64 && direct[2u64] == 4u64);
+}
+
+public machine test_unsafe_service_identities_last_wins_and_lookup()
+    satisfies Stage07AcceptedProductionTests::run
+    crashes? Trap
+{
+    mutable identities: [|accepted|::UnsafeServiceIdentityRow; 16];
+    identities[0u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 300u64, atom_kind: 1u64 };
+    identities[1u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 100u64, atom_kind: 2u64 };
+    identities[2u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 300u64, atom_kind: 9u64 };
+    identities[3u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 200u64, atom_kind: 5u64 };
+
+    let unique_count: u64 = |accepted|::canonicalize_unsafe_service_identities(@mutable identities[..], 4u64);
+    assert_true(unique_count == 3u64);
+
+    let hit_overridden: |accepted|::UnsafeServiceLookup = |accepted|::lookup_unsafe_service_atom(@identities[..], unique_count, 300u64);
+    assert_true(hit_overridden.found && hit_overridden.atom_kind == 9u64);
+
+    let hit_middle: |accepted|::UnsafeServiceLookup = |accepted|::lookup_unsafe_service_atom(@identities[..], unique_count, 200u64);
+    assert_true(hit_middle.found && hit_middle.atom_kind == 5u64);
+
+    let missing: |accepted|::UnsafeServiceLookup = |accepted|::lookup_unsafe_service_atom(@identities[..], unique_count, 250u64);
+    assert_true(!missing.found);
+}

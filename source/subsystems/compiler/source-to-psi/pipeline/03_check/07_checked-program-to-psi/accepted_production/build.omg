@@ -1,0 +1,8 @@
+use accepted_production_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage07_accepted_production" };
+    _ = builder.tests.group::<|test|::Stage07AcceptedProductionTests::run>();
+}
