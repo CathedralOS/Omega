@@ -304,3 +304,178 @@ public machine admit_trivial_affine_local_ordinal(
 ) -> bool {
     declared_ordinal == lowered_unit_affine_count && record_field_count == 0u64
 }
+
+public data ControlFlowEdge [copy] {
+    predecessor_block: u32;
+    successor_block: u32;
+}
+
+public const NO_PREDECESSOR_BLOCK: u32 = 4294967295u32;
+
+// 1:1 port of `PredecessorGraph::build` in `atomic_events.rs`:
+// builds deduplicated flat CSR predecessor lists (edges grouped in ascending
+// `predecessor_block` order, deduplicating repeated edges from the same
+// predecessor to the same successor in O(1) via `last_seen_predecessor`).
+public machine build_dedup_predecessor_csr(
+    block_count: u64,
+    edges: @[ControlFlowEdge],
+    last_seen_predecessor: @mutable [u32],
+    counts_and_cursors: @mutable [u64],
+    offsets_out: @mutable [u64],
+    predecessors_out: @mutable [u32]
+) -> u64
+    requires block_count <= 4096u64
+        && block_count <= last_seen_predecessor.length
+        && block_count <= counts_and_cursors.length
+        && block_count < offsets_out.length
+        && edges.length <= predecessors_out.length
+        && edges.length <= 1048576u64
+{
+    reset_block_scratch(block_count, last_seen_predecessor, counts_and_cursors, 0u64);
+    let edge_total: u64 = count_unique_predecessors(block_count, edges, last_seen_predecessor, counts_and_cursors, 0u64, 0u64);
+    prefix_sum_predecessor_offsets(block_count, counts_and_cursors, offsets_out, 0u64, 0u64);
+    reset_last_seen_only(block_count, last_seen_predecessor, 0u64);
+    scatter_unique_predecessors(block_count, edges, last_seen_predecessor, counts_and_cursors, predecessors_out, 0u64);
+    edge_total
+
+    machine reset_block_scratch(
+        block_count: u64,
+        last_seen: @mutable [u32],
+        counts: @mutable [u64],
+        block_index: u64
+    )
+        requires block_count <= last_seen.length && block_count <= counts.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                last_seen[block_index] = NO_PREDECESSOR_BLOCK;
+                counts[block_index] = 0u64;
+                reset_block_scratch(block_count, last_seen, counts, block_index + 1u64)
+            }
+        }
+    }
+
+    machine reset_last_seen_only(
+        block_count: u64,
+        last_seen: @mutable [u32],
+        block_index: u64
+    )
+        requires block_count <= last_seen.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                last_seen[block_index] = NO_PREDECESSOR_BLOCK;
+                reset_last_seen_only(block_count, last_seen, block_index + 1u64)
+            }
+        }
+    }
+
+    machine count_unique_predecessors(
+        block_count: u64,
+        edges: @[ControlFlowEdge],
+        last_seen: @mutable [u32],
+        counts: @mutable [u64],
+        edge_index: u64,
+        unique_count: u64
+    ) -> u64
+        requires block_count <= last_seen.length
+            && block_count <= counts.length
+            && edge_index <= edges.length
+            && edges.length <= 1048576u64
+            && unique_count <= edge_index
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> unique_count,
+            true -> {
+                let edge: ControlFlowEdge = edges[edge_index];
+                let succ_index: u64 = edge.successor_block as u64;
+                match succ_index < block_count && last_seen[succ_index] != edge.predecessor_block {
+                    false -> count_unique_predecessors(block_count, edges, last_seen, counts, edge_index + 1u64, unique_count),
+                    true -> {
+                        last_seen[succ_index] = edge.predecessor_block;
+                        match counts[succ_index] < 1048576u64 {
+                            true -> {
+                                counts[succ_index] = counts[succ_index] + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        count_unique_predecessors(block_count, edges, last_seen, counts, edge_index + 1u64, unique_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_predecessor_offsets(
+        block_count: u64,
+        cursors: @mutable [u64],
+        offsets_out: @mutable [u64],
+        block_index: u64,
+        running_offset: u64
+    )
+        requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= 1048576u64
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+                offsets_out[block_count] = running_offset;
+            },
+            true -> {
+                let block_degree: u64 = cursors[block_index];
+                offsets_out[block_index] = running_offset;
+                cursors[block_index] = running_offset;
+                let next_offset: u64 = match block_degree <= 1048576u64 - running_offset {
+                    true -> running_offset + block_degree,
+                    false -> 1048576u64
+                };
+                prefix_sum_predecessor_offsets(block_count, cursors, offsets_out, block_index + 1u64, next_offset)
+            }
+        }
+    }
+
+    machine scatter_unique_predecessors(
+        block_count: u64,
+        edges: @[ControlFlowEdge],
+        last_seen: @mutable [u32],
+        cursors: @mutable [u64],
+        predecessors_out: @mutable [u32],
+        edge_index: u64
+    )
+        requires block_count <= last_seen.length && block_count <= cursors.length && edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {
+            },
+            true -> {
+                let edge: ControlFlowEdge = edges[edge_index];
+                let succ_index: u64 = edge.successor_block as u64;
+                match succ_index < block_count && last_seen[succ_index] != edge.predecessor_block {
+                    false -> {
+                    },
+                    true -> {
+                        last_seen[succ_index] = edge.predecessor_block;
+                        let write_slot: u64 = cursors[succ_index];
+                        match write_slot < predecessors_out.length {
+                            true -> {
+                                predecessors_out[write_slot] = edge.predecessor_block;
+                                cursors[succ_index] = write_slot + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                scatter_unique_predecessors(block_count, edges, last_seen, cursors, predecessors_out, edge_index + 1u64)
+            }
+        }
+    }
+}
