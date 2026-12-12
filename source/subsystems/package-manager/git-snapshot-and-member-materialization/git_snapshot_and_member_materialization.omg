@@ -70,16 +70,16 @@ machine cap_u64(
 machine check_dest_components_loop(
     kinds: @[u64; 8],
     count: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> true,
         false -> {
             transition (kinds[idx] == COMP_NORMAL) {
-                true -> check_dest_components_loop(kinds, count, idx + 1u64, rem - 1u64),
+                true -> check_dest_components_loop(kinds, count, idx + 1u64),
                 false -> false
             }
         }
@@ -91,7 +91,7 @@ public machine check_git_destination_components(
     raw_count: u64
 ) -> bool {
     let count: u64 = cap_u64(raw_count, 8u64);
-    check_dest_components_loop(kinds, count, 0u64, 8u64)
+    check_dest_components_loop(kinds, count, 0u64)
 }
 
 public machine snapshot_metadata_matches(
@@ -105,24 +105,39 @@ machine bsearch_u64_loop(
     arr: @[u64; 8],
     lo: u64,
     hi: u64,
-    target: u64,
-    rem: u64
+    target: u64
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    terminates by hi - lo
 {
-    transition (rem == 0u64 || lo >= hi || lo >= 8u64 || hi > 8u64) {
+    transition (lo >= hi || lo >= 8u64 || hi > 8u64) {
         true -> 8u64,
         false -> {
-            let mid: u64 = (lo + ((hi - lo) / 2u64)) & 7u64;
-            let val: u64 = arr[mid];
-            transition (val == target) {
-                true -> mid,
-                false -> {
-                    transition (val < target) {
-                        true -> bsearch_u64_loop(arr, mid + 1u64, hi, target, rem - 1u64),
-                        false -> bsearch_u64_loop(arr, lo, mid, target, rem - 1u64)
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (mid < 8u64) {
+                true -> {
+                    let val: u64 = arr[mid];
+                    transition (val == target) {
+                        true -> mid,
+                        false -> {
+                            transition (val < target) {
+                                true -> {
+                                    transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
+                                        true -> bsearch_u64_loop(arr, mid + 1u64, hi, target),
+                                        false -> 8u64
+                                    }
+                                },
+                                false -> {
+                                    transition (mid >= lo && mid - lo < hi - lo) {
+                                        true -> bsearch_u64_loop(arr, lo, mid, target),
+                                        false -> 8u64
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
+                },
+                false -> 8u64
             }
         }
     }
@@ -132,24 +147,39 @@ machine bsearch_leaf_loop(
     arr: @[ExpectedLeaf; 8],
     lo: u64,
     hi: u64,
-    target: u64,
-    rem: u64
+    target: u64
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    terminates by hi - lo
 {
-    transition (rem == 0u64 || lo >= hi || lo >= 8u64 || hi > 8u64) {
+    transition (lo >= hi || lo >= 8u64 || hi > 8u64) {
         true -> 8u64,
         false -> {
-            let mid: u64 = (lo + ((hi - lo) / 2u64)) & 7u64;
-            let val: u64 = arr[mid].path_id;
-            transition (val == target) {
-                true -> mid,
-                false -> {
-                    transition (val < target) {
-                        true -> bsearch_leaf_loop(arr, mid + 1u64, hi, target, rem - 1u64),
-                        false -> bsearch_leaf_loop(arr, lo, mid, target, rem - 1u64)
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (mid < 8u64) {
+                true -> {
+                    let val: u64 = arr[mid].path_id;
+                    transition (val == target) {
+                        true -> mid,
+                        false -> {
+                            transition (val < target) {
+                                true -> {
+                                    transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
+                                        true -> bsearch_leaf_loop(arr, mid + 1u64, hi, target),
+                                        false -> 8u64
+                                    }
+                                },
+                                false -> {
+                                    transition (mid >= lo && mid - lo < hi - lo) {
+                                        true -> bsearch_leaf_loop(arr, lo, mid, target),
+                                        false -> 8u64
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
+                },
+                false -> 8u64
             }
         }
     }
@@ -166,12 +196,12 @@ machine verify_shape_loop(
     seen_dirs_mask: u64,
     seen_leaves_mask: u64,
     matched_dirs: u64,
-    matched_leaves: u64,
-    rem: u64
+    matched_leaves: u64
 ) -> ShapeVerifyOutcome
-    terminates by rem
+    requires idx <= cap_count
+    terminates by cap_count - idx
 {
-    transition (rem == 0u64 || idx >= cap_count || idx >= 8u64) {
+    transition (idx >= cap_count || idx >= 8u64) {
         true -> {
             transition (matched_dirs == dir_count && matched_leaves == leaf_count) {
                 true -> ShapeVerifyOutcome {
@@ -190,7 +220,7 @@ machine verify_shape_loop(
             let node: CapturedNode = captured[idx];
             transition (node.kind == KIND_DIR) {
                 true -> {
-                    let pos: u64 = bsearch_u64_loop(expected_dirs, 0u64, dir_count, node.path_id, 8u64);
+                    let pos: u64 = bsearch_u64_loop(expected_dirs, 0u64, dir_count, node.path_id);
                     transition (pos >= dir_count || pos >= 8u64) {
                         true -> ShapeVerifyOutcome {
                                 status: SHAPE_ERR_UNDECLARED_DIR,
@@ -217,15 +247,14 @@ machine verify_shape_loop(
                                         seen_dirs_mask | bit,
                                         seen_leaves_mask,
                                         (matched_dirs & 255u64) + 1u64,
-                                        matched_leaves,
-                                        rem - 1u64
+                                        matched_leaves
                                     )
                             }
                         }
                     }
                 },
                 false -> {
-                    let pos: u64 = bsearch_leaf_loop(expected_leaves, 0u64, leaf_count, node.path_id, 8u64);
+                    let pos: u64 = bsearch_leaf_loop(expected_leaves, 0u64, leaf_count, node.path_id);
                     transition (node.kind == KIND_FILE) {
                         true -> {
                             transition (pos >= leaf_count || pos >= 8u64) {
@@ -264,8 +293,7 @@ machine verify_shape_loop(
                                                         seen_dirs_mask,
                                                         seen_leaves_mask | bit,
                                                         matched_dirs,
-                                                        (matched_leaves & 255u64) + 1u64,
-                                                        rem - 1u64
+                                                        (matched_leaves & 255u64) + 1u64
                                                     )
                                             }
                                         }
@@ -310,8 +338,7 @@ machine verify_shape_loop(
                                                         seen_dirs_mask,
                                                         seen_leaves_mask | bit,
                                                         matched_dirs,
-                                                        (matched_leaves & 255u64) + 1u64,
-                                                        rem - 1u64
+                                                        (matched_leaves & 255u64) + 1u64
                                                     )
                                             }
                                         }
@@ -337,7 +364,7 @@ public machine verify_captured_snapshot_shape(
     let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
     let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
     let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
-    verify_shape_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64)
+    verify_shape_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64)
 }
 
 public machine plan_git_snapshot_resolution(
@@ -420,17 +447,17 @@ machine find_dir_linear(
     expected_dirs: @[u64; 8],
     dir_count: u64,
     path_id: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= dir_count
+    terminates by dir_count - idx
 {
-    transition (rem == 0u64 || idx >= dir_count || idx >= 8u64) {
+    transition (idx >= dir_count || idx >= 8u64) {
         true -> 8u64,
         false -> {
             transition (expected_dirs[idx] == path_id) {
                 true -> idx,
-                false -> find_dir_linear(expected_dirs, dir_count, path_id, idx + 1u64, rem - 1u64)
+                false -> find_dir_linear(expected_dirs, dir_count, path_id, idx + 1u64)
             }
         }
     }
@@ -440,17 +467,17 @@ machine find_leaf_linear(
     expected_leaves: @[ExpectedLeaf; 8],
     leaf_count: u64,
     path_id: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= leaf_count
+    terminates by leaf_count - idx
 {
-    transition (rem == 0u64 || idx >= leaf_count || idx >= 8u64) {
+    transition (idx >= leaf_count || idx >= 8u64) {
         true -> 8u64,
         false -> {
             transition (expected_leaves[idx].path_id == path_id) {
                 true -> idx,
-                false -> find_leaf_linear(expected_leaves, leaf_count, path_id, idx + 1u64, rem - 1u64)
+                false -> find_leaf_linear(expected_leaves, leaf_count, path_id, idx + 1u64)
             }
         }
     }
@@ -482,12 +509,12 @@ machine verify_shape_cursor_loop(
     matched_dirs: u64,
     matched_leaves: u64,
     cursor_hits: u64,
-    fallback_searches: u64,
-    rem: u64
+    fallback_searches: u64
 ) -> CursorShapeOutcome
-    terminates by rem
+    requires idx <= cap_count
+    terminates by cap_count - idx
 {
-    transition (rem == 0u64 || idx >= cap_count || idx >= 8u64) {
+    transition (idx >= cap_count || idx >= 8u64) {
         true -> {
             transition (matched_dirs == dir_count && matched_leaves == leaf_count) {
                 true ->
@@ -517,7 +544,7 @@ machine verify_shape_cursor_loop(
                     let hit_cursor: bool = dir_cursor < dir_count && dir_cursor < 8u64 && expected_dirs[dir_cursor] == cap.path_id;
                     let pos: u64 = match hit_cursor {
                         true -> dir_cursor,
-                        false -> find_dir_linear(expected_dirs, dir_count, cap.path_id, 0u64, 8u64)
+                        false -> find_dir_linear(expected_dirs, dir_count, cap.path_id, 0u64)
                     };
                     let next_hits: u64 = match hit_cursor {
                         true -> inc_small(cursor_hits),
@@ -565,8 +592,7 @@ machine verify_shape_cursor_loop(
                                         inc_small(matched_dirs),
                                         matched_leaves,
                                         next_hits,
-                                        next_fallbacks,
-                                        rem - 1u64
+                                        next_fallbacks
                                     )
                             }
                         }
@@ -576,7 +602,7 @@ machine verify_shape_cursor_loop(
                     let hit_cursor: bool = leaf_cursor < leaf_count && leaf_cursor < 8u64 && expected_leaves[leaf_cursor].path_id == cap.path_id;
                     let pos: u64 = match hit_cursor {
                         true -> leaf_cursor,
-                        false -> find_leaf_linear(expected_leaves, leaf_count, cap.path_id, 0u64, 8u64)
+                        false -> find_leaf_linear(expected_leaves, leaf_count, cap.path_id, 0u64)
                     };
                     let next_hits: u64 = match hit_cursor {
                         true -> inc_small(cursor_hits),
@@ -648,8 +674,7 @@ machine verify_shape_cursor_loop(
                                                 matched_dirs,
                                                 inc_small(matched_leaves),
                                                 next_hits,
-                                                next_fallbacks,
-                                                rem - 1u64
+                                                next_fallbacks
                                             )
                                     }
                                 }
@@ -673,22 +698,5 @@ public machine verify_captured_snapshot_shape_with_cursor(
     let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
     let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
     let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
-    verify_shape_cursor_loop(
-        expected_dirs,
-        dir_count,
-        expected_leaves,
-        leaf_count,
-        captured,
-        cap_count,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        8u64
-    )
+    verify_shape_cursor_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
 }
