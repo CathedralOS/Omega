@@ -1624,14 +1624,6 @@ impl DescriptorResultSlot {
         found.then_some(true)
     }
 
-    pub(crate) fn merge(&mut self, other: Self) -> Option<()> {
-        if self.path != other.path {
-            return None;
-        }
-        self.origins.extend(other.origins);
-        Some(())
-    }
-
     pub(crate) fn visit<'a, Error>(
         &'a self,
         containing_type: StructuralTypeId,

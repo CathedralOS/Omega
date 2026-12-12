@@ -81,7 +81,49 @@ public machine call_boolean_input(
     }
 }
 
-// Each result slot is represented as a `(path_id, origin_mask)` pair.
+// The caller owns the path and gives each slot a bounded slice of the shared
+// origin table. A carried handle names an already checked element roster.
+public data ExportedResultSlot [copy] {
+    path_id: u64;
+    expected_type: u64;
+    origin_count: u64;
+}
+
+public data ResultOrigin [copy] {
+    case Invalid;
+    case Direct(handle: u64);
+    case Carried(handle: u64, roster_type: u64);
+}
+
+// Keep duplicates in return order. A failed append leaves the slot unchanged.
+public machine append_exported_result(
+    slot: @mutable ExportedResultSlot,
+    origins: @mutable [u64],
+    origin: ResultOrigin,
+    depth: u64
+) -> bool {
+    let handle: u64 = match origin {
+        ResultOrigin::Invalid -> 0u64,
+        ResultOrigin::Direct { handle as direct } -> direct,
+        ResultOrigin::Carried { handle as carried, roster_type as actual } -> {
+            match actual != 0u64 && actual == slot.expected_type {
+                true -> carried,
+                false -> 0u64
+            }
+        }
+    };
+    let count: u64 = slot.origin_count;
+    transition depth <= 64u64 && slot.path_id != 0u64 && handle != 0u64 && count < origins.length {
+        false -> false,
+        true -> {
+            origins[count] = handle;
+            slot.origin_count = count + 1u64;
+            true
+        }
+    }
+}
+
+// Specialization only needs the set of origins at each path.
 public data ResultSlotMask [copy] {
     path_id: u64;
     origin_mask: u64;

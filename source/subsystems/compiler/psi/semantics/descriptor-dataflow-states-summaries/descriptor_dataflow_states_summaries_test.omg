@@ -294,6 +294,29 @@ public machine test_selected_target_origins()
     assert_true(|ss|::selected_result_slot(slot(0u64, 1u64), @invalid[..], invocation, native_address).origin_mask == 1u64);
 }
 
+public machine test_exported_result_origins()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
+    mutable origins: [u64; 6] = [91u64, 12u64, 0u64, 0u64, 0u64, 92u64];
+    mutable result_slot: |ss|::ExportedResultSlot = |ss|::ExportedResultSlot { path_id: 5u64, expected_type: 3u64, origin_count: 1u64 };
+    let direct: |ss|::ResultOrigin = |ss|::ResultOrigin::Direct { handle: 17u64 };
+    let carried: |ss|::ResultOrigin = |ss|::ResultOrigin::Carried { handle: 41u64, roster_type: 3u64 };
+    let wrong_type: |ss|::ResultOrigin = |ss|::ResultOrigin::Carried { handle: 42u64, roster_type: 4u64 };
+    let absent: |ss|::ResultOrigin = |ss|::ResultOrigin::Direct { handle: 0u64 };
+    assert_true(!|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], wrong_type, 0u64));
+    assert_true(!|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], absent, 0u64));
+    assert_true(!|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], direct, 65u64));
+    assert_true(result_slot.origin_count == 1u64 && origins[2u64] == 0u64);
+    assert_true(|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], direct, 64u64));
+    assert_true(|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], carried, 1u64));
+    assert_true(|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], direct, 0u64));
+    assert_true(!|ss|::append_exported_result(@mutable result_slot, @mutable origins[1u64..5u64], direct, 0u64));
+    assert_true(result_slot.path_id == 5u64 && result_slot.origin_count == 4u64);
+    assert_true(origins[0u64] == 91u64 && origins[1u64] == 12u64 && origins[2u64] == 17u64);
+    assert_true(origins[3u64] == 41u64 && origins[4u64] == 17u64 && origins[5u64] == 92u64);
+}
+
 public machine test_export_rules()
     satisfies DescriptorDataflowStatesSummariesTests::run
     crashes? Trap
