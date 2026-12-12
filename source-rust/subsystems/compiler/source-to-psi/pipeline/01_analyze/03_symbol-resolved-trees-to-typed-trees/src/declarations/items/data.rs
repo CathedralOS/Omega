@@ -83,7 +83,10 @@ fn lower_data_definition_contents(
                     crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
                 )?;
                 }
-                let mut arguments = |span| {
+                let mut arguments = |span: arena::HandleSpan<_>| {
+                    if span.is_empty() {
+                        return Ok::<_, Diagnostic>(HandleSpan::empty());
+                    }
                     let arguments = lowerer
                         .source_trees
                         .child_type_references(span)
@@ -152,28 +155,36 @@ fn lower_data_definition_contents(
         members: HandleSpan::empty(),
     };
 
-    typed_data_definition.conformance_bounds =
-        crate::signatures::evidence::lower_conformance_bounds(
-            lowerer,
-            &data_definition.conformance_bounds,
-        )?;
-    let mut public = Vec::new();
-    let mut hidden = Vec::new();
-    for parameter in lowerer
-        .source_trees
-        .data_type_parameters(data_definition.type_parameters)
-    {
-        let target = if matches!(parameter.kind, resolved::data::TypeParameterKind::SomeType) {
-            &mut hidden
-        } else {
-            &mut public
-        };
-        target.push(lower_type_parameter(lowerer, parameter)?);
+    if !data_definition.conformance_bounds.is_empty() {
+        typed_data_definition.conformance_bounds =
+            crate::signatures::evidence::lower_conformance_bounds(
+                lowerer,
+                &data_definition.conformance_bounds,
+            )?;
     }
-    typed_data_definition.type_parameters =
-        lowerer.typed_trees.data_type_parameters.insert_many(public);
-    typed_data_definition.package_parameters =
-        lowerer.typed_trees.data_type_parameters.insert_many(hidden);
+    if !data_definition.type_parameters.is_empty() {
+        let mut public = Vec::new();
+        let mut hidden = Vec::new();
+        for parameter in lowerer
+            .source_trees
+            .data_type_parameters(data_definition.type_parameters)
+        {
+            let target = if matches!(parameter.kind, resolved::data::TypeParameterKind::SomeType) {
+                &mut hidden
+            } else {
+                &mut public
+            };
+            target.push(lower_type_parameter(lowerer, parameter)?);
+        }
+        if !public.is_empty() {
+            typed_data_definition.type_parameters =
+                lowerer.typed_trees.data_type_parameters.insert_many(public);
+        }
+        if !hidden.is_empty() {
+            typed_data_definition.package_parameters =
+                lowerer.typed_trees.data_type_parameters.insert_many(hidden);
+        }
+    }
 
     if let Some(selection) = &data_definition.cleanup_selection {
         let subject = if let Some(origin) = typed_data_definition.generic_instance {
@@ -186,33 +197,27 @@ fn lower_data_definition_contents(
                 },
             )
         } else {
-            let parameters = lowerer
-                .typed_trees
-                .data_type_parameters(&typed_data_definition)
-                .to_vec();
+            let tables = &mut lowerer.typed_trees.tables;
+            let parameters = tables
+                .data_type_parameters
+                .span_or_empty(typed_data_definition.type_parameters);
+            let type_reference_table = &mut tables.type_reference_table;
             let arguments = parameters
                 .iter()
                 .map(|parameter| {
-                    lowerer.typed_trees.type_reference_table.insert(
-                        typed::types::TypeReferenceNode::Named {
-                            symbol: parameter.symbol,
-                            name: parameter.name.clone(),
-                        },
-                    )
+                    type_reference_table.insert(typed::types::TypeReferenceNode::Named {
+                        symbol: parameter.symbol,
+                        name: parameter.name.clone(),
+                    })
                 })
                 .collect::<Vec<_>>();
-            let arguments = lowerer
-                .typed_trees
-                .type_reference_table
-                .insert_type_reference_handles(arguments);
-            lowerer.typed_trees.type_reference_table.insert(
-                typed::types::TypeReferenceNode::Generic {
-                    base_symbol: typed_data_definition.symbol,
-                    base_name: typed_data_definition.name.clone(),
-                    lifetime_arguments: typed_data_definition.lifetime_parameters.clone(),
-                    arguments,
-                },
-            )
+            let arguments = type_reference_table.insert_type_reference_handles(arguments);
+            type_reference_table.insert(typed::types::TypeReferenceNode::Generic {
+                base_symbol: typed_data_definition.symbol,
+                base_name: typed_data_definition.name.clone(),
+                lifetime_arguments: typed_data_definition.lifetime_parameters.clone(),
+                arguments,
+            })
         };
         typed_data_definition.cleanup_selection = Some(super::domain::lower_cleanup_selection(
             lowerer,
@@ -248,11 +253,8 @@ fn lower_data_member(
                 requires_facts: lower_proof_facts(lowerer, variant.requires_facts)?,
                 retired_payload_identities: variant.retired_payload_identities.clone(),
             };
-            let payload_fields = lowerer
-                .source_trees
-                .data_payload_fields(variant.payload)
-                .to_vec();
-            for field in &payload_fields {
+            let source_trees = lowerer.source_trees;
+            for field in source_trees.data_payload_fields(variant.payload) {
                 let lowered = lower_data_field(lowerer, field)?;
                 lowerer
                     .typed_trees

@@ -1,5 +1,6 @@
 use atomic_calls.omg as ac;
 use items.omg as it;
+use machine_and_data_lowering.omg as mdl;
 
 public trait Stage03ItemsAndAtomicsTests {
     machine run()
@@ -384,4 +385,106 @@ public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_i
         @mutable out_ords[..]
     );
     require_true(conf_missing.status == 2u8);
+}
+
+public machine test_generic_data_derivation_and_body_completion_checks()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let none_check: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
+        template_source_backed: false,
+        template_symbol: 0u32,
+        closed_owner_symbol: 0u32,
+        machine_symbol: 10u32,
+        machine_attached_data: 0u32,
+        template_found: false,
+        owner_found: false,
+        template_has_nested_origin: false,
+        spans_match: false,
+        visibility_and_mode_match: false,
+        machine_has_type_params: false,
+        owner_generic_base_matches_template_data: false
+    };
+    require_true(|mdl|::validate_generic_data_derivation(none_check) == |mdl|::DERIVATION_NONE);
+
+    let valid_check: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
+        template_source_backed: true,
+        template_symbol: 20u32,
+        closed_owner_symbol: 30u32,
+        machine_symbol: 10u32,
+        machine_attached_data: 30u32,
+        template_found: true,
+        owner_found: true,
+        template_has_nested_origin: false,
+        spans_match: true,
+        visibility_and_mode_match: true,
+        machine_has_type_params: false,
+        owner_generic_base_matches_template_data: true
+    };
+    require_true(|mdl|::validate_generic_data_derivation(valid_check) == |mdl|::DERIVATION_VALID);
+
+    let bad_nested: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
+        template_source_backed: true,
+        template_symbol: 20u32,
+        closed_owner_symbol: 30u32,
+        machine_symbol: 10u32,
+        machine_attached_data: 30u32,
+        template_found: true,
+        owner_found: true,
+        template_has_nested_origin: true,
+        spans_match: true,
+        visibility_and_mode_match: true,
+        machine_has_type_params: false,
+        owner_generic_base_matches_template_data: true
+    };
+    require_true(|mdl|::validate_generic_data_derivation(bad_nested) == |mdl|::DERIVATION_INVALID);
+
+    // Body completion: valid without witness skips ranking-view scan; removed state fails.
+    let ok_comp: |mdl|::BodyCompletionOutcome = |mdl|::validate_machine_body_completion(|mdl|::BodyCompletionCheck {
+        source_is_complete: true,
+        typed_is_deferred: true,
+        symbols_match: true,
+        source_owned_count: 1u32,
+        typed_owned_count: 1u32,
+        all_owned_match_and_uninit: true,
+        source_conformance_count: 1u32,
+        typed_conformance_count: 1u32,
+        source_state_count: 3u32,
+        retained_state_count: 1u32,
+        has_implementation_witness: false
+    });
+    require_true(ok_comp.status == |mdl|::COMPLETE_OK && !ok_comp.needs_ranking_view_scan && ok_comp.new_states_to_lower == 2u32);
+
+    let bad_states: |mdl|::BodyCompletionOutcome = |mdl|::validate_machine_body_completion(|mdl|::BodyCompletionCheck {
+        source_is_complete: true,
+        typed_is_deferred: true,
+        symbols_match: true,
+        source_owned_count: 0u32,
+        typed_owned_count: 0u32,
+        all_owned_match_and_uninit: true,
+        source_conformance_count: 0u32,
+        typed_conformance_count: 0u32,
+        source_state_count: 1u32,
+        retained_state_count: 2u32,
+        has_implementation_witness: true
+    });
+    require_true(bad_states.status == |mdl|::COMPLETE_ERR_STATE_REMOVED);
+}
+
+public machine test_data_parameter_partitioning_and_cleanup_subject()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let mixed: [bool; 4] = [false, true, false, true];
+    let p_gen: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@mixed[..], false);
+    require_true(p_gen.public_count == 2u64 && p_gen.hidden_package_count == 2u64);
+    require_true(p_gen.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_GENERIC_PARAMS);
+
+    let p_inst: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@mixed[..], true);
+    require_true(p_inst.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_GENERIC_INSTANCE);
+
+    let hidden_only: [bool; 2] = [true, true];
+    let p_nullary: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@hidden_only[..], false);
+    require_true(p_nullary.public_count == 0u64 && p_nullary.hidden_package_count == 2u64);
+    require_true(p_nullary.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_NAMED_NULLARY);
 }
