@@ -159,7 +159,7 @@ pub(crate) fn observe(
                             )
                             || leaf_type(types, base, cell) != Some(carrier_type)
                             || !terminal_semantics::reference_source_projection_accessible(
-                                types.values().copied(),
+                                types.declarations(),
                                 base,
                                 types.get(base)?.multiplicity,
                                 access,

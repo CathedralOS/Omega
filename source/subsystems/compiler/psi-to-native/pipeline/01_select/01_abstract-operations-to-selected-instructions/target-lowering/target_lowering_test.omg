@@ -4,6 +4,7 @@ use dominance_and_transfers.omg as dt;
 use reference_storage_table.omg as rst;
 use coordination_and_signatures.omg as cs;
 use scalar_operations.omg as so;
+use atomic_access.omg as aa;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
@@ -861,5 +862,85 @@ public machine test_scalar_integer_lowering_folding_and_byte_views(
     let bv3: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_OWNED, 100u64);
     let bv4: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_OWNED, 4294967295u64);
     require_ok(bv1.some && bv1.value == 16u32 && bv2.some && bv2.value == 8u32 && bv3.some && bv3.value == 108u32 && !bv4.some);
+    require_ok(bufs.doms.length == 8u64);
+}
+
+public machine test_atomic_access_lowering_and_validation(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let base: |aa|::AtomicEventSpec = |aa|::AtomicEventSpec {
+        kind: |aa|::EVT_LOAD,
+        ordering: |aa|::ORD_ACQUIRE,
+        failure_ordering: |aa|::ORD_RELAXED,
+        root_access: |aa|::ACCESS_SHARED_BORROW,
+        cell_is_integer: true,
+        cell_bit_width: 64u16,
+        cell_scalar_tag: 10u32,
+        regions_readable: true,
+        has_pointer_slot_indices: false,
+        field_byte_offset: 16u32,
+        geometry_bytes: 8u32,
+        operand0_scalar_tag: 10u32,
+        operand1_scalar_tag: 10u32,
+        result_scalar_tag: 10u32,
+        custody_consistent: true,
+        once_result_plain: true,
+        once_layout_valid: true,
+        outcome_already_live: false
+    };
+    // 1. Atomic fence emits OUT_ATOMIC_FENCE; invalid ordering fails.
+    mutable fence_ok: |aa|::AtomicEventSpec = base;
+    fence_ok.kind = |aa|::EVT_FENCE;
+    fence_ok.ordering = |aa|::ORD_SEQ_CST;
+    let rf: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(fence_ok);
+    mutable fence_bad: |aa|::AtomicEventSpec = fence_ok;
+    fence_bad.ordering = 9u8;
+    require_ok(rf.error_code == |aa|::ERR_OK && rf.output_kind == |aa|::OUT_ATOMIC_FENCE && |aa|::lower_atomic_event(fence_bad).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 2. Acquire load succeeds; Release load rejected; write-only borrow load rejected; store on write-only borrow allowed.
+    let rl: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(base);
+    require_ok(rl.error_code == |aa|::ERR_OK && rl.output_kind == |aa|::OUT_ATOMIC_ACCESS && rl.storage_bytes == 8u32 && rl.field_byte_offset == 16u32
+        && rl.operand_count == 0u8 && rl.has_result_home && !rl.has_outcome_home);
+    mutable load_rel: |aa|::AtomicEventSpec = base;
+    load_rel.ordering = |aa|::ORD_RELEASE;
+    mutable load_wo: |aa|::AtomicEventSpec = base;
+    load_wo.root_access = |aa|::ACCESS_WRITE_ONLY_BORROW;
+    mutable store_wo: |aa|::AtomicEventSpec = base;
+    store_wo.kind = |aa|::EVT_STORE;
+    store_wo.ordering = |aa|::ORD_RELEASE;
+    store_wo.root_access = |aa|::ACCESS_WRITE_ONLY_BORROW;
+    let rs: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(store_wo);
+    require_ok(|aa|::lower_atomic_event(load_rel).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW && |aa|::lower_atomic_event(load_wo).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
+        && rs.error_code == |aa|::ERR_OK && rs.operand_count == 1u8 && !rs.has_result_home);
+
+    // 3. Misaligned offset and operand/result scalar mismatches are rejected.
+    mutable misalign: |aa|::AtomicEventSpec = base;
+    misalign.field_byte_offset = 12u32;
+    mutable bad_res: |aa|::AtomicEventSpec = base;
+    bad_res.result_scalar_tag = 99u32;
+    mutable bad_op: |aa|::AtomicEventSpec = store_wo;
+    bad_op.operand0_scalar_tag = 99u32;
+    require_ok(|aa|::lower_atomic_event(misalign).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW && |aa|::lower_atomic_event(bad_res).error_code == |aa|::ERR_VALUE_TYPE_MISMATCH
+        && |aa|::lower_atomic_event(bad_op).error_code == |aa|::ERR_VALUE_TYPE_MISMATCH);
+
+    // 4. CompareExchange failure ordering coverage & CompareExchangeOnce custody/liveness checks.
+    mutable cas_ok: |aa|::AtomicEventSpec = base;
+    cas_ok.kind = |aa|::EVT_CAS;
+    cas_ok.ordering = |aa|::ORD_ACQ_REL;
+    cas_ok.failure_ordering = |aa|::ORD_ACQUIRE;
+    let rcas: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(cas_ok);
+    mutable cas_bad_fail: |aa|::AtomicEventSpec = cas_ok;
+    cas_bad_fail.ordering = |aa|::ORD_RELEASE;
+    cas_bad_fail.failure_ordering = |aa|::ORD_ACQUIRE;
+    mutable once_ok: |aa|::AtomicEventSpec = cas_ok;
+    once_ok.kind = |aa|::EVT_CAS_ONCE;
+    let ronce: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(once_ok);
+    mutable once_dup: |aa|::AtomicEventSpec = once_ok;
+    once_dup.outcome_already_live = true;
+    require_ok(rcas.error_code == |aa|::ERR_OK && rcas.operand_count == 2u8 && rcas.has_result_home && !rcas.has_outcome_home && |aa|::lower_atomic_event(cas_bad_fail).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
+        && ronce.error_code == |aa|::ERR_OK && ronce.operand_count == 2u8 && !ronce.has_result_home && ronce.has_outcome_home && |aa|::lower_atomic_event(once_dup).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW);
     require_ok(bufs.doms.length == 8u64);
 }

@@ -654,7 +654,7 @@ pub(crate) fn completed_descriptor<'function>(
             terminal_psi::nonlinear_multiplicity_pair_pattern!()
         )
         && terminal_semantics::view_descriptor_projected_qualifications(
-            types.values().copied(),
+            types.declarations(),
             result.structural_type,
             &result.projected_qualifications,
         )

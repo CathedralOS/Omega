@@ -1,0 +1,250 @@
+// Atomic access & fence lowering validation and emission.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/storage/atomic_access.rs` 1:1.
+// =========================================================================
+// Constants & descriptors
+// =========================================================================
+
+public const ORD_RELAXED: u8 = 0u8;
+public const ORD_ACQUIRE: u8 = 1u8;
+public const ORD_RELEASE: u8 = 2u8;
+public const ORD_ACQ_REL: u8 = 3u8;
+public const ORD_SEQ_CST: u8 = 4u8;
+
+public const EVT_FENCE: u8 = 0u8;
+public const EVT_LOAD: u8 = 1u8;
+public const EVT_STORE: u8 = 2u8;
+public const EVT_RMW: u8 = 3u8;
+public const EVT_SWAP: u8 = 4u8;
+public const EVT_CAS: u8 = 5u8;
+public const EVT_CAS_ONCE: u8 = 6u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_UNSUPPORTED_CONTROL_FLOW: u8 = 1u8;
+public const ERR_VALUE_TYPE_MISMATCH: u8 = 2u8;
+
+public const OUT_NONE: u8 = 0u8;
+public const OUT_ATOMIC_FENCE: u8 = 1u8;
+public const OUT_ATOMIC_ACCESS: u8 = 2u8;
+
+public data AtomicEventSpec [copy] {
+    kind: u8;
+    ordering: u8;
+    failure_ordering: u8;
+    root_access: u8;
+    cell_is_integer: bool;
+    cell_bit_width: u16;
+    cell_scalar_tag: u32;
+    regions_readable: bool;
+    has_pointer_slot_indices: bool;
+    field_byte_offset: u32;
+    geometry_bytes: u32;
+    operand0_scalar_tag: u32;
+    operand1_scalar_tag: u32;
+    result_scalar_tag: u32;
+    custody_consistent: bool;
+    once_result_plain: bool;
+    once_layout_valid: bool;
+    outcome_already_live: bool;
+}
+
+public data AtomicLoweringResult [copy] {
+    error_code: u8;
+    output_kind: u8;
+    storage_bytes: u32;
+    field_byte_offset: u32;
+    operand_count: u8;
+    has_result_home: bool;
+    has_outcome_home: bool;
+}
+
+// =========================================================================
+// Legality & geometry predicates
+// =========================================================================
+
+public machine is_valid_ordering(
+    ord: u8
+) -> bool {
+    ord <= ORD_SEQ_CST
+}
+
+public machine is_load_ordering(
+    ord: u8
+) -> bool {
+    ord == ORD_RELAXED || ord == ORD_ACQUIRE || ord == ORD_SEQ_CST
+}
+
+public machine is_store_ordering(
+    ord: u8
+) -> bool {
+    ord == ORD_RELAXED || ord == ORD_RELEASE || ord == ORD_SEQ_CST
+}
+
+// Failure ordering must be a legal load ordering no stronger than success.
+public machine cas_failure_covered_by_success(
+    success: u8,
+    failure: u8
+) -> bool {
+    match is_valid_ordering(success) && is_load_ordering(failure) {
+        false -> false,
+        _ -> failure == ORD_RELAXED || failure == success || (failure == ORD_ACQUIRE && (success == ORD_ACQ_REL || success == ORD_SEQ_CST))
+    }
+}
+
+public machine event_ordering_is_legal(
+    kind: u8,
+    ordering: u8,
+    failure_ordering: u8
+) -> bool {
+    match kind {
+        0u8 -> is_valid_ordering(ordering),
+        1u8 -> is_load_ordering(ordering),
+        2u8 -> is_store_ordering(ordering),
+        3u8 -> is_valid_ordering(ordering),
+        4u8 -> is_valid_ordering(ordering),
+        5u8 -> cas_failure_covered_by_success(ordering, failure_ordering),
+        6u8 -> cas_failure_covered_by_success(ordering, failure_ordering),
+        _ -> false
+    }
+}
+
+public machine event_observes_resident(
+    kind: u8
+) -> bool {
+    kind == EVT_LOAD || kind == EVT_RMW || kind == EVT_SWAP || kind == EVT_CAS || kind == EVT_CAS_ONCE
+}
+
+public machine event_operand_count(
+    kind: u8
+) -> u8 {
+    match kind {
+        1u8 -> 0u8,
+        2u8 -> 1u8,
+        3u8 -> 1u8,
+        4u8 -> 1u8,
+        5u8 -> 2u8,
+        6u8 -> 2u8,
+        _ -> 0u8
+    }
+}
+
+public machine event_has_scalar_result(
+    kind: u8
+) -> bool {
+    kind == EVT_LOAD || kind == EVT_RMW || kind == EVT_SWAP || kind == EVT_CAS
+}
+
+public machine atomic_storage_bytes(
+    cell_is_integer: bool,
+    bit_width: u16
+) -> u32 {
+    match cell_is_integer {
+        false -> 0u32,
+        _ ->
+            match bit_width {
+                8u16 -> 1u32,
+                16u16 -> 2u32,
+                32u16 -> 4u32,
+                64u16 -> 8u32,
+                _ -> 0u32
+            }
+    }
+}
+
+machine fail_atomic(
+    code: u8
+) -> AtomicLoweringResult {
+    AtomicLoweringResult {
+        error_code: code,
+        output_kind: OUT_NONE,
+        storage_bytes: 0u32,
+        field_byte_offset: 0u32,
+        operand_count: 0u8,
+        has_result_home: false,
+        has_outcome_home: false
+    }
+}
+
+// =========================================================================
+// Main lowering entry (`lower`)
+// =========================================================================
+
+public machine lower_atomic_event(
+    spec: AtomicEventSpec
+) -> AtomicLoweringResult {
+    match spec.kind == EVT_FENCE {
+        true ->
+            match is_valid_ordering(spec.ordering) {
+                true ->
+                    AtomicLoweringResult {
+                        error_code: ERR_OK,
+                        output_kind: OUT_ATOMIC_FENCE,
+                        storage_bytes: 0u32,
+                        field_byte_offset: 0u32,
+                        operand_count: 0u8,
+                        has_result_home: false,
+                        has_outcome_home: false
+                    },
+                _ -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW)
+            },
+        _ -> lower_atomic_access(spec)
+    }
+}
+
+machine lower_atomic_access(
+    spec: AtomicEventSpec
+) -> AtomicLoweringResult {
+    let ord_ok: bool = event_ordering_is_legal(spec.kind, spec.ordering, spec.failure_ordering);
+    let access_ok: bool = !(event_observes_resident(spec.kind) && spec.root_access == ACCESS_WRITE_ONLY_BORROW);
+    match ord_ok && access_ok {
+        false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
+        _ -> {
+            let bytes: u32 = atomic_storage_bytes(spec.cell_is_integer, spec.cell_bit_width);
+            transition bytes > 0u32 {
+                false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
+                _ -> {
+                    let geom_ok: bool = spec.regions_readable && !spec.has_pointer_slot_indices && spec.geometry_bytes == bytes && (spec.field_byte_offset % bytes) == 0u32;
+                    match geom_ok {
+                        false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
+                        _ -> lower_atomic_operands_and_outcome(spec, bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_atomic_operands_and_outcome(
+    spec: AtomicEventSpec,
+    bytes: u32
+) -> AtomicLoweringResult {
+    let op_count: u8 = event_operand_count(spec.kind);
+    let op0_ok: bool = op_count == 0u8 || spec.operand0_scalar_tag == spec.cell_scalar_tag;
+    let op1_ok: bool = op_count < 2u8 || spec.operand1_scalar_tag == spec.cell_scalar_tag;
+    let has_res: bool = event_has_scalar_result(spec.kind);
+    let res_ok: bool = !has_res || spec.result_scalar_tag == spec.cell_scalar_tag;
+    match op0_ok && op1_ok && res_ok {
+        false -> fail_atomic(ERR_VALUE_TYPE_MISMATCH),
+        _ -> {
+            let is_once: bool = spec.kind == EVT_CAS_ONCE;
+            let once_ok: bool = !is_once || (spec.custody_consistent && spec.once_result_plain && spec.once_layout_valid && !spec.outcome_already_live);
+            match once_ok {
+                false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
+                _ ->
+                    AtomicLoweringResult {
+                        error_code: ERR_OK,
+                        output_kind: OUT_ATOMIC_ACCESS,
+                        storage_bytes: bytes,
+                        field_byte_offset: spec.field_byte_offset,
+                        operand_count: op_count,
+                        has_result_home: has_res,
+                        has_outcome_home: is_once
+                    }
+            }
+        }
+    }
+}

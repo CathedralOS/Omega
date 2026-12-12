@@ -52,7 +52,7 @@ pub(crate) fn value_input(
         }
         (parameter.structural_type, parameter.multiplicity)
     };
-    let selected = canonical_static_projection(types.values().copied(), root, &argument.path)
+    let selected = canonical_static_projection(types.declarations(), root, &argument.path)
         .map(|(_, declaration)| declaration.id)
         .ok_or_else(|| invalid("the value projection does not select a declared owned child"))?;
     Ok((selected, multiplicity))

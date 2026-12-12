@@ -103,7 +103,7 @@ pub(crate) fn window_descriptors(
     let mut descriptors = Vec::new();
     for (carrier, prefix) in regions {
         let root = source_contract(function, live, carrier).ok_or_else(invalid)?;
-        let candidates = stored_descriptor_paths(types.values().copied(), root, &prefix, budget)
+        let candidates = stored_descriptor_paths(types.declarations(), root, &prefix, budget)
             .ok_or_else(invalid)?;
         for candidate in candidates {
             let leaf = live

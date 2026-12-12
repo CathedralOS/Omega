@@ -20,26 +20,23 @@ pub(super) fn direct_referent(
     source: TargetStructuralArgumentSource,
     types: &StructuralTypeLookup<'_>,
 ) -> Option<TargetStructuralArgument> {
-    borrowed_referent_matches(
-        types.values().copied(),
-        identity,
-        declaration.structural_type,
+    borrowed_referent_matches(types.declarations(), identity, declaration.structural_type).then(
+        || TargetStructuralArgument {
+            opened_referent: None,
+            place: argument.place,
+            access: argument.access,
+            path: Vec::new(),
+            root_structural_type: identity,
+            structural_type: declaration.structural_type,
+            shape: destination.shape,
+            source_byte_offset: 0,
+            fixed_array_length: None,
+            element_stride: None,
+            indices: Vec::new(),
+            source,
+            destination: destination.placement.clone(),
+        },
     )
-    .then(|| TargetStructuralArgument {
-        opened_referent: None,
-        place: argument.place,
-        access: argument.access,
-        path: Vec::new(),
-        root_structural_type: identity,
-        structural_type: declaration.structural_type,
-        shape: destination.shape,
-        source_byte_offset: 0,
-        fixed_array_length: None,
-        element_stride: None,
-        indices: Vec::new(),
-        source,
-        destination: destination.placement.clone(),
-    })
 }
 
 pub(crate) fn argument(
@@ -142,7 +139,7 @@ pub(crate) fn argument(
             )
             || declaration.multiplicity != StructuralMultiplicity::Unrestricted
             || !terminal_semantics::borrowed_referent_matches(
-                types.values().copied(),
+                types.declarations(),
                 projected_type,
                 declaration.structural_type,
             )
@@ -270,11 +267,11 @@ pub(crate) fn storage_argument(
         )?;
     let types_match = selected == declaration.structural_type
         || (terminal_semantics::borrowed_referent_matches(
-            types.values().copied(),
+            types.declarations(),
             selected,
             declaration.structural_type,
         ) && terminal_semantics::descriptor_source_projection_accessible(
-            types.values().copied(),
+            types.declarations(),
             root_type,
             root.declaration.multiplicity,
             access,
@@ -371,7 +368,7 @@ fn stored_descriptor_argument(
             terminal_psi::nonlinear_multiplicity_pair_pattern!()
         )
         || !terminal_semantics::descriptor_source_projection_accessible(
-            types.values().copied(),
+            types.declarations(),
             root.declaration.structural_type,
             root.declaration.multiplicity,
             root.declaration.access,
@@ -592,7 +589,7 @@ pub(crate) fn byte_argument(
             })
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let access =
-            terminal_semantics::descriptor_parameter_access(parameter, types.values().copied())
+            terminal_semantics::descriptor_parameter_access(parameter, types.declarations())
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let allowed = match access {
             StructuralAccess::MutableBorrow => argument.access != StructuralAccess::Owned,
@@ -606,7 +603,7 @@ pub(crate) fn byte_argument(
             && parameter.access == StructuralAccess::Owned
             && parameter.multiplicity == declaration.multiplicity
             && terminal_semantics::descriptor_value_transfer_matches(
-                types.values().copied(),
+                types.declarations(),
                 parameter.structural_type,
                 declaration.structural_type,
                 parameter.multiplicity,
@@ -633,7 +630,7 @@ pub(crate) fn byte_argument(
         if source.access != argument.access
             || source.multiplicity != declaration.multiplicity
             || !terminal_semantics::view_descriptor_projected_qualifications(
-                types.values().copied(),
+                types.declarations(),
                 source.structural_type,
                 &source.projected_qualifications,
             )

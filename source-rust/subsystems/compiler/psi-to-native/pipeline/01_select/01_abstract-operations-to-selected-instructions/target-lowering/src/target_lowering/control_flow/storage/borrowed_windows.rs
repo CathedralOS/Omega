@@ -335,7 +335,7 @@ fn root_window_loan(
                 )
                 || !types.get(leaf.referent).is_some_and(|ty| {
                     terminal_semantics::discardable_store_value(
-                        types.values().copied(),
+                        types.declarations(),
                         ty.id,
                         ty.multiplicity,
                         ty.owns_linear_claim,
@@ -432,6 +432,6 @@ fn field_path(
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
 ) -> Option<Vec<StructuralPathSegment>> {
-    terminal_semantics::structural_window_projection(types.values().copied(), root, path, field)
+    terminal_semantics::structural_window_projection(types.declarations(), root, path, field)
         .map(|projection| projection.path)
 }

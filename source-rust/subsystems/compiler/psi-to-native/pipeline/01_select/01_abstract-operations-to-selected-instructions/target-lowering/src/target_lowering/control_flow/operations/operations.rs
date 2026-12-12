@@ -459,19 +459,19 @@ pub(crate) fn lower_operation(
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
             terminal_semantics::packed_integer_unary_array_type(
-                types.values().copied(),
+                types.declarations(),
                 result.structural_type,
                 *operation,
                 terminal_semantics::PackedArrayRole::Result,
             ).ok_or_else(invalid)?;
             let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
             let (_, selected) = terminal_semantics::canonical_static_projection(
-                types.values().copied(), root, &source.path,
+                types.declarations(), root, &source.path,
             ).ok_or_else(invalid)?;
             if source.access != terminal_psi::StructuralAccess::SharedBorrow
                 || source.place == result.place
                 || terminal_semantics::packed_integer_unary_array_type(
-                    types.values().copied(),
+                    types.declarations(),
                     selected.id,
                     *operation,
                     terminal_semantics::PackedArrayRole::Input,
@@ -491,7 +491,7 @@ pub(crate) fn lower_operation(
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
             terminal_semantics::packed_integer_array_type(
-                types.values().copied(),
+                types.declarations(),
                 result.structural_type,
                 *operation,
                 terminal_semantics::PackedArrayRole::Result,
@@ -499,7 +499,7 @@ pub(crate) fn lower_operation(
             for (index, source) in [left, right].into_iter().enumerate() {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.values().copied(), root, &source.path,
+                    types.declarations(), root, &source.path,
                 ).ok_or_else(invalid)?;
                 let role = if index == 1 {
                     terminal_semantics::PackedArrayRole::RightInput
@@ -509,7 +509,7 @@ pub(crate) fn lower_operation(
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_integer_array_type(
-                        types.values().copied(),
+                        types.declarations(),
                         selected.id,
                         *operation,
                         role,
@@ -532,19 +532,19 @@ pub(crate) fn lower_operation(
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
             terminal_semantics::packed_float_unary_operand_type(
-                types.values().copied(),
+                types.declarations(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
             ).ok_or_else(invalid)?;
             let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
             let (_, selected) = terminal_semantics::canonical_static_projection(
-                types.values().copied(), root, &source.path,
+                types.declarations(), root, &source.path,
             ).ok_or_else(invalid)?;
             if source.access != terminal_psi::StructuralAccess::SharedBorrow
                 || source.place == result.place
                 || terminal_semantics::packed_float_unary_operand_type(
-                    types.values().copied(),
+                    types.declarations(),
                     selected.id,
                     *operation,
                     PackedFloatRole::FirstInput,
@@ -566,7 +566,7 @@ pub(crate) fn lower_operation(
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
             terminal_semantics::packed_float_binary_operand_type(
-                types.values().copied(),
+                types.declarations(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
@@ -577,12 +577,12 @@ pub(crate) fn lower_operation(
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.values().copied(), root, &source.path,
+                    types.declarations(), root, &source.path,
                 ).ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_float_binary_operand_type(
-                        types.values().copied(),
+                        types.declarations(),
                         selected.id,
                         *operation,
                         role,
@@ -605,7 +605,7 @@ pub(crate) fn lower_operation(
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
             terminal_semantics::packed_integer_ternary_array_type(
-                types.values().copied(),
+                types.declarations(),
                 result.structural_type,
                 *operation,
                 PackedArrayRole::Result,
@@ -617,12 +617,12 @@ pub(crate) fn lower_operation(
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.values().copied(), root, &source.path,
+                    types.declarations(), root, &source.path,
                 ).ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_integer_ternary_array_type(
-                        types.values().copied(),
+                        types.declarations(),
                         selected.id,
                         *operation,
                         role,
@@ -645,7 +645,7 @@ pub(crate) fn lower_operation(
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
             terminal_semantics::packed_float_ternary_operand_type(
-                types.values().copied(),
+                types.declarations(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
@@ -657,12 +657,12 @@ pub(crate) fn lower_operation(
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.values().copied(), root, &source.path,
+                    types.declarations(), root, &source.path,
                 ).ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_float_ternary_operand_type(
-                        types.values().copied(),
+                        types.declarations(),
                         selected.id,
                         *operation,
                         role,

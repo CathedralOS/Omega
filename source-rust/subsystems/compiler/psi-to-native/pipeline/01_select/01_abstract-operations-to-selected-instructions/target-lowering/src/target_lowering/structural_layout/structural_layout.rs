@@ -8,6 +8,7 @@
   element declarations and reference-crossing boundaries.
 */
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::structural_type_lookup::StructuralLayoutsDeclarations;
 use terminal_semantics::canonical_structural_storage_path;
 use terminal_semantics::primitive_projection_declaration;
 use terminal_semantics::{primitive_projection_type, primitive_read_projection_type};
@@ -274,7 +275,11 @@ fn contiguous_primitive_projection(
             runtime_projection(root, prefix, declarations)
         && let StructuralTypeShape::ByteSequence(carrier) = declarations.get(selected)?.shape
     {
-        let scalar = primitive_projection_type(declarations.values().copied(), root, path)?;
+        let scalar = primitive_projection_type(
+            StructuralLayoutsDeclarations::new(declarations),
+            root,
+            path,
+        )?;
         let (payload_offset, extent): (u32, _) = match carrier {
             terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity } => (8, Some(capacity)),
             terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } => (0, Some(capacity)),
@@ -329,7 +334,11 @@ pub(crate) fn primitive_read_projection(
     path: &[StructuralPathSegment],
     declarations: &StructuralLayouts<'_>,
 ) -> Option<PrimitiveProjection> {
-    let scalar = primitive_read_projection_type(declarations.values().copied(), root, path)?;
+    let scalar = primitive_read_projection_type(
+        StructuralLayoutsDeclarations::new(declarations),
+        root,
+        path,
+    )?;
     let projection = primitive_access_projection(
         root,
         path,
@@ -351,8 +360,11 @@ fn contiguous_primitive_read_projection(
     let (StructuralPathSegment::Field(_), carrier) = path.split_last()? else {
         return None;
     };
-    let field =
-        terminal_semantics::runtime_structural_field(declarations.values().copied(), root, path)?;
+    let field = terminal_semantics::runtime_structural_field(
+        StructuralLayoutsDeclarations::new(declarations),
+        root,
+        path,
+    )?;
     let (prefix, namespace) = match carrier.split_last() {
         Some((StructuralPathSegment::Case(_), prefix)) => (prefix, &carrier[carrier.len() - 1..]),
         _ => (carrier, &[][..]),
@@ -570,12 +582,18 @@ pub(crate) fn case_projection(
     declarations: &StructuralLayouts<'_>,
 ) -> Result<(StructuralTypeId, ValueShape, u32), LoweringError> {
     let invalid = || LoweringError::UnsupportedStructuralSum(root);
-    let endpoint =
-        terminal_semantics::canonical_case_leaf_type(declarations.values().copied(), root, path)
-            .ok_or_else(invalid)?;
-    let storage_path =
-        canonical_structural_storage_path(declarations.values().copied(), root, path)
-            .ok_or_else(invalid)?;
+    let endpoint = terminal_semantics::canonical_case_leaf_type(
+        StructuralLayoutsDeclarations::new(declarations),
+        root,
+        path,
+    )
+    .ok_or_else(invalid)?;
+    let storage_path = canonical_structural_storage_path(
+        StructuralLayoutsDeclarations::new(declarations),
+        root,
+        path,
+    )
+    .ok_or_else(invalid)?;
     let (selected, shape, offset, indices) =
         runtime_leaf_copy_projection(root, &storage_path, endpoint, declarations)?;
     if selected != endpoint || !indices.is_empty() {
@@ -1098,7 +1116,7 @@ fn runtime_projection_with_leaf_type(
                 expected
             }
             None => primitive_projection_declaration(
-                declarations.values().copied(),
+                StructuralLayoutsDeclarations::new(declarations),
                 structural_type,
                 path,
             )

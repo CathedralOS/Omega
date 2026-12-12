@@ -300,7 +300,7 @@ pub(crate) fn call_results(
         }
     };
     let mappings = terminal_semantics::bind_reference_call_results(
-        types.values().copied(),
+        types.declarations(),
         contract,
         structural_arguments,
     )
@@ -383,7 +383,7 @@ pub(crate) fn call_results(
             let Some(suffix) =
                 reference_source_type(function, live, types, source).and_then(|root| {
                     binding.projected_origin_suffix(
-                        types.values().copied(),
+                        types.declarations(),
                         root,
                         expected,
                         result_access,

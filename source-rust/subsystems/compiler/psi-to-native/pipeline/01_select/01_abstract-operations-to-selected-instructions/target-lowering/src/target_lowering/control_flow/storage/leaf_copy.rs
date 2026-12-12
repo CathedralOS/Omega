@@ -84,7 +84,7 @@ pub(crate) fn transport(
             abstract_operations::StructuralCopyPath::Ordinary(path) => path.as_slice(),
             abstract_operations::StructuralCopyPath::Case(path) => {
                 storage_path = terminal_semantics::canonical_structural_storage_path(
-                    types.values().copied(),
+                    types.declarations(),
                     root_type,
                     path,
                 )
@@ -94,7 +94,7 @@ pub(crate) fn transport(
         };
         for claim in &origin.claims {
             if terminal_semantics::structural_claim_paths_may_overlap(
-                types.values().copied(),
+                types.declarations(),
                 root_type,
                 &claim.path,
                 path,
@@ -291,7 +291,7 @@ fn byte_carrier_leaf_copy(
         return false;
     };
     let Some(layout) =
-        terminal_semantics::byte_carrier_scalar_layout(types.values().copied(), expected)
+        terminal_semantics::byte_carrier_scalar_layout(types.declarations(), expected)
     else {
         return false;
     };

@@ -551,7 +551,7 @@ pub fn borrowed_storage_field_type(field: &StructuralFieldType) -> Option<Struct
 /// Resolves the target type of a storage path, including scalar leaves without
 /// a separate inline declaration. Grants neither bounds proof nor access rights.
 pub fn borrowed_projection_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     expected: Option<StructuralTypeId>,
@@ -565,8 +565,8 @@ pub fn borrowed_projection_type<'a>(
         if field.relevance.is_erased() || field.inline_carrier.is_some() {
             return None;
         }
-        let carrier = borrowed_storage_field_type(&field.field_type)?
-            .leaf_declaration(declarations.clone())?;
+        let storage_type = borrowed_storage_field_type(&field.field_type)?;
+        let carrier = declarations.leaf_declaration(&storage_type)?;
         return crate::structural_declaration(declarations, carrier.id).map(|row| row.id);
     }
     let scalar =
@@ -575,7 +575,7 @@ pub fn borrowed_projection_type<'a>(
 }
 
 pub fn runtime_structural_copy_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     expected: Option<StructuralTypeId>,
