@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction) {
+pub(super) fn delete_dead_pure_materializations(
+    function: &mut SelectedFunction,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
+) {
     let has_materialize_i64 = function.blocks.iter().any(|block| {
         block
             .instructions
@@ -11,7 +14,6 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
         return;
     }
 
-    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
@@ -28,7 +30,7 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
                 || !inst_accesses.of(inst.id).is_empty()
-                || inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
+                || inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 || !inst.provenance.edges.is_empty()
                 || (!term_accepts_prov
                     && (!inst.provenance.work.is_empty()
@@ -81,6 +83,8 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
 pub(super) fn hoist_loop_float_constants(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
+    shared_cfg: &mut Option<CfgDominators>,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let block_count = function.blocks.len();
     let vreg_count = function.virtual_registers.len();
@@ -104,7 +108,10 @@ pub(super) fn hoist_loop_float_constants(
         return false;
     }
 
-    let cfg = CfgDominators::compute(function);
+    let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
+    if !cfg.has_any_loop {
+        return false;
+    }
     let Some(entry_idx) = cfg.entry_idx else {
         return false;
     };
@@ -113,10 +120,11 @@ pub(super) fn hoist_loop_float_constants(
     let mut loops: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut in_body = vec![false; block_count];
     for h in 0..block_count {
-        if cfg.idom[h] == usize::MAX {
+        if !cfg.in_loop[h] || cfg.idom[h] == usize::MAX {
             continue;
         }
-        let back_sources: Vec<usize> = cfg.preds[h]
+        let back_sources: Vec<usize> = cfg
+            .preds(h)
             .iter()
             .copied()
             .filter(|&p| cfg.dominates(h, p))
@@ -131,7 +139,7 @@ pub(super) fn hoist_loop_float_constants(
             if !in_body[u] {
                 in_body[u] = true;
                 body.push(u);
-                for &p in &cfg.preds[u] {
+                for &p in cfg.preds(u) {
                     if !in_body[p] && cfg.idom[p] != usize::MAX {
                         worklist.push(p);
                     }
@@ -156,8 +164,6 @@ pub(super) fn hoist_loop_float_constants(
     if loops.len() > 1 {
         loops.sort_unstable_by_key(|(h, body)| (body.len(), *h));
     }
-
-    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let mut inst_accesses = InstructionAccessIndex::new(function);
     let mut usage = RegisterUsage::new(function);
     let mut edge_transported = collect_edge_transported_registers(function);
@@ -215,7 +221,7 @@ pub(super) fn hoist_loop_float_constants(
         }
         let mut unique_preheader: Option<usize> = None;
         let mut multiple_outside_preds = false;
-        for &p in &cfg.preds[header] {
+        for &p in cfg.preds(header) {
             if !in_loop[p] && cfg.idom[p] != usize::MAX {
                 if unique_preheader.is_some() {
                     multiple_outside_preds = true;
@@ -230,7 +236,7 @@ pub(super) fn hoist_loop_float_constants(
             }
             continue;
         };
-        if cfg.succs[preheader].len() != 1
+        if cfg.succs(preheader).len() != 1
             || !matches!(
                 function.blocks[preheader].terminator,
                 selected_instructions::SelectedTerminator::Jump { .. }
@@ -284,7 +290,7 @@ pub(super) fn hoist_loop_float_constants(
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && inst_accesses.of(inst.id).is_empty()
-                && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
+                && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 && inst.provenance.edges.is_empty()
                 && inst.provenance.obligations.is_empty()
                 && (term_accepts_prov
@@ -500,7 +506,7 @@ pub(super) fn hoist_loop_float_constants(
             lv_changed = false;
             for &b in loop_blocks.iter().rev() {
                 let mut new_out: Vec<VirtualRegisterId> = Vec::new();
-                for &s in &cfg.succs[b] {
+                for &s in cfg.succs(b) {
                     if in_loop[s] {
                         for &r in &live_in[s] {
                             if block_param_vregs[s].binary_search(&r).is_err() {

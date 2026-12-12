@@ -54,6 +54,10 @@ public machine test_fp_budgets_and_pure_expr_canonicalization()
     require_true(|vdl|::should_run_pure_expression_reuse(4u64, 1u64, 2u64));
     require_true(!|vdl|::should_run_pure_expression_reuse(4u64, 1u64, 1u64));
     require_true(!|vdl|::should_run_pure_expression_reuse(0u64, 1u64, 4u64));
+    require_true(|vdl|::should_run_float_constant_hoist(2u64, 4u64, true, true));
+    require_true(!|vdl|::should_run_float_constant_hoist(2u64, 4u64, true, false));
+    require_true(!|vdl|::should_run_float_constant_hoist(1u64, 4u64, true, true));
+    require_true(!|vdl|::should_run_float_constant_hoist(2u64, 4u64, false, true));
 }
 
 public machine test_dominators_loops_call_free_and_invalidation()
@@ -128,6 +132,12 @@ public machine test_dominators_loops_call_free_and_invalidation()
     require_true(iters >= 1u64);
     require_true(idom[0u64] == 0u64 && idom[1u64] == 0u64 && idom[2u64] == 0u64 && idom[3u64] == 0u64 && idom[4u64] == 3u64 && idom[5u64] == 3u64);
     require_true(!in_loop[0u64] && !in_loop[1u64] && !in_loop[2u64] && in_loop[3u64] && in_loop[4u64] && !in_loop[5u64]);
+    require_true(|vdl|::has_any_loop_block(@in_loop[..]));
+    let acyclic_flags: [bool; 3] = [false, false, false];
+    require_true(!|vdl|::has_any_loop_block(@acyclic_flags[..]));
+    require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 0u64) == 0u64);
+    require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 3u64) == |vdl|::UNREACHABLE_BLOCK);
+    require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 99u64) == |vdl|::UNREACHABLE_BLOCK);
 
     // Call-free dominance path check: B2 has a call, so B0 -> B3 is NOT call-free, while B3 -> B5 IS call-free.
     let has_call: [bool; 6] = [false, false, true, false, false, false];

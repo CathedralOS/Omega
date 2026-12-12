@@ -1,0 +1,140 @@
+use bundled_record_codec.omg as br;
+use package_input_errors.omg as pe;
+
+public trait PackageBundledRecordTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_package_input_errors_catalog()
+    satisfies PackageBundledRecordTests::run
+    crashes? Trap
+{
+    require_true(|pe|::error_code_is_valid(|pe|::ERR_INVALID_DEPENDENCY_ACQUISITION));
+    require_true(|pe|::error_code_is_valid(|pe|::ERR_DUPLICATE_SEMANTIC_BINDING_ROLE));
+    require_true(!|pe|::error_code_is_valid(|pe|::PACKAGE_INPUT_ERROR_COUNT));
+
+    require_true(|pe|::error_category(|pe|::ERR_NESTED_SOURCE_ROOTS) == |pe|::CATEGORY_SOURCE_ROOT);
+    require_true(|pe|::error_category(|pe|::ERR_DEPENDENCY_CYCLE) == |pe|::CATEGORY_GRAPH_STRUCTURE);
+    require_true(|pe|::error_category(|pe|::ERR_ROOT_BUILD_HANDOFF) == |pe|::CATEGORY_BUILD_HANDOFF);
+    require_true(|pe|::error_category(|pe|::ERR_BUILD_HANDOFF_EXEC_PROFILE_MISMATCH) == |pe|::CATEGORY_BUILD_HANDOFF);
+    require_true(|pe|::error_category(|pe|::ERR_FOREIGN_COMPONENT_SUPPLIER) == |pe|::CATEGORY_COMPONENT_DESCRIPTION);
+    require_true(|pe|::error_category(|pe|::ERR_DUPLICATE_SEMANTIC_BINDING_ROLE) == |pe|::CATEGORY_SEMANTIC_BINDING);
+    require_true(|pe|::error_category(99u8) == |pe|::CATEGORY_UNKNOWN);
+
+    require_true(|pe|::error_involves_secondary_package(|pe|::ERR_DUPLICATE_SOURCE_ROOT));
+    require_true(|pe|::error_involves_secondary_package(|pe|::ERR_FOREIGN_COMPONENT_SUPPLIER));
+    require_true(!|pe|::error_involves_secondary_package(|pe|::ERR_MISSING_ROOT_PACKAGE));
+}
+
+public machine test_bundled_record_codec_and_sorted_map_restoration()
+    satisfies PackageBundledRecordTests::run
+    crashes? Trap
+{
+    // Tag validators accept only canonical variants.
+    let tags: [u8; 4] = [0u8, 1u8, 2u8, 9u8];
+    let o0: |br|::TagDecodeOutcome = |br|::decode_option_tag(@tags[..], 0u64);
+    require_true(o0.status == |br|::CODEC_OK && o0.tag == |br|::OPTION_NONE && o0.next_pos == 1u64);
+    let o1: |br|::TagDecodeOutcome = |br|::decode_option_tag(@tags[..], 1u64);
+    require_true(o1.status == |br|::CODEC_OK && o1.tag == |br|::OPTION_SOME && o1.next_pos == 2u64);
+    let o2: |br|::TagDecodeOutcome = |br|::decode_option_tag(@tags[..], 2u64);
+    require_true(o2.status == |br|::CODEC_ERR_UNKNOWN_OPTION_VARIANT);
+    let s1: |br|::TagDecodeOutcome = |br|::decode_provider_subject_tag(@tags[..], 1u64);
+    require_true(s1.status == |br|::CODEC_OK && s1.tag == |br|::SUBJECT_OPERATOR_FAMILY);
+    let s2: |br|::TagDecodeOutcome = |br|::decode_provider_subject_tag(@tags[..], 2u64);
+    require_true(s2.status == |br|::CODEC_ERR_UNKNOWN_SUBJECT_VARIANT);
+
+    // CapturedNativeIntent round-trip + truncation rejection.
+    mutable intent_in: |br|::CapturedNativeIntentRecord;
+    intent_in.declaration = 305419896u32;
+    intent_in.target = 7u8;
+    intent_in.locator_kind = 2u8;
+    intent_in.locator_digest[0u64] = 171u8;
+    intent_in.locator_digest[31u64] = 205u8;
+
+    mutable buf: [u8; 64];
+    let w1: |br|::CodecWriteOutcome = |br|::encode_captured_native_intent(@mutable buf[..], 0u64, intent_in);
+    require_true(w1.status == |br|::CODEC_OK && w1.next_pos == 38u64);
+    let d1: |br|::IntentDecodeOutcome = |br|::decode_captured_native_intent(@buf[..], 0u64);
+    require_true(d1.status == |br|::CODEC_OK && d1.next_pos == 38u64);
+    require_true(d1.record.declaration == 305419896u32 && d1.record.target == 7u8 && d1.record.locator_kind == 2u8);
+    require_true(d1.record.locator_digest[0u64] == 171u8 && d1.record.locator_digest[31u64] == 205u8);
+    let d1_short: |br|::IntentDecodeOutcome = |br|::decode_captured_native_intent(@buf[0..10], 0u64);
+    require_true(d1_short.status == |br|::CODEC_ERR_BUFFER_TOO_SMALL);
+
+    // EvaluatedBuildSettings header round-trip + invalid intent/bool rejection.
+    let hdr: |br|::EvaluatedSettingsHeader = |br|::EvaluatedSettingsHeader {
+        application_intent: |br|::INTENT_GUI,
+        has_application_identifier: true,
+        subsystem: 513u16,
+        optimization_count: 12u32,
+        x86_deployment_claim: 4u8,
+        cpu_feature_count: 3u32,
+        elf_interpreter_count: 2u32,
+        tests_disabled: true,
+        proof_index_expansion_terms: 1048576u64
+    };
+    let w2: |br|::CodecWriteOutcome = |br|::encode_evaluated_settings_header(@mutable buf[..], 38u64, hdr);
+    require_true(w2.status == |br|::CODEC_OK && w2.next_pos == 64u64);
+    let d2: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@buf[..], 38u64);
+    require_true(d2.status == |br|::CODEC_OK && d2.next_pos == 64u64);
+    require_true(d2.header.application_intent == |br|::INTENT_GUI && d2.header.has_application_identifier);
+    require_true(d2.header.subsystem == 513u16 && d2.header.optimization_count == 12u32 && d2.header.x86_deployment_claim == 4u8);
+    require_true(d2.header.cpu_feature_count == 3u32 && d2.header.elf_interpreter_count == 2u32 && d2.header.tests_disabled);
+    require_true(d2.header.proof_index_expansion_terms == 1048576u64);
+
+    // Corrupt intent tag -> CODEC_ERR_UNKNOWN_INTENT_VARIANT.
+    buf[38u64] = 9u8;
+    let d2_bad: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@buf[..], 38u64);
+    require_true(d2_bad.status == |br|::CODEC_ERR_UNKNOWN_INTENT_VARIANT);
+
+    // Sorted handoff map restoration: out-of-order insertion + duplicate key overwrites value.
+    let raw_handoffs: [|br|::HandoffMapEntry; 4] = [
+        |br|::HandoffMapEntry { package_id: 20u64, purpose: 0u8, handoff_id: 200u64 },
+        |br|::HandoffMapEntry { package_id: 10u64, purpose: 1u8, handoff_id: 101u64 },
+        |br|::HandoffMapEntry { package_id: 10u64, purpose: 0u8, handoff_id: 100u64 },
+        |br|::HandoffMapEntry { package_id: 10u64, purpose: 1u8, handoff_id: 999u64 }
+    ];
+    mutable h_out: [|br|::HandoffMapEntry; 4];
+    let hr: |br|::MapRestoreOutcome = |br|::restore_sorted_handoff_map(@raw_handoffs[..], @mutable h_out[..]);
+    require_true(hr.status == |br|::CODEC_OK && hr.len == 3u64);
+    require_true(h_out[0u64].package_id == 10u64 && h_out[0u64].purpose == 0u8 && h_out[0u64].handoff_id == 100u64);
+    require_true(h_out[1u64].package_id == 10u64 && h_out[1u64].purpose == 1u8 && h_out[1u64].handoff_id == 999u64);
+    require_true(h_out[2u64].package_id == 20u64 && h_out[2u64].purpose == 0u8 && h_out[2u64].handoff_id == 200u64);
+
+    // Strict sorted map restoration: sorts unique entries and refuses duplicate keys.
+    let strict_ok: [|br|::StrictMapEntry; 3] = [
+        |br|::StrictMapEntry { key: 30u64, value: 3u64 },
+        |br|::StrictMapEntry { key: 10u64, value: 1u64 },
+        |br|::StrictMapEntry { key: 20u64, value: 2u64 }
+    ];
+    mutable s_out: [|br|::StrictMapEntry; 4];
+    let sr1: |br|::MapRestoreOutcome = |br|::restore_sorted_strict_map(@strict_ok[..], @mutable s_out[..]);
+    require_true(sr1.status == |br|::CODEC_OK && sr1.len == 3u64);
+    require_true(s_out[0u64].key == 10u64 && s_out[1u64].key == 20u64 && s_out[2u64].key == 30u64);
+
+    let strict_dup: [|br|::StrictMapEntry; 2] = [
+        |br|::StrictMapEntry { key: 10u64, value: 1u64 },
+        |br|::StrictMapEntry { key: 10u64, value: 2u64 }
+    ];
+    let sr2: |br|::MapRestoreOutcome = |br|::restore_sorted_strict_map(@strict_dup[..], @mutable s_out[..]);
+    require_true(sr2.status == |br|::CODEC_ERR_DUPLICATE_MAP_KEY);
+}
