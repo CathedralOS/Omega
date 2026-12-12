@@ -2011,6 +2011,37 @@ public machine lookup_decl_layout_flags(
     }
 }
 
+// A field starts at the next aligned byte. Placing zero bytes also
+// computes the trailing padding of a record, payload or array element.
+// Offset and end are usable only when neither addition wrapped.
+public data BytePlacement [copy] {
+    ok: bool;
+    offset: u64;
+    end: u64;
+}
+
+public machine place_bytes(
+    cursor: u64,
+    alignment: u64,
+    size: u64
+) -> BytePlacement {
+    let remainder: u64 = match alignment > 1 {
+        true -> cursor % alignment,
+        _ -> 0
+    };
+    let padding: u64 = match remainder > 0 && remainder < alignment {
+        true -> alignment - remainder,
+        _ -> 0
+    };
+    let offset: u64 = cursor +% padding;
+    let end: u64 = offset +% size;
+    BytePlacement {
+        ok: offset >= cursor && end >= offset,
+        offset: offset,
+        end: end
+    }
+}
+
 public data FieldLayoutStep [copy] {
     ok: bool;
     next_off: u64;
@@ -2032,16 +2063,15 @@ public machine rebase_variant_fields(
     prog: @mutable |pops|::ProgramArena,
     v_slot: u64,
     base_off: u64
-)
-    requires v_slot < |arena|::MAX_VARIANTS, base_off <= 64
+) -> bool
+    requires v_slot < |arena|::MAX_VARIANTS
 {
     let v: |ptab|::Variant = prog.variants[v_slot];
     let v_ff: u64 = v.first_field;
     let v_fc: u64 = v.field_count;
     transition v_ff <= |arena|::MAX_MEMBERS && v_fc <= |arena|::MAX_MEMBERS && v_ff + v_fc <= |arena|::MAX_MEMBERS {
         true -> walk(prog, v_ff, v_fc, 0, base_off),
-        _ -> {
-        }
+        _ -> false
     }
     machine walk(
         prog: @mutable |pops|::ProgramArena,
@@ -2049,22 +2079,23 @@ public machine rebase_variant_fields(
         fc: u64,
         k: u64,
         base_off: u64
-    )
-        requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, k <= fc, base_off <= 64
+    ) -> bool
+        requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, k <= fc
         terminates by fc - k
     {
         transition k < fc && ff + k < |arena|::MAX_MEMBERS {
             true -> {
                 let m_slot: u64 = ff + k;
                 let cur: u64 = prog.members[m_slot].byte_offset;
-                prog.members[m_slot].byte_offset = match cur <= 1000000 {
-                    true -> cur + base_off,
-                    _ -> cur
-                };
-                walk(prog, ff, fc, k + 1, base_off)
+                transition cur <= 18446744073709551615u64 - base_off {
+                    true -> {
+                        prog.members[m_slot].byte_offset = cur + base_off;
+                        walk(prog, ff, fc, k + 1, base_off)
+                    },
+                    _ -> false
+                }
             },
-            _ -> {
-            }
+            _ -> true
         }
     }
 }
