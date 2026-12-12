@@ -696,23 +696,31 @@ pub(in crate::names) fn assign_requirement_binding_symbols(
     expression_table: &mut ExpressionTable,
     expression: ExpressionHandle,
 ) {
-    let ExpressionNode::RequirementBinding(binding) =
-        expression_table.expression(expression).clone()
-    else {
-        return;
-    };
-    let trait_symbol = top_level_symbol_for_source(symbols, SymbolKind::Trait, &binding.trait_name);
-    let requirement_symbol = if trait_symbol.is_valid() {
-        child_symbol_by_kinds(
-            symbols,
-            trait_symbol,
-            &[SymbolKind::State],
-            binding.requirement.as_str(),
-        )
-    } else {
-        SymbolHandle::invalid()
-    };
-    if let ExpressionNode::RequirementBinding(node) = expression_table.expression_mut(expression) {
+    let (trait_symbol, requirement_symbol, needs_write) =
+        match expression_table.expression(expression) {
+            ExpressionNode::RequirementBinding(binding) => {
+                let trait_symbol =
+                    top_level_symbol_for_source(symbols, SymbolKind::Trait, &binding.trait_name);
+                let requirement_symbol = if trait_symbol.is_valid() {
+                    child_symbol_by_kinds(
+                        symbols,
+                        trait_symbol,
+                        &[SymbolKind::State],
+                        binding.requirement.as_str(),
+                    )
+                } else {
+                    SymbolHandle::invalid()
+                };
+                let needs_write = binding.trait_symbol != trait_symbol
+                    || binding.requirement_symbol != requirement_symbol;
+                (trait_symbol, requirement_symbol, needs_write)
+            }
+            _ => return,
+        };
+    if needs_write
+        && let ExpressionNode::RequirementBinding(node) =
+            expression_table.expression_mut(expression)
+    {
         node.trait_symbol = trait_symbol;
         node.requirement_symbol = requirement_symbol;
     }
@@ -726,120 +734,145 @@ pub(in crate::names) fn assign_struct_literal_symbols(
     expression_table: &mut ExpressionTable,
     expression: ExpressionHandle,
 ) {
-    let ExpressionNode::StructLiteral(literal) = expression_table.expression(expression).clone()
-    else {
-        return;
-    };
-    let (type_name, case_name, type_symbol) = if let Some(case_name) = &literal.case_name {
-        (
-            literal.type_name.clone(),
-            Some(case_name.clone()),
-            top_level_symbol_for_source(symbols, SymbolKind::Data, &literal.type_name),
-        )
-    } else if let Ok(Some((symbol, case))) = crate::names::constructor_type_through_aliases(
-        symbols,
-        aliases,
-        literal.type_name.as_str(),
-        literal.type_name.source_span(),
-    ) {
-        let name = literal.type_name.as_str();
-        let source_span = literal.type_name.source_span();
-        match case {
-            Some(case) => {
-                let owner = &name[..name.len() - case.len() - 2];
-                let mut case_span = source_span;
-                if case_span.span.end >= case.len() {
-                    case_span.span.start = case_span.span.end - case.len();
-                }
+    let (fields_span, type_symbol, case_symbol, split_names, header_needs_write) =
+        match expression_table.expression(expression) {
+            ExpressionNode::StructLiteral(literal) => {
+                let (split_names, type_symbol) = if literal.case_name.is_some() {
+                    (
+                        None,
+                        top_level_symbol_for_source(symbols, SymbolKind::Data, &literal.type_name),
+                    )
+                } else if let Ok(Some((symbol, case))) =
+                    crate::names::constructor_type_through_aliases(
+                        symbols,
+                        aliases,
+                        literal.type_name.as_str(),
+                        literal.type_name.source_span(),
+                    )
+                {
+                    match case {
+                        Some(case) => {
+                            let name = literal.type_name.as_str();
+                            let source_span = literal.type_name.source_span();
+                            let owner = &name[..name.len() - case.len() - 2];
+                            let mut case_span = source_span;
+                            if case_span.span.end >= case.len() {
+                                case_span.span.start = case_span.span.end - case.len();
+                            }
+                            (
+                                Some((
+                                    DiagnosticName::new(owner, source_span),
+                                    DiagnosticName::new(case, case_span),
+                                )),
+                                symbol,
+                            )
+                        }
+                        None => (None, symbol),
+                    }
+                } else {
+                    (None, SymbolHandle::invalid())
+                };
+                let resolved_case_name = split_names
+                    .as_ref()
+                    .map(|(_, case_name)| case_name.as_str())
+                    .or_else(|| literal.case_name.as_ref().map(DiagnosticName::as_str));
+                let case_symbol = resolved_case_name.map(|case_name| {
+                    if type_symbol.is_valid() {
+                        child_symbol_by_kinds(
+                            symbols,
+                            type_symbol,
+                            &[SymbolKind::Variant],
+                            case_name,
+                        )
+                    } else {
+                        SymbolHandle::invalid()
+                    }
+                });
+                let header_needs_write = split_names.is_some()
+                    || literal.type_symbol != type_symbol
+                    || literal.case_symbol != case_symbol;
                 (
-                    DiagnosticName::new(owner, source_span),
-                    Some(DiagnosticName::new(case, case_span)),
-                    symbol,
+                    literal.fields,
+                    type_symbol,
+                    case_symbol,
+                    split_names,
+                    header_needs_write,
                 )
             }
-            None => (literal.type_name.clone(), None, symbol),
-        }
-    } else {
-        (literal.type_name.clone(), None, SymbolHandle::invalid())
-    };
-    let case_symbol = case_name.as_ref().map(|case_name| {
-        if type_symbol.is_valid() {
-            child_symbol_by_kinds(
-                symbols,
-                type_symbol,
-                &[SymbolKind::Variant],
-                case_name.as_str(),
-            )
-        } else {
-            SymbolHandle::invalid()
-        }
-    });
-    let field_symbols = expression_table
-        .struct_fields(literal.fields)
-        .iter()
-        .map(|field| {
+            _ => return,
+        };
+    let fields = expression_table.struct_fields(fields_span);
+    if !fields.is_empty() {
+        let mut field_updates = Vec::new();
+        for (offset, field) in fields.iter().enumerate() {
             let qualifier_symbol = field
                 .qualifier
                 .as_ref()
                 .map(|qualifier| top_level_symbol_for_source(symbols, SymbolKind::Trait, qualifier))
                 .unwrap_or_else(SymbolHandle::invalid);
-            if field.qualifier.is_some() {
+            let field_symbol = if field.qualifier.is_some() {
                 // Qualified field labels (`Parent::op`) belong to operation records and
                 // are resolved against the trait's inherited requirement closure once
                 // trait inheritance links are bound.
-                return (qualifier_symbol, SymbolHandle::invalid());
-            }
-            let case_field = case_symbol
-                .filter(|case_symbol| case_symbol.is_valid())
-                .map(|case_symbol| {
-                    child_symbol_by_kinds(
-                        symbols,
-                        case_symbol,
-                        &[SymbolKind::Field],
-                        field.name.as_str(),
-                    )
-                })
-                .unwrap_or_else(SymbolHandle::invalid);
-            let field_symbol = if case_field.is_valid() {
-                case_field
-            } else if type_symbol.is_valid() {
-                if symbols.get(type_symbol).kind == SymbolKind::Trait {
-                    // Trait operation-record fields (direct and inherited) are resolved
-                    // against the full inherited closure so short-name collisions across
-                    // distinct origins are never masked by a direct child.
-                    SymbolHandle::invalid()
-                } else {
-                    child_symbol_by_kinds(
-                        symbols,
-                        type_symbol,
-                        &[SymbolKind::Field],
-                        field.name.as_str(),
-                    )
-                }
-            } else {
                 SymbolHandle::invalid()
+            } else {
+                let case_field = case_symbol
+                    .filter(|case_symbol| case_symbol.is_valid())
+                    .map(|case_symbol| {
+                        child_symbol_by_kinds(
+                            symbols,
+                            case_symbol,
+                            &[SymbolKind::Field],
+                            field.name.as_str(),
+                        )
+                    })
+                    .unwrap_or_else(SymbolHandle::invalid);
+                if case_field.is_valid() {
+                    case_field
+                } else if type_symbol.is_valid() {
+                    if symbols.get(type_symbol).kind == SymbolKind::Trait {
+                        // Trait operation-record fields (direct and inherited) are resolved
+                        // against the full inherited closure so short-name collisions across
+                        // distinct origins are never masked by a direct child.
+                        SymbolHandle::invalid()
+                    } else {
+                        child_symbol_by_kinds(
+                            symbols,
+                            type_symbol,
+                            &[SymbolKind::Field],
+                            field.name.as_str(),
+                        )
+                    }
+                } else {
+                    SymbolHandle::invalid()
+                }
             };
-            (qualifier_symbol, field_symbol)
-        })
-        .collect::<Vec<_>>();
-
-    for (offset, (qualifier_symbol, field_symbol)) in field_symbols.into_iter().enumerate() {
-        let field = expression_table.struct_fields(literal.fields)[offset].clone();
-        expression_table.set_struct_field_at_offset(
-            literal.fields,
-            offset
-                .try_into()
-                .expect("struct literal field count overflow"),
-            TableStructLiteralField {
-                qualifier_symbol,
-                field_symbol,
-                ..field
-            },
-        );
+            if field.qualifier_symbol != qualifier_symbol || field.field_symbol != field_symbol {
+                field_updates.push((offset, qualifier_symbol, field_symbol));
+            }
+        }
+        for (offset, qualifier_symbol, field_symbol) in field_updates {
+            let field = expression_table.struct_fields(fields_span)[offset].clone();
+            expression_table.set_struct_field_at_offset(
+                fields_span,
+                offset
+                    .try_into()
+                    .expect("struct literal field count overflow"),
+                TableStructLiteralField {
+                    qualifier_symbol,
+                    field_symbol,
+                    ..field
+                },
+            );
+        }
     }
-    if let ExpressionNode::StructLiteral(literal) = expression_table.expression_mut(expression) {
-        literal.type_name = type_name;
-        literal.case_name = case_name;
+    if header_needs_write
+        && let ExpressionNode::StructLiteral(literal) = expression_table.expression_mut(expression)
+    {
+        if let Some((owner_name, case_name)) = split_names {
+            literal.type_name = owner_name;
+            literal.case_name = Some(case_name);
+        }
         literal.type_symbol = type_symbol;
         literal.case_symbol = case_symbol;
     }

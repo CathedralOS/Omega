@@ -35,8 +35,8 @@ pub(crate) fn retain_operands(
             continue;
         }
         let (left, right) = (binary.left, binary.right);
-        let left_is_type = has_type_role(program, left, 0, &mut type_parameters);
-        let right_is_type = has_type_role(program, right, 0, &mut type_parameters);
+        let left_is_type = has_type_role(program, left, &mut type_parameters);
+        let right_is_type = has_type_role(program, right, &mut type_parameters);
         match [left_is_type, right_is_type] {
             [false, false] => continue,
             [true, true] => {
@@ -116,8 +116,8 @@ pub(crate) fn is_type_predicate_cached(
 ) -> bool {
     matches!(program.tables.bodies.expressions.expression(expression), ExpressionNode::Binary(binary)
     if matches!(binary.operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-    && has_type_role(program, binary.left, 0, type_parameters)
-    && has_type_role(program, binary.right, 0, type_parameters))
+    && has_type_role(program, binary.left, type_parameters)
+    && has_type_role(program, binary.right, type_parameters))
 }
 
 fn type_parameter_symbols(program: &SymbolResolvedTrees) -> arena::HandleSet<Symbol> {
@@ -189,29 +189,42 @@ fn named_type_operand(
 */
 fn has_type_role(
     program: &SymbolResolvedTrees,
-    expression: ExpressionHandle,
-    depth: usize,
+    mut expression: ExpressionHandle,
     type_parameters: &mut Option<arena::HandleSet<Symbol>>,
 ) -> bool {
-    if depth >= 128 || !expression.is_valid() {
-        return false;
-    }
-    if is_named_type_operand(program, expression, type_parameters) {
-        return true;
-    }
-    match program.tables.bodies.expressions.expression(expression) {
-        ExpressionNode::Borrow(borrow) => {
-            has_type_role(program, borrow.target, depth + 1, type_parameters)
+    for _ in 0..128 {
+        if !expression.is_valid() {
+            return false;
         }
-        ExpressionNode::ArrayLiteral(elements) => {
-            match body_expressions(program).expression_handles(*elements) {
-                [element] => has_type_role(program, *element, depth + 1, type_parameters),
-                _ => false,
+        match program.tables.bodies.expressions.expression(expression) {
+            ExpressionNode::TypeExpression(_) => return true,
+            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                let kind = program.symbols.get(path.symbol).kind;
+                if matches!(
+                    kind,
+                    SymbolKind::BuiltinType | SymbolKind::Data | SymbolKind::Domain
+                ) {
+                    return true;
+                }
+                if kind != SymbolKind::TypeParameter {
+                    return false;
+                }
+                let set = type_parameters.get_or_insert_with(|| type_parameter_symbols(program));
+                return set.contains(&path.symbol);
             }
+            ExpressionNode::Borrow(borrow) => {
+                expression = borrow.target;
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                match body_expressions(program).expression_handles(*elements) {
+                    [element] => expression = *element,
+                    _ => return false,
+                }
+            }
+            _ => return false,
         }
-
-        _ => false,
     }
+    false
 }
 
 fn materialize_type_operand(
@@ -219,21 +232,44 @@ fn materialize_type_operand(
     expression: ExpressionHandle,
     type_parameters: &mut Option<arena::HandleSet<Symbol>>,
 ) -> (TypeReference, Vec<AuthoredDeclarationSelectionOccurrenceId>) {
+    let mut occurrences = Vec::new();
+    let reference =
+        materialize_type_operand_into(program, expression, type_parameters, &mut occurrences);
+    (reference, occurrences)
+}
+
+fn materialize_type_operand_into(
+    program: &mut SymbolResolvedTrees,
+    expression: ExpressionHandle,
+    type_parameters: &mut Option<arena::HandleSet<Symbol>>,
+    occurrences: &mut Vec<AuthoredDeclarationSelectionOccurrenceId>,
+) -> TypeReference {
     use crate::source_resolved::types::{
         ReferenceTypeReference, ReferenceTypeReferenceStorage, SliceTypeReference,
         SliceTypeReferenceStorage,
     };
-    let mut occurrences = body_expressions(program)
-        .authored_selection_occurrences(expression)
-        .collect::<Vec<_>>();
+    occurrences.extend(body_expressions(program).authored_selection_occurrences(expression));
     if let Some(reference) = named_type_operand(program, expression, type_parameters) {
-        return (reference, occurrences);
+        return reference;
     }
-    let reference = match body_expressions(program).expression(expression).clone() {
-        ExpressionNode::Borrow(borrow) => {
-            let (reference, child_occurrences) =
-                materialize_type_operand(program, borrow.target, type_parameters);
-            occurrences.extend(child_occurrences);
+    enum CompoundOperand<A> {
+        Borrow { target: ExpressionHandle, access: A },
+        Slice(ExpressionHandle),
+    }
+    let compound = match body_expressions(program).expression(expression) {
+        ExpressionNode::Borrow(borrow) => CompoundOperand::Borrow {
+            target: borrow.target,
+            access: borrow.access,
+        },
+        ExpressionNode::ArrayLiteral(elements) => {
+            CompoundOperand::Slice(body_expressions(program).expression_handles(*elements)[0])
+        }
+        _ => unreachable!("classified structural type operand"),
+    };
+    match compound {
+        CompoundOperand::Borrow { target, access } => {
+            let reference =
+                materialize_type_operand_into(program, target, type_parameters, occurrences);
             let referee = program
                 .tables
                 .declarations
@@ -243,16 +279,14 @@ fn materialize_type_operand(
                 storage: ReferenceTypeReferenceStorage {
                     supplied_operand_owner: Default::default(),
                     referee,
-                    access: borrow.access,
+                    access,
                     lifetime: None,
                 },
             })
         }
-        ExpressionNode::ArrayLiteral(elements) => {
-            let element = body_expressions(program).expression_handles(elements)[0];
-            let (reference, child_occurrences) =
-                materialize_type_operand(program, element, type_parameters);
-            occurrences.extend(child_occurrences);
+        CompoundOperand::Slice(element) => {
+            let reference =
+                materialize_type_operand_into(program, element, type_parameters, occurrences);
             let element_type = program
                 .tables
                 .declarations
@@ -265,10 +299,7 @@ fn materialize_type_operand(
                 },
             })
         }
-
-        _ => unreachable!("classified structural type operand"),
-    };
-    (reference, occurrences)
+    }
 }
 
 /*
@@ -277,27 +308,28 @@ fn materialize_type_operand(
 */
 pub(crate) fn type_operand_nodes(
     program: &SymbolResolvedTrees,
-    expression: ExpressionHandle,
+    mut expression: ExpressionHandle,
     type_parameters: &mut Option<arena::HandleSet<Symbol>>,
     output: &mut arena::HandleSet<ExpressionNode>,
 ) {
     if !expression.is_valid()
         || output.contains(&expression)
-        || !has_type_role(program, expression, 0, type_parameters)
+        || !has_type_role(program, expression, type_parameters)
     {
         return;
     }
-    output.insert(expression);
-    match program.tables.bodies.expressions.expression(expression) {
-        ExpressionNode::Borrow(borrow) => {
-            type_operand_nodes(program, borrow.target, type_parameters, output)
-        }
-        ExpressionNode::ArrayLiteral(elements) => {
-            for &element in body_expressions(program).expression_handles(*elements) {
-                type_operand_nodes(program, element, type_parameters, output);
+    while expression.is_valid() && output.insert(expression) {
+        match program.tables.bodies.expressions.expression(expression) {
+            ExpressionNode::Borrow(borrow) => {
+                expression = borrow.target;
             }
+            ExpressionNode::ArrayLiteral(elements) => {
+                match body_expressions(program).expression_handles(*elements) {
+                    [element] => expression = *element,
+                    _ => break,
+                }
+            }
+            _ => break,
         }
-
-        _ => {}
     }
 }

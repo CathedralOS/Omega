@@ -1,0 +1,220 @@
+// Port of Stage 02 expression type-predicate role classification, struct-literal field routing,
+// and static-argument attachment planning from Rust:
+//   - names/types/type_predicates.rs
+//   - names/bodies/expressions/references.rs (assign_requirement_binding_symbols, assign_struct_literal_symbols)
+//   - selections/authored_selections/groups.rs (attach_static_argument, attach_expression_static_argument)
+
+public const TYPE_NODE_OTHER: u8 = 0u8;
+public const TYPE_NODE_TYPE_EXPR: u8 = 1u8;
+public const TYPE_NODE_NAMED_TYPE: u8 = 2u8;
+public const TYPE_NODE_NAMED_TYPE_PARAM: u8 = 3u8;
+public const TYPE_NODE_BORROW: u8 = 4u8;
+public const TYPE_NODE_ARRAY_SINGLE: u8 = 5u8;
+
+public const EQ_VERDICT_VALUE: u8 = 0u8;
+public const EQ_VERDICT_TYPE: u8 = 1u8;
+public const EQ_VERDICT_MIXED_CONFLICT: u8 = 2u8;
+
+public data TypeOperandNode [copy] {
+    kind: u8;
+    child: u32;
+    is_type_kind_param: bool;
+}
+
+public data TypeRoleOutcome [copy] {
+    has_type_role: bool;
+    chain_depth: u32;
+}
+
+machine classify_type_role_step(
+    nodes: @[TypeOperandNode],
+    current: u32,
+    depth: u32,
+    remaining: u32
+) -> TypeRoleOutcome
+    requires depth <= 128u32 && remaining <= 128u32 && depth + remaining <= 128u32
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> TypeRoleOutcome { has_type_role: false, chain_depth: depth },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> TypeRoleOutcome { has_type_role: false, chain_depth: depth },
+                true -> {
+                    let node: TypeOperandNode = nodes[idx];
+                    match node.kind {
+                        1u8 -> TypeRoleOutcome { has_type_role: true, chain_depth: depth + 1u32 },
+                        2u8 -> TypeRoleOutcome { has_type_role: true, chain_depth: depth + 1u32 },
+                        3u8 -> TypeRoleOutcome {
+                                has_type_role: node.is_type_kind_param,
+                                chain_depth: depth + 1u32
+                            },
+                        4u8 -> classify_type_role_step(nodes, node.child, depth + 1u32, remaining - 1u32),
+                        5u8 -> classify_type_role_step(nodes, node.child, depth + 1u32, remaining - 1u32),
+                        _ -> TypeRoleOutcome { has_type_role: false, chain_depth: depth }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_type_role_iterative(
+    nodes: @[TypeOperandNode],
+    root: u32
+) -> TypeRoleOutcome
+    terminates?
+{
+    classify_type_role_step(nodes, root, 0u32, 128u32)
+}
+
+public machine classify_equality_operand_roles(
+    left_is_type: bool,
+    right_is_type: bool
+) -> u8
+    terminates?
+{
+    match left_is_type {
+        true ->
+            match right_is_type {
+                true -> EQ_VERDICT_TYPE,
+                false -> EQ_VERDICT_MIXED_CONFLICT
+            },
+        false ->
+            match right_is_type {
+                true -> EQ_VERDICT_MIXED_CONFLICT,
+                false -> EQ_VERDICT_VALUE
+            }
+    }
+}
+
+public const FIELD_ROUTE_DEFER_QUALIFIED: u8 = 0u8;
+public const FIELD_ROUTE_CASE_FIELD: u8 = 1u8;
+public const FIELD_ROUTE_DEFER_TRAIT_CLOSURE: u8 = 2u8;
+public const FIELD_ROUTE_DATA_FIELD: u8 = 3u8;
+public const FIELD_ROUTE_UNRESOLVED: u8 = 4u8;
+
+public machine classify_struct_literal_field_route(
+    has_qualifier: bool,
+    has_valid_case_field: bool,
+    type_symbol_valid: bool,
+    type_is_trait: bool
+) -> u8
+    terminates?
+{
+    match has_qualifier {
+        true -> FIELD_ROUTE_DEFER_QUALIFIED,
+        false ->
+            match has_valid_case_field {
+                true -> FIELD_ROUTE_CASE_FIELD,
+                false ->
+                    match type_symbol_valid {
+                        false -> FIELD_ROUTE_UNRESOLVED,
+                        true ->
+                            match type_is_trait {
+                                true -> FIELD_ROUTE_DEFER_TRAIT_CLOSURE,
+                                false -> FIELD_ROUTE_DATA_FIELD
+                            }
+                    }
+            }
+    }
+}
+
+public machine struct_literal_header_needs_write(
+    split_case_from_alias: bool,
+    old_type_symbol: u32,
+    new_type_symbol: u32,
+    old_case_symbol: u32,
+    new_case_symbol: u32
+) -> bool
+    terminates?
+{
+    match split_case_from_alias {
+        true -> true,
+        false ->
+            match old_type_symbol != new_type_symbol {
+                true -> true,
+                false -> old_case_symbol != new_case_symbol
+            }
+    }
+}
+
+public const STATIC_STEP_ARGUMENT: u8 = 0u8;
+public const STATIC_STEP_MEMBER: u8 = 1u8;
+
+public const ATTACH_OWNER_OTHER: u8 = 0u8;
+public const ATTACH_OWNER_CALL: u8 = 1u8;
+public const ATTACH_OWNER_NAME: u8 = 2u8;
+
+public const ATTACH_PLAN_REJECT: u8 = 0u8;
+public const ATTACH_PLAN_IN_PLACE: u8 = 1u8;
+public const ATTACH_PLAN_MEMBER_HOP: u8 = 2u8;
+
+public data StaticAttachmentStep [copy] {
+    kind: u8;
+    position: u32;
+}
+
+machine tail_contains_member_step(
+    steps: @[StaticAttachmentStep],
+    cursor: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false ->
+            match cursor < steps.length {
+                false -> false,
+                true ->
+                    match steps[cursor].kind == STATIC_STEP_MEMBER {
+                        true -> true,
+                        false -> tail_contains_member_step(steps, cursor + 1u64, remaining - 1u64)
+                    }
+            }
+    }
+}
+
+public machine plan_static_argument_attachment(
+    owner_kind: u8,
+    steps: @[StaticAttachmentStep],
+    call_argument_count: u32
+) -> u8
+    terminates?
+{
+    match steps.length == 0u64 {
+        true -> ATTACH_PLAN_REJECT,
+        false -> {
+            let first: StaticAttachmentStep = steps[0u64];
+            match first.kind == STATIC_STEP_ARGUMENT {
+                false -> ATTACH_PLAN_REJECT,
+                true -> {
+                    let has_member: bool = tail_contains_member_step(steps, 1u64, steps.length - 1u64);
+                    match owner_kind {
+                        1u8 ->
+                            match first.position < call_argument_count {
+                                false -> ATTACH_PLAN_REJECT,
+                                true ->
+                                    match has_member {
+                                        true -> ATTACH_PLAN_MEMBER_HOP,
+                                        false -> ATTACH_PLAN_IN_PLACE
+                                    }
+                            },
+                        2u8 ->
+                            match first.position == 0u32 {
+                                false -> ATTACH_PLAN_REJECT,
+                                true ->
+                                    match has_member {
+                                        true -> ATTACH_PLAN_MEMBER_HOP,
+                                        false -> ATTACH_PLAN_IN_PLACE
+                                    }
+                            },
+                        _ -> ATTACH_PLAN_REJECT
+                    }
+                }
+            }
+        }
+    }
+}
