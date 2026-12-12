@@ -36,8 +36,16 @@ machine test_sorted_id_tables()
     let r4: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], r3.new_len, 3u64, 33u64);
     assert_true(r4.new_len == 3u64 && r4.replaced && r4.previous == 30u64);
 
+    let g1: |sid|::LookupResult = |sid|::sorted_map_get(@map[..], r4.new_len, 1u64);
+    assert_true(g1.found && g1.index == 0u64 && g1.value == 10u64);
     let g3: |sid|::LookupResult = |sid|::sorted_map_get(@map[..], r4.new_len, 3u64);
     assert_true(g3.found && g3.value == 33u64);
+    let g5: |sid|::LookupResult = |sid|::sorted_map_get(@map[..], r4.new_len, 5u64);
+    assert_true(g5.found && g5.index == 2u64 && g5.value == 50u64);
+    assert_true(!|sid|::sorted_map_get(@map[..], r4.new_len, 0u64).found);
+    assert_true(!|sid|::sorted_map_get(@map[..], r4.new_len, 9u64).found);
+    let r5: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], r4.new_len, 5u64, 55u64);
+    assert_true(r5.new_len == 3u64 && r5.replaced && r5.previous == 50u64);
     assert_true(map[0u64].key == 1u64 && map[1u64].key == 3u64 && map[2u64].key == 5u64);
 
     let rem: |sid|::RemoveMapResult = |sid|::sorted_map_remove(@mutable map[..], r4.new_len, 3u64);
@@ -51,8 +59,15 @@ machine test_sorted_id_tables()
     let s2: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s1.new_len, 5u64);
     let s3: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s2.new_len, 2u64);
     let s4: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s3.new_len, 1u64);
-    assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && s4.new_len == 3u64);
+    let s5: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s4.new_len, 5u64);
+    assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && !s5.inserted && s5.new_len == 3u64);
     assert_true(set[0u64] == 1u64 && set[1u64] == 2u64 && set[2u64] == 5u64);
+    assert_true(|sid|::sorted_set_contains(@set[..], s5.new_len, 1u64));
+    assert_true(|sid|::sorted_set_contains(@set[..], s5.new_len, 2u64));
+    assert_true(|sid|::sorted_set_contains(@set[..], s5.new_len, 5u64));
+    assert_true(!|sid|::sorted_set_contains(@set[..], s5.new_len, 0u64));
+    assert_true(!|sid|::sorted_set_contains(@set[..], s5.new_len, 3u64));
+    assert_true(!|sid|::sorted_set_contains(@set[..], s5.new_len, 9u64));
 
     // In-place last-wins compaction over sorted map entries.
     mutable dup_rows: [|sid|::SortedMapEntry; 5] = [
@@ -133,6 +148,10 @@ machine test_storage_addresses_and_guest_memory()
     ];
     let f1: |gm|::FindSpanResult = |gm|::find_guest_span(@spans[..], 2u64, 268435464u64, 8u64);
     assert_true(f1.found && f1.span_idx == 0u64 && f1.offset == 8u64);
+    let f_last: |gm|::FindSpanResult = |gm|::find_guest_span(@spans[..], 2u64, 268435508u64, 4u64);
+    assert_true(f_last.found && f_last.span_idx == 1u64 && f_last.offset == 4u64);
+    let f_below: |gm|::FindSpanResult = |gm|::find_guest_span(@spans[..], 2u64, 268435400u64, 4u64);
+    assert_true(!f_below.found);
     let f2: |gm|::FindSpanResult = |gm|::find_guest_span(@spans[..], 2u64, 268435484u64, 8u64);
     assert_true(!f2.found);
 

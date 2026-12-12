@@ -73,6 +73,18 @@ impl GuestAddressTable {
     }
 
     pub(crate) fn get_storage(&self, key: &ScalarStorageAddress) -> Option<u32> {
+        let first = self.by_storage.first()?;
+        match key.cmp(&first.0) {
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Equal => return Some(first.1),
+            std::cmp::Ordering::Greater => {}
+        }
+        let last = self.by_storage.last()?;
+        match key.cmp(&last.0) {
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Equal => return Some(last.1),
+            std::cmp::Ordering::Less => {}
+        }
         self.by_storage
             .binary_search_by(|(existing, _)| existing.cmp(key))
             .ok()
@@ -84,12 +96,20 @@ impl GuestAddressTable {
         key: ScalarStorageAddress,
         mut span: GuestExposedSpan,
     ) -> Option<u32> {
-        let insert_at = match self
-            .by_storage
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-        {
-            Ok(pos) => return Some(self.by_storage[pos].1),
-            Err(pos) => pos,
+        let insert_at = if let Some((last_key, last_base)) = self.by_storage.last() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => self.by_storage.len(),
+                std::cmp::Ordering::Equal => return Some(*last_base),
+                std::cmp::Ordering::Less => match self
+                    .by_storage
+                    .binary_search_by(|(existing, _)| existing.cmp(&key))
+                {
+                    Ok(pos) => return Some(self.by_storage[pos].1),
+                    Err(pos) => pos,
+                },
+            }
+        } else {
+            0
         };
         let base = self.storage_cursor;
         let advance = align_up_u32(span.byte_len.max(16), 16)?;
@@ -104,11 +124,20 @@ impl GuestAddressTable {
     }
 
     fn find_span(&self, address: u64, len: usize) -> Option<(usize, usize)> {
+        let first = self.spans.first()?;
         let addr = u32::try_from(address).ok()?;
         let len_u32 = u32::try_from(len).ok()?;
         let end = addr.checked_add(len_u32)?;
-        let idx = self.spans.partition_point(|span| span.base <= addr);
-        let span_idx = idx.checked_sub(1)?;
+        if addr < first.base {
+            return None;
+        }
+        let last_idx = self.spans.len() - 1;
+        let span_idx = if addr >= self.spans[last_idx].base {
+            last_idx
+        } else {
+            let idx = self.spans.partition_point(|span| span.base <= addr);
+            idx.checked_sub(1)?
+        };
         let span = &self.spans[span_idx];
         let span_end = span.base.checked_add(span.byte_len)?;
         if end <= span_end {

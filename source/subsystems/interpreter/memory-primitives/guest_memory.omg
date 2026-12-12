@@ -180,6 +180,31 @@ machine span_partition_point_loop(
     }
 }
 
+machine check_guest_span_at(
+    spans: @[GuestSpanRow],
+    count: u64,
+    span_idx: u64,
+    address: u64,
+    end: u64
+) -> FindSpanResult
+    requires count <= spans.length
+    requires span_idx < count
+{
+    let span: GuestSpanRow = spans[span_idx];
+    let base: u64 = span.base;
+    let byte_len: u64 = span.byte_len;
+    transition (base > 4294967295u64 || byte_len > 4294967295u64 - base || address < base) {
+        true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+        false -> {
+            let span_end: u64 = base + byte_len;
+            transition (end <= span_end) {
+                true -> FindSpanResult { found: true, span_idx: span_idx, offset: address - base },
+                false -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 }
+            }
+        }
+    }
+}
+
 // Mirrors `GuestAddressTable::find_span`.
 public machine find_guest_span(
     spans: @[GuestSpanRow],
@@ -189,25 +214,21 @@ public machine find_guest_span(
 ) -> FindSpanResult
     requires count <= spans.length
 {
-    transition (address > 4294967295u64 || len > 4294967295u64 || address > 4294967295u64 - len) {
+    transition (count == 0u64 || address > 4294967295u64 || len > 4294967295u64 || address > 4294967295u64 - len) {
         true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
         false -> {
-            let end: u64 = address + len;
-            let idx: u64 = span_partition_point_loop(spans, count, 0u64, count, address);
-            transition (idx == 0u64 || idx > count) {
+            transition (address < spans[0u64].base) {
                 true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
                 false -> {
-                    let span_idx: u64 = idx - 1u64;
-                    let span: GuestSpanRow = spans[span_idx];
-                    let base: u64 = span.base;
-                    let byte_len: u64 = span.byte_len;
-                    transition (base > 4294967295u64 || byte_len > 4294967295u64 - base || address < base) {
-                        true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+                    let end: u64 = address + len;
+                    let last_idx: u64 = count - 1u64;
+                    transition (address >= spans[last_idx].base) {
+                        true -> check_guest_span_at(spans, count, last_idx, address, end),
                         false -> {
-                            let span_end: u64 = base + byte_len;
-                            transition (end <= span_end) {
-                                true -> FindSpanResult { found: true, span_idx: span_idx, offset: address - base },
-                                false -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 }
+                            let idx: u64 = span_partition_point_loop(spans, count, 0u64, count, address);
+                            transition (idx == 0u64 || idx > count) {
+                                true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+                                false -> check_guest_span_at(spans, count, idx - 1u64, address, end)
                             }
                         }
                     }
