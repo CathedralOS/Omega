@@ -6,7 +6,7 @@ machine insert_u64_down(
     key: u64,
     pos: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match (pos > 0u64) && (pos < 8u64) {
         false -> {
@@ -35,7 +35,8 @@ machine sort_u64_8(
     len: u64,
     i: u64
 ) -> bool
-    terminates?
+    requires i <= 8u64
+    terminates by 8u64 - i
 {
     match (i < len) && (i < 8u64) {
         false -> true,
@@ -53,7 +54,8 @@ machine copy_u64_8(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < len) && (idx < 8u64) {
         false -> true,
@@ -69,7 +71,8 @@ machine has_adjacent_dup_8(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 7u64
+    terminates by 7u64 - idx
 {
     match (idx < 7u64) && (idx + 1u64 < len) {
         false -> false,
@@ -85,12 +88,13 @@ machine bsearch_u64_pos(
     arr: @[u64; 8],
     target: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining_steps: u64
 ) -> u64
-    terminates?
+    terminates by remaining_steps
 {
     // Returns 1-indexed position if found, 0 if absent.
-    match (lo < hi) && (hi <= 8u64) {
+    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
         false -> 0u64,
         true -> {
             let half: u64 = (hi - lo) / 2u64;
@@ -103,8 +107,8 @@ machine bsearch_u64_pos(
                         true -> mid + 1u64,
                         false ->
                             match cur < target {
-                                true -> bsearch_u64_pos(arr, target, mid + 1u64, hi),
-                                false -> bsearch_u64_pos(arr, target, lo, mid)
+                                true -> bsearch_u64_pos(arr, target, mid + 1u64, hi, remaining_steps - 1u64),
+                                false -> bsearch_u64_pos(arr, target, lo, mid, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -121,7 +125,8 @@ machine mark_roster_loop(
     used: @mutable [bool; 8],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < roster_len) && (idx < 8u64) {
         false -> 0u64,
@@ -129,7 +134,7 @@ machine mark_roster_loop(
             let field_sym: u64 = roster[idx];
             let pos1: u64 = match field_sym == 0u64 {
                 true -> 0u64,
-                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len)
+                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len, 8u64)
             };
             match (pos1 == 0u64) || (pos1 > 8u64) {
                 true -> 2u64,
@@ -153,7 +158,8 @@ machine any_unused_8(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < len) && (idx < 8u64) {
         false -> false,
@@ -172,9 +178,7 @@ public machine record_roster_coverage(
     roster: @[u64; 8],
     roster_len: u64,
     waives_rest: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (field_len == 0u64) && (roster_len == 0u64) {
         true -> 0u64,
         false ->
@@ -255,7 +259,8 @@ machine binder_exists_before(
     tag: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < limit) && (idx < 8u64) {
         false -> false,
@@ -272,7 +277,8 @@ machine check_binders_loop(
     len: u64,
     pos: u64
 ) -> u64
-    terminates?
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
     match (pos < len) && (pos < 8u64) {
         false -> 0u64,
@@ -294,9 +300,7 @@ machine check_binders_loop(
 public machine lifetime_binders_check(
     binders: @[u64; 8],
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (len == 0u64) || (len > 8u64) {
         true -> 0u64,
         false -> check_binders_loop(binders, len, 0u64)
@@ -318,7 +322,8 @@ machine check_lifetime_args_loop(
     owner_len: u64,
     slot: u64
 ) -> u64
-    terminates?
+    requires slot <= 8u64
+    terminates by 8u64 - slot
 {
     match (slot < arg_len) && (slot < 8u64) {
         false -> 0u64,
@@ -355,9 +360,7 @@ public machine lifetime_application_check(
     retained_len: u64,
     owner_binders: @[u64; 8],
     owner_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match arg_len != declared {
         true -> 1u64,
         false ->

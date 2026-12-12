@@ -282,7 +282,8 @@ public machine scope_contains_binder_loop(
     index: u64,
     binder: u64
 ) -> bool
-    terminates?
+    requires index <= 16u64
+    terminates by 16u64 - index
 {
     match index >= count || index >= 16u64 {
         true -> false,
@@ -301,7 +302,8 @@ public machine has_unbound_type_param_loop(
     scope: @[ScopeEntry; 16],
     scope_count: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= param_count || index >= 8u64 {
         true -> false,
@@ -329,7 +331,8 @@ public machine count_matching_bindings_loop(
     found_count: u64,
     matched_idx: u64
 ) -> BindingMatch
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= binding_count || index >= 8u64 {
         true -> BindingMatch { count: found_count, matched_idx: matched_idx },
@@ -355,9 +358,7 @@ public machine step_callable_param_binding(
     supplied_type_count: @mutable u64,
     value_args: @mutable [u64; 8],
     value_arg_count: @mutable u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     // Returns 0 = ok, 201 = missing/duplicate binder, 202 = kind mismatch, 301 = unserved param kind.
     let found: BindingMatch = count_matching_bindings_loop(bindings, binding_count, 0u64, param.symbol, 0u64, 0u64);
     match found.count == 1u64 && found.matched_idx < 8u64 {
@@ -415,7 +416,8 @@ public machine bind_callable_params_loop(
     value_args: @mutable [u64; 8],
     value_arg_count: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= param_count || index >= 8u64 {
         true -> 0u64,
@@ -459,9 +461,7 @@ public machine read_callable_parameter_arguments(
     authored_arg_hash: u64,
     supplied_types: @mutable [ScopeEntry; 8],
     value_args: @mutable [u64; 8]
-) -> CallableParamArgsResult
-    terminates?
-{
+) -> CallableParamArgsResult {
     match app.handle == invalid_handle() {
         true -> CallableParamArgsResult {
                 status: status_reject(),
@@ -572,7 +572,8 @@ public machine find_symbol_meta_loop(
     index: u64,
     symbol: u64
 ) -> u64
-    terminates?
+    requires index <= 16u64
+    terminates by 16u64 - index
 {
     // Returns index, or 16 if not found.
     match index >= meta_count || index >= 16u64 {
@@ -596,7 +597,7 @@ public machine find_static_reach_owner_loop(
     current: u64,
     fuel: u64
 ) -> ReachResult
-    terminates?
+    terminates by fuel
 {
     match current == invalid_handle() || fuel == 0u64 {
         true -> ReachResult { found: false, position: 0u64 },
@@ -623,7 +624,8 @@ public machine extend_scope_loop(
     entry_count: u64,
     index: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= entry_count || index >= 8u64 {
         true -> true,
@@ -669,9 +671,7 @@ public machine evaluate_rigid_call(
     meta_count: u64,
     scope: @mutable [ScopeEntry; 16],
     scope_count: @mutable u64
-) -> RigidCallResult
-    terminates?
-{
+) -> RigidCallResult {
     let source_kind: u64 = match ctx.has_record_req {
         true -> rigid_source_record_req(),
         false ->

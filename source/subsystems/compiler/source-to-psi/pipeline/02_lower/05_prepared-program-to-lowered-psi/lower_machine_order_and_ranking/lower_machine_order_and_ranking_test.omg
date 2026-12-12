@@ -3,8 +3,7 @@ use ranking.omg as rank;
 
 public trait Stage05LowerMachineOrderAndRankingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_wave_scheduler_and_outcomes()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
     crashes? Trap
-    terminates?
 {
     // 3 machines: 0 depends on 1, 1 depends on 2, 2 is a leaf.
     // Case A: leaf 2 is LocalOnly, 1 is AnalysisInvariant, 0 is Unchanged.
@@ -121,7 +119,6 @@ public machine test_wave_scheduler_and_outcomes()
 public machine test_sequential_fallback_and_walk_refusal()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
     crashes? Trap
-    terminates?
 {
     // Workers = 1 forces sequential fallback.
     mutable specs: [|order|::MachineSpec; 16];
@@ -191,7 +188,6 @@ public machine test_sequential_fallback_and_walk_refusal()
 public machine test_same_rank_computation_and_purity()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|rank|::RankOpNode; 16];
     nodes[0u64] = |rank|::RankOpNode {
@@ -328,7 +324,6 @@ public machine test_same_rank_computation_and_purity()
 public machine test_publish_rankings_fast_paths_and_comparisons()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|rank|::RankOpNode; 16];
     nodes[0u64] = |rank|::RankOpNode {

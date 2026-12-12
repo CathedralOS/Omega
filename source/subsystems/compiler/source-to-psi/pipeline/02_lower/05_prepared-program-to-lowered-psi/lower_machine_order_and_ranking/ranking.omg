@@ -98,21 +98,22 @@ machine same_rank_stack_loop(
     stack_left: @mutable [u64; 16],
     stack_right: @mutable [u64; 16],
     top: u64,
-    budget: u64
+    budget: u64,
+    remaining_steps: u64
 ) -> SameRankResult
-    terminates?
+    terminates by remaining_steps
 {
     match top == 0u64 {
         true -> SameRankResult { equal: true, remaining_budget: budget },
         false ->
-            match top <= 16u64 {
+            match (top <= 16u64) && (remaining_steps > 0u64) {
                 false -> SameRankResult { equal: false, remaining_budget: budget },
                 true -> {
                     let next_top: u64 = top - 1u64;
                     let left: u64 = stack_left[next_top];
                     let right: u64 = stack_right[next_top];
                     match left == right {
-                        true -> same_rank_stack_loop(nodes, stack_left, stack_right, next_top, budget),
+                        true -> same_rank_stack_loop(nodes, stack_left, stack_right, next_top, budget, remaining_steps - 1u64),
                         false ->
                             match budget == 0u64 {
                                 true -> SameRankResult { equal: false, remaining_budget: 0u64 },
@@ -130,7 +131,15 @@ machine same_rank_stack_loop(
                                                     match ln.op_kind == op_integer_constant() {
                                                         true ->
                                                             match ln.const_val == rn.const_val {
-                                                                true -> same_rank_stack_loop(nodes, stack_left, stack_right, next_top, next_budget),
+                                                                true ->
+                                                                    same_rank_stack_loop(
+                                                                        nodes,
+                                                                        stack_left,
+                                                                        stack_right,
+                                                                        next_top,
+                                                                        next_budget,
+                                                                        remaining_steps - 1u64
+                                                                    ),
                                                                 false -> SameRankResult { equal: false, remaining_budget: next_budget }
                                                             },
                                                         false ->
@@ -141,7 +150,14 @@ machine same_rank_stack_loop(
                                                                     stack_right[next_top] = rn.right_val;
                                                                     stack_left[next_top + 1u64] = ln.left_val;
                                                                     stack_right[next_top + 1u64] = rn.left_val;
-                                                                    same_rank_stack_loop(nodes, stack_left, stack_right, next_top + 2u64, next_budget)
+                                                                    same_rank_stack_loop(
+                                                                        nodes,
+                                                                        stack_left,
+                                                                        stack_right,
+                                                                        next_top + 2u64,
+                                                                        next_budget,
+                                                                        remaining_steps - 1u64
+                                                                    )
                                                                 }
                                                             }
                                                     }
@@ -161,14 +177,16 @@ public machine same_rank_computation(
     left: u64,
     right: u64,
     budget: u64
-) -> SameRankResult
-    terminates?
-{
+) -> SameRankResult {
     mutable stack_left: [u64; 16];
     mutable stack_right: [u64; 16];
     stack_left[0u64] = left;
     stack_right[0u64] = right;
-    same_rank_stack_loop(nodes, @mutable stack_left, @mutable stack_right, 1u64, budget)
+    let step_limit: u64 = match budget <= 9223372036854775800u64 {
+        true -> (budget * 2u64) + 1u64,
+        false -> 18446744073709551615u64
+    };
+    same_rank_stack_loop(nodes, @mutable stack_left, @mutable stack_right, 1u64, budget, step_limit)
 }
 
 public machine fixed_bound_ok_same_value(
@@ -226,7 +244,8 @@ machine check_rank_carriers_loop(
     count: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
     match (pos < count) && (pos < 8u64) {
         false -> true,
@@ -245,9 +264,7 @@ public machine check_non_tail_rank_validity(
     after_len: u64,
     member_bounds_len: u64,
     callee_bounds_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (before_len != after_len) || (before_len == 0u64) {
         true -> non_tail_err_arity(),
         false ->
@@ -298,7 +315,8 @@ machine in_head_members(
     target: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
     match (pos < head_count) && (pos < 8u64) {
         false -> false,
@@ -315,9 +333,7 @@ public machine check_ranking_call_purity(
     head_members: @[u64; 8],
     head_count: u64,
     info: CalleePurityInfo
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (info.callee_id == self_id) || in_head_members(head_members, head_count, info.callee_id, 0u64) {
         true -> call_rank_err_same_cycle(),
         false -> {
@@ -379,7 +395,8 @@ machine any_block_has_rank(
     block_count: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < block_count) && (pos < 16u64) {
         false -> false,
@@ -397,7 +414,8 @@ machine find_head_member(
     target_block: u64,
     pos: u64
 ) -> LookupResult
-    terminates?
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
     match (pos < head_count) && (pos < 8u64) {
         false -> LookupResult {
@@ -424,7 +442,8 @@ machine find_transfer(
     target_key: u64,
     pos: u64
 ) -> LookupResult
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < transfer_count) && (pos < 16u64) {
         false -> LookupResult {
@@ -458,7 +477,8 @@ machine publish_edges_loop(
     preserving_edges: u64,
     same_comp_calls: u64
 ) -> PublishRankingSummary
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < edge_count) && (pos < 16u64) && (strict_edges < 1000u64) && (preserving_edges < 1000u64) && (same_comp_calls < 1000u64) {
         false ->
@@ -594,9 +614,7 @@ public machine publish_rankings(
     assembly_transfer_count: u64,
     edges: @[CycleEdge; 16],
     edge_count: u64
-) -> PublishRankingSummary
-    terminates?
-{
+) -> PublishRankingSummary {
     match any_block_has_rank(block_ranks, block_count, 0u64) {
         false ->
             PublishRankingSummary {
