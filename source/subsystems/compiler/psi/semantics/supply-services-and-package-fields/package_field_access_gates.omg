@@ -964,102 +964,8 @@ public machine hidden_reference_field(
     }
 }
 
-machine enters_package_at_pos(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
-    root: u64,
-    path: @[PathStep; 16],
-    path_start: u64,
-    path_len: u64,
-    has_trailing_field: bool,
-    trailing_field_id: u64,
-    pos: u64
-) -> bool {
-    let tip: u64 = walk_runtime_tip(types, fields, path, root, path_start, pos, 0u64);
-    transition (tip < 32u64) {
-        false -> false,
-        true -> {
-            let row: TypeRow = types[tip];
-            transition (!row.present) {
-                true -> false,
-                false -> {
-                    transition (pos < path_len) {
-                        true -> {
-                            transition (path_start <= 16u64) {
-                                false -> false,
-                                true -> {
-                                    transition (pos < 16u64 - path_start) {
-                                        false -> false,
-                                        true -> {
-                                            let seg: PathStep = path[path_start + pos];
-                                            transition (seg.kind == SEG_FIELD) {
-                                                false -> false,
-                                                true -> {
-                                                    let fidx: u64 = find_field_by_identity(fields, row.field_start, row.field_len, seg.id, false, 0u64);
-                                                    transition (fidx < 32u64) {
-                                                        true -> {
-                                                            field_needs_opening(types, fields, contracts, tip, fields[fidx])
-                                                        },
-                                                        false -> false
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (has_trailing_field) {
-                                false -> false,
-                                true -> {
-                                    let fidx: u64 = find_field_by_id(fields, row.field_start, row.field_len, trailing_field_id, 0u64);
-                                    transition (fidx < 32u64) {
-                                        true -> {
-                                            field_needs_opening(types, fields, contracts, tip, fields[fidx])
-                                        },
-                                        false -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine enters_package_loop(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
-    root: u64,
-    path: @[PathStep; 16],
-    path_start: u64,
-    path_len: u64,
-    has_trailing_field: bool,
-    trailing_field_id: u64,
-    pos: u64
-) -> bool
-    requires pos <= 17u64
-    terminates by 17u64 - pos
-{
-    transition (pos <= path_len && pos <= 16u64) {
-        false -> false,
-        true -> {
-            let hit: bool = enters_package_at_pos(types, fields, contracts, root, path, path_start, path_len, has_trailing_field, trailing_field_id, pos);
-            transition (hit) {
-                true -> true,
-                false -> {
-                    enters_package_loop(types, fields, contracts, root, path, path_start, path_len, has_trailing_field, trailing_field_id, pos + 1u64)
-                }
-            }
-        }
-    }
-}
-
+// Follow the current owner once per step. A protected field counts even
+// when the remaining path is invalid or the field has no structural child.
 public machine enters_package(
     types: @[TypeRow; 32],
     fields: @[FieldDecl; 32],
@@ -1071,12 +977,77 @@ public machine enters_package(
     has_trailing_field: bool,
     trailing_field_id: u64
 ) -> bool {
-    transition (path_len == 0u64 && !has_trailing_field) {
-        true -> {
-            false
-        },
-        false -> {
-            enters_package_loop(types, fields, contracts, root, path, path_start, path_len, has_trailing_field, trailing_field_id, 0u64)
+    check_owner(types, fields, contracts, root, path, path_start, path_len, has_trailing_field, trailing_field_id, 0u64)
+
+    machine check_owner(
+        types: @[TypeRow; 32],
+        fields: @[FieldDecl; 32],
+        contracts: @[CallableContractRow; 16],
+        owner: u64,
+        path: @[PathStep; 16],
+        start: u64,
+        length: u64,
+        has_trailing_field: bool,
+        trailing_field_id: u64,
+        index: u64
+    ) -> bool
+        requires index <= 16u64
+        terminates by 16u64 - index
+    {
+        transition {
+            owner >= 32u64 || !types[owner].present -> false,
+            index == length && !has_trailing_field -> false,
+            _ -> {
+                let row: TypeRow = types[owner];
+                transition {
+                    index == length -> {
+                        let selected: u64 = find_field_by_id(fields, row.field_start, row.field_len, trailing_field_id, 0u64);
+                        selected < 32u64 && field_needs_opening(types, fields, contracts, owner, fields[selected])
+                    },
+                    start > 16u64 || index >= 16u64 -> false,
+                    index >= 16u64 - start -> false,
+                    _ -> {
+                        let segment: PathStep = path[start + index];
+                        transition {
+                            segment.kind == SEG_FIELD -> {
+                                let selected: u64 = find_field_by_identity(fields, row.field_start, row.field_len, segment.id, false, 0u64);
+                                transition {
+                                    selected >= 32u64 -> false,
+                                    field_needs_opening(types, fields, contracts, owner, fields[selected]) -> true,
+                                    fields[selected].field_kind != FIELD_KIND_STRUCTURAL -> false,
+                                    _ ->
+                                        check_owner(
+                                            types,
+                                            fields,
+                                            contracts,
+                                            fields[selected].target_id,
+                                            path,
+                                            start,
+                                            length,
+                                            has_trailing_field,
+                                            trailing_field_id,
+                                            index + 1u64
+                                        )
+                                }
+                            },
+                            row.shape == SHAPE_FIXED_ARRAY && (segment.kind == SEG_FIXED_INDEX || segment.kind == SEG_RUNTIME_INDEX) ->
+                                check_owner(
+                                    types,
+                                    fields,
+                                    contracts,
+                                    row.referent_or_element,
+                                    path,
+                                    start,
+                                    length,
+                                    has_trailing_field,
+                                    trailing_field_id,
+                                    index + 1u64
+                                ),
+                            _ -> false
+                        }
+                    }
+                }
+            }
         }
     }
 }

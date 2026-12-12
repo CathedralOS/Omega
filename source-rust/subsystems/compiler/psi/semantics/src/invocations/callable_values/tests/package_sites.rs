@@ -1170,8 +1170,13 @@ fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
         }
         indexed
     };
-    check_package_sites(&indexed(StructuralPathSegment::FixedIndex(0)))
-        .expect("a literal index is unaffected by an output write");
+    let mut fixed = indexed(StructuralPathSegment::FixedIndex(0));
+    check_package_sites(&fixed).expect("a literal index is unaffected by an output write");
+    fixed.execution.packages.sites.remove(0);
+    assert_eq!(
+        check_package_sites(&fixed).err(),
+        Some("operation enters a package field without its checked opening")
+    );
     assert_callback_expires(indexed(StructuralPathSegment::RuntimeIndex {
         index: ValueId::new(9).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
