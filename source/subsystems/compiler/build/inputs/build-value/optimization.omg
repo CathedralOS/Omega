@@ -1,0 +1,122 @@
+// Zeroed `Build.optimizations` construction and post-evaluation counter extraction.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/build_value/optimization.rs` 1:1.
+
+use {compiler_foundation}/optimization-selections/catalog.omg as cat;
+use {compiler_foundation}/optimization-selections/selections.omg as osel;
+use {compiler_build_settings}/optimization_requests.omg as oreq;
+
+// Optimization extraction status codes (`optimization.rs`).
+public const OPT_EXTRACT_OK: u8 = 0u8;
+public const OPT_EXTRACT_ERR_DUPLICATE_REPORT: u8 = 1u8;
+public const OPT_EXTRACT_ERR_NEGATIVE_REPORT: u8 = 2u8;
+public const OPT_EXTRACT_ERR_COUNTER_LEN: u8 = 3u8;
+public const OPT_EXTRACT_ERR_DUPLICATE_RULE: u8 = 4u8;
+public const OPT_EXTRACT_ERR_NEGATIVE_RULE: u8 = 5u8;
+
+public data OptimizationCounters [copy] {
+    human_report: i64;
+    selected: [i64; 60];
+}
+
+public data OptimizationExtractResult [copy] {
+    status: u8;
+    bad_opt_tag: u8;
+    selections: |osel|::OptimizationSelections;
+    report_request: u8;
+}
+
+// Constructs the initial zeroed `Build.optimizations` counters (`optimization.rs::initial_value`).
+public machine initial_optimization_counters(
+) -> OptimizationCounters {
+    mutable out: OptimizationCounters;
+    out
+}
+
+// Extracts `OptimizationSelections` and `OptimizationReportRequest` from evaluated
+// `human_report` and per-rule activation counters, rejecting counts > 1 or < 0
+// (`optimization.rs::extract`).
+public machine extract_optimization_counters(
+    human_report: i64,
+    counters: @[i64]
+) -> OptimizationExtractResult {
+    transition human_report > 1i64 {
+        true ->
+            OptimizationExtractResult {
+                status: OPT_EXTRACT_ERR_DUPLICATE_REPORT,
+                bad_opt_tag: |cat|::OPT_NONE,
+                selections: |osel|::opt_selections_empty(),
+                report_request: |oreq|::OPT_REPORT_SUPPRESSED
+            },
+        _ -> {
+            transition human_report < 0i64 {
+                true ->
+                    OptimizationExtractResult {
+                        status: OPT_EXTRACT_ERR_NEGATIVE_REPORT,
+                        bad_opt_tag: |cat|::OPT_NONE,
+                        selections: |osel|::opt_selections_empty(),
+                        report_request: |oreq|::OPT_REPORT_SUPPRESSED
+                    },
+                _ -> {
+                    transition counters.length != |cat|::OPT_COUNT {
+                        true ->
+                            OptimizationExtractResult {
+                                status: OPT_EXTRACT_ERR_COUNTER_LEN,
+                                bad_opt_tag: |cat|::OPT_NONE,
+                                selections: |osel|::opt_selections_empty(),
+                                report_request: |oreq|::OPT_REPORT_SUPPRESSED
+                            },
+                        _ -> {
+                            let report: u8 = match human_report == 1i64 {
+                                true -> |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT,
+                                _ -> |oreq|::OPT_REPORT_SUPPRESSED
+                            };
+                            walk(counters, 0u64, 0u64, report)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        counters: @[i64],
+        idx: u64,
+        mask: u64,
+        report: u8
+    ) -> OptimizationExtractResult
+        requires counters.length == |cat|::OPT_COUNT && idx <= |cat|::OPT_COUNT
+        terminates by |cat|::OPT_COUNT - idx
+    {
+        transition idx < |cat|::OPT_COUNT {
+            true -> {
+                let count: i64 = counters[idx];
+                let opt_tag: u8 = (idx + 1u64) as u8;
+                transition {
+                    count == 0i64 -> walk(counters, idx + 1u64, mask, report),
+                    count == 1i64 -> walk(counters, idx + 1u64, mask | |cat|::opt_bit(opt_tag), report),
+                    count > 1i64 ->
+                        OptimizationExtractResult {
+                            status: OPT_EXTRACT_ERR_DUPLICATE_RULE,
+                            bad_opt_tag: opt_tag,
+                            selections: |osel|::opt_selections_empty(),
+                            report_request: |oreq|::OPT_REPORT_SUPPRESSED
+                        },
+                    _ ->
+                        OptimizationExtractResult {
+                            status: OPT_EXTRACT_ERR_NEGATIVE_RULE,
+                            bad_opt_tag: opt_tag,
+                            selections: |osel|::opt_selections_empty(),
+                            report_request: |oreq|::OPT_REPORT_SUPPRESSED
+                        }
+                }
+            },
+            _ ->
+                OptimizationExtractResult {
+                    status: OPT_EXTRACT_OK,
+                    bad_opt_tag: |cat|::OPT_NONE,
+                    selections: |osel|::OptimizationSelections { mask: mask },
+                    report_request: report
+                }
+        }
+    }
+}
