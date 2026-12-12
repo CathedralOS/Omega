@@ -325,13 +325,19 @@ pub(crate) mod activation_claims {
             if id == first.id {
                 return Some(0);
             }
+            if last_index <= 1 {
+                return None;
+            }
             if let Ok(offset) = usize::try_from(id.0 - first.id.0)
                 && let Some(candidate) = self.live.get(offset)
                 && candidate.id == id
             {
                 return Some(offset);
             }
-            self.live.binary_search_by_key(&id, |claim| claim.id).ok()
+            self.live[1..last_index]
+                .binary_search_by_key(&id, |claim| claim.id)
+                .ok()
+                .map(|offset| offset + 1)
         }
 
         pub fn claim(&self, id: ActivationClaimId) -> Option<&ActivationClaim> {

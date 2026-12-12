@@ -362,17 +362,40 @@ impl TerminalExecution<'_> {
                 let mut path = destination_path.clone();
                 path.extend_from_slice(&claim.path);
                 if let Some((last_path, _)) = transported.last() {
+                    let last_index = transported.len() - 1;
                     match path.cmp(last_path) {
                         std::cmp::Ordering::Greater => transported.push((path, *identity)),
                         std::cmp::Ordering::Equal => {
                             return Err(TerminalInterpretError::ClaimTransferMismatch);
                         }
                         std::cmp::Ordering::Less => {
-                            match transported.binary_search_by(|(existing, _)| existing.cmp(&path))
-                            {
-                                Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
-                                Err(pos) => transported.insert(pos, (path, *identity)),
-                            }
+                            let insert_at = if last_index == 0 {
+                                0
+                            } else {
+                                match path.cmp(&transported[0].0) {
+                                    std::cmp::Ordering::Less => 0,
+                                    std::cmp::Ordering::Equal => {
+                                        return Err(TerminalInterpretError::ClaimTransferMismatch);
+                                    }
+                                    std::cmp::Ordering::Greater => {
+                                        if last_index <= 1 {
+                                            1
+                                        } else {
+                                            match transported[1..last_index].binary_search_by(
+                                                |(existing, _)| existing.cmp(&path),
+                                            ) {
+                                                Ok(_) => {
+                                                    return Err(
+                                                        TerminalInterpretError::ClaimTransferMismatch,
+                                                    );
+                                                }
+                                                Err(offset) => offset + 1,
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            transported.insert(insert_at, (path, *identity));
                         }
                     }
                 } else {
@@ -443,32 +466,74 @@ impl TerminalExecution<'_> {
             if !self.constructor_claim_is_active(result, &binding.path, &selected)? {
                 continue;
             }
-            let pos = if transported
-                .first()
-                .is_some_and(|(first, _)| *first == binding.path)
-            {
-                0
-            } else if transported
-                .last()
-                .is_some_and(|(last, _)| *last == binding.path)
-            {
-                transported.len() - 1
-            } else {
-                transported
-                    .binary_search_by(|(existing, _)| existing.cmp(&binding.path))
-                    .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?
+            let pos = {
+                let first = transported
+                    .first()
+                    .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+                match first.0.cmp(&binding.path) {
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => {
+                        return Err(TerminalInterpretError::ClaimTransferMismatch);
+                    }
+                    std::cmp::Ordering::Less => {
+                        let last_index = transported.len() - 1;
+                        if last_index == 0 {
+                            return Err(TerminalInterpretError::ClaimTransferMismatch);
+                        }
+                        match transported[last_index].0.cmp(&binding.path) {
+                            std::cmp::Ordering::Equal => last_index,
+                            std::cmp::Ordering::Less => {
+                                return Err(TerminalInterpretError::ClaimTransferMismatch);
+                            }
+                            std::cmp::Ordering::Greater => {
+                                if last_index <= 1 {
+                                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                                }
+                                1 + transported[1..last_index]
+                                    .binary_search_by(|(existing, _)| existing.cmp(&binding.path))
+                                    .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?
+                            }
+                        }
+                    }
+                }
             };
             let original_identity = transported.remove(pos).1;
             if let Some(&last_identity) = received.last() {
+                let last_index = received.len() - 1;
                 match original_identity.cmp(&last_identity) {
                     std::cmp::Ordering::Greater => received.push(original_identity),
                     std::cmp::Ordering::Equal => {
                         return Err(TerminalInterpretError::ClaimTransferMismatch);
                     }
-                    std::cmp::Ordering::Less => match received.binary_search(&original_identity) {
-                        Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
-                        Err(insert_at) => received.insert(insert_at, original_identity),
-                    },
+                    std::cmp::Ordering::Less => {
+                        let insert_at = if last_index == 0 {
+                            0
+                        } else {
+                            match original_identity.cmp(&received[0]) {
+                                std::cmp::Ordering::Less => 0,
+                                std::cmp::Ordering::Equal => {
+                                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                                }
+                                std::cmp::Ordering::Greater => {
+                                    if last_index <= 1 {
+                                        1
+                                    } else {
+                                        match received[1..last_index]
+                                            .binary_search(&original_identity)
+                                        {
+                                            Ok(_) => {
+                                                return Err(
+                                                    TerminalInterpretError::ClaimTransferMismatch,
+                                                );
+                                            }
+                                            Err(offset) => offset + 1,
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        received.insert(insert_at, original_identity);
+                    }
                 }
             } else {
                 received.push(original_identity);

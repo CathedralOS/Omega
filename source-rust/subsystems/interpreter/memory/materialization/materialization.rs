@@ -375,12 +375,13 @@ pub fn decode_scalar_layout(
 
     for entry in &layout.entries {
         let key = materialization_field_key(&entry.field, entry.member_identity);
-        let pos = if decoded.first().is_some_and(|(first, _)| *first == key) {
+        let last_index = decoded.len() - 1;
+        let pos = if decoded[0].0 == key {
             0
-        } else if decoded.last().is_some_and(|(last, _)| *last == key) {
-            decoded.len() - 1
+        } else if decoded[last_index].0 == key {
+            last_index
         } else {
-            decoded
+            1 + decoded[1..last_index]
                 .binary_search_by(|(existing, _)| existing.cmp(&key))
                 .expect("complete field set validated above")
         };
