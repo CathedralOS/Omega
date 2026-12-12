@@ -59,6 +59,54 @@ IDs, so renumbering can prompt review. It ignores exploration steps. A higher
 ceiling alone does not establish a runtime regression. Without `--compare`
 an unknown report remains a successful advisory query.
 
+## Pull request reports
+
+The [advisory workflow](../../../../.github/workflows/complexity.yml) runs on
+open, updated, reopened and ready-for-review pull requests to `main` from
+this repository. It skips drafts and forks. Open **Complexity advisory**
+in Actions for the table and the seven-day evidence artifact. Required
+admission runs independently. A busy or unavailable Linux x86-64 LAN
+runner can delay or prevent a report. A missing report says nothing about
+regressions.
+
+The workflow builds the pull request's base commit once with `mbx`. Both
+trees use that executable and its bundled library. This measures changes
+to the selected programs. It cannot measure the effects of a proposed
+compiler or bundled library change. For those, run each executable on
+the same program and compare the reports and execution separately.
+
+The five fixed entries are `pairs`, `repeated`, `escape_lines`, `runner`
+and `main` in the traversal fixture. The job also selects up to three
+changed baseline projects at `samples/programs/<group>/<project>/build.omg`
+in shell glob order, using their default entry. New projects, deeper
+projects and changes to dependencies outside those directories do not
+trigger extra comparisons. This sample is deliberately small.
+
+Use the two commits in `revisions` for local reproduction. With the two
+trees in `baseline` and `candidate` and the release CLI built in `baseline`,
+run the following from their parent directory. Omit `--machine` for the
+default entry.
+
+```sh
+export OMEGA_LIBRARY_ROOT="$PWD/baseline/source/library"
+p=source-rust/application/tests/fixtures/complexity/valid/traversal/build.omg
+timeout -k 5 90 baseline/target/release/omega source complexity --target linux_x86_64 \
+  --analysis-limit 250000 --machine runner --compare "baseline/$p" "candidate/$p" </dev/null
+```
+
+A dash means there is no numeric maximum to display. Check the raw
+expressions, input positions, work schedule and call sites before drawing
+conclusions. A change in coverage, an unavailable entry or incomplete
+evidence needs separate investigation. The artifact keeps stdout, stderr
+and exit status for each comparison. Compare measured work on fixed
+inputs and profile representative runs before proposing an optimization.
+
+Tracking is conservative. A backedge that swaps shared views can yield an
+unknown result even when the views are unused. No report can authorize
+a program, establish a proof or block a merge. See
+[#14752](https://github.com/CathedralOS/Omega/issues/14752) for the
+criteria to consider before proposing any enforcement.
+
 ## Shared calls and fixed inner counts
 
 A report can reuse a completed call with matching argument facts, byte
