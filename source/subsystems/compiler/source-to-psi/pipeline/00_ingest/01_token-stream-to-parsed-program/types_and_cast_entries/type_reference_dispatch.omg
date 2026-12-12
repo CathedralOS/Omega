@@ -150,6 +150,17 @@ public machine classify_generic_type_completion(
     }
 }
 
+public const STATIC_PATH_FOLLOWUP_OTHER: u32 = 0u32;
+public const STATIC_PATH_FOLLOWUP_COMMA: u32 = 1u32;
+public const STATIC_PATH_FOLLOWUP_GREATER: u32 = 2u32;
+public const STATIC_PATH_FOLLOWUP_LESS: u32 = 3u32;
+public const STATIC_PATH_FOLLOWUP_IN: u32 = 4u32;
+
+public const STATIC_PATH_ROUTE_PROBE_CONST_EXPR: u32 = 0u32;
+public const STATIC_PATH_ROUTE_DIRECT_NAMED: u32 = 1u32;
+public const STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT: u32 = 2u32;
+public const STATIC_PATH_ROUTE_RETIRED_DYN: u32 = 3u32;
+
 // Single-lookup check for whether a generic-type operand terminates cleanly at the following token.
 public machine accepts_generic_type_operand_terminator(
     is_empty: bool,
@@ -168,4 +179,60 @@ public machine accepts_generic_type_operand_terminator(
             }
         }
     }
+}
+
+// Mirrors `types/references.rs` `Step::StaticArg` path-head lookahead:
+// - bare identifier followed by `,` or `>` emits `TypeReferenceNode::Named` directly (skipping speculative expression parse/rewind),
+// - identifier followed by `<` or `in` enters `Step::EnterType` directly without probing a const expression,
+// - any other token probes `parse_static_argument_expression`.
+public machine classify_static_argument_path_head_followup(
+    head_bytes: @[u8],
+    followup_kind: u32
+) -> u32 {
+    match followup_kind {
+        1u32 -> { // STATIC_PATH_FOLLOWUP_COMMA
+            transition head_bytes.length == 3u64 {
+                true -> {
+                    let is_dyn: bool = head_bytes[0u64] == 100u8 && head_bytes[1u64] == 121u8 && head_bytes[2u64] == 110u8;
+                    match is_dyn {
+                        true -> STATIC_PATH_ROUTE_RETIRED_DYN,
+                        false -> STATIC_PATH_ROUTE_DIRECT_NAMED
+                    }
+                },
+                false -> STATIC_PATH_ROUTE_DIRECT_NAMED
+            }
+        },
+        2u32 -> { // STATIC_PATH_FOLLOWUP_GREATER
+            transition head_bytes.length == 3u64 {
+                true -> {
+                    let is_dyn: bool = head_bytes[0u64] == 100u8 && head_bytes[1u64] == 121u8 && head_bytes[2u64] == 110u8;
+                    match is_dyn {
+                        true -> STATIC_PATH_ROUTE_RETIRED_DYN,
+                        false -> STATIC_PATH_ROUTE_DIRECT_NAMED
+                    }
+                },
+                false -> STATIC_PATH_ROUTE_DIRECT_NAMED
+            }
+        },
+        3u32 -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT, // STATIC_PATH_FOLLOWUP_LESS
+        4u32 -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT, // STATIC_PATH_FOLLOWUP_IN
+        _ -> STATIC_PATH_ROUTE_PROBE_CONST_EXPR
+    }
+}
+
+// Mirrors `types/references.rs` `Step::EnterType`: `NamedPostCheck` and its checkpoint are needed
+// only when a `<...>` generic argument list follows the static name (e.g. `Trait<T>::member`).
+public machine requires_named_post_check(
+    followed_by_less: bool
+) -> bool {
+    followed_by_less
+}
+
+// Mirrors `types/references.rs` `finish_generic_arguments`: only non-empty ordinary generic
+// applications allocate a type-reference argument span (never `Join<T>`, `Slice<T>`, or lifetime-only `Ref<'a>`).
+public machine requires_generic_argument_span(
+    completion_kind: u32,
+    argument_count: u64
+) -> bool {
+    completion_kind == GENERIC_COMPLETION_GENERIC && argument_count > 0u64
 }

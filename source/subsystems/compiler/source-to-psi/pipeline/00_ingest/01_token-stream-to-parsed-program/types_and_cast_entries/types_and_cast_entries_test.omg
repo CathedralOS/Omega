@@ -209,3 +209,34 @@ public machine test_retired_receiver_build_members()
     assert_true(|cast_entries_and_suffixes|::is_retired_receiver_build_member(@exclude_service[0u64..15u64]));
     assert_true(!|cast_entries_and_suffixes|::is_retired_receiver_build_member(@ordinary_method[0u64..5u64]));
 }
+
+public machine test_static_argument_path_fast_paths_and_arena_rules()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let u64_word: [u8; 3] = [117u8, 54u8, 52u8];
+    let dyn_word: [u8; 3] = [100u8, 121u8, 110u8];
+    let inner_word: [u8; 5] = [73u8, 110u8, 110u8, 101u8, 114u8];
+
+    // Bare identifier before `,` or `>` emits `Named` directly; `dyn` is still rejected.
+    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_COMMA) == |type_reference_dispatch|::STATIC_PATH_ROUTE_DIRECT_NAMED);
+    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_GREATER) == |type_reference_dispatch|::STATIC_PATH_ROUTE_DIRECT_NAMED);
+    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@dyn_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_GREATER) == |type_reference_dispatch|::STATIC_PATH_ROUTE_RETIRED_DYN);
+
+    // Identifier followed by `<` (`Inner<u8>`) or `in` (`u64 in Wrapping`) skips const-expression probing.
+    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@inner_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_LESS) == |type_reference_dispatch|::STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT);
+    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_IN) == |type_reference_dispatch|::STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT);
+
+    // Arithmetic/path followups (e.g. `N + 1`, `pkg::CONST + 1`) still probe const expressions.
+    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_OTHER) == |type_reference_dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR);
+
+    // `NamedPostCheck` is deferred strictly to `<...>` applications.
+    assert_true(|type_reference_dispatch|::requires_named_post_check(true));
+    assert_true(!|type_reference_dispatch|::requires_named_post_check(false));
+
+    // Only non-empty ordinary generic applications allocate a type-reference argument span.
+    assert_true(|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_GENERIC, 2u64));
+    assert_true(!|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_GENERIC, 0u64));
+    assert_true(!|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_SLICE, 1u64));
+    assert_true(!|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_RETIRED_JOIN, 1u64));
+}
