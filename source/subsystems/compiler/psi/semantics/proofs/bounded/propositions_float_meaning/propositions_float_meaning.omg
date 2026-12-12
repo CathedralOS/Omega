@@ -215,21 +215,62 @@ public machine egraph_init(
     init_heads_loop(g, 0u32);
 }
 
+machine popcount16(
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= 16u64
+{
+    let x0: u64 = mask & 65535u64;
+    let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
+    let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
+    let x3: u64 = (x2 & 3855u64) + ((x2 >> 4u64) & 3855u64);
+    let x4: u64 = (x3 & 255u64) + ((x3 >> 8u64) & 255u64);
+    match x4 <= 16u64 {
+        true -> x4,
+        _ -> 16u64
+    }
+}
+
+machine popcount32(
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= 32u64
+{
+    popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64)
+}
+
 machine find_root_loop(
     g: @FloatEGraphState,
     cur: u32,
-    fuel: u32
+    seen_mask: u64,
+    unseen: u64
 ) -> u32
+    requires unseen <= 32u64
     reaches none
-    terminates by fuel
+    terminates by unseen
 {
-    match fuel == 0u32 || cur >= 32u32 {
+    match cur >= 32u32 {
         true -> cur,
         _ -> {
-            let parent: u32 = g.parents[cur as u64];
-            match parent == cur {
+            let bit: u64 = 1u64 << (cur as u64);
+            match (seen_mask & bit) != 0u64 {
                 true -> cur,
-                _ -> find_root_loop(g, parent, fuel - 1u32)
+                _ -> {
+                    let parent: u32 = g.parents[cur as u64];
+                    match parent == cur {
+                        true -> cur,
+                        _ -> {
+                            let next_seen: u64 = seen_mask | bit;
+                            let next_unseen: u64 = 32u64 - popcount32(next_seen);
+                            match next_unseen < unseen {
+                                true -> find_root_loop(g, parent, next_seen, next_unseen),
+                                _ -> parent
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -241,7 +282,7 @@ public machine egraph_root(
 ) -> u32
     reaches none
 {
-    find_root_loop(g, id, 32u32)
+    find_root_loop(g, id, 0u64, 32u64)
 }
 
 machine egraph_queue_node(
@@ -264,19 +305,22 @@ machine egraph_queue_node(
 
 machine queue_users_loop(
     g: @mutable FloatEGraphState,
-    cursor: u32,
-    fuel: u32
+    cursor: u32
 )
     reaches none
-    terminates by fuel
+    terminates by cursor
 {
-    match fuel == 0u32 || cursor == INVALID_U32 || cursor >= 64u32 {
+    match cursor == INVALID_U32 || cursor >= 64u32 {
         true -> {
         },
         _ -> {
             let entry: UserNode = g.users[cursor as u64];
             egraph_queue_node(g, entry.user_id);
-            queue_users_loop(g, entry.next, fuel - 1u32)
+            match entry.next < cursor {
+                true -> queue_users_loop(g, entry.next),
+                _ -> {
+                }
+            }
         }
     }
 }
@@ -304,20 +348,23 @@ machine add_user_link(
 machine move_users_loop(
     g: @mutable FloatEGraphState,
     dst_root: u32,
-    cursor: u32,
-    fuel: u32
+    cursor: u32
 )
     reaches none
-    terminates by fuel
+    terminates by cursor
 {
-    match fuel == 0u32 || cursor == INVALID_U32 || cursor >= 64u32 {
+    match cursor == INVALID_U32 || cursor >= 64u32 {
         true -> {
         },
         _ -> {
             let entry: UserNode = g.users[cursor as u64];
             egraph_queue_node(g, entry.user_id);
             add_user_link(g, dst_root, entry.user_id);
-            move_users_loop(g, dst_root, entry.next, fuel - 1u32)
+            match entry.next < cursor {
+                true -> move_users_loop(g, dst_root, entry.next),
+                _ -> {
+                }
+            }
         }
     }
 }
@@ -395,13 +442,13 @@ public machine egraph_join(
 
                     let left_users: u32 = g.user_heads[left as u64];
                     match gains_lit || gains_rep {
-                        true -> queue_users_loop(g, left_users, 64u32),
+                        true -> queue_users_loop(g, left_users),
                         _ -> {
                         }
                     };
                     let right_users: u32 = g.user_heads[right as u64];
                     g.user_heads[right as u64] = INVALID_U32;
-                    move_users_loop(g, left, right_users, 64u32);
+                    move_users_loop(g, left, right_users);
                 }
             }
         }
@@ -599,16 +646,16 @@ machine make_canon_key(
 
 machine finish_worklist_loop(
     g: @mutable FloatEGraphState,
-    fuel: u32
+    head: u32
 )
+    requires head <= 128u32
     reaches none
-    terminates by fuel
+    terminates by 128u32 - head
 {
-    match fuel == 0u32 || g.q_head >= g.q_tail || g.q_head >= 128u32 {
+    match head >= g.q_tail || head >= 128u32 {
         true -> {
         },
         _ -> {
-            let head: u32 = g.q_head;
             let id: u32 = g.pending_queue[head as u64];
             g.q_head = head + 1u32;
             match id < 32u32 {
@@ -759,7 +806,7 @@ machine finish_worklist_loop(
                 _ -> {
                 }
             };
-            finish_worklist_loop(g, fuel - 1u32)
+            finish_worklist_loop(g, head + 1u32)
         }
     }
 }
@@ -769,7 +816,12 @@ public machine egraph_finish(
 )
     reaches none
 {
-    finish_worklist_loop(g, 128u32);
+    let start: u32 = g.q_head;
+    match start <= 128u32 {
+        true -> finish_worklist_loop(g, start),
+        _ -> {
+        }
+    }
 }
 
 machine bfs_scan_adj_loop(
@@ -782,14 +834,13 @@ machine bfs_scan_adj_loop(
     parent_node: @mutable [u32],
     parent_edge: @mutable [u32],
     queue: @mutable [u32],
-    q_tail: @mutable [u32],
-    fuel: u32
+    q_tail: @mutable [u32]
 ) -> bool
     requires visited.length >= 32u64 && parent_node.length >= 32u64 && parent_edge.length >= 32u64 && queue.length >= 32u64 && q_tail.length >= 1u64
     reaches none
-    terminates by fuel
+    terminates by cursor
 {
-    match fuel == 0u32 || cursor == INVALID_U32 || cursor >= 128u32 {
+    match cursor == INVALID_U32 || cursor >= 128u32 {
         true -> false,
         _ -> {
             let adj: AdjNode = g.adj_nodes[cursor as u64];
@@ -812,11 +863,18 @@ machine bfs_scan_adj_loop(
                                 _ -> {
                                 }
                             };
-                            bfs_scan_adj_loop(g, u, to, max_time, adj.next, visited, parent_node, parent_edge, queue, q_tail, fuel - 1u32)
+                            match adj.next < cursor {
+                                true -> bfs_scan_adj_loop(g, u, to, max_time, adj.next, visited, parent_node, parent_edge, queue, q_tail),
+                                _ -> false
+                            }
                         }
                     }
                 },
-                _ -> bfs_scan_adj_loop(g, u, to, max_time, adj.next, visited, parent_node, parent_edge, queue, q_tail, fuel - 1u32)
+                _ ->
+                    match adj.next < cursor {
+                        true -> bfs_scan_adj_loop(g, u, to, max_time, adj.next, visited, parent_node, parent_edge, queue, q_tail),
+                        _ -> false
+                    }
             }
         }
     }
@@ -831,24 +889,24 @@ machine bfs_main_loop(
     parent_edge: @mutable [u32],
     queue: @mutable [u32],
     q_head: u32,
-    q_tail: @mutable [u32],
-    fuel: u32
+    q_tail: @mutable [u32]
 ) -> bool
+    requires q_head <= 32u32
     requires visited.length >= 32u64 && parent_node.length >= 32u64 && parent_edge.length >= 32u64 && queue.length >= 32u64 && q_tail.length >= 1u64
     reaches none
-    terminates by fuel
+    terminates by 32u32 - q_head
 {
-    match fuel == 0u32 || q_head >= q_tail[0u64] || q_head >= 32u32 {
+    match q_head >= q_tail[0u64] || q_head >= 32u32 {
         true -> false,
         _ -> {
             let u: u32 = queue[q_head as u64];
             let found: bool = match u < 32u32 {
-                true -> bfs_scan_adj_loop(g, u, to, max_time, g.adj_heads[u as u64], visited, parent_node, parent_edge, queue, q_tail, 128u32),
+                true -> bfs_scan_adj_loop(g, u, to, max_time, g.adj_heads[u as u64], visited, parent_node, parent_edge, queue, q_tail),
                 _ -> false
             };
             match found {
                 true -> true,
-                _ -> bfs_main_loop(g, to, max_time, visited, parent_node, parent_edge, queue, q_head + 1u32, q_tail, fuel - 1u32)
+                _ -> bfs_main_loop(g, to, max_time, visited, parent_node, parent_edge, queue, q_head + 1u32, q_tail)
             }
         }
     }
@@ -861,14 +919,14 @@ machine collect_path_rev(
     parent_node: @[u32],
     parent_edge: @[u32],
     rev_steps: @mutable [PathStep],
-    count: u32,
-    fuel: u32
+    count: u32
 ) -> u32
+    requires count <= 32u32
     requires parent_node.length >= 32u64 && parent_edge.length >= 32u64
     reaches none
-    terminates by fuel
+    terminates by 32u32 - count
 {
-    match fuel == 0u32 || cur == from || cur >= 32u32 || (count as u64) >= rev_steps.length || count >= INVALID_U32 {
+    match cur == from || cur >= 32u32 || count >= 32u32 || (count as u64) >= rev_steps.length {
         true -> count,
         _ -> {
             let prev: u32 = parent_node[cur as u64];
@@ -878,7 +936,7 @@ machine collect_path_rev(
                 _ -> false
             };
             rev_steps[count as u64] = PathStep { from: prev, to: cur, edge_idx: eidx, reversed: is_rev };
-            collect_path_rev(g, from, prev, parent_node, parent_edge, rev_steps, count + 1u32, fuel - 1u32)
+            collect_path_rev(g, from, prev, parent_node, parent_edge, rev_steps, count + 1u32)
         }
     }
 }
@@ -944,14 +1002,13 @@ public machine egraph_find_path(
                         @mutable parent_edge[..],
                         @mutable queue[..],
                         0u32,
-                        @mutable q_tail[..],
-                        32u32
+                        @mutable q_tail[..]
                     );
                     match !found {
                         true -> PathResult { found: false, step_count: 0u32 },
                         _ -> {
                             mutable rev_steps: [PathStep; 32];
-                            let n: u32 = collect_path_rev(g, from, to, @parent_node[..], @parent_edge[..], @mutable rev_steps[..], 0u32, 32u32);
+                            let n: u32 = collect_path_rev(g, from, to, @parent_node[..], @parent_edge[..], @mutable rev_steps[..], 0u32);
                             reverse_path_loop(@rev_steps[..], out_steps, n, 0u32);
                             PathResult { found: true, step_count: n }
                         }
@@ -964,17 +1021,16 @@ public machine egraph_find_path(
 // Logarithmic depth of `join_identity_path_balanced` for chain length `len >= 1`.
 machine balanced_depth_loop(
     len: u32,
-    depth: u32,
-    fuel: u32
+    depth: u32
 ) -> u32
     reaches none
-    terminates by fuel
+    terminates by len
 {
-    match fuel == 0u32 || len <= 1u32 {
+    match len <= 1u32 {
         true -> depth,
         _ -> {
             let right_half: u32 = len - (len / 2u32);
-            balanced_depth_loop(right_half, depth +% 1u32, fuel - 1u32)
+            balanced_depth_loop(right_half, depth +% 1u32)
         }
     }
 }
@@ -984,5 +1040,5 @@ public machine balanced_identity_join_depth(
 ) -> u32
     reaches none
 {
-    balanced_depth_loop(chain_len, 0u32, 32u32)
+    balanced_depth_loop(chain_len, 0u32)
 }
