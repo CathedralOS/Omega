@@ -250,171 +250,106 @@ public machine multiply_monomials(
     MonomialResult { status: st, monomial: out }
 }
 
-machine safe_add_i64(
-    a: i64,
-    b: i64
-) -> i64 {
-    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 {
-        true -> 0i64,
-        false -> a + b
+// Check the signed result before reducing it modulo the carrier. Overflow
+// must never delete a term or manufacture a constant difference.
+machine append_term(
+    out: @mutable PolyNormalForm,
+    monomial: Monomial,
+    left: i64,
+    right: i64,
+    subtract: bool,
+    modulus: i64
+) -> bool {
+    let value: i64 = match subtract {
+        true -> left -% right,
+        false -> left +% right
+    };
+    let overflow: bool = match subtract {
+        true -> (right > 0i64 && value > left) || (right < 0i64 && value < left),
+        false -> (right > 0i64 && value < left) || (right < 0i64 && value > left)
+    };
+    let coefficient: i64 = |mnf|::normalize_coeff_mod(value, modulus);
+    transition {
+        overflow -> false,
+        coefficient == 0i64 -> true,
+        out.len < POLY_MAX_TERMS -> {
+            let position: u64 = out.len;
+            out.terms[position] = PolyTerm { monomial: monomial, coeff: coefficient };
+            out.len = position + 1;
+            true
+        },
+        _ -> false
     }
 }
 
-machine safe_neg_i64(
-    a: i64
-) -> i64 {
-    match a < -1073741824i64 || a > 1073741824i64 {
-        true -> 0i64,
-        false -> 0i64 - a
-    }
-}
-
-machine safe_mul_i64(
-    a: i64,
-    b: i64
-) -> i64 {
-    match a < -32768i64 || a > 32768i64 || b < -32768i64 || b > 32768i64 {
-        true -> 0i64,
-        false -> a * b
-    }
-}
-
-machine poly_merge_loop(
-    left: PolyNormalForm,
-    right: PolyNormalForm,
-    l_len: u64,
-    r_len: u64,
-    rem_l: u64,
-    rem_r: u64,
-    negate: bool,
-    modulus: i64,
-    out: @mutable PolyNormalForm
-) -> u8
-    requires l_len <= 16u64 && r_len <= 16u64 && rem_l <= l_len && rem_r <= r_len
-    terminates by rem_l + rem_r
-{
-    match rem_l == 0u64 && rem_r == 0u64 {
-        true -> POLY_OK,
-        false ->
-            match rem_l == 0u64 {
-                true -> {
-                    let rt: PolyTerm = right.terms[r_len - rem_r];
-                    let rc: i64 = match negate {
-                        true -> safe_neg_i64(rt.coeff),
-                        false -> rt.coeff
-                    };
-                    let mc: i64 = |mnf|::normalize_coeff_mod(rc, modulus);
-                    match mc == 0i64 {
-                        true -> poly_merge_loop(left, right, l_len, r_len, rem_l, rem_r - 1u64, negate, modulus, out),
-                        false ->
-                            match out.len >= 16u64 {
-                                true -> POLY_ERR_LIMIT,
-                                false -> {
-                                    let pos: u64 = out.len;
-                                    out.terms[pos] = PolyTerm { monomial: rt.monomial, coeff: mc };
-                                    out.len = pos + 1u64;
-                                    poly_merge_loop(left, right, l_len, r_len, rem_l, rem_r - 1u64, negate, modulus, out)
-                                }
-                            }
-                    }
-                },
-                false ->
-                    match rem_r == 0u64 {
-                        true -> {
-                            let lt: PolyTerm = left.terms[l_len - rem_l];
-                            match out.len >= 16u64 {
-                                true -> POLY_ERR_LIMIT,
-                                false -> {
-                                    let pos: u64 = out.len;
-                                    out.terms[pos] = lt;
-                                    out.len = pos + 1u64;
-                                    poly_merge_loop(left, right, l_len, r_len, rem_l - 1u64, rem_r, negate, modulus, out)
-                                }
-                            }
-                        },
-                        false -> {
-                            let lt: PolyTerm = left.terms[l_len - rem_l];
-                            let rt: PolyTerm = right.terms[r_len - rem_r];
-                            let ord: i8 = monomial_cmp(lt.monomial, rt.monomial);
-                            match ord < 0i8 {
-                                true ->
-                                    match out.len >= 16u64 {
-                                        true -> POLY_ERR_LIMIT,
-                                        false -> {
-                                            let pos: u64 = out.len;
-                                            out.terms[pos] = lt;
-                                            out.len = pos + 1u64;
-                                            poly_merge_loop(left, right, l_len, r_len, rem_l - 1u64, rem_r, negate, modulus, out)
-                                        }
-                                    },
-                                false ->
-                                    match ord > 0i8 {
-                                        true -> {
-                                            let rc: i64 = match negate {
-                                                true -> safe_neg_i64(rt.coeff),
-                                                false -> rt.coeff
-                                            };
-                                            let mc: i64 = |mnf|::normalize_coeff_mod(rc, modulus);
-                                            match mc == 0i64 {
-                                                true -> poly_merge_loop(left, right, l_len, r_len, rem_l, rem_r - 1u64, negate, modulus, out),
-                                                false ->
-                                                    match out.len >= 16u64 {
-                                                        true -> POLY_ERR_LIMIT,
-                                                        false -> {
-                                                            let pos: u64 = out.len;
-                                                            out.terms[pos] = PolyTerm { monomial: rt.monomial, coeff: mc };
-                                                            out.len = pos + 1u64;
-                                                            poly_merge_loop(left, right, l_len, r_len, rem_l, rem_r - 1u64, negate, modulus, out)
-                                                        }
-                                                    }
-                                            }
-                                        },
-                                        false -> {
-                                            let rc: i64 = match negate {
-                                                true -> safe_neg_i64(rt.coeff),
-                                                false -> rt.coeff
-                                            };
-                                            let mc: i64 = |mnf|::normalize_coeff_mod(safe_add_i64(lt.coeff, rc), modulus);
-                                            match mc == 0i64 {
-                                                true -> poly_merge_loop(left, right, l_len, r_len, rem_l - 1u64, rem_r - 1u64, negate, modulus, out),
-                                                false ->
-                                                    match out.len >= 16u64 {
-                                                        true -> POLY_ERR_LIMIT,
-                                                        false -> {
-                                                            let pos: u64 = out.len;
-                                                            out.terms[pos] = PolyTerm { monomial: lt.monomial, coeff: mc };
-                                                            out.len = pos + 1u64;
-                                                            poly_merge_loop(left, right, l_len, r_len, rem_l - 1u64, rem_r - 1u64, negate, modulus, out)
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-            }
-    }
-}
-
-// Mirrors `open_terms.rs::Normalizer::merge` O(|left|+|right|) two-pointer merge 1:1.
+// Both inputs are sorted. Advance both cursors when the monomials match.
 public machine poly_merge(
     left: PolyNormalForm,
     right: PolyNormalForm,
     negate: bool,
     modulus: i64
 ) -> PolyResult {
-    let ll: u64 = match left.len <= 16u64 {
-        true -> left.len,
-        false -> 16u64
-    };
-    let rl: u64 = match right.len <= 16u64 {
-        true -> right.len,
-        false -> 16u64
-    };
     mutable out: PolyNormalForm = poly_empty();
-    let st: u8 = poly_merge_loop(left, right, ll, rl, ll, rl, negate, modulus, @mutable out);
-    PolyResult { status: st, form: out }
+    let ok: bool = left.len <= POLY_MAX_TERMS && right.len <= POLY_MAX_TERMS && merge(@left, @right, left.len, right.len, 0, 0, negate, modulus, @mutable out);
+    match ok {
+        true -> PolyResult { status: POLY_OK, form: out },
+        false -> PolyResult { status: POLY_ERR_LIMIT, .. }
+    }
+
+    machine merge(
+        left: @PolyNormalForm,
+        right: @PolyNormalForm,
+        left_count: u64,
+        right_count: u64,
+        first: u64,
+        second: u64,
+        subtract: bool,
+        modulus: i64,
+        out: @mutable PolyNormalForm
+    ) -> bool
+        requires first <= left_count, second <= right_count, left_count <= POLY_MAX_TERMS, right_count <= POLY_MAX_TERMS
+        terminates by ((left_count - first) + (right_count - second))
+    {
+        let left_term: PolyTerm = match first < left_count {
+            true -> left.terms[first],
+            _ -> PolyTerm { .. }
+        };
+        let right_term: PolyTerm = match second < right_count {
+            true -> right.terms[second],
+            _ -> PolyTerm { .. }
+        };
+        let order: i8 = monomial_cmp(left_term.monomial, right_term.monomial);
+        transition {
+            first == left_count && second == right_count -> true,
+            first < left_count && (second == right_count || order < 0i8) -> {
+                transition append_term(out, left_term.monomial, left_term.coeff, 0i64, false, modulus) {
+                    true -> merge(left, right, left_count, right_count, first + 1, second, subtract, modulus, out),
+                    _ -> false
+                }
+            },
+            second < right_count && (first == left_count || order > 0i8) -> {
+                transition append_term(out, right_term.monomial, 0i64, right_term.coeff, subtract, modulus) {
+                    true -> merge(left, right, left_count, right_count, first, second + 1, subtract, modulus, out),
+                    _ -> false
+                }
+            },
+            first < left_count && second < right_count && append_term(out, left_term.monomial, left_term.coeff, right_term.coeff, subtract, modulus) ->
+                merge(left, right, left_count, right_count, first + 1, second + 1, subtract, modulus, out),
+            _ -> false
+        }
+    }
+}
+
+machine product_fits(
+    left: i64,
+    right: i64,
+    product: i64
+) -> bool {
+    match {
+        right == 0i64 -> true,
+        right == -1i64 -> left != -9223372036854775808i64,
+        _ -> product / right == left
+    }
 }
 
 machine poly_product_inner(
@@ -432,10 +367,12 @@ machine poly_product_inner(
         true -> PolyResult { status: POLY_OK, form: acc },
         false -> {
             let rt: PolyTerm = right.terms[ri];
-            let coeff: i64 = |mnf|::normalize_coeff_mod(safe_mul_i64(left_term.coeff, rt.coeff), modulus);
-            match coeff == 0i64 {
-                true -> poly_product_inner(left_term, right, r_len, ri + 1u64, modulus, acc),
-                false -> {
+            let product: i64 = left_term.coeff *% rt.coeff;
+            let coeff: i64 = |mnf|::normalize_coeff_mod(product, modulus);
+            transition {
+                !product_fits(left_term.coeff, rt.coeff, product) -> PolyResult { status: POLY_ERR_LIMIT, .. },
+                coeff == 0i64 -> poly_product_inner(left_term, right, r_len, ri + 1u64, modulus, acc),
+                _ -> {
                     let mr: MonomialResult = multiply_monomials(left_term.monomial, rt.monomial);
                     match mr.status != POLY_OK {
                         true -> PolyResult { status: POLY_ERR_LIMIT, form: acc },
@@ -486,15 +423,10 @@ public machine poly_product(
     right: PolyNormalForm,
     modulus: i64
 ) -> PolyResult {
-    let ll: u64 = match left.len <= 16u64 {
-        true -> left.len,
-        false -> 16u64
-    };
-    let rl: u64 = match right.len <= 16u64 {
-        true -> right.len,
-        false -> 16u64
-    };
-    poly_product_outer(left, right, ll, rl, 0u64, modulus, poly_empty())
+    transition left.len <= POLY_MAX_TERMS && right.len <= POLY_MAX_TERMS {
+        true -> poly_product_outer(left, right, left.len, right.len, 0, modulus, poly_empty()),
+        _ -> PolyResult { status: POLY_ERR_LIMIT, .. }
+    }
 }
 
 // Mirrors `open_terms.rs::integer_subject_offset` 1:1.
