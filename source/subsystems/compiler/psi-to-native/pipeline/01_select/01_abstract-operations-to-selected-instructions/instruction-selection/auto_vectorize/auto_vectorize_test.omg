@@ -337,4 +337,29 @@ public machine test_backedge_validation_and_transform_plan()
     require_true(plan.vector_lanes == 4u64 && plan.index_shift == 2u8);
     require_true(plan.distinct_base_count == 3u64 && plan.preheader_descriptor_loads == 2u64);
     require_true(plan.body_load128_count == 3u64 && plan.body_binary_op_count == 2u64);
+
+    // Sorted SmallMap insert/update/get + sorted outside-loop slot binary search (mirrors auto_vectorize.rs).
+    mutable sm: [|av|::SmallMapEntry; 4] = [
+        |av|::SmallMapEntry { key: 0u64, value: 0u64 },
+        |av|::SmallMapEntry { key: 0u64, value: 0u64 },
+        |av|::SmallMapEntry { key: 0u64, value: 0u64 },
+        |av|::SmallMapEntry { key: 0u64, value: 0u64 }
+    ];
+    let n1: u64 = |av|::small_map_insert_sorted(@mutable sm[..], 0u64, 30u64, 300u64);
+    let n2: u64 = |av|::small_map_insert_sorted(@mutable sm[..], n1, 10u64, 100u64);
+    let n3: u64 = |av|::small_map_insert_sorted(@mutable sm[..], n2, 20u64, 200u64);
+    let n4: u64 = |av|::small_map_insert_sorted(@mutable sm[..], n3, 20u64, 250u64);
+    require_true(n4 == 3u64);
+    let g10: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 10u64);
+    let g20: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 20u64);
+    let g30: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 30u64);
+    let g99: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 99u64);
+    require_true(g10.found && g10.value == 100u64);
+    require_true(g20.found && g20.value == 250u64);
+    require_true(g30.found && g30.value == 300u64);
+    require_true(!g99.found);
+
+    let outside_slots: [u64; 3] = [3u64, 8u64, 15u64];
+    require_true(|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 8u64));
+    require_true(!|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 9u64));
 }

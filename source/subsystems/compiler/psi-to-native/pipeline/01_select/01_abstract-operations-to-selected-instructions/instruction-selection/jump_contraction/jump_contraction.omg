@@ -136,8 +136,7 @@ public machine mark_reachable_blocks(
         terminates by flags.length - block_index
     {
         transition block_index < flags.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 flags[block_index] = false;
                 clear_reachable(flags, block_index + 1u64)
@@ -473,8 +472,7 @@ public machine order_blocks_for_fallthrough(
         terminates by ft_next.length - block_index
     {
         transition block_index < ft_next.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 ft_next[block_index] = NONE_BLOCK;
                 ft_prev[block_index] = NONE_BLOCK;
@@ -665,8 +663,7 @@ public machine order_blocks_for_fallthrough(
         blocks.length - root_index
     {
         transition root_index < blocks.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let prev_id: u32 = ft_prev[root_index];
                 match prev_id != NONE_BLOCK {
@@ -723,8 +720,7 @@ public machine order_blocks_for_fallthrough(
                                                             true -> {
                                                                 remaining_jump_preds[target_pos] = current_preds + 1u32;
                                                             },
-                                                            false -> {
-                                                            }
+                                                            false -> {}
                                                         };
                                                         derive_jump_next_roots(
                                                             blocks,
@@ -825,8 +821,7 @@ public machine order_blocks_for_fallthrough(
                                             true -> {
                                                 remaining_jump_preds[next_root_pos] = preds - 1u32;
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                         let already_placed: bool = root_placed[next_root_pos];
                                         match already_placed {
@@ -1457,14 +1452,12 @@ public machine apply_incremental_contraction_update(
     requires removed.length == fallthrough_claimed.length
 {
     transition source_block_index < removed.length && removed_block_index < removed.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             removed[removed_block_index] = true;
             pred_counts[removed_block_index] = 0u32;
             match update_kind {
-                ContractionUpdateKind::BypassEmptyEdge -> {
-                },
+                ContractionUpdateKind::BypassEmptyEdge -> {},
                 ContractionUpdateKind::BypassEmptyBranchFallthrough -> {
                     fallthrough_claimed[removed_block_index] = false;
                     transition target_block_index < removed.length {
@@ -1495,4 +1488,70 @@ public machine should_scan_vreg_uses_for_tail_return_duplication(
     has_return_scalar_candidate: bool
 ) -> bool {
     has_plain_jump && has_return_scalar_candidate
+}
+
+machine find_sorted_u64_span(
+    values: @[u64],
+    value_count: u64,
+    target_value: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires value_count <= values.length && low_index <= value_count && span_length <= value_count - low_index
+    ensures result <= value_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> value_count,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= value_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_value: u64 = values[mid_index];
+                    match mid_value == target_value {
+                        true -> mid_index,
+                        false -> {
+                            match mid_value < target_value {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let step_count: u64 = half_span + 1u64;
+                                    let remaining_span: u64 = span_length - step_count;
+                                    match next_low <= value_count && remaining_span <= value_count - next_low {
+                                        true -> find_sorted_u64_span(values, value_count, target_value, next_low, remaining_span),
+                                        false -> value_count
+                                    }
+                                },
+                                false -> find_sorted_u64_span(values, value_count, target_value, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> value_count
+            }
+        }
+    }
+}
+
+// Mirrors binary search on ascending `ReturnCandidate.pos` in `jump_contraction.rs`.
+public machine find_sorted_return_candidate_pos(
+    candidate_positions: @[u64],
+    candidate_count: u64,
+    target_block_pos: u64
+) -> u64
+    requires candidate_count <= candidate_positions.length
+    ensures result <= candidate_count
+{
+    find_sorted_u64_span(candidate_positions, candidate_count, target_block_pos, 0u64, candidate_count)
+}
+
+// Mirrors binary search on sorted `dead_return_blocks` in `jump_contraction.rs`.
+public machine block_in_sorted_dead_returns(
+    dead_return_blocks: @[u64],
+    dead_return_count: u64,
+    block_id: u64
+) -> bool
+    requires dead_return_count <= dead_return_blocks.length
+{
+    find_sorted_u64_span(dead_return_blocks, dead_return_count, block_id, 0u64, dead_return_count) < dead_return_count
 }

@@ -656,4 +656,13 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
     require_true(|jc|::should_scan_vreg_uses_for_tail_return_duplication(true, true));
     require_true(!|jc|::should_scan_vreg_uses_for_tail_return_duplication(true, false));
     require_true(!|jc|::should_scan_vreg_uses_for_tail_return_duplication(false, true));
+
+    // 4. Binary search on ascending ReturnCandidate positions and sorted dead_return_blocks.
+    let ret_positions: [u64; 3] = [2u64, 5u64, 9u64];
+    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 2u64) == 0u64);
+    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 5u64) == 1u64);
+    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 9u64) == 2u64);
+    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 6u64) == 3u64);
+    require_true(|jc|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 5u64));
+    require_true(!|jc|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 4u64));
 }

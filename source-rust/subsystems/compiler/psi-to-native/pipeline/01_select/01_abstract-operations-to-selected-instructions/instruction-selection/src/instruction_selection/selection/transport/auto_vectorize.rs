@@ -78,22 +78,35 @@ impl<T: Copy> VregTable<T> {
     }
 }
 
-/// Small linear-scan associative table for non-dense keys (typically 1..4 entries).
+/// Small sorted associative table for non-dense keys.
 struct SmallMap<K, V>(Vec<(K, V)>);
 
-impl<K: PartialEq, V> SmallMap<K, V> {
+impl<K: Ord, V> SmallMap<K, V> {
     fn new() -> Self {
         Self(Vec::new())
     }
     fn insert(&mut self, key: K, value: V) {
-        if let Some(entry) = self.0.iter_mut().find(|(k, _)| *k == key) {
-            entry.1 = value;
-        } else {
+        if let Some((last_key, last_value)) = self.0.last_mut()
+            && *last_key == key
+        {
+            *last_value = value;
+        } else if self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
             self.0.push((key, value));
+        } else {
+            match self
+                .0
+                .binary_search_by(|(existing_key, _)| existing_key.cmp(&key))
+            {
+                Ok(entry_index) => self.0[entry_index].1 = value,
+                Err(insert_index) => self.0.insert(insert_index, (key, value)),
+            }
         }
     }
     fn get(&self, key: &K) -> Option<&V> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.0
+            .binary_search_by(|(existing_key, _)| existing_key.cmp(key))
+            .ok()
+            .map(|entry_index| &self.0[entry_index].1)
     }
 }
 
@@ -225,7 +238,7 @@ impl VectorBinaryOp {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum BasePointerSource {
     /// Load base pointer from a loop-invariant slice view descriptor (`[desc + 0]`).
     Descriptor { desc_vreg: VirtualRegisterId },
@@ -810,16 +823,12 @@ fn analyze_loop_at_header(
             if has_local_slot_op && let Some(slot_ref) = inst.kind.slot_ref() {
                 match slot_ref {
                     selected_instructions::InstructionSlotRef::Frame(access) => {
-                        if let FrameStorageSlotId::Local(local) = access.slot
-                            && !slots_used_outside_loop.contains(&local)
-                        {
+                        if let FrameStorageSlotId::Local(local) = access.slot {
                             slots_used_outside_loop.push(local);
                         }
                     }
                     selected_instructions::InstructionSlotRef::DedicatedLocal { slot, .. } => {
-                        if !slots_used_outside_loop.contains(&slot) {
-                            slots_used_outside_loop.push(slot);
-                        }
+                        slots_used_outside_loop.push(slot);
                     }
                 }
             }
@@ -830,6 +839,12 @@ fn analyze_loop_at_header(
                 return Err("loop_def_live_out_term");
             }
         }
+    }
+    if slots_used_outside_loop.len() > 1 {
+        if !slots_used_outside_loop.is_sorted() {
+            slots_used_outside_loop.sort_unstable();
+        }
+        slots_used_outside_loop.dedup();
     }
 
     let backedge_bindings = match &cfg_index
@@ -1085,14 +1100,18 @@ fn analyze_loop_at_header(
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(local),
                         byte_offset,
-                    } if !slots_used_outside_loop.contains(&local) && inst.operands.len() == 1 => {
+                    } if slots_used_outside_loop.binary_search(&local).is_err()
+                        && inst.operands.len() == 1 =>
+                    {
                         slot_ptr_vregs
                             .insert(inst.operands[0].virtual_register, (local, byte_offset));
                     }
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(local),
                         byte_offset,
-                    } if !slots_used_outside_loop.contains(&local) && !inst.operands.is_empty() => {
+                    } if slots_used_outside_loop.binary_search(&local).is_err()
+                        && !inst.operands.is_empty() =>
+                    {
                         let val = inst.operands[0].virtual_register;
                         if byte_offset == 0 {
                             let entry = *indexed_addr.get(&val)?;
@@ -1125,7 +1144,9 @@ fn analyze_loop_at_header(
                     SelectedInstructionKind::Load64Frame {
                         slot: FrameStorageSlotId::Local(local),
                         byte_offset: 0,
-                    } if !slots_used_outside_loop.contains(&local) && inst.operands.len() == 1 => {
+                    } if slots_used_outside_loop.binary_search(&local).is_err()
+                        && inst.operands.len() == 1 =>
+                    {
                         let dst = inst.operands[0].virtual_register;
                         let entry = *local_slot_addr.get(&local)?;
                         indexed_addr.insert(dst, entry);
