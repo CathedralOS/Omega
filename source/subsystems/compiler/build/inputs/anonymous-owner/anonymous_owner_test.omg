@@ -1,0 +1,151 @@
+use {wire}/digest_encoder.omg as dde;
+use anonymous_owner.omg as ao;
+use canonical_fs.omg as cfs;
+
+public trait AnonymousOwnerTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> ok_branch(),
+        _ -> fail_branch()
+    }
+
+    machine ok_branch() {
+    }
+
+    machine fail_branch()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        idx: u64
+    ) -> bool
+        requires x.length == y.length && idx <= x.length
+        terminates by x.length - idx
+    {
+        transition idx < x.length {
+            true ->
+                match x[idx] == y[idx] {
+                    true -> walk(x, y, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_anonymous_owner_domains_and_edge_binding()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    let pool: @[u8] = "build.omgmachine build() {}kittool";
+    let entries: [|ao|::CapturedSnapshotEntryRow; 1] = [|ao|::CapturedSnapshotEntryRow { rel_start: 0u64, rel_len: 9u64, // "build.omg"
+    kind: |ao|::NODE_KIND_FILE, executable: false, payload_start: 9u64, payload_len: 18u64 // "machine build() {}"
+    }];
+    let core_d: [[u8; 32]; 1] = [|dde|::content_identity("core-1")];
+    let owner_a: [u8; 32] = |dde|::content_identity("owner-a");
+    let res_1: [u8; 32] = |dde|::content_identity("res-1");
+    let res_2: [u8; 32] = |dde|::content_identity("res-2");
+
+    let prov: |ao|::OwnerDigestResult = |ao|::provisional_check_owner(@mutable enc, pool, @entries[..]);
+    let snap: |ao|::OwnerDigestResult = |ao|::core_snapshot_identity(@mutable enc, pool, @entries[..]);
+    let empty_edges: [|ao|::ResolvedDependencyEdgeRow; 1] = [|ao|::ResolvedDependencyEdgeRow { purpose: |ao|::DEP_PURPOSE_PRODUCT, alias_start: 27u64, alias_len: 3u64, // "kit"
+    owner_digest: owner_a, resolution_digest: res_1 }];
+    let content_no_edges: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(
+        @mutable enc,
+        pool,
+        @entries[..],
+        @empty_edges[0u64..0u64],
+        @core_d[..]
+    );
+    require_true(prov.status == |ao|::ANON_OWNER_OK);
+    require_true(snap.status == |ao|::ANON_OWNER_OK);
+    require_true(content_no_edges.status == |ao|::ANON_OWNER_OK);
+    // All 3 domain-separated derivations produce distinct non-zero digests.
+    require_true(!bytes_eq(@prov.digest[..], @snap.digest[..]));
+    require_true(!bytes_eq(@prov.digest[..], @content_no_edges.digest[..]));
+    require_true(!bytes_eq(@snap.digest[..], @content_no_edges.digest[..]));
+
+    // Adding a resolved edge or changing its immutable resolution changes the owner digest.
+    let c_edge_1: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(@mutable enc, pool, @entries[..], @empty_edges[..], @core_d[..]);
+    let edge_res_2: [|ao|::ResolvedDependencyEdgeRow; 1] = [|ao|::ResolvedDependencyEdgeRow { purpose: |ao|::DEP_PURPOSE_PRODUCT, alias_start: 27u64, alias_len: 3u64, owner_digest: owner_a, resolution_digest: res_2 }];
+    let c_edge_2: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(@mutable enc, pool, @entries[..], @edge_res_2[..], @core_d[..]);
+    require_true(c_edge_1.status == |ao|::ANON_OWNER_OK && c_edge_2.status == |ao|::ANON_OWNER_OK);
+    require_true(!bytes_eq(@c_edge_1.digest[..], @content_no_edges.digest[..]));
+    require_true(!bytes_eq(@c_edge_1.digest[..], @c_edge_2.digest[..]));
+
+    // Duplicate (purpose, alias) edge fails closed.
+    let dup_edges: [|ao|::ResolvedDependencyEdgeRow; 2] = [empty_edges[0u64], edge_res_2[0u64]];
+    let c_dup: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(@mutable enc, pool, @entries[..], @dup_edges[..], @core_d[..]);
+    require_true(c_dup.status == |ao|::ANON_OWNER_ERR_DUPLICATE_EDGE);
+
+    // Same alias across distinct purposes (Product=0, Build=1) is valid and distinct.
+    let distinct_purposes: [|ao|::ResolvedDependencyEdgeRow; 2] = [
+        empty_edges[0u64],
+        |ao|::ResolvedDependencyEdgeRow {
+            purpose: |ao|::DEP_PURPOSE_BUILD,
+            alias_start: 27u64,
+            alias_len: 3u64,
+            owner_digest: owner_a,
+            resolution_digest: res_2
+        }
+    ];
+    let c_both: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(@mutable enc, pool, @entries[..], @distinct_purposes[..], @core_d[..]);
+    require_true(c_both.status == |ao|::ANON_OWNER_OK && !bytes_eq(@c_both.digest[..], @c_edge_1.digest[..]));
+}
+
+machine test_canonical_fs_and_build_source_selection()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    // Exact Unix modes (0o100444 -> 0o444 non-exec, 0o100555 -> 0o555 exec, 0o100644 -> rejected).
+    require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE)); // 0o040555
+    require_true(!|cfs|::require_canonical_mode(16877u32, |cfs|::CANONICAL_DIR_MODE)); // 0o040755
+
+    let f_ro: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33060u32); // 0o100444
+    let f_exec: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33133u32); // 0o100555
+    let f_rw: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33188u32); // 0o100644
+    require_true(f_ro.ok && !f_ro.executable);
+    require_true(f_exec.ok && f_exec.executable);
+    require_true(!f_rw.ok);
+
+    // Symlink byte accounting & row ceiling.
+    let s1: |cfs|::SymlinkByteAccountResult = |cfs|::account_symlink_target_bytes(100u64, 50u64, 150u64);
+    let s2: |cfs|::SymlinkByteAccountResult = |cfs|::account_symlink_target_bytes(100u64, 51u64, 150u64);
+    require_true(s1.ok && s1.next_aggregate_bytes == 150u64);
+    require_true(!s2.ok && s2.next_aggregate_bytes == 100u64);
+
+    require_true(|cfs|::check_metadata_row_ceiling(262144u64, 0u64));
+    require_true(!|cfs|::check_metadata_row_ceiling(262144u64, 1u64));
+    require_true(!|cfs|::check_metadata_row_ceiling(262145u64, 0u64));
+
+    // BuildSourceSelection preserves kind and span across rejoin.
+    let authored: |cfs|::BuildSourceSelection = |cfs|::build_source_authored(1u64, 10u64, 25u64);
+    let def: |cfs|::BuildSourceSelection = |cfs|::build_source_compiler_default(2u64, 0u64, 15u64);
+    require_true(!|cfs|::build_source_is_default(authored));
+    require_true(|cfs|::build_source_is_default(def));
+    let rejoined: |cfs|::BuildSourceSelection = |cfs|::build_source_rejoined(def, 99u64);
+    require_true(rejoined.source_id == 99u64 && rejoined.span_start == 0u64 && rejoined.span_end == 15u64 && |cfs|::build_source_is_default(rejoined));
+}
