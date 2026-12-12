@@ -143,32 +143,7 @@ pub(super) fn apply_requirement(
         // `Issuer::issue::<I>(value)` names the requirement and the provider
         // parameter that implements it: the same call as `I::issue(value)`.
         // Specialization closes `I` at each provider, as it closes that form.
-        if let Some(call) = site.static_fields_mut(program) {
-            *call.arguments = Box::new([]);
-        }
-        match site {
-            Site::Expression(handle) => {
-                let receiver = match program.expression_table.expression(handle) {
-                    crate::source_state::expression::ExpressionNode::Call(call) => call.receiver,
-                    _ => crate::source_state::expression::ExpressionHandle::invalid(),
-                };
-                if receiver.is_valid()
-                    && let crate::source_state::expression::ExpressionNode::Name(path) =
-                        program.expression_table.expression_mut(receiver)
-                {
-                    path.symbol = parameter;
-                }
-            }
-            Site::Statement(handle) => {
-                if let Some(call) = program.statement_table.call_mut(handle) {
-                    call.receiver_symbol = parameter;
-                }
-            }
-            Site::MachineValue(_) => {}
-        }
-        program
-            .expression_table
-            .set_static_machine_application_arguments(applied.application, &[]);
+        rewrite_site_receiver_to_symbol(program, site, applied.application, parameter);
         return Ok(());
     }
     if let Some((owner, requirement)) = program.trait_machine_signature(applied.target)
@@ -228,32 +203,7 @@ pub(super) fn apply_requirement(
                 "selected implementation row has no realization machine or state",
             ));
         }
-        if let Some(call) = site.static_fields_mut(program) {
-            *call.arguments = Box::new([]);
-        }
-        match site {
-            Site::Expression(handle) => {
-                let receiver = match program.expression_table.expression(handle) {
-                    crate::source_state::expression::ExpressionNode::Call(call) => call.receiver,
-                    _ => crate::source_state::expression::ExpressionHandle::invalid(),
-                };
-                if receiver.is_valid()
-                    && let crate::source_state::expression::ExpressionNode::Name(path) =
-                        program.expression_table.expression_mut(receiver)
-                {
-                    path.symbol = conformance_symbol;
-                }
-            }
-            Site::Statement(handle) => {
-                if let Some(call) = program.statement_table.call_mut(handle) {
-                    call.receiver_symbol = conformance_symbol;
-                }
-            }
-            Site::MachineValue(_) => {}
-        }
-        program
-            .expression_table
-            .set_static_machine_application_arguments(applied.application, &[]);
+        rewrite_site_receiver_to_symbol(program, site, applied.application, conformance_symbol);
         return Ok(());
     }
     let reference = site.requirement_application(program);
@@ -389,37 +339,39 @@ pub(super) fn apply_requirement(
     } else {
         None
     };
-    let parameters = program
-        .trait_machine_signature(applied.target)
-        .map(|(_, requirement)| {
-            program
-                .state_signature_type_parameters(requirement)
-                .to_vec()
-        })
-        .unwrap_or_default();
     let mut changed = super::applied_conformances::close_static_arguments(
         program,
         arguments,
         lexical_owner,
         generated,
     )?;
-    if parameters.len() == arguments.len() {
-        for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
-            let closes = match parameter.kind {
-                TypeParameterKind::Machine { .. } => true,
-                TypeParameterKind::Proof { .. } => {
-                    argument.const_literal.is_none() && argument.evidence_projection.is_none()
+    if arguments
+        .iter()
+        .any(|argument| argument.application.is_some())
+    {
+        let parameters = program
+            .trait_machine_signature(applied.target)
+            .map(|(_, requirement)| program.state_signature_type_parameters(requirement))
+            .filter(|params| params.len() == arguments.len())
+            .map(|params| params.to_vec());
+        if let Some(parameters) = parameters {
+            for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
+                let closes = match parameter.kind {
+                    TypeParameterKind::Machine { .. } => true,
+                    TypeParameterKind::Proof { .. } => {
+                        argument.const_literal.is_none() && argument.evidence_projection.is_none()
+                    }
+                    _ => false,
+                };
+                if closes && argument.application.is_some() {
+                    super::application::close_machine_argument(
+                        program,
+                        applied.application,
+                        argument,
+                        generated,
+                    )?;
+                    changed = true;
                 }
-                _ => false,
-            };
-            if closes && argument.application.is_some() {
-                super::application::close_machine_argument(
-                    program,
-                    applied.application,
-                    argument,
-                    generated,
-                )?;
-                changed = true;
             }
         }
     }
@@ -451,6 +403,40 @@ pub(super) fn apply_requirement(
         site.enter_with_runtime_arguments(program, closed, applied.application);
     }
     Ok(())
+}
+
+fn rewrite_site_receiver_to_symbol(
+    program: &mut TypedTrees,
+    site: Site,
+    application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    receiver_symbol: SymbolHandle,
+) {
+    if let Some(call) = site.static_fields_mut(program) {
+        *call.arguments = Box::new([]);
+    }
+    match site {
+        Site::Expression(handle) => {
+            let receiver = match program.expression_table.expression(handle) {
+                crate::source_state::expression::ExpressionNode::Call(call) => call.receiver,
+                _ => crate::source_state::expression::ExpressionHandle::invalid(),
+            };
+            if receiver.is_valid()
+                && let crate::source_state::expression::ExpressionNode::Name(path) =
+                    program.expression_table.expression_mut(receiver)
+            {
+                path.symbol = receiver_symbol;
+            }
+        }
+        Site::Statement(handle) => {
+            if let Some(call) = program.statement_table.call_mut(handle) {
+                call.receiver_symbol = receiver_symbol;
+            }
+        }
+        Site::MachineValue(_) => {}
+    }
+    program
+        .expression_table
+        .set_static_machine_application_arguments(application, &[]);
 }
 
 /// One requirement of an implementation parameter as a generated machine
@@ -497,20 +483,19 @@ pub(super) fn selections(program: &TypedTrees, operands: &[Operand]) -> Served<V
             // A requirement's own value parameters are bound at each call
             // through it (`bind_requirement`); any other parameter of its
             // own is not carried.
-            let only_values = program
-                .data_type_parameters
-                .span_or_empty(requirement.type_parameters)
-                .iter()
-                .all(|parameter| {
-                    matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Const { .. }
-                            | crate::source_state::data::TypeParameterKind::Value { .. }
-                    )
-                });
-            if !only_values
-                || !requirement.lifetime_parameters.is_empty()
+            if !requirement.lifetime_parameters.is_empty()
                 || !requirement.conformance_bounds.is_empty()
+                || !program
+                    .data_type_parameters
+                    .span_or_empty(requirement.type_parameters)
+                    .iter()
+                    .all(|parameter| {
+                        matches!(
+                            parameter.kind,
+                            crate::source_state::data::TypeParameterKind::Const { .. }
+                                | crate::source_state::data::TypeParameterKind::Value { .. }
+                        )
+                    })
             {
                 return Err(unserved(
                     "an implementation requirement needs only value parameters without lifetimes or conformance bounds",
@@ -553,20 +538,20 @@ fn selected_implementation_parameter(
     applied: &Applied,
     arguments: &[StaticMachineArgument],
 ) -> Option<SymbolHandle> {
-    let (owner, requirement) = program.trait_machine_signature(applied.target)?;
-    if !owner.type_parameters.is_empty()
-        || !owner.lifetime_parameters.is_empty()
-        || !requirement.type_parameters.is_empty()
-        || !requirement.lifetime_parameters.is_empty()
-    {
-        return None;
-    }
     let [selected] = arguments else {
         return None;
     };
     if selected.application.is_some()
         || selected.const_literal.is_some()
         || selected.evidence_projection.is_some()
+    {
+        return None;
+    }
+    let (owner, requirement) = program.trait_machine_signature(applied.target)?;
+    if !owner.type_parameters.is_empty()
+        || !owner.lifetime_parameters.is_empty()
+        || !requirement.type_parameters.is_empty()
+        || !requirement.lifetime_parameters.is_empty()
     {
         return None;
     }
@@ -581,12 +566,12 @@ fn selected_implementation_parameter(
         return None;
     }
     let parent = program.symbols.get(symbol).parent;
-    let parameter = program
+    let TypeParameterKind::Const { type_reference } = program
         .declaration_type_parameters(parent)
         .iter()
         .find(|parameter| parameter.symbol == symbol)?
-        .clone();
-    let TypeParameterKind::Const { type_reference } = parameter.kind else {
+        .kind
+    else {
         return None;
     };
     matches!(

@@ -1,0 +1,8 @@
+use requirement_applications_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_requirement_applications" };
+    _ = builder.tests.group::<|test|::Stage04RequirementApplicationsTests::run>();
+}

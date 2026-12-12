@@ -1,0 +1,227 @@
+// Stage 04 requirement-application binding, callable-parameter eligibility,
+// implementation-row selection, and argument-closing classification mirroring
+// `passes/specialization/conformances/requirements.rs`.
+
+public const PARAMETER_KIND_TYPE: u8 = 0u8;
+public const PARAMETER_KIND_CONST: u8 = 1u8;
+public const PARAMETER_KIND_VALUE: u8 = 2u8;
+public const PARAMETER_KIND_MACHINE: u8 = 3u8;
+public const PARAMETER_KIND_PROOF: u8 = 4u8;
+public const PARAMETER_KIND_OTHER: u8 = 5u8;
+
+public const BIND_CALLABLE_OK: u8 = 0u8;
+public const BIND_CALLABLE_ARITY_MISMATCH: u8 = 1u8;
+public const BIND_CALLABLE_SKIP_EMPTY: u8 = 2u8;
+public const BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER: u8 = 3u8;
+
+public const SELECTION_OK: u8 = 0u8;
+public const SELECTION_INVALID_BINDERS: u8 = 1u8;
+public const SELECTION_ROW_COUNT_MISMATCH: u8 = 2u8;
+public const SELECTION_INVALID_REALIZATION: u8 = 3u8;
+
+public data StaticArgumentSummary [copy] {
+    has_application: bool;
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+}
+
+public data RequirementSelectionCheck [copy] {
+    lifetime_parameter_count: u64;
+    conformance_bound_count: u64;
+    requirement_symbol: u64;
+}
+
+public data ImplementationRowEntry [copy] {
+    requirement_symbol: u64;
+    declaring_trait: u64;
+    realization_machine_valid: bool;
+    realization_state_valid: bool;
+    realization_machine: u64;
+    realization_state: u64;
+}
+
+public data SelectionResult [copy] {
+    status: u8;
+    realization_machine: u64;
+    realization_state: u64;
+}
+
+machine all_callable_binders_supported_loop(
+    parameter_kinds: @[u8],
+    param_index: u64
+) -> bool
+    requires param_index <= parameter_kinds.length
+    terminates by parameter_kinds.length - param_index
+{
+    transition param_index < parameter_kinds.length {
+        false -> true,
+        true -> {
+            let kind: u8 = parameter_kinds[param_index];
+            match kind == PARAMETER_KIND_TYPE || kind == PARAMETER_KIND_CONST || kind == PARAMETER_KIND_VALUE || kind == PARAMETER_KIND_MACHINE {
+                false -> false,
+                true -> all_callable_binders_supported_loop(parameter_kinds, param_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `bind_callable_parameter` pre-binding validation.
+public machine classify_callable_parameter_binding(
+    parameter_kinds: @[u8],
+    argument_count: u64
+) -> u8 {
+    match {
+        parameter_kinds.length != argument_count -> BIND_CALLABLE_ARITY_MISMATCH,
+        parameter_kinds.length == 0u64 -> BIND_CALLABLE_SKIP_EMPTY,
+        !all_callable_binders_supported_loop(parameter_kinds, 0u64) -> BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER,
+        _ -> BIND_CALLABLE_OK
+    }
+}
+
+machine all_value_binders_loop(
+    parameter_kinds: @[u8],
+    param_index: u64
+) -> bool
+    requires param_index <= parameter_kinds.length
+    terminates by parameter_kinds.length - param_index
+{
+    transition param_index < parameter_kinds.length {
+        false -> true,
+        true -> {
+            let kind: u8 = parameter_kinds[param_index];
+            match kind == PARAMETER_KIND_CONST || kind == PARAMETER_KIND_VALUE {
+                false -> false,
+                true -> all_value_binders_loop(parameter_kinds, param_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_unique_requirement_row_loop(
+    rows: @[ImplementationRowEntry],
+    row_index: u64,
+    requirement_symbol: u64,
+    found_count: u64,
+    matched_index: u64
+) -> SelectionResult
+    requires row_index <= rows.length, matched_index <= rows.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        false ->
+            match found_count == 1u64 && matched_index < rows.length {
+                false -> SelectionResult {
+                        status: SELECTION_ROW_COUNT_MISMATCH,
+                        realization_machine: 0u64,
+                        realization_state: 0u64
+                    },
+                true -> {
+                    let row: ImplementationRowEntry = rows[matched_index];
+                    match row.realization_machine_valid && row.realization_state_valid {
+                        false -> SelectionResult {
+                                status: SELECTION_INVALID_REALIZATION,
+                                realization_machine: 0u64,
+                                realization_state: 0u64
+                            },
+                        true -> SelectionResult {
+                                status: SELECTION_OK,
+                                realization_machine: row.realization_machine,
+                                realization_state: row.realization_state
+                            }
+                    }
+                }
+            },
+        true -> {
+            let row: ImplementationRowEntry = rows[row_index];
+            match row.requirement_symbol == requirement_symbol {
+                false -> find_unique_requirement_row_loop(rows, row_index + 1u64, requirement_symbol, found_count, matched_index),
+                true ->
+                    match found_count > 0u64 {
+                        true -> SelectionResult {
+                                status: SELECTION_ROW_COUNT_MISMATCH,
+                                realization_machine: 0u64,
+                                realization_state: 0u64
+                            },
+                        false -> find_unique_requirement_row_loop(rows, row_index + 1u64, requirement_symbol, 1u64, row_index)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `requirements::selections` cheap-first validation:
+// checks inline empty lifetimes and conformance bounds before scanning parameter
+// kinds, then requires exactly one implementation row with valid realization handles.
+public machine select_implementation_requirement_row(
+    check: RequirementSelectionCheck,
+    requirement_parameter_kinds: @[u8],
+    implementation_rows: @[ImplementationRowEntry]
+) -> SelectionResult {
+    match {
+        check.lifetime_parameter_count != 0u64 || check.conformance_bound_count != 0u64 ->
+            SelectionResult {
+                status: SELECTION_INVALID_BINDERS,
+                realization_machine: 0u64,
+                realization_state: 0u64
+            },
+        !all_value_binders_loop(requirement_parameter_kinds, 0u64) ->
+            SelectionResult {
+                status: SELECTION_INVALID_BINDERS,
+                realization_machine: 0u64,
+                realization_state: 0u64
+            },
+        _ -> find_unique_requirement_row_loop(implementation_rows, 0u64, check.requirement_symbol, 0u64, 0u64)
+    }
+}
+
+machine any_argument_has_application_loop(
+    arguments: @[StaticArgumentSummary],
+    arg_index: u64
+) -> bool
+    requires arg_index <= arguments.length
+    terminates by arguments.length - arg_index
+{
+    transition arg_index < arguments.length {
+        false -> false,
+        true ->
+            match arguments[arg_index].has_application {
+                true -> true,
+                false -> any_argument_has_application_loop(arguments, arg_index + 1u64)
+            }
+    }
+}
+
+// Mirrors the fast-path guard in `apply_requirement` that skips cloning
+// requirement parameters unless at least one static argument carries an application.
+public machine needs_machine_argument_closure_pass(
+    arguments: @[StaticArgumentSummary],
+    parameter_count: u64
+) -> bool {
+    parameter_count == arguments.length && any_argument_has_application_loop(arguments, 0u64)
+}
+
+// Mirrors per-argument close eligibility inside `apply_requirement`.
+public machine should_close_machine_or_proof_argument(
+    parameter_kind: u8,
+    argument: StaticArgumentSummary
+) -> bool {
+    match {
+        !argument.has_application -> false,
+        parameter_kind == PARAMETER_KIND_MACHINE -> true,
+        parameter_kind == PARAMETER_KIND_PROOF -> !argument.has_const_literal && !argument.has_evidence_projection,
+        _ -> false
+    }
+}
+
+// Mirrors the cheap-first single-argument guard in `selected_implementation_parameter`.
+public machine is_single_plain_selected_argument(
+    arguments: @[StaticArgumentSummary]
+) -> bool {
+    match arguments.length == 1u64 {
+        false -> false,
+        true -> {
+            let selected: StaticArgumentSummary = arguments[0u64];
+            !selected.has_application && !selected.has_const_literal && !selected.has_evidence_projection
+        }
+    }
+}
