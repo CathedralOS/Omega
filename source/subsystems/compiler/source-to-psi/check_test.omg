@@ -14,6 +14,7 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as intervals;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as ownership;
 use {compiler_foundation}/check_state.omg as cst;
+use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as optimizer;
 use case_copies_test.omg as case_copies;
 use driver/driver.omg as drv;
 
@@ -4823,6 +4824,187 @@ machine check_generic_ordering_argument(
     require_true(!compile_and_check_mono(wrong_bound, tokens, program, mono, ir, state));
 }
 
+machine check_shared_slice_precondition(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_shared: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count: u64; } machine frame(context: @Context, steps: u64) requires context.count <= context.fields.length && steps > 0 { flush(@context.fields[..], context.count, steps); } machine flush(fields: @[u8], count: u64, steps: u64) requires count <= fields.length {}";
+    require_true(compile_and_check_mono(valid_shared, tokens, program, mono, ir, state) && state.ok);
+    let wrong_count: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count: u64; other:u64; } machine frame(context: @Context, steps: u64) requires context.count <= context.fields.length && steps > 0 { flush(@context.fields[..], context.other, steps); } machine flush(fields: @[u8], count: u64, steps: u64) requires count <= fields.length {}";
+    require_true(!compile_and_check_mono(wrong_count, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrong_slice: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count: u64; other:@'fields mutable [u8]; } machine frame(context: @Context, steps: u64) requires context.count <= context.fields.length && steps > 0 { flush(@context.other[..], context.count, steps); } machine flush(fields: @[u8], count: u64, steps: u64) requires count <= fields.length {}";
+    require_true(!compile_and_check_mono(wrong_slice, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let shorter: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count: u64; } machine frame(context: @Context, steps: u64) requires context.count <= context.fields.length && steps > 0 { let whole: @[u8] = @context.fields[..]; flush(@whole[..0], context.count, steps); } machine flush(fields: @[u8], count: u64, steps: u64) requires count <= fields.length {}";
+    require_true(!compile_and_check_mono(shorter, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_indexed_invariant_cells(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_grid: @[u8] = "domain i32::Tag requires self>=0; data Grid [copy] requires self.board[0]>=0 && self.board[0]<=1, self.board[1]>=0 && self.board[1]<=1, self.board[2]>=0 && self.board[2]<=1, self.board[3]>=0 && self.board[3]<=1, self.board[4]>=0 && self.board[4]<=1, self.board[5]>=0 && self.board[5]<=1, self.board[6]>=0 && self.board[6]<=1, self.board[7]>=0 && self.board[7]<=1, self.board[8]>=0 && self.board[8]<=1, self.board[9]>=0 && self.board[9]<=1, self.board[10]>=0 && self.board[10]<=1, self.board[11]>=0 && self.board[11]<=1, self.board[12]>=0 && self.board[12]<=1, self.board[13]>=0 && self.board[13]<=1, self.board[14]>=0 && self.board[14]<=1, self.board[15]>=0 && self.board[15]<=1, self.next[0]>=0 && self.next[0]<=1, self.next[1]>=0 && self.next[1]<=1, self.next[2]>=0 && self.next[2]<=1, self.next[3]>=0 && self.next[3]<=1, self.next[4]>=0 && self.next[4]<=1, self.next[5]>=0 && self.next[5]<=1, self.next[6]>=0 && self.next[6]<=1, self.next[7]>=0 && self.next[7]<=1, self.next[8]>=0 && self.next[8]<=1, self.next[9]>=0 && self.next[9]<=1, self.next[10]>=0 && self.next[10]<=1, self.next[11]>=0 && self.next[11]<=1, self.next[12]>=0 && self.next[12]<=1, self.next[13]>=0 && self.next[13]<=1, self.next[14]>=0 && self.next[14]<=1, self.next[15]>=0 && self.next[15]<=1 {board:[i32;16];next:[i32;16];offset:i32 in Tag;} data Main {grid:Grid;pause:[u8;256];} machine init(context:@mutable Main){context.grid.board[5]=1; context.grid.board[6]=1; context.grid.board[9]=1; context.grid.board[10]=1; context.grid.offset=66 as +Tag;} machine main() terminates? { mutable context:Main; init(@mutable context); }";
+    require_true(compile_and_check_mono(valid_grid, tokens, program, mono, ir, state) && state.ok);
+    let wrong_cell: @[u8] = "data Grid [copy] requires self.board[0]<=1,self.board[1]<=1 {board:[i32;2];} data Main { grid:Grid; } machine init(context:@mutable Main){context.grid.board[0]=1; context.grid.board[1]=2;}";
+    require_true(!compile_and_check_mono(wrong_cell, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let replaced_cell: @[u8] = "data Grid [copy] requires self.board[0]<=1,self.board[1]<=1 {board:[i32;2];} data Main { grid:Grid; } machine init(context:@mutable Main){context.grid.board[0]=1; context.grid.board[0]=2;}";
+    require_true(!compile_and_check_mono(replaced_cell, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrong_zero: @[u8] = "data Grid [copy] requires self.board[0]==1 {board:[i32;2];} data Main { grid:Grid; } machine init(context:@mutable Main){} machine main() terminates? {mutable context:Main;init(@mutable context);}";
+    require_true(!compile_and_check_mono(wrong_zero, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_UNESTABLISHED);
+    let valid_nested_zero: @[u8] = "data Row [copy] requires self.cells[1]==0 {prefix:u64;cells:[i32;2];} data Main {tag:u64;row:Row;} machine take(context:@mutable Main){} machine main() terminates? {mutable context:Main;take(@mutable context);}";
+    require_true(compile_and_check_mono(valid_nested_zero, tokens, program, mono, ir, state) && state.ok);
+    let overwritten_zero: @[u8] = "data Row [copy] requires self.cells[1]==0 {prefix:u64;cells:[i32;2];} data Main {tag:u64;row:Row;} machine take(context:@mutable Main){} machine main() terminates? {mutable context:Main;context.row.cells[1]=1;take(@mutable context);}";
+    require_true(!compile_and_check_mono(overwritten_zero, tokens, program, mono, ir, state));
+}
+
+machine check_stripped_parameter_shape(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_stripped: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine start(text: @[u8;4] in Text) { scan(text as -Text); } machine scan(bytes:@[u8;4]) {}";
+    require_true(compile_and_check_mono(valid_stripped, tokens, program, mono, ir, state) && state.ok);
+    let wrong_stripped: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine start(text: @[u8;4] in Text) { scan(text as -Text); } machine scan(bytes:@[u8;5]) {}";
+    require_true(!compile_and_check_mono(wrong_stripped, tokens, program, mono, ir, state));
+    let wrong_element: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine start(text: @[u8;4] in Text) { scan(text as -Text); } machine scan(bytes:@[u16;4]) {}";
+    require_true(!compile_and_check_mono(wrong_element, tokens, program, mono, ir, state));
+    let wrong_signedness: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine start(text: @[u8;4] in Text) { scan(text as -Text); } machine scan(bytes:@[i8;4]) {}";
+    require_true(!compile_and_check_mono(wrong_signedness, tokens, program, mono, ir, state));
+}
+
+machine check_returned_subslice(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_blob: @[u8] = "data Blob<'input> {case Invalid; case Read(value: @'input [u8],next:u64);} machine slice<'input>(bytes:@'input [u8],length:u64,next:u64)->Blob<'input> { transition length <= bytes.length && next <= bytes.length - length {true -> Blob::Read {value: bytes[next..next + length],next: next + length}, false -> Blob::Invalid} }";
+    require_true(compile_and_check_mono(valid_blob, tokens, program, mono, ir, state) && state.ok);
+    let invalid_blob: @[u8] = "data Blob<'input> {case Invalid; case Read(value: @'input [u8],next:u64);} machine slice<'input>(bytes:@'input [u8],length:u64,next:u64)->Blob<'input> { transition length <= bytes.length && next <= bytes.length {true -> Blob::Read {value: bytes[next..next + length],next: next + length}, false -> Blob::Invalid} }";
+    require_true(!compile_and_check_mono(invalid_blob, tokens, program, mono, ir, state));
+    let valid_write: @[u8] = "data Slot { start:u64; end:u64; } machine write(fields:@mutable [Slot],best:u64,length:u64,next:u64) requires best<fields.length && length<=next {fields[best].start=next-length; fields[best].end=next;}";
+    require_true(compile_and_check_mono(valid_write, tokens, program, mono, ir, state) && state.ok);
+    let wrong_window: @[u8] = "data Slot { start:u64; end:u64; } machine write(fields:@mutable [Slot],best:u64,length:u64,next:u64) requires best<fields.length && length<=next {fields[best].start=next-length; fields[best+1].end=next;}";
+    require_true(!compile_and_check_mono(wrong_window, tokens, program, mono, ir, state));
+    let wrong_descriptor: @[u8] = "data Slot { start:u64; end:u64; } machine write(fields:@mutable [Slot],other:@mutable [Slot],best:u64,length:u64,next:u64) requires best<fields.length && length<=next {fields[best].start=next-length; other[best].end=next;}";
+    require_true(!compile_and_check_mono(wrong_descriptor, tokens, program, mono, ir, state));
+}
+
+machine check_optimized_guard_and_midpoint(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let choice: @[u8] = "machine consume(bytes:@[u8;12], index:u64, previous:u8, run:u64,longest:u64) -> u64 requires index<bytes.length { let byte:u8 = bytes[index]; let next_run:u64= match byte == previous{true->run,false->1}; let next_longest:u64 = match next_run > longest {true-> next_run, false->longest}; next_longest}";
+    require_true(check_decl_id(choice, 1, tokens, program, mono, ir, state));
+    require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_NEQ, |cst|::CHK_NON_EXHAUSTIVE));
+
+    // The order comparison ranges over all signed pairs, including equal
+    // extrema. The inverse must swap both operands and the strictness.
+    let signed: @[u8] = "machine choose(left:i64,right:i64)->i64 {match left<right {true->left,false->right}}";
+    require_true(check_decl_id(signed, 1, tokens, program, mono, ir, state));
+    require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_LE, |cst|::CHK_NON_EXHAUSTIVE));
+
+    let positive: @[u8] = "machine halve(value:i64)->i64 requires value>0 ensures result<value {value >> 1}";
+    require_true(check_decl_id(positive, 1, tokens, program, mono, ir, state));
+    let include_zero: @[u8] = "machine halve(value:i64)->i64 requires value>=0 ensures result<value {value >> 1}";
+    require_true(!check_decl_id(include_zero, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let include_negative: @[u8] = "machine halve(value:i64)->i64 ensures result<=value {value >> 1}";
+    require_true(!check_decl_id(include_negative, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let signed_division: @[u8] = "machine halve(value:i64)->i64 ensures result<=value {value / 2}";
+    require_true(!check_decl_id(signed_division, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+
+    let midpoint: @[u8] = "data Record {key:u64; address:u64;} machine probe(records:@[Record], key:u64, after_equal:bool,lower:u64,upper:u64) -> u64 requires lower < upper && upper <= records.length {let middle:u64 = lower + (upper-lower)/2; let current:u64=records[middle].key; transition current < key || (after_equal && current == key) {true -> (middle+1),false -> (middle)}}";
+    require_true(check_decl_id(midpoint, 2, tokens, program, mono, ir, state));
+    require_true(recheck_fold(program, ir, state, |psi|::OP_SHR, |cst|::CHK_INDEX_OOB));
+
+    machine recheck_fold(
+        program: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        state: @mutable |cst|::CheckState,
+        operation: u8,
+        expected_error: u8
+    ) -> bool
+        terminates?
+    {
+        let fold: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(program, ir, state, |optimizer|::OPT_SCCP, 0);
+        fold.ok && fold.sccp_folded > 0 && |chk|::check_machine(program, ir, state) && change_fold(ir, operation, 1) && !|chk|::check_machine(
+            program,
+            ir,
+            state
+        ) && state.err_kind == expected_error
+    }
+
+    machine change_fold(
+        ir: @mutable |psi|::TerminalMachine,
+        operation: u8,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index <= ir.inst_count && index < |psi|::MAX_INSTS {
+            true -> {
+                let current: |psi|::Inst = ir.insts[index];
+                transition {
+                    current.op != operation -> change_fold(ir, operation, index + 1),
+                    operation == |psi|::OP_CMP_NEQ && current.arg0 != current.arg1 -> {
+                        // The new comparison can no longer cover the missing branch.
+                        ir.insts[index].arg1 = current.arg0;
+                        true
+                    },
+                    operation == |psi|::OP_CMP_LE -> {
+                        // Two strict comparisons omit equal operands.
+                        ir.insts[index].op = |psi|::OP_CMP_LT;
+                        true
+                    },
+                    operation == |psi|::OP_SHR -> {
+                        // Shifting by zero permits the excluded upper endpoint.
+                        let count: u64 = |psi|::defining_inst(ir, current.arg1, index);
+                        transition count > 0 && count < |psi|::MAX_INSTS && ir.insts[count].op == |psi|::OP_CONST_INT && ir.insts[count].imm == 1 {
+                            true -> {
+                                ir.insts[count].imm = 0;
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
 machine check_projected_record_calls(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

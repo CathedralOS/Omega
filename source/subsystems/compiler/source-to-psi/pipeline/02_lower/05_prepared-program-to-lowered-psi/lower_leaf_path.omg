@@ -1597,6 +1597,62 @@ public machine lower_contract_index_sub(
     }
 }
 
+// Reuse only erased observations of the same scalar cell, in one basic
+// block. Stop at any possible mutation or loan boundary. A scalar store
+// through this borrow preserves every provably disjoint byte interval.
+machine unchanged_index_read(
+    ir: @|psi|::TerminalMachine,
+    place: u64,
+    index: u64,
+    shape: u64,
+    element: u16
+) -> u64
+    terminates?
+{
+    let stride: u64 = (shape >> 24) & 65535;
+    let definition: u64 = |psi|::defining_inst(ir, index, |psi|::MAX_INSTS);
+    transition ir.cur_blk_start > 0 && (ir.erased_mode & |psi|::INST_ERASED) != 0 && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].type_id == |psi|::TY_BORROW_MUT
+            && stride > 0 && stride <= 65535 && |psi|::int_bit_width(element) == stride * 8 && definition > 0 && definition <= ir.inst_count && definition < |psi|::MAX_INSTS {
+        true -> {
+            let literal: |psi|::Inst = ir.insts[definition];
+            transition literal.op == |psi|::OP_CONST_INT && literal.type_id == |psi|::TY_U64 && literal.dst == index && literal.arg0 == 0 && literal.imm < (shape >> 40)
+                    && literal.imm < 16777216 {
+                true -> scan(ir, ir.inst_count, place, index, shape, element, (shape & 16777215) + (literal.imm & 16777215) * stride, stride),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        at: u64,
+        place: u64,
+        index: u64,
+        shape: u64,
+        element: u16,
+        offset: u64,
+        width: u64
+    ) -> u64
+        terminates by at
+    {
+        transition at > 0 && at >= ir.cur_blk_start && at < |psi|::MAX_INSTS {
+            true -> {
+                let prior: |psi|::Inst = ir.insts[at];
+                let disjoint: bool = prior.op == |psi|::OP_DEREF_FIELD_WRITE && prior.dst == place && prior.imm < 4294967296 && ((prior.type_id == element
+                    && prior.imm <= offset && offset - prior.imm >= width) || (offset <= prior.imm && prior.imm - offset >= width));
+                transition {
+                    prior.op == |psi|::OP_INDEX_READ && prior.type_id == element && prior.arg0 == place && prior.arg1 == index && prior.imm == shape && ir.inst_flags[at] == ir.erased_mode ->
+                        prior.dst,
+                    disjoint || prior.op == |psi|::OP_INDEX_READ || prior.op == |psi|::OP_CONST_INT || prior.op == |psi|::OP_CMP_LE || prior.op == |psi|::OP_ASSERT_REQ || prior.op == |psi|::OP_ASSUME || prior.op == |psi|::OP_ADMIT_DOMAIN || prior.op == |psi|::OP_STRIP_DOMAIN || prior.op == |psi|::OP_FIELD_READ || prior.op == |psi|::OP_DEREF_FIELD_READ || prior.op == |psi|::OP_DOMAIN_ASSERT ->
+                        scan(ir, at - 1, place, index, shape, element, offset, width),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 public machine emit_array_field_read(
     next: u64,
     pos: u64,
@@ -1613,7 +1669,14 @@ public machine emit_array_field_read(
     terminates?
 {
     let value: u64 = match offset <= 16777215 && (expected == |psi|::TY_NONE || expected == element) {
-        true -> |lcor|::emit_val_inst_local(|psi|::OP_INDEX_READ, element, place, index, offset | (stride << 24) | (count << 40), pos, ir),
+        true -> {
+            let shape: u64 = offset | (stride << 24) | (count << 40);
+            let prior: u64 = unchanged_index_read(ir, place, index, shape, element);
+            match prior > 0 {
+                true -> prior,
+                _ -> |lcor|::emit_val_inst_local(|psi|::OP_INDEX_READ, element, place, index, shape, pos, ir)
+            }
+        },
         false -> 0
     };
     match value > 0 {
@@ -1906,7 +1969,7 @@ public machine aggregate_projection(
 
 // A contextual qualification belongs to the expression result. Use its
 // integer carrier for the literal, leaving policy checks to the operator.
-// Only a same-carrier operator allows inference from a named right operand.
+// With no context, a named right operand can supply the carrier instead.
 public machine integer_literal_carrier(
     source: @[u8],
     program: @|pops|::ProgramArena,
@@ -1920,7 +1983,7 @@ public machine integer_literal_carrier(
 {
     transition {
         expected > |psi|::TY_QUAL_BASE -> |psi|::strip_domains(program, expected),
-        expected == |psi|::TY_NONE && position < |lex|::TOK_LAST - 2 && |lcor|::shares_integer_carrier(|lcor|::tok_kind(tokens, position + 1)) && |lcor|::tok_kind(tokens, position + 2) == |lex|::TOK_IDENT -> {
+        expected == |psi|::TY_NONE && position < |lex|::TOK_LAST - 2 && |lcor|::infix_bp(|lcor|::tok_kind(tokens, position + 1)) >= 3 && |lcor|::tok_kind(tokens, position + 2) == |lex|::TOK_IDENT -> {
             let start: u64 = |lcor|::tok_abs_start(tokens, position + 2, base);
             let place: u64 = |lcor|::lookup_place(source, ir, start, |lcor|::tok_len(tokens, position + 2));
             let carrier: u16 = match place > 0 && place < |psi|::MAX_PLACES {
@@ -2496,7 +2559,7 @@ public machine lower_leaf_slice(
         terminates?
     {
         let reusable: u64 = match ir.erased_mode != 0 && ir.cur_blk_start > 0 {
-            true -> find_erased_constant(ir, ir.inst_count, imm, neg_flag, ty, 32),
+            true -> find_erased_constant(ir, ir.inst_count, imm, neg_flag, ty, |psi|::MAX_INSTS),
             _ -> 0
         };
         transition {
@@ -3245,15 +3308,19 @@ public machine stamp_call_arg_expectations(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     callee_id: u64,
-    call_vid: u64,
+    call: |lcor|::ExprResult,
     ir: @mutable |psi|::TerminalMachine
-)
+) -> |lcor|::ExprResult
     terminates?
 {
+    let call_vid: u64 = call.val_id;
     transition call_vid > 0 && call_vid < 1024 && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
-        true -> run(src, prog, mono, callee_id, ir.vals[call_vid].def_inst, call_vid, ir),
-        _ -> {
-        }
+        true ->
+            match run(src, prog, mono, callee_id, ir.vals[call_vid].def_inst, call_vid, ir) {
+                true -> call,
+                _ -> |lcor|::ExprResult { .. }
+            },
+        _ -> call
     }
     machine run(
         src: @[u8],
@@ -3263,7 +3330,7 @@ public machine stamp_call_arg_expectations(
         ciid: u64,
         call_vid: u64,
         ir: @mutable |psi|::TerminalMachine
-    )
+    ) -> bool
         requires callee_id < |arena|::MAX_DECLS, call_vid < 1024
         terminates?
     {
@@ -3294,10 +3361,9 @@ public machine stamp_call_arg_expectations(
                     _ -> {
                     }
                 };
-                walk(src, prog, mono, callee_id, ciid, ir.insts[ciid].arg1, ir.insts[ciid].imm, 0, ir);
+                walk(src, prog, mono, callee_id, ciid, ir.insts[ciid].arg1, ir.insts[ciid].imm, 0, ir)
             },
-            _ -> {
-            }
+            _ -> false
         }
     }
     machine walk(
@@ -3310,15 +3376,14 @@ public machine stamp_call_arg_expectations(
         p_cnt: u64,
         k: u64,
         ir: @mutable |psi|::TerminalMachine
-    )
+    ) -> bool
         requires callee_id < |arena|::MAX_DECLS, ciid < 1024
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[callee_id];
         transition k < p_cnt && d.first_param > 0 && first_ca > 0 && first_ca < 512 && k < 128 && first_ca + k < 512 {
             true -> step(src, prog, mono, callee_id, d.file_id, d.mono_id, d.first_param, ciid, first_ca, p_cnt, k, ir),
-            _ -> {
-            }
+            _ -> (k == p_cnt)
         }
     }
     machine step(
@@ -3334,7 +3399,7 @@ public machine stamp_call_arg_expectations(
         p_cnt: u64,
         k: u64,
         ir: @mutable |psi|::TerminalMachine
-    )
+    ) -> bool
         requires callee_id < |arena|::MAX_DECLS, ciid < 1024, first_ca < 512, k < 128, first_ca + k < 512
         terminates?
     {
@@ -3359,11 +3424,63 @@ public machine stamp_call_arg_expectations(
                 },
             _ -> resolve_param_type_info(src, prog, mono, fp, k, @c_sub)
         };
+        let slot: u64 = first_ca + k;
+        let parameter: |ptab|::Param = match fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp {
+            true -> prog.params[fp + k],
+            _ -> |ptab|::Param { .. }
+        };
+        let mismatch: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id)) && |psi|::strip_domains(prog, pti.elem_type) == |psi|::TY_ARRAY
+            && fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp && !forwarded_array_matches(src, prog, mono, @c_sub, parameter, ir.call_args[slot], ir);
         prog.mods.active_fid = saved_fid;
         ir.call_arg_expected_ty[first_ca + k] = pti.type_id;
         ir.call_arg_expected_elem[first_ca + k] = pti.elem_type;
         transition {
+            mismatch -> {
+                let position: u64 = ir.insts[ciid].src_tok;
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, position);
+                false
+            },
             _ -> walk(src, prog, mono, callee_id, ciid, first_ca, p_cnt, k + 1, ir)
+        }
+    }
+    // A cast changes domain membership. It cannot widen a fixed array
+    // or change its element carrier. Resolve the callee's exact referent
+    // in its substitution before recording this call's expectations.
+    machine forwarded_array_matches(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        substitution: @|mcor|::TypeSubst,
+        parameter: |ptab|::Param,
+        value: u64,
+        ir: @|psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let origin: u64 = |psi|::domain_source_inst(prog, ir, value, |psi|::MAX_INSTS);
+        transition value > 0 && value < |psi|::MAX_VALS && origin > 0 && origin < |psi|::MAX_INSTS && origin != ir.vals[value].def_inst && (ir.insts[origin].op == |psi|::OP_READ
+                || ir.insts[origin].op == |psi|::OP_REBORROW) {
+            true -> {
+                let place: u64 = ir.insts[origin].arg0;
+                let start: u64 = parameter.type_start;
+                let length: u64 = parameter.type_len;
+                let end: u64 = match start <= src.length && length <= src.length - start {
+                    true -> start + length,
+                    _ -> 0
+                };
+                let array: u64 = |lcor|::skip_borrow_prefix(src, start, end);
+                transition place > 0 && place < |psi|::MAX_PLACES && ir.borrowed_array_params[place] && array > start && array < end {
+                    true -> {
+                        let depth: u64 = mono.cur_depth;
+                        let referent: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, array, end - array, substitution, depth);
+                        let element: u16 = |psi|::strip_domains(prog, referent.elem_type);
+                        referent.ok && |psi|::strip_domains(prog, referent.type_id) == |psi|::TY_ARRAY && referent.elem_type == ir.places[place].elem_type
+                            && (|psi|::int_bit_width(element) > 0 || element == |psi|::TY_BOOL || |psi|::is_float_type(element)) && referent.array_len == ir.places[place].field_count
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }

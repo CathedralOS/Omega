@@ -5131,8 +5131,7 @@ machine lower_nested_callee_args(
                     pos,
                     ir
                 );
-                |llfp|::stamp_call_arg_expectations(src, prog, mono, callee_id, out.val_id, ir);
-                out
+                |llfp|::stamp_call_arg_expectations(src, prog, mono, callee_id, out, ir)
             },
             arg_idx < p_cnt && arg_idx < 32 ->
                 step_arg(src, prog, mono, prov, ts, cur, callee_id, contract_id, c_sub, first_p, p_cnt, arg_idx, arg_vals, ret, pos, base, ir),
@@ -5789,8 +5788,7 @@ public machine lower_applied_call(
                     pos,
                     ir
                 );
-                |llfp|::stamp_call_arg_expectations(src, prog, mono, callee_id, out.val_id, ir);
-                out
+                |llfp|::stamp_call_arg_expectations(src, prog, mono, callee_id, out, ir)
             },
             arg_idx < p_cnt && arg_idx < 32 ->
                 step_arg(src, prog, mono, prov, ts, i, callee_id, callee_fid, contract_id, c_sub, first_p, p_cnt, arg_idx, arg_vals, ret, pos, base, ir),
@@ -6206,8 +6204,7 @@ public machine lower_inferred_generic_call(
                     pos,
                     ir
                 );
-                |llfp|::stamp_call_arg_expectations(src, prog, mono, cdid, out.val_id, ir);
-                out
+                |llfp|::stamp_call_arg_expectations(src, prog, mono, cdid, out, ir)
             },
             _ -> |lcor|::err_expr_d(ir, 143, pos)
         }
