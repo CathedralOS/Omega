@@ -1,0 +1,1589 @@
+/*
+Positive and negative twin tests for `returned_plan.omg` covering Rust `tests.rs` scenarios B1–B6
+and `access_plan_construction.omg` plus all refusal conditions:
+- B1: exact 32-element zero-tail storage for `Only([])` and `Unrestricted`, vs 31-element truncation,
+  `count > 32`, and `int_overflow`,
+- B2 (`access_plan_construction.omg` full observed plan): `Only([machine, req])`, 3 intersecting reader rows
+  (Subject -> [machine, req], Field -> [machine], Field -> [] preserved as distinct rows after sort+dedup!),
+  writer denial row, `Stable` + `Inaccessible` observations, reach services, and negative twins
+  (`PlanLookalike`, mutated `member_identity`, mutated `source_revision`, flipped `Machine`->`Requirement`,
+  invalid UTF-8 identity, missing region),
+- B3 & B4: `Subject`, `Field` (including variant payload `case_identity` + lost case owner / correspondence refusals),
+  `Fields` (skips variant payload fields, yields 0 rows on scalar `u32` vs `Subject` yielding `[root]`),
+  `FieldList`, and foreign subject / owner / application / revision refusals,
+- B6 & All Observation Variants + Erased Field Guard: `Inaccessible`, `Stable`, `External` (`None`/`Read`/`Take`),
+  `Atomic` (all 12 atomic permission flags) + `Exported`/`BindingPrivate`, active ops on erased field refused
+  while `Inaccessible` and all-false `Stable` on erased field succeed,
+- All receipt/caller/argument/roster/schema precondition refusals.
+*/
+
+use reflection.omg;
+use returned_plan.omg;
+
+public trait ReturnedPlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes_into(
+    buffer: @mutable [u8],
+    cursor: u64,
+    source_bytes: @[u8]
+) -> |reflection|::ByteSpan
+    crashes? Trap
+{
+    assert_true(cursor <= buffer.length && source_bytes.length <= buffer.length - cursor);
+    copy_loop(buffer, cursor, source_bytes, 0u64);
+    |reflection|::make_byte_span(cursor, source_bytes.length)
+
+    machine copy_loop(
+        buffer: @mutable [u8],
+        start_offset: u64,
+        source_bytes: @[u8],
+        byte_index: u64
+    )
+        requires start_offset <= buffer.length && source_bytes.length <= buffer.length - start_offset
+        requires byte_index <= source_bytes.length
+        terminates by source_bytes.length - byte_index
+    {
+        transition byte_index < source_bytes.length {
+            false -> {
+            },
+            true -> {
+                buffer[start_offset + byte_index] = source_bytes[byte_index];
+                copy_loop(buffer, start_offset, source_bytes, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine fill_u32_range(
+    elements: @mutable [u32],
+    start_offset: u64,
+    count: u64,
+    fill_value: u32
+)
+    requires start_offset <= elements.length && count <= elements.length - start_offset
+{
+    fill_loop(elements, start_offset, count, fill_value, 0u64)
+
+    machine fill_loop(
+        elements: @mutable [u32],
+        start_offset: u64,
+        count: u64,
+        fill_value: u32,
+        element_index: u64
+    )
+        requires start_offset <= elements.length && count <= elements.length - start_offset
+        requires element_index <= count
+        terminates by count - element_index
+    {
+        transition element_index < count {
+            false -> {
+            },
+            true -> {
+                elements[start_offset + element_index] = fill_value;
+                fill_loop(elements, start_offset, count, fill_value, element_index + 1u64)
+            }
+        }
+    }
+}
+
+// Tests B1 + B2 + B6: Full `access_plan_construction.omg` observed plan normalization,
+// intersecting reader rows preservation, 32-element zero-tail enforcement, PlanLookalike & tampering twins.
+public machine test_observed_plan_normalization_zero_tails_and_refusals()
+    crashes? Trap
+{
+    mutable pool: [u8; 1024];
+    let str_schema: [u8; 6] = "schema";
+    let str_issuance: [u8; 8] = "issuance";
+    let str_fields: [u8; 6] = "fields";
+    let str_field_count: [u8; 11] = "field_count";
+    let str_readers: [u8; 7] = "readers";
+    let str_reader_count: [u8; 12] = "reader_count";
+    let str_writers: [u8; 7] = "writers";
+    let str_writer_count: [u8; 12] = "writer_count";
+    let str_reach: [u8; 5] = "reach";
+    let str_services: [u8; 8] = "services";
+    let str_service_count: [u8; 13] = "service_count";
+    let str_storage: [u8; 7] = "storage";
+    let str_only: [u8; 4] = "Only";
+    let str_routes: [u8; 6] = "routes";
+    let str_machine: [u8; 7] = "Machine";
+    let str_requirement: [u8; 11] = "Requirement";
+    let str_decl_id: [u8; 20] = "declaration_identity";
+    let str_call_id: [u8; 17] = "callable_identity";
+    let str_src_rev: [u8; 15] = "source_revision";
+    let str_region: [u8; 6] = "region";
+    let str_callers: [u8; 7] = "callers";
+    let str_subject: [u8; 7] = "Subject";
+    let str_field_var: [u8; 5] = "Field";
+    let str_field_low: [u8; 5] = "field";
+    let str_access: [u8; 6] = "access";
+    let str_member_id: [u8; 15] = "member_identity";
+    let str_case_id: [u8; 13] = "case_identity";
+    let str_owner_id: [u8; 14] = "owner_identity";
+    let str_owner_app: [u8; 17] = "owner_application";
+    let str_name: [u8; 4] = "name";
+    let str_qtype: [u8; 14] = "qualified_type";
+    let str_decl_pos: [u8; 20] = "declaration_position";
+    let str_has_stable: [u8; 17] = "has_stable_number";
+    let str_is_erased: [u8; 9] = "is_erased";
+    let str_stable_num: [u8; 13] = "stable_number";
+    let str_stable: [u8; 6] = "Stable";
+    let str_inaccessible: [u8; 12] = "Inaccessible";
+    let str_read: [u8; 4] = "read";
+    let str_take: [u8; 4] = "take";
+    let str_write: [u8; 5] = "write";
+    let str_swap: [u8; 4] = "swap";
+    let str_exposure: [u8; 8] = "exposure";
+    let str_exported: [u8; 8] = "Exported";
+    let str_type_schema: [u8; 15] = "core:TypeSchema";
+    let str_access_plan: [u8; 15] = "core:AccessPlan";
+    let str_img: [u8; 12] = "RuleCell:img";
+    let str_rev1: [u8; 4] = "rev1";
+    let str_rev_bad: [u8; 4] = "revX";
+    let str_owner_val: [u8; 13] = "demo:RuleCell";
+    let str_field_mem: [u8; 19] = "demo:RuleCell:value";
+    let str_field_bad: [u8; 19] = "demo:RuleCell:bogus";
+    let str_val_name: [u8; 5] = "value";
+    let str_u32: [u8; 3] = "u32";
+    let str_m_decl: [u8; 16] = "demo:return_plan";
+    let str_m_app: [u8; 18] = "demo:return_plan()";
+    let str_r_decl: [u8; 20] = "demo:PlanReader:read";
+    let str_r_app: [u8; 22] = "demo:PlanReader:read()";
+
+    let s_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 0u64, @str_schema[..]);
+    let s_issuance: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 10u64, @str_issuance[..]);
+    let s_fields: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 20u64, @str_fields[..]);
+    let s_field_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 30u64, @str_field_count[..]);
+    let s_readers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 44u64, @str_readers[..]);
+    let s_reader_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 54u64, @str_reader_count[..]);
+    let s_writers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 70u64, @str_writers[..]);
+    let s_writer_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 80u64, @str_writer_count[..]);
+    let s_reach: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 96u64, @str_reach[..]);
+    let s_services: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 104u64, @str_services[..]);
+    let s_service_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 116u64, @str_service_count[..]);
+    let s_storage: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 132u64, @str_storage[..]);
+    let s_only: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 142u64, @str_only[..]);
+    let s_routes: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 150u64, @str_routes[..]);
+    let s_machine: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 160u64, @str_machine[..]);
+    let s_requirement: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 170u64, @str_requirement[..]);
+    let s_decl_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 184u64, @str_decl_id[..]);
+    let s_call_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 208u64, @str_call_id[..]);
+    let s_src_rev: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 228u64, @str_src_rev[..]);
+    let s_region: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 246u64, @str_region[..]);
+    let s_callers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 256u64, @str_callers[..]);
+    let s_subject: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 266u64, @str_subject[..]);
+    let s_field_var: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 276u64, @str_field_var[..]);
+    let s_field_low: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 284u64, @str_field_low[..]);
+    let s_access: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 292u64, @str_access[..]);
+    let s_member_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 300u64, @str_member_id[..]);
+    let s_case_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 318u64, @str_case_id[..]);
+    let s_owner_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 334u64, @str_owner_id[..]);
+    let s_owner_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 350u64, @str_owner_app[..]);
+    let s_name: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 370u64, @str_name[..]);
+    let s_qtype: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 378u64, @str_qtype[..]);
+    let s_decl_pos: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 396u64, @str_decl_pos[..]);
+    let s_has_stable: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 420u64, @str_has_stable[..]);
+    let s_is_erased: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 440u64, @str_is_erased[..]);
+    let s_stable_num: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 452u64, @str_stable_num[..]);
+    let s_stable: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 468u64, @str_stable[..]);
+    let s_inaccessible: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 478u64, @str_inaccessible[..]);
+    let s_read: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 492u64, @str_read[..]);
+    let s_take: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 498u64, @str_take[..]);
+    let s_write: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 504u64, @str_write[..]);
+    let s_swap: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 512u64, @str_swap[..]);
+    let s_exposure: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 518u64, @str_exposure[..]);
+    let s_exported: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 530u64, @str_exported[..]);
+    let s_type_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 542u64, @str_type_schema[..]);
+    let s_access_plan: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 560u64, @str_access_plan[..]);
+    let s_img: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 578u64, @str_img[..]);
+    let s_rev1: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 594u64, @str_rev1[..]);
+    let s_rev_bad: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 600u64, @str_rev_bad[..]);
+    let s_owner_val: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 608u64, @str_owner_val[..]);
+    let s_field_mem: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 624u64, @str_field_mem[..]);
+    let s_field_bad: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 646u64, @str_field_bad[..]);
+    let s_val_name: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 668u64, @str_val_name[..]);
+    let s_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 676u64, @str_u32[..]);
+    let s_m_decl: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 684u64, @str_m_decl[..]);
+    let s_m_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 704u64, @str_m_app[..]);
+    let s_r_decl: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 726u64, @str_r_decl[..]);
+    let s_r_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 750u64, @str_r_app[..]);
+
+    mutable nodes: [|reflection|::ValueNode; 64];
+    mutable fields: [|reflection|::NamedFieldSlot; 96];
+    mutable elems: [u32; 192];
+
+    // Basic scalar nodes
+    nodes[0u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_img,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[0u64] = |reflection|::NamedFieldSlot { field_name: s_storage, value_node: 0u32 };
+    // Node 1: TypeSchema struct
+    nodes[1u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_type_schema,
+        payload_start: 0u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 2: Int(0), Node 3: Int(1), Node 4: Int(2), Node 5: Int(3), Node 6: Bool(true), Node 7: Bool(false)
+    nodes[2u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[3u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 1u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[4u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 2u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[5u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 3u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[6u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_BOOL,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: true
+    };
+    nodes[7u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_BOOL,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Machine callable node 11 & Requirement callable node 15
+    nodes[8u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_m_decl,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[9u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_m_app,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[10u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_rev1,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[1u64] = |reflection|::NamedFieldSlot { field_name: s_decl_id, value_node: 8u32 };
+    fields[2u64] = |reflection|::NamedFieldSlot { field_name: s_call_id, value_node: 9u32 };
+    fields[3u64] = |reflection|::NamedFieldSlot { field_name: s_src_rev, value_node: 10u32 };
+    nodes[11u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_machine,
+        payload_start: 1u64,
+        payload_length: 3u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    nodes[12u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_r_decl,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[13u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_r_app,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[4u64] = |reflection|::NamedFieldSlot { field_name: s_decl_id, value_node: 12u32 };
+    fields[5u64] = |reflection|::NamedFieldSlot { field_name: s_call_id, value_node: 13u32 };
+    fields[6u64] = |reflection|::NamedFieldSlot { field_name: s_src_rev, value_node: 10u32 };
+    nodes[14u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_requirement,
+        payload_start: 4u64,
+        payload_length: 3u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // FieldInfo struct node 22 for RuleCell::value
+    nodes[15u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_field_mem,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[16u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[17u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_owner_val,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[18u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_val_name,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[19u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_u32,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[7u64] = |reflection|::NamedFieldSlot { field_name: s_member_id, value_node: 15u32 };
+    fields[8u64] = |reflection|::NamedFieldSlot { field_name: s_case_id, value_node: 16u32 };
+    fields[9u64] = |reflection|::NamedFieldSlot { field_name: s_owner_id, value_node: 17u32 };
+    fields[10u64] = |reflection|::NamedFieldSlot { field_name: s_owner_app, value_node: 17u32 };
+    fields[11u64] = |reflection|::NamedFieldSlot { field_name: s_name, value_node: 18u32 };
+    fields[12u64] = |reflection|::NamedFieldSlot { field_name: s_qtype, value_node: 19u32 };
+    fields[13u64] = |reflection|::NamedFieldSlot { field_name: s_decl_pos, value_node: 2u32 };
+    fields[14u64] = |reflection|::NamedFieldSlot { field_name: s_has_stable, value_node: 7u32 };
+    fields[15u64] = |reflection|::NamedFieldSlot { field_name: s_is_erased, value_node: 7u32 };
+    fields[16u64] = |reflection|::NamedFieldSlot { field_name: s_stable_num, value_node: 2u32 };
+    fields[17u64] = |reflection|::NamedFieldSlot { field_name: s_src_rev, value_node: 10u32 };
+    nodes[20u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_field_var,
+        payload_start: 7u64,
+        payload_length: 11u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Caller arrays:
+    // Node 21: [machine, req]
+    elems[0u64] = 11u32;
+    elems[1u64] = 14u32;
+    nodes[21u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 22: [machine]
+    elems[2u64] = 11u32;
+    nodes[22u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 2u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 23: []
+    nodes[23u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 3u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Regions:
+    // Node 24: Subject { schema: 1 }
+    fields[18u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
+    nodes[24u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_subject,
+        payload_start: 18u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 25: Field { field: 20 }
+    fields[19u64] = |reflection|::NamedFieldSlot { field_name: s_field_low, value_node: 20u32 };
+    nodes[25u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_field_var,
+        payload_start: 19u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Reader rows:
+    // Node 26: Subject -> [machine, req]
+    fields[20u64] = |reflection|::NamedFieldSlot { field_name: s_region, value_node: 24u32 };
+    fields[21u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 21u32 };
+    nodes[26u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_readers,
+        payload_start: 20u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 27: Field -> [machine]
+    fields[22u64] = |reflection|::NamedFieldSlot { field_name: s_region, value_node: 25u32 };
+    fields[23u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 22u32 };
+    nodes[27u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_readers,
+        payload_start: 22u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 28: Field -> [] (intersecting narrowing row on same field!)
+    fields[24u64] = |reflection|::NamedFieldSlot { field_name: s_region, value_node: 25u32 };
+    fields[25u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 23u32 };
+    nodes[28u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_readers,
+        payload_start: 24u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Observations:
+    // Node 29: Exported
+    nodes[29u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_exported,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 30: Stable { read: true, take: true, write: false, swap: true, exposure: Exported }
+    fields[26u64] = |reflection|::NamedFieldSlot { field_name: s_read, value_node: 6u32 };
+    fields[27u64] = |reflection|::NamedFieldSlot { field_name: s_take, value_node: 6u32 };
+    fields[28u64] = |reflection|::NamedFieldSlot { field_name: s_write, value_node: 7u32 };
+    fields[29u64] = |reflection|::NamedFieldSlot { field_name: s_swap, value_node: 6u32 };
+    fields[30u64] = |reflection|::NamedFieldSlot { field_name: s_exposure, value_node: 29u32 };
+    nodes[30u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_stable,
+        payload_start: 26u64,
+        payload_length: 5u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 31: Inaccessible {}
+    nodes[31u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_inaccessible,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 32: ObsRow(value, Stable), Node 33: ObsRow(value, Inaccessible)
+    fields[31u64] = |reflection|::NamedFieldSlot { field_name: s_field_low, value_node: 20u32 };
+    fields[32u64] = |reflection|::NamedFieldSlot { field_name: s_access, value_node: 30u32 };
+    nodes[32u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_fields,
+        payload_start: 31u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[33u64] = |reflection|::NamedFieldSlot { field_name: s_field_low, value_node: 20u32 };
+    fields[34u64] = |reflection|::NamedFieldSlot { field_name: s_access, value_node: 31u32 };
+    nodes[33u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_fields,
+        payload_start: 33u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // 32-element arrays starting at offsets 10, 50, 90, 130
+    fill_u32_range(@mutable elems[..], 10u64, 32u64, 2u32);
+    elems[10u64] = 26u32;
+    elems[11u64] = 27u32;
+    elems[12u64] = 28u32;
+    nodes[34u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 10u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    fill_u32_range(@mutable elems[..], 50u64, 32u64, 2u32);
+    elems[50u64] = 28u32;
+    nodes[35u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 50u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    fill_u32_range(@mutable elems[..], 90u64, 32u64, 2u32);
+    elems[90u64] = 32u32;
+    elems[91u64] = 33u32;
+    nodes[36u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 90u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    fill_u32_range(@mutable elems[..], 130u64, 32u64, 2u32);
+    nodes[37u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 130u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 38: Reach { services: 37, service_count: 2 }
+    fields[35u64] = |reflection|::NamedFieldSlot { field_name: s_services, value_node: 37u32 };
+    fields[36u64] = |reflection|::NamedFieldSlot { field_name: s_service_count, value_node: 2u32 };
+    nodes[38u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_reach,
+        payload_start: 35u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 39: Issuance::Only { routes: 21 }
+    fields[37u64] = |reflection|::NamedFieldSlot { field_name: s_routes, value_node: 21u32 };
+    nodes[39u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_only,
+        payload_start: 37u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 40: AccessPlan struct
+    fields[38u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
+    fields[39u64] = |reflection|::NamedFieldSlot { field_name: s_issuance, value_node: 39u32 };
+    fields[40u64] = |reflection|::NamedFieldSlot { field_name: s_fields, value_node: 36u32 };
+    fields[41u64] = |reflection|::NamedFieldSlot { field_name: s_field_count, value_node: 4u32 };
+    fields[42u64] = |reflection|::NamedFieldSlot { field_name: s_readers, value_node: 34u32 };
+    fields[43u64] = |reflection|::NamedFieldSlot { field_name: s_reader_count, value_node: 5u32 };
+    fields[44u64] = |reflection|::NamedFieldSlot { field_name: s_writers, value_node: 35u32 };
+    fields[45u64] = |reflection|::NamedFieldSlot { field_name: s_writer_count, value_node: 3u32 };
+    fields[46u64] = |reflection|::NamedFieldSlot { field_name: s_reach, value_node: 38u32 };
+    nodes[40u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_access_plan,
+        payload_start: 38u64,
+        payload_length: 9u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    let schema_fields: [|returned_plan|::SchemaFieldRecord; 1] = [|returned_plan|::SchemaFieldRecord { handle: 10u32, member_identity: s_field_mem, owner_case_valid: false, owner_case_is_case_node: false, case_identity: |reflection|::empty_byte_span(), name: s_val_name, qualified_type: s_u32, declaration_position: 0u32, has_stable_number: false, stable_number: 0u64, erased: false }];
+    let schema_header: |returned_plan|::SemanticSchemaHeader = |returned_plan|::SemanticSchemaHeader {
+        root_handle: 1u32,
+        owner_identity: s_owner_val,
+        has_application_identity: true,
+        application_identity: s_owner_val,
+        source_revision: s_rev1,
+        fields_start: 0u64,
+        fields_length: 1u64
+    };
+    let known_callables: [|reflection|::CallableDescription; 2] = [
+        |reflection|::CallableDescription {
+            is_requirement: false,
+            declaration_identity: s_m_decl,
+            applied_callable_identity: s_m_app,
+            source_revision: s_rev1
+        },
+        |reflection|::CallableDescription {
+            is_requirement: true,
+            declaration_identity: s_r_decl,
+            applied_callable_identity: s_r_app,
+            source_revision: s_rev1
+        }
+    ];
+    let call_args: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
+    let empty_collections: [|returned_plan|::FieldCollectionImageEntry; 0] = [];
+    let ok_receipt: |returned_plan|::PlanReceiptEnvelope = |returned_plan|::PlanReceiptEnvelope {
+        site_matches: true,
+        charge_valid: true,
+        is_materialized: true,
+        result_node: 40u32,
+        caller_exists: true,
+        caller_state_count: 1u64,
+        caller_return_type_valid: true,
+        result_is_closed_data: true,
+        result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
+        call_argument_count: 1u64,
+        receipt_argument_count: 1u64
+    };
+
+    mutable sorted_members: [|returned_plan|::SchemaFieldRecord; 4];
+    mutable caller_pool: [|reflection|::CallableDescription; 16];
+    mutable readers: [|returned_plan|::CallerRuleRow; 8];
+    mutable writers: [|returned_plan|::CallerRuleRow; 8];
+    mutable observations: [|returned_plan|::ObservationRow; 8];
+    mutable reach_services: [u64; 8];
+    mutable scratch_regions: [u32; 8];
+
+    // Positive: full observed plan normalizes cleanly, keeping all 3 distinct reader rows and both observations!
+    let ok_norm: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(ok_norm.status == |returned_plan|::PLAN_STATUS_OK);
+    assert_true(ok_norm.has_issuance && ok_norm.issuance_length == 2u64);
+    assert_true(ok_norm.reader_row_count == 3u64);
+    // Reader rows sorted: root(1) -> [machine, req], field(10) -> [], field(10) -> [machine]!
+    assert_true(readers[0u64].region_handle == 1u32 && readers[0u64].callers_length == 2u64);
+    assert_true(readers[1u64].region_handle == 10u32 && readers[1u64].callers_length == 0u64);
+    assert_true(readers[2u64].region_handle == 10u32 && readers[2u64].callers_length == 1u64);
+    assert_true(ok_norm.writer_row_count == 1u64 && writers[0u64].callers_length == 0u64);
+    assert_true(ok_norm.observation_count == 2u64);
+    assert_true(!observations[0u64].has_demand);
+    assert_true(observations[1u64].has_demand && observations[1u64].demand_kind == |returned_plan|::OBSERVATION_KIND_STABLE);
+    assert_true(observations[1u64].operations_mask == (|returned_plan|::STABLE_BIT_READ | |returned_plan|::STABLE_BIT_TAKE | |returned_plan|::STABLE_BIT_SWAP));
+
+    // Negative twin 1: PlanLookalike return type -> PLAN_ERR_RESULT_NOT_CORE_ACCESS_PLAN.
+    mutable lookalike_receipt: |returned_plan|::PlanReceiptEnvelope = ok_receipt;
+    lookalike_receipt.result_core_vocabulary = |reflection|::CORE_VOCAB_NONE;
+    let err_lookalike: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        lookalike_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_lookalike.status == |returned_plan|::PLAN_ERR_RESULT_NOT_CORE_ACCESS_PLAN);
+
+    // Negative twin 2: 31-element fields array (even with count 0!) -> PLAN_ERR_STORAGE_NOT_32.
+    nodes[36u64].payload_length = 31u64;
+    let err_31: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_31.status == |returned_plan|::PLAN_ERR_STORAGE_NOT_32);
+    nodes[36u64].payload_length = 32u64;
+
+    // Negative twin 3: mutated member_identity -> PLAN_ERR_FIELD_OUTSIDE_SCHEMA.
+    nodes[15u64].tag = s_field_bad;
+    let err_member: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_member.status == |returned_plan|::PLAN_ERR_FIELD_OUTSIDE_SCHEMA);
+    nodes[15u64].tag = s_field_mem;
+
+    // Negative twin 4: mutated source_revision -> PLAN_ERR_FIELD_FOREIGN_OWNER.
+    let err_rev: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev_bad,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_rev.status == |returned_plan|::PLAN_ERR_FIELD_FOREIGN_OWNER);
+
+    // Negative twin 5: flipped Machine -> Requirement in issuance fails callable authentication!
+    nodes[11u64].tag = s_requirement;
+    let err_auth: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_auth.status == |returned_plan|::PLAN_ERR_CALLABLE_UNAUTHENTICATED);
+    nodes[11u64].tag = s_machine;
+}
+
+// Tests B3 + B4 + Atomic/External observations + Erased field guard + UTF-8 validation.
+public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let str_ok_utf8: [u8; 8] = "ok:ident";
+    let ok_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 0u64, @str_ok_utf8[..]);
+    assert_true(|reflection|::is_valid_utf8(@pool[..], ok_span));
+
+    // Invalid UTF-8 (0xFF byte) MUST be rejected by `normalize_access_plan`!
+    pool[16u64] = 255u8;
+    let bad_utf8_span: |reflection|::ByteSpan = |reflection|::make_byte_span(16u64, 1u64);
+    assert_true(!|reflection|::is_valid_utf8(@pool[..], bad_utf8_span));
+
+    // Direct `normalize_access_plan` checks:
+    // 1) Erased field rejects active Stable/External/Atomic operation, allows Inaccessible & all-false ops.
+    let str_f1: [u8; 2] = "f1";
+    let str_f2: [u8; 2] = "f2";
+    let f1_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 24u64, @str_f1[..]);
+    let f2_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 28u64, @str_f2[..]);
+    let members: [|returned_plan|::SchemaFieldRecord; 2] = [
+        |returned_plan|::SchemaFieldRecord {
+            handle: 10u32,
+            member_identity: f1_span,
+            owner_case_valid: false,
+            owner_case_is_case_node: false,
+            case_identity: |reflection|::empty_byte_span(),
+            name: f1_span,
+            qualified_type: f1_span,
+            declaration_position: 0u32,
+            has_stable_number: false,
+            stable_number: 0u64,
+            erased: true
+        },
+        |returned_plan|::SchemaFieldRecord {
+            handle: 20u32,
+            member_identity: f2_span,
+            owner_case_valid: false,
+            owner_case_is_case_node: false,
+            case_identity: |reflection|::empty_byte_span(),
+            name: f2_span,
+            qualified_type: f2_span,
+            declaration_position: 1u32,
+            has_stable_number: false,
+            stable_number: 0u64,
+            erased: false
+        }
+    ];
+    mutable caller_pool: [|reflection|::CallableDescription; 4];
+    caller_pool[0u64] = |reflection|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: ok_span,
+        applied_callable_identity: ok_span,
+        source_revision: ok_span
+    };
+    caller_pool[1u64] = |reflection|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: bad_utf8_span,
+        applied_callable_identity: ok_span,
+        source_revision: ok_span
+    };
+
+    mutable readers: [|returned_plan|::CallerRuleRow; 2] = [
+        |returned_plan|::CallerRuleRow {
+            region_handle: 1u32,
+            callers_start: 0u64,
+            callers_length: 1u64
+        },
+        |returned_plan|::CallerRuleRow {
+            region_handle: 999u32,
+            callers_start: 0u64,
+            callers_length: 0u64
+        }
+    ];
+    mutable writers: [|returned_plan|::CallerRuleRow; 1] = [|returned_plan|::CallerRuleRow { region_handle: 1u32, callers_start: 0u64, callers_length: 0u64 }];
+    mutable observations: [|returned_plan|::ObservationRow; 2] = [
+        // Erased field with Inaccessible -> ALLOWED
+        |returned_plan|::ObservationRow {
+            region_handle: 10u32,
+            has_demand: false,
+            demand_kind: |returned_plan|::OBSERVATION_KIND_INACCESSIBLE,
+            operations_mask: 0u16,
+            external_read_kind: |returned_plan|::EXTERNAL_READ_NONE,
+            external_write: false,
+            exposure: 0u8
+        },
+        // Non-erased field with Atomic all-12-bits -> ALLOWED
+        |returned_plan|::ObservationRow {
+            region_handle: 20u32,
+            has_demand: true,
+            demand_kind: |returned_plan|::OBSERVATION_KIND_ATOMIC,
+            operations_mask: 4095u16,
+            external_read_kind: |returned_plan|::EXTERNAL_READ_NONE,
+            external_write: false,
+            exposure: |returned_plan|::EXPOSURE_BINDING_PRIVATE
+        }
+    ];
+    mutable reach_services: [u64; 3] = [30u64, 10u64, 30u64];
+
+    let ok_plan: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_access_plan(
+        1u32,
+        @members[..],
+        2u64,
+        true,
+        0u64,
+        1u64,
+        @mutable caller_pool[..],
+        1u64,
+        @pool[..],
+        @mutable readers[..],
+        1u64,
+        @mutable writers[..],
+        1u64,
+        @mutable observations[..],
+        2u64,
+        @mutable reach_services[..],
+        3u64
+    );
+    assert_true(ok_plan.status == |returned_plan|::PLAN_STATUS_OK);
+    // Reach services sorted & deduplicated: [10, 30].
+    assert_true(ok_plan.reach_service_count == 2u64 && reach_services[0u64] == 10u64 && reach_services[1u64] == 30u64);
+
+    // Negative twin: active External Read on erased field -> PLAN_ERR_ERASED_OBSERVATION!
+    observations[0u64] = |returned_plan|::ObservationRow {
+        region_handle: 10u32,
+        has_demand: true,
+        demand_kind: |returned_plan|::OBSERVATION_KIND_EXTERNAL,
+        operations_mask: 0u16,
+        external_read_kind: |returned_plan|::EXTERNAL_READ_READ,
+        external_write: false,
+        exposure: |returned_plan|::EXPOSURE_EXPORTED
+    };
+    let err_erased: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_access_plan(
+        1u32,
+        @members[..],
+        2u64,
+        true,
+        0u64,
+        1u64,
+        @mutable caller_pool[..],
+        1u64,
+        @pool[..],
+        @mutable readers[..],
+        1u64,
+        @mutable writers[..],
+        1u64,
+        @mutable observations[..],
+        2u64,
+        @mutable reach_services[..],
+        2u64
+    );
+    assert_true(err_erased.status == |returned_plan|::PLAN_ERR_ERASED_OBSERVATION);
+    observations[0u64].has_demand = false;
+
+    // Negative twin: invalid region handle (999) in readers -> PLAN_ERR_MISSING_REGION!
+    let err_region: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_access_plan(
+        1u32,
+        @members[..],
+        2u64,
+        true,
+        0u64,
+        1u64,
+        @mutable caller_pool[..],
+        1u64,
+        @pool[..],
+        @mutable readers[..],
+        2u64,
+        @mutable writers[..],
+        1u64,
+        @mutable observations[..],
+        2u64,
+        @mutable reach_services[..],
+        2u64
+    );
+    assert_true(err_region.status == |returned_plan|::PLAN_ERR_MISSING_REGION);
+
+    // Negative twin: invalid UTF-8 callable identity in issuance -> PLAN_ERR_BAD_CALLER_IDENTITY!
+    let err_utf8: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_access_plan(
+        1u32,
+        @members[..],
+        2u64,
+        true,
+        1u64,
+        1u64,
+        @mutable caller_pool[..],
+        2u64,
+        @pool[..],
+        @mutable readers[..],
+        1u64,
+        @mutable writers[..],
+        1u64,
+        @mutable observations[..],
+        2u64,
+        @mutable reach_services[..],
+        2u64
+    );
+    assert_true(err_utf8.status == |returned_plan|::PLAN_ERR_BAD_CALLER_IDENTITY);
+}
+
+// Tests B3 & B4: `Fields` collection skips variant payload fields and yields 0 rows on scalar `u32`,
+// while `Subject` yields `[root]` on scalar `u32`; also exercises receipt/caller/arg/duplicate-member refusals.
+public machine test_fields_collection_scalar_u32_and_precondition_refusals()
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    let str_schema: [u8; 6] = "schema";
+    let str_issuance: [u8; 8] = "issuance";
+    let str_fields: [u8; 6] = "fields";
+    let str_field_count: [u8; 11] = "field_count";
+    let str_readers: [u8; 7] = "readers";
+    let str_reader_count: [u8; 12] = "reader_count";
+    let str_writers: [u8; 7] = "writers";
+    let str_writer_count: [u8; 12] = "writer_count";
+    let str_reach: [u8; 5] = "reach";
+    let str_services: [u8; 8] = "services";
+    let str_service_count: [u8; 13] = "service_count";
+    let str_storage: [u8; 7] = "storage";
+    let str_unrestricted: [u8; 12] = "Unrestricted";
+    let str_region: [u8; 6] = "region";
+    let str_callers: [u8; 7] = "callers";
+    let str_fields_var: [u8; 6] = "Fields";
+    let str_subject_var: [u8; 7] = "Subject";
+    let str_type_schema: [u8; 15] = "core:TypeSchema";
+    let str_access_plan: [u8; 15] = "core:AccessPlan";
+    let str_img_sum: [u8; 7] = "Sum:img";
+    let str_img_u32: [u8; 7] = "u32:img";
+    let str_rev1: [u8; 4] = "rev1";
+    let str_owner_sum: [u8; 8] = "demo:Sum";
+    let str_owner_u32: [u8; 3] = "u32";
+    let str_mem_plain: [u8; 11] = "sum:plain_f";
+    let str_mem_case: [u8; 11] = "sum:case_pl";
+    let str_case_tag: [u8; 6] = "CaseId";
+
+    let s_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 0u64, @str_schema[..]);
+    let s_issuance: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 10u64, @str_issuance[..]);
+    let s_fields: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 20u64, @str_fields[..]);
+    let s_field_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 30u64, @str_field_count[..]);
+    let s_readers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 44u64, @str_readers[..]);
+    let s_reader_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 54u64, @str_reader_count[..]);
+    let s_writers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 70u64, @str_writers[..]);
+    let s_writer_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 80u64, @str_writer_count[..]);
+    let s_reach: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 96u64, @str_reach[..]);
+    let s_services: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 104u64, @str_services[..]);
+    let s_service_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 116u64, @str_service_count[..]);
+    let s_storage: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 132u64, @str_storage[..]);
+    let s_unrestricted: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 142u64, @str_unrestricted[..]);
+    let s_region: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 158u64, @str_region[..]);
+    let s_callers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 168u64, @str_callers[..]);
+    let s_fields_var: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 178u64, @str_fields_var[..]);
+    let s_subject_var: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 188u64, @str_subject_var[..]);
+    let s_type_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 198u64, @str_type_schema[..]);
+    let s_access_plan: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 216u64, @str_access_plan[..]);
+    let s_img_sum: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 234u64, @str_img_sum[..]);
+    let s_img_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 244u64, @str_img_u32[..]);
+    let s_rev1: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 254u64, @str_rev1[..]);
+    let s_owner_sum: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 260u64, @str_owner_sum[..]);
+    let s_owner_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 270u64, @str_owner_u32[..]);
+    let s_mem_plain: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 276u64, @str_mem_plain[..]);
+    let s_mem_case: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 290u64, @str_mem_case[..]);
+    let s_case_tag: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 304u64, @str_case_tag[..]);
+
+    mutable nodes: [|reflection|::ValueNode; 32];
+    mutable fields: [|reflection|::NamedFieldSlot; 48];
+    mutable elems: [u32; 96];
+
+    // Node 0: Text(Sum:img), Node 1: Struct(TypeSchema { storage: 0 })
+    nodes[0u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: s_img_sum,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[0u64] = |reflection|::NamedFieldSlot { field_name: s_storage, value_node: 0u32 };
+    nodes[1u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_type_schema,
+        payload_start: 0u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 2: Int(0), Node 3: Int(1), Node 4: Empty array []
+    nodes[2u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[3u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 1u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[4u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 5: Case("Fields" { fields: 1 })
+    fields[1u64] = |reflection|::NamedFieldSlot { field_name: s_fields, value_node: 1u32 };
+    nodes[5u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_fields_var,
+        payload_start: 1u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 6: ReaderRow { region: 5 (Fields), callers: 4 ([]) }
+    fields[2u64] = |reflection|::NamedFieldSlot { field_name: s_region, value_node: 5u32 };
+    fields[3u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 4u32 };
+    nodes[6u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_readers,
+        payload_start: 2u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 7: Case("Subject" { schema: 1 })
+    fields[4u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
+    nodes[7u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_subject_var,
+        payload_start: 4u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 8: WriterRow { region: 7 (Subject), callers: 4 ([]) }
+    fields[5u64] = |reflection|::NamedFieldSlot { field_name: s_region, value_node: 7u32 };
+    fields[6u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 4u32 };
+    nodes[8u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_writers,
+        payload_start: 5u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // 32-element arrays at 0..32 (readers), 32..64 (writers), 64..96 (empty)
+    fill_u32_range(@mutable elems[..], 0u64, 32u64, 2u32);
+    elems[0u64] = 6u32;
+    nodes[9u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fill_u32_range(@mutable elems[..], 32u64, 32u64, 2u32);
+    elems[32u64] = 8u32;
+    nodes[10u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 32u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fill_u32_range(@mutable elems[..], 64u64, 32u64, 2u32);
+    nodes[11u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 64u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 12: Reach { services: 11, service_count: 2 }
+    fields[7u64] = |reflection|::NamedFieldSlot { field_name: s_services, value_node: 11u32 };
+    fields[8u64] = |reflection|::NamedFieldSlot { field_name: s_service_count, value_node: 2u32 };
+    nodes[12u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_reach,
+        payload_start: 7u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 13: Unrestricted
+    nodes[13u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_unrestricted,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 14: AccessPlan
+    fields[9u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
+    fields[10u64] = |reflection|::NamedFieldSlot { field_name: s_issuance, value_node: 13u32 };
+    fields[11u64] = |reflection|::NamedFieldSlot { field_name: s_fields, value_node: 11u32 };
+    fields[12u64] = |reflection|::NamedFieldSlot { field_name: s_field_count, value_node: 2u32 };
+    fields[13u64] = |reflection|::NamedFieldSlot { field_name: s_readers, value_node: 9u32 };
+    fields[14u64] = |reflection|::NamedFieldSlot { field_name: s_reader_count, value_node: 3u32 };
+    fields[15u64] = |reflection|::NamedFieldSlot { field_name: s_writers, value_node: 10u32 };
+    fields[16u64] = |reflection|::NamedFieldSlot { field_name: s_writer_count, value_node: 3u32 };
+    fields[17u64] = |reflection|::NamedFieldSlot { field_name: s_reach, value_node: 12u32 };
+    nodes[14u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_access_plan,
+        payload_start: 9u64,
+        payload_length: 9u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Schema with 1 plain field (handle 10) + 1 variant payload field (handle 20):
+    // `Fields` collection MUST skip handle 20 and yield ONLY 1 reader row (handle 10)!
+    let sum_fields: [|returned_plan|::SchemaFieldRecord; 2] = [
+        |returned_plan|::SchemaFieldRecord {
+            handle: 10u32,
+            member_identity: s_mem_plain,
+            owner_case_valid: false,
+            owner_case_is_case_node: false,
+            case_identity: |reflection|::empty_byte_span(),
+            name: s_mem_plain,
+            qualified_type: s_owner_u32,
+            declaration_position: 0u32,
+            has_stable_number: false,
+            stable_number: 0u64,
+            erased: false
+        },
+        |returned_plan|::SchemaFieldRecord {
+            handle: 20u32,
+            member_identity: s_mem_case,
+            owner_case_valid: true,
+            owner_case_is_case_node: true,
+            case_identity: s_case_tag,
+            name: s_mem_case,
+            qualified_type: s_owner_u32,
+            declaration_position: 1u32,
+            has_stable_number: false,
+            stable_number: 0u64,
+            erased: false
+        }
+    ];
+    let sum_header: |returned_plan|::SemanticSchemaHeader = |returned_plan|::SemanticSchemaHeader {
+        root_handle: 1u32,
+        owner_identity: s_owner_sum,
+        has_application_identity: true,
+        application_identity: s_owner_sum,
+        source_revision: s_rev1,
+        fields_start: 0u64,
+        fields_length: 2u64
+    };
+    let scalar_u32_header: |returned_plan|::SemanticSchemaHeader = |returned_plan|::SemanticSchemaHeader {
+        root_handle: 7u32,
+        owner_identity: s_owner_u32,
+        has_application_identity: true,
+        application_identity: s_owner_u32,
+        source_revision: s_rev1,
+        fields_start: 0u64,
+        fields_length: 0u64
+    };
+    let collections: [|returned_plan|::FieldCollectionImageEntry; 2] = [
+        |returned_plan|::FieldCollectionImageEntry {
+            runtime_image: s_img_sum,
+            valid_image: true,
+            header: sum_header
+        },
+        |returned_plan|::FieldCollectionImageEntry {
+            runtime_image: s_img_u32,
+            valid_image: true,
+            header: scalar_u32_header
+        }
+    ];
+    let empty_known: [|reflection|::CallableDescription; 0] = [];
+    let call_args: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
+    let ok_receipt: |returned_plan|::PlanReceiptEnvelope = |returned_plan|::PlanReceiptEnvelope {
+        site_matches: true,
+        charge_valid: true,
+        is_materialized: true,
+        result_node: 14u32,
+        caller_exists: true,
+        caller_state_count: 1u64,
+        caller_return_type_valid: true,
+        result_is_closed_data: true,
+        result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
+        call_argument_count: 1u64,
+        receipt_argument_count: 1u64
+    };
+
+    mutable sorted_members: [|returned_plan|::SchemaFieldRecord; 4];
+    mutable caller_pool: [|reflection|::CallableDescription; 8];
+    mutable readers: [|returned_plan|::CallerRuleRow; 8];
+    mutable writers: [|returned_plan|::CallerRuleRow; 8];
+    mutable observations: [|returned_plan|::ObservationRow; 8];
+    mutable reach_services: [u64; 8];
+    mutable scratch_regions: [u32; 8];
+
+    // Positive 1: `Fields` on sum skips variant payload handle 20 and yields ONLY handle 10!
+    let sum_norm: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        sum_header,
+        @sum_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @collections[..],
+        @empty_known[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(sum_norm.status == |returned_plan|::PLAN_STATUS_OK);
+    assert_true(sum_norm.reader_row_count == 1u64 && readers[0u64].region_handle == 10u32);
+    assert_true(sum_norm.writer_row_count == 1u64 && writers[0u64].region_handle == 1u32);
+
+    // Positive 2 (B4 scalar u32): `Fields` yields 0 reader rows, while `Subject` yields 1 writer row (root handle 7)!
+    nodes[0u64].tag = s_img_u32;
+    let u32_norm: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        scalar_u32_header,
+        @sum_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @collections[..],
+        @empty_known[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(u32_norm.status == |returned_plan|::PLAN_STATUS_OK);
+    assert_true(u32_norm.reader_row_count == 0u64);
+    assert_true(u32_norm.writer_row_count == 1u64 && writers[0u64].region_handle == 7u32);
+
+    // Negative twin: 2 TypeSchema arguments -> PLAN_ERR_NON_UNIQUE_TYPE_SCHEMA_ARG.
+    let two_schema_args: [|returned_plan|::PlanCallArgumentBinding; 2] = [
+        |returned_plan|::PlanCallArgumentBinding {
+            constructed_type_valid: true,
+            is_type_schema: true,
+            value_node: 1u32
+        },
+        |returned_plan|::PlanCallArgumentBinding {
+            constructed_type_valid: true,
+            is_type_schema: true,
+            value_node: 1u32
+        }
+    ];
+    mutable two_arg_receipt: |returned_plan|::PlanReceiptEnvelope = ok_receipt;
+    two_arg_receipt.call_argument_count = 2u64;
+    two_arg_receipt.receipt_argument_count = 2u64;
+    let err_two_args: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        two_arg_receipt,
+        @two_schema_args[..],
+        scalar_u32_header,
+        @sum_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @collections[..],
+        @empty_known[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_two_args.status == |returned_plan|::PLAN_ERR_NON_UNIQUE_TYPE_SCHEMA_ARG);
+
+    // Negative twin: duplicate member_identity in schema -> PLAN_ERR_DUPLICATE_MEMBER_IDENTITY.
+    let dup_fields: [|returned_plan|::SchemaFieldRecord; 2] = [sum_fields[0u64], sum_fields[0u64]];
+    let err_dup: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        sum_header,
+        @dup_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @collections[..],
+        @empty_known[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_dup.status == |returned_plan|::PLAN_ERR_DUPLICATE_MEMBER_IDENTITY);
+}
+
+public machine run_all_returned_plan_tests()
+    satisfies ReturnedPlanTests::run
+    crashes? Trap
+{
+    test_observed_plan_normalization_zero_tails_and_refusals();
+    test_field_collections_scalar_u32_erased_fields_and_utf8();
+    test_fields_collection_scalar_u32_and_precondition_refusals();
+}

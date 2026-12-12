@@ -519,6 +519,25 @@ mod tests {
     }
 
     #[test]
+    fn domain_access_plans_do_not_admit_other_source_directories() {
+        let root = temp_root("domain-access-plans");
+        let source = root.join(SOURCE_TO_PSI_ROOT);
+        let package = source.join("compile_time_invocations/domain_access_plans");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("build.omg"), "").unwrap();
+        let valid = violations(&root);
+
+        fs::create_dir_all(source.join("misc_scratch")).unwrap();
+        let invalid = violations(&root);
+        let _ = fs::remove_dir_all(&root);
+        assert!(valid.is_empty(), "unexpected violations: {valid:?}");
+        assert!(
+            invalid.iter().any(|message| message.contains("source-to-psi/misc_scratch: unexpected directory")),
+            "expected rejection of the unrelated directory: {invalid:?}"
+        );
+    }
+
+    #[test]
     fn rejects_retired_flat_ir_files_in_compiler_foundation() {
         let root = temp_root("retired-flat-ir");
         let foundation = root.join("source/subsystems/compiler/foundation");

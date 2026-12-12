@@ -1,0 +1,12 @@
+use domain_access_plans_test.omg as plan_tests;
+use demanded_test.omg as demanded_tests;
+use returned_plan_test.omg as returned_plan_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_to_psi_domain_access_plans" };
+    _ = builder.tests.group::<|plan_tests|::DomainAccessPlansTests::run>();
+    _ = builder.tests.group::<|demanded_tests|::DemandedPolicyDomainsTests::run>();
+    _ = builder.tests.group::<|returned_plan_tests|::ReturnedPlanTests::run>();
+}
