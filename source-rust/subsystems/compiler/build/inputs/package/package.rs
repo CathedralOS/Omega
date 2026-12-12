@@ -345,6 +345,21 @@ impl PackageCompilationInputs {
     }
 
     pub(crate) fn require_same_shared_product_sources(&self, other: &Self) -> Result<(), String> {
+        let other_by_root: Option<Vec<(&Path, PackageKeyIdentity)>> =
+            (self.source.packages.len() > 8 && other.source.packages.len() > 8).then(|| {
+                let mut rows: Vec<(&Path, PackageKeyIdentity)> = other
+                    .source
+                    .packages
+                    .iter()
+                    .map(|(other_identity, other_record)| {
+                        (other_record.source_root.as_path(), *other_identity)
+                    })
+                    .collect();
+                if !rows.is_sorted() {
+                    rows.sort_unstable();
+                }
+                rows
+            });
         for (identity, record) in &self.source.packages {
             if let Some(previous) = other.source.package(*identity)
                 && (record.source_root != previous.source_root
@@ -359,14 +374,23 @@ impl PackageCompilationInputs {
             {
                 return Err("Product query graphs disagree about a shared package source".into());
             }
-            if other
-                .source
-                .packages
-                .iter()
-                .any(|(other_identity, other_record)| {
-                    other_identity != identity && other_record.source_root == record.source_root
-                })
-            {
+            let conflicting_owner = if let Some(indexed) = &other_by_root {
+                let root = record.source_root.as_path();
+                let start = indexed.partition_point(|&(other_root, _)| other_root < root);
+                indexed[start..]
+                    .iter()
+                    .take_while(|&&(other_root, _)| other_root == root)
+                    .any(|&(_, other_identity)| other_identity != *identity)
+            } else {
+                other
+                    .source
+                    .packages
+                    .iter()
+                    .any(|(other_identity, other_record)| {
+                        other_identity != identity && other_record.source_root == record.source_root
+                    })
+            };
+            if conflicting_owner {
                 return Err("Product query source root has different package owners".into());
             }
         }
@@ -963,5 +987,58 @@ mod acquisition_tests {
         wrong_package[0].package = root;
         assert!(inputs.with_dependency_acquisitions(wrong_package).unwrap_err().iter().any(|error| matches!(error,
             PackageCompilationInputError::InvalidDependencyAcquisition { reason, .. } if reason.contains("alias and purpose"))));
+    }
+
+    #[test]
+    fn require_same_shared_product_sources_indexed_path_detects_owner_conflicts() {
+        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "shared-product-sources",
+            false,
+        )
+        .unwrap();
+        let make_graph = |root_byte: u8, id_offset: u8, share_last_dir: bool| {
+            let mut bindings = Vec::new();
+            let mut deps = Vec::new();
+            let root = PackageKeyIdentity::from_digest([root_byte; 32]).unwrap();
+            let root_dir = temporary.path().join(format!("root_{root_byte}"));
+            let _ = std::fs::create_dir(&root_dir);
+            bindings.push(PackageSourceBinding::new(
+                root,
+                format!("root_{root_byte}"),
+                root_dir,
+            ));
+            for idx in 1u8..=10 {
+                let id = PackageKeyIdentity::from_digest([id_offset + idx; 32]).unwrap();
+                let dir_name = if share_last_dir && idx == 10 {
+                    "shared_pkg_10".to_owned()
+                } else {
+                    format!("pkg_{root_byte}_{idx}")
+                };
+                let dir = temporary.path().join(dir_name);
+                let _ = std::fs::create_dir(&dir);
+                bindings.push(PackageSourceBinding::new(id, format!("pkg_{idx}"), dir));
+                deps.push(PackageDependencyBinding::for_purpose(
+                    root,
+                    format!("dep_{idx}"),
+                    id,
+                    DependencyPurpose::Product,
+                ));
+            }
+            PackageCompilationInputs::new(root, BuildDeclarationKind::Application, bindings, deps)
+                .unwrap()
+        };
+        let left = make_graph(1, 10, true);
+        let same = make_graph(1, 10, true);
+        let disagree_shared = make_graph(1, 50, true);
+        let conflict_owner = make_graph(2, 80, true);
+        assert_eq!(left.require_same_shared_product_sources(&same), Ok(()));
+        assert_eq!(
+            left.require_same_shared_product_sources(&disagree_shared),
+            Err("Product query graphs disagree about a shared package source".to_owned())
+        );
+        assert_eq!(
+            left.require_same_shared_product_sources(&conflict_owner),
+            Err("Product query source root has different package owners".to_owned())
+        );
     }
 }
