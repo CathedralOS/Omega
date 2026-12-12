@@ -10,6 +10,7 @@ use mapped_host_filesystem.omg as mhf;
 use windows_mapped_filesystem.omg as wmf;
 use provider_runtime.omg as pr;
 use host_filesystem.omg as hfs;
+use host_platform_adapters.omg as hpa;
 
 public trait NativeWorkerTests {
     machine run()
@@ -788,4 +789,84 @@ public machine test_host_filesystem_darwin_policies()
     require_true(|hfs|::validate_darwin_metadata_operation(true, false, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_OK);
     require_true(|hfs|::validate_darwin_metadata_operation(true, true, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
     require_true(|hfs|::validate_darwin_metadata_operation(false, false, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+}
+
+public machine test_host_clock_process_and_windows_platform_adapters()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Host clock timespec validation & Windows selector admission.
+    require_true(|hpa|::validate_windows_clock_selector(|hpa|::WINDOWS_CLOCK_REALTIME) == |hpa|::CLOCK_OK);
+    require_true(|hpa|::validate_windows_clock_selector(|hpa|::WINDOWS_CLOCK_MONOTONIC) == |hpa|::CLOCK_OK);
+    require_true(|hpa|::validate_windows_clock_selector(2u32) == |hpa|::CLOCK_ERR_UNSUPPORTED_SELECTOR);
+
+    let ok_clock: |hpa|::ClockReadingResult = |hpa|::timespec_to_nanoseconds(12i64, 345678901i64);
+    require_true(ok_clock.status == |hpa|::CLOCK_OK && ok_clock.nanoseconds == 12345678901u64);
+    require_true(|hpa|::timespec_to_nanoseconds(-1i64, 0i64).status == |hpa|::CLOCK_ERR_NEGATIVE_SECONDS);
+    require_true(|hpa|::timespec_to_nanoseconds(1i64, -1i64).status == |hpa|::CLOCK_ERR_NEGATIVE_NANOSECONDS);
+    require_true(|hpa|::timespec_to_nanoseconds(1i64, 1000000000i64).status == |hpa|::CLOCK_ERR_INVALID_TIMESPEC);
+    require_true(|hpa|::timespec_to_nanoseconds(18446744074i64, 0i64).status == |hpa|::CLOCK_ERR_OVERFLOW);
+
+    // 2. Linux process identity syscall status translation.
+    let pid_ok: |hpa|::ProcessIdentityResult = |hpa|::translate_linux_process_status(true, 1234i64, false, 0i32);
+    require_true(pid_ok.status == |hpa|::PROCESS_OK && pid_ok.process_value == 1234i32);
+    let pid_err: |hpa|::ProcessIdentityResult = |hpa|::translate_linux_process_status(true, -1i64, true, 3i32);
+    require_true(pid_err.status == |hpa|::PROCESS_OK && pid_err.process_value == -3i32);
+    require_true(|hpa|::translate_linux_process_status(false, 1234i64, false, 0i32).status == |hpa|::PROCESS_ERR_UNSUPPORTED_HOST);
+    require_true(|hpa|::translate_linux_process_status(true, -1i64, false, 0i32).status == |hpa|::PROCESS_ERR_MISSING_ERRNO);
+    require_true(|hpa|::translate_linux_process_status(true, -1i64, true, 4096i32).status == |hpa|::PROCESS_ERR_MISSING_ERRNO);
+    require_true(|hpa|::translate_linux_process_status(true, 2147483648i64, false, 0i32).status == |hpa|::PROCESS_ERR_STATUS_OVERFLOW);
+
+    // 3. Windows GUI CreateWindowExA validation & aligned MSG / RECT round-trips.
+    let class_ok: [u8; 4] = [99u8, 108u8, 115u8, 0u8];
+    let class_bad: [u8; 3] = [99u8, 108u8, 115u8];
+    let title_ok: [u8; 4] = [119u8, 105u8, 110u8, 0u8];
+    require_true(|hpa|::validate_create_window_ex_a_inputs(@class_ok[..], @title_ok[..], 0u64) == |hpa|::GUI_OK);
+    require_true(|hpa|::validate_create_window_ex_a_inputs(@class_bad[..], @title_ok[..], 0u64) == |hpa|::GUI_ERR_MISSING_NUL_TERMINATOR);
+    require_true(|hpa|::validate_create_window_ex_a_inputs(@class_ok[..], @title_ok[..], 1u64) == |hpa|::GUI_ERR_NON_NULL_CREATION_DATA);
+
+    mutable msg_bytes: [u8; 48];
+    msg_bytes[0u64] = 17u8;
+    msg_bytes[8u64] = 42u8;
+    msg_bytes[47u64] = 99u8;
+    mutable msg_words: [u64; 6];
+    |hpa|::pack_win64_message(@msg_bytes, @mutable msg_words);
+    require_true(msg_words[0u64] == 17u64 && msg_words[1u64] == 42u64);
+    mutable msg_roundtrip: [u8; 48];
+    |hpa|::unpack_win64_message(@msg_words, @mutable msg_roundtrip);
+    require_true(msg_roundtrip[0u64] == 17u8 && msg_roundtrip[8u64] == 42u8 && msg_roundtrip[47u64] == 99u8);
+
+    mutable rect_bytes: [u8; 16];
+    let neg_ten: [u8; 4] = |cb|::i32_to_le_bytes(-10i32);
+    _ = |cb|::write_bytes(@mutable rect_bytes[..], 0u64, @neg_ten[..]);
+    _ = |cb|::write_u32(@mutable rect_bytes[..], 4u64, 20u32);
+    _ = |cb|::write_u32(@mutable rect_bytes[..], 8u64, 640u32);
+    _ = |cb|::write_u32(@mutable rect_bytes[..], 12u64, 480u32);
+    mutable rect_words: [i32; 4];
+    |hpa|::pack_win32_rect(@rect_bytes, @mutable rect_words);
+    require_true(rect_words[0u64] == -10i32 && rect_words[1u64] == 20i32 && rect_words[2u64] == 640i32 && rect_words[3u64] == 480i32);
+    mutable rect_roundtrip: [u8; 16];
+    |hpa|::unpack_win32_rect(@rect_words, @mutable rect_roundtrip);
+    require_true(slice_eq(@rect_bytes[..], @rect_roundtrip[..], 0u64));
+
+    // 4. StretchDIBits BITMAPINFOHEADER admission (top-down negative height supported).
+    mutable info: [u8; 40];
+    let neg_three: [u8; 4] = |cb|::i32_to_le_bytes(-3i32);
+    _ = |cb|::write_u32(@mutable info[..], 0u64, 40u32);
+    _ = |cb|::write_u32(@mutable info[..], 4u64, 4u32);
+    _ = |cb|::write_bytes(@mutable info[..], 8u64, @neg_three[..]);
+    _ = |cb|::write_u16(@mutable info[..], 14u64, 32u16);
+    let dib_ok: |hpa|::StretchDibitsValidationResult = |hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @info[..]);
+    require_true(dib_ok.status == |hpa|::GUI_OK && dib_ok.required_pixel_bytes == 48u64);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 47u64, @info[..]).status == |hpa|::GUI_ERR_PIXEL_BUFFER_TOO_SMALL);
+    require_true(|hpa|::validate_stretch_dibits_inputs(-1i32, 0i32, 4i32, 3i32, 48u64, @info[..]).status == |hpa|::GUI_ERR_INVALID_SOURCE_RECT);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @info[0u64..39u64]).status == |hpa|::GUI_ERR_INFO_TOO_SMALL);
+
+    // 5. Winsock2 buffer length validation.
+    require_true(|hpa|::validate_winsock_address_length(0i32) == |hpa|::WINSOCK_OK);
+    require_true(|hpa|::validate_winsock_address_length(28i32) == |hpa|::WINSOCK_OK);
+    require_true(|hpa|::validate_winsock_address_length(-1i32) == |hpa|::WINSOCK_ERR_NEGATIVE_LENGTH);
+    require_true(|hpa|::validate_winsock_address_length(29i32) == |hpa|::WINSOCK_ERR_EXCEEDS_CAPACITY);
+    require_true(|hpa|::validate_winsock_optval_length(4i32) == |hpa|::WINSOCK_OK);
+    require_true(|hpa|::validate_winsock_optval_length(5i32) == |hpa|::WINSOCK_ERR_EXCEEDS_CAPACITY);
 }

@@ -7,9 +7,109 @@ or NUL termination has been validated before entering `unsafe`. No raw guest
 pointers or unvalidated extents cross this boundary.
 */
 
+#[cfg(any(windows, test))]
+fn validate_create_window_ex_a_inputs(
+    class_name: &[u8],
+    title: &[u8],
+    creation_data: u64,
+) -> Result<(), &'static str> {
+    if !class_name.contains(&0) || !title.contains(&0) {
+        return Err("CreateWindowExA requires NUL-terminated class and title buffers");
+    }
+    if creation_data != 0 {
+        return Err("CreateWindowExA does not admit non-null raw creation_data pointers");
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+#[inline]
+fn pack_win64_message(message_bytes: &[u8; 48]) -> [u64; 6] {
+    let mut aligned = [0u64; 6];
+    for (slot, &chunk) in aligned.iter_mut().zip(message_bytes.as_chunks::<8>().0) {
+        *slot = u64::from_le_bytes(chunk);
+    }
+    aligned
+}
+
+#[cfg(any(windows, test))]
+#[inline]
+fn unpack_win64_message(aligned: &[u64; 6], message_bytes: &mut [u8; 48]) {
+    for (slot, chunk) in aligned.iter().zip(message_bytes.as_chunks_mut::<8>().0) {
+        *chunk = slot.to_le_bytes();
+    }
+}
+
+#[cfg(any(windows, test))]
+#[inline]
+fn pack_win32_rect(rect_bytes: &[u8; 16]) -> [i32; 4] {
+    let mut aligned = [0i32; 4];
+    for (slot, &chunk) in aligned.iter_mut().zip(rect_bytes.as_chunks::<4>().0) {
+        *slot = i32::from_le_bytes(chunk);
+    }
+    aligned
+}
+
+#[cfg(any(windows, test))]
+#[inline]
+fn unpack_win32_rect(aligned: &[i32; 4], rect_bytes: &mut [u8; 16]) {
+    for (slot, chunk) in aligned.iter().zip(rect_bytes.as_chunks_mut::<4>().0) {
+        *chunk = slot.to_le_bytes();
+    }
+}
+
+#[cfg(any(windows, test))]
+fn validate_stretch_dibits_inputs(
+    source_x: i32,
+    source_y: i32,
+    source_width: i32,
+    source_height: i32,
+    pixels: &[u8],
+    info: &[u8],
+) -> Result<usize, &'static str> {
+    if info.len() < 40 {
+        return Err("StretchDIBits requires at least a 40-byte BITMAPINFOHEADER");
+    }
+    if source_x < 0 || source_y < 0 || source_width <= 0 || source_height <= 0 {
+        return Err("StretchDIBits requires positive source dimensions");
+    }
+    let header_size = u32::from_le_bytes(info[0..4].try_into().unwrap());
+    let width = i32::from_le_bytes(info[4..8].try_into().unwrap());
+    let height = i32::from_le_bytes(info[8..12].try_into().unwrap()).unsigned_abs();
+    let bit_count = u16::from_le_bytes(info[14..16].try_into().unwrap());
+    if header_size < 40
+        || usize::try_from(header_size)
+            .ok()
+            .is_none_or(|size| size > info.len())
+    {
+        return Err("StretchDIBits BITMAPINFOHEADER biSize exceeds borrowed info buffer");
+    }
+    if width <= 0 || height == 0 || bit_count != 32 {
+        return Err("StretchDIBits modeled host adapter requires a 32bpp BI_RGB bitmap");
+    }
+    let required_bytes = usize::try_from(width)
+        .ok()
+        .and_then(|width_px| {
+            usize::try_from(height)
+                .ok()
+                .and_then(|height_px| width_px.checked_mul(height_px))
+        })
+        .and_then(|pixel_count| pixel_count.checked_mul(4))
+        .ok_or("StretchDIBits bitmap extent overflow")?;
+    if pixels.len() < required_bytes {
+        return Err("StretchDIBits borrowed pixel buffer is smaller than BITMAPINFO dimensions");
+    }
+    Ok(required_bytes)
+}
+
 #[cfg(windows)]
 pub mod windows_gui {
     use core::ffi::c_void;
+
+    use super::{
+        pack_win32_rect, pack_win64_message, unpack_win32_rect, unpack_win64_message,
+        validate_create_window_ex_a_inputs, validate_stretch_dibits_inputs,
+    };
 
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -85,12 +185,7 @@ pub mod windows_gui {
         instance: u64,
         creation_data: u64,
     ) -> Result<u64, &'static str> {
-        if !class_name.contains(&0) || !title.contains(&0) {
-            return Err("CreateWindowExA requires NUL-terminated class and title buffers");
-        }
-        if creation_data != 0 {
-            return Err("CreateWindowExA does not admit non-null raw creation_data pointers");
-        }
+        validate_create_window_ex_a_inputs(class_name, title, creation_data)?;
         let parent = usize::try_from(parent).map_err(|_| "parent handle exceeds usize")?;
         let menu = usize::try_from(menu).map_err(|_| "menu handle exceeds usize")?;
         let instance = usize::try_from(instance).map_err(|_| "instance handle exceeds usize")?;
@@ -140,33 +235,22 @@ pub mod windows_gui {
         remove: u32,
     ) -> Result<i32, &'static str> {
         let hwnd = usize::try_from(hwnd).map_err(|_| "window handle exceeds usize")?;
-        let mut aligned = [0u64; 6];
-        for (slot, &chunk) in aligned.iter_mut().zip(msg.as_chunks::<8>().0) {
-            *slot = u64::from_le_bytes(chunk);
-        }
+        let mut aligned = pack_win64_message(msg);
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         let result =
             unsafe { PeekMessageA(aligned.as_mut_ptr().cast::<u8>(), hwnd, min, max, remove) };
-        for (slot, chunk) in aligned.iter().zip(msg.as_chunks_mut::<8>().0) {
-            *chunk = slot.to_le_bytes();
-        }
+        unpack_win64_message(&aligned, msg);
         Ok(result)
     }
 
     pub fn translate_message(msg: &[u8; 48]) -> i32 {
-        let mut aligned = [0u64; 6];
-        for (slot, &chunk) in aligned.iter_mut().zip(msg.as_chunks::<8>().0) {
-            *slot = u64::from_le_bytes(chunk);
-        }
+        let aligned = pack_win64_message(msg);
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         unsafe { TranslateMessage(aligned.as_ptr().cast::<u8>()) }
     }
 
     pub fn dispatch_message_a(msg: &[u8; 48]) -> i64 {
-        let mut aligned = [0u64; 6];
-        for (slot, &chunk) in aligned.iter_mut().zip(msg.as_chunks::<8>().0) {
-            *slot = u64::from_le_bytes(chunk);
-        }
+        let aligned = pack_win64_message(msg);
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         unsafe { DispatchMessageA(aligned.as_ptr().cast::<u8>()) as i64 }
     }
@@ -177,16 +261,11 @@ pub mod windows_gui {
     }
 
     pub fn adjust_window_rect_ex(rect: &mut [u8; 16], style: u32, menu: i32, ex_style: u32) -> i32 {
-        let mut aligned = [0i32; 4];
-        for (slot, &chunk) in aligned.iter_mut().zip(rect.as_chunks::<4>().0) {
-            *slot = i32::from_le_bytes(chunk);
-        }
+        let mut aligned = pack_win32_rect(rect);
         // SAFETY: `aligned` is a 4-byte-aligned 16-byte Win32 RECT buffer.
         let result =
             unsafe { AdjustWindowRectEx(aligned.as_mut_ptr().cast::<u8>(), style, menu, ex_style) };
-        for (slot, chunk) in aligned.iter().zip(rect.as_chunks_mut::<4>().0) {
-            *chunk = slot.to_le_bytes();
-        }
+        unpack_win32_rect(&aligned, rect);
         result
     }
 
@@ -205,15 +284,10 @@ pub mod windows_gui {
 
     pub fn get_client_rect(hwnd: u64, rect: &mut [u8; 16]) -> Result<i32, &'static str> {
         let hwnd = usize::try_from(hwnd).map_err(|_| "window handle exceeds usize")?;
-        let mut aligned = [0i32; 4];
-        for (slot, &chunk) in aligned.iter_mut().zip(rect.as_chunks::<4>().0) {
-            *slot = i32::from_le_bytes(chunk);
-        }
+        let mut aligned = pack_win32_rect(rect);
         // SAFETY: `aligned` is a 4-byte-aligned 16-byte Win32 RECT buffer.
         let result = unsafe { GetClientRect(hwnd, aligned.as_mut_ptr().cast::<u8>()) };
-        for (slot, chunk) in aligned.iter().zip(rect.as_chunks_mut::<4>().0) {
-            *chunk = slot.to_le_bytes();
-        }
+        unpack_win32_rect(&aligned, rect);
         Ok(result)
     }
 
@@ -234,37 +308,9 @@ pub mod windows_gui {
         rop: u32,
     ) -> Result<i32, &'static str> {
         let hdc = usize::try_from(hdc).map_err(|_| "device context handle exceeds usize")?;
-        if info.len() < 40 {
-            return Err("StretchDIBits requires at least a 40-byte BITMAPINFOHEADER");
-        }
-        if sx < 0 || sy < 0 || sw <= 0 || sh <= 0 {
-            return Err("StretchDIBits requires positive source dimensions");
-        }
-        let header_size = u32::from_le_bytes(info[0..4].try_into().unwrap());
-        let width = i32::from_le_bytes(info[4..8].try_into().unwrap());
-        let height = i32::from_le_bytes(info[8..12].try_into().unwrap()).unsigned_abs();
-        let bit_count = u16::from_le_bytes(info[14..16].try_into().unwrap());
-        if header_size < 40
-            || usize::try_from(header_size)
-                .ok()
-                .is_none_or(|n| n > info.len())
-        {
-            return Err("StretchDIBits BITMAPINFOHEADER biSize exceeds borrowed info buffer");
-        }
-        if width <= 0 || height == 0 || bit_count != 32 {
-            return Err("StretchDIBits modeled host adapter requires a 32bpp BI_RGB bitmap");
-        }
-        let required_bytes = usize::try_from(width)
-            .ok()
-            .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
-            .and_then(|px| px.checked_mul(4))
-            .ok_or("StretchDIBits bitmap extent overflow")?;
-        if pixels.len() < required_bytes {
-            return Err(
-                "StretchDIBits borrowed pixel buffer is smaller than BITMAPINFO dimensions",
-            );
-        }
-        // Copy into 4-byte-aligned buffers before passing to GDI.
+        let required_bytes = validate_stretch_dibits_inputs(sx, sy, sw, sh, pixels, info)?;
+        // Copy into 4-byte-aligned buffers before passing to GDI, copying only the
+        // validated `required_bytes` pixel extent.
         let info_words: Vec<u32> = info
             .as_chunks::<4>()
             .0
@@ -272,7 +318,7 @@ pub mod windows_gui {
             .copied()
             .map(u32::from_le_bytes)
             .collect();
-        let pixel_words: Vec<u32> = pixels
+        let pixel_words: Vec<u32> = pixels[..required_bytes]
             .as_chunks::<4>()
             .0
             .iter()
@@ -298,5 +344,52 @@ pub mod windows_gui {
                 rop,
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gui_validation_and_aligned_packing_round_trip() {
+        assert!(validate_create_window_ex_a_inputs(b"cls\0", b"title\0", 0).is_ok());
+        assert!(validate_create_window_ex_a_inputs(b"cls", b"title\0", 0).is_err());
+        assert!(validate_create_window_ex_a_inputs(b"cls\0", b"title", 0).is_err());
+        assert!(validate_create_window_ex_a_inputs(b"cls\0", b"title\0", 1).is_err());
+
+        let mut msg = [0u8; 48];
+        for (byte_index, byte_slot) in msg.iter_mut().enumerate() {
+            *byte_slot = (byte_index as u8).wrapping_mul(7).wrapping_add(3);
+        }
+        let packed_msg = pack_win64_message(&msg);
+        let mut unpacked_msg = [0u8; 48];
+        unpack_win64_message(&packed_msg, &mut unpacked_msg);
+        assert_eq!(unpacked_msg, msg);
+
+        let mut rect = [0u8; 16];
+        rect[0..4].copy_from_slice(&(-10i32).to_le_bytes());
+        rect[4..8].copy_from_slice(&20i32.to_le_bytes());
+        rect[8..12].copy_from_slice(&640i32.to_le_bytes());
+        rect[12..16].copy_from_slice(&480i32.to_le_bytes());
+        let packed_rect = pack_win32_rect(&rect);
+        assert_eq!(packed_rect, [-10, 20, 640, 480]);
+        let mut unpacked_rect = [0u8; 16];
+        unpack_win32_rect(&packed_rect, &mut unpacked_rect);
+        assert_eq!(unpacked_rect, rect);
+
+        let mut info = [0u8; 40];
+        info[0..4].copy_from_slice(&40u32.to_le_bytes());
+        info[4..8].copy_from_slice(&4i32.to_le_bytes());
+        info[8..12].copy_from_slice(&(-3i32).to_le_bytes());
+        info[14..16].copy_from_slice(&32u16.to_le_bytes());
+        let pixels = [0u8; 48];
+        assert_eq!(
+            validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info).unwrap(),
+            48
+        );
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels[..47], &info).is_err());
+        assert!(validate_stretch_dibits_inputs(-1, 0, 4, 3, &pixels, &info).is_err());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info[..39]).is_err());
     }
 }
