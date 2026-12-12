@@ -106,9 +106,8 @@ fn stays_moved(
             |arg: &StructuralArgument| arg.place == root && arg.access != StructuralAccess::Owned;
         if block
             .terminator
-            .successor_block_arguments()
-            .into_iter()
-            .flatten()
+            .successor_storage_transfers()
+            .flat_map(|(_, arguments)| arguments)
             .any(borrows)
             || block
                 .terminator

@@ -205,16 +205,14 @@ fn operation_definition(operation: &Operation) -> Option<Name> {
 }
 
 fn push_terminator_uses(block: &Block, uses: &mut Vec<Name>) {
-    let mut terminator = block.terminator.clone();
-    terminator.map_scalar_uses(&mut |value| {
+    block.terminator.visit_scalar_uses(&mut |value| {
         uses.push(Name::Value(value));
-        value
     });
     for projection in block.terminator.storage_uses() {
         uses.push(Name::Root(projection.root));
         push_path_values(projection.path, uses);
     }
-    for arguments in block.terminator.successor_block_arguments() {
+    for (_, arguments) in block.terminator.successor_storage_transfers() {
         for argument in arguments {
             uses.push(Name::Root(argument.place));
             push_path_values(&argument.path, uses);
@@ -359,7 +357,7 @@ impl BlockLiveness {
         let mut succ_targets = Vec::new();
         for block in &machine.blocks {
             succ_offsets.push(succ_targets.len());
-            for successor in block.terminator.successor_targets() {
+            for successor in block.terminator.successor_target_iter() {
                 if let Some(slot) = block_slot(machine, successor) {
                     succ_targets.push(slot);
                 }
@@ -405,7 +403,7 @@ impl BlockLiveness {
         block: &Block,
     ) -> Result<Vec<Name>, &'static str> {
         let mut live_out_bits = vec![0u64; self.words];
-        for successor in block.terminator.successor_targets() {
+        for successor in block.terminator.successor_target_iter() {
             let slot = block_slot(machine, successor)
                 .ok_or("a suspension crossing's block leaves for an absent block")?;
             let base = slot * self.words;

@@ -440,7 +440,7 @@ pub(super) fn live_entries(
     let mut work = std::collections::VecDeque::with_capacity(block_count);
     for block in machine.blocks.iter().rev() {
         let mut transfer = BlockTransfer::default();
-        for target in block.terminator.successor_targets() {
+        for target in block.terminator.successor_target_iter() {
             let target = index(target.get())?;
             if target >= block_count {
                 return Err(Error::malformed("edge target is outside the machine"));
@@ -655,7 +655,7 @@ pub fn borrowed_address_liveness(
                 last_uses.push((place, at));
             }
         };
-        for target in block.terminator.successor_targets() {
+        for target in block.terminator.successor_target_iter() {
             let target_live = live
                 .get(index(target.get())?)
                 .ok_or(Error::malformed("edge target is outside the machine"))?;
