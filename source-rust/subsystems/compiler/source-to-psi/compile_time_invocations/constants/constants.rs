@@ -109,7 +109,6 @@ fn reached_declarations_unchanged(
     program: &TypedTrees,
     reached: &[SymbolHandle],
 ) -> Result<(), &'static str> {
-    let is_reached = |symbol: SymbolHandle| family_position(reached, symbol).is_some();
     const TYPE: &str = "constant receipt read a type that changed after the constant was evaluated";
     const LAYOUT: &str =
         "constant receipt read a layout that changed after the constant was evaluated";
@@ -151,23 +150,20 @@ fn reached_declarations_unchanged(
             }
         }
     }
-    for (_, domain) in program.domain_definitions.iter() {
-        if !is_reached(domain.symbol) {
-            continue;
+    for &symbol in reached {
+        if let Some(domain) = program.domain_definition(symbol) {
+            let earlier = source
+                .domain_definition(symbol)
+                .map(|earlier| &earlier.access_policy);
+            if earlier != Some(&domain.access_policy) {
+                return Err(
+                    "constant receipt read an access plan that changed after the constant was \
+                     evaluated",
+                );
+            }
         }
-        let earlier = source
-            .domain_definition(domain.symbol)
-            .map(|earlier| &earlier.access_policy);
-        if earlier != Some(&domain.access_policy) {
-            return Err(
-                "constant receipt read an access plan that changed after the constant was \
-                 evaluated",
-            );
-        }
-    }
-    for constant in program.const_declarations() {
-        if is_reached(constant.symbol)
-            && source.const_declaration_by_symbol(constant.symbol) != Some(constant)
+        if let Some(constant) = program.const_declaration_by_symbol(symbol)
+            && source.const_declaration_by_symbol(symbol) != Some(constant)
         {
             return Err(
                 "internal compiler error: constant record read another constant that changed after evaluation",
@@ -175,6 +171,35 @@ fn reached_declarations_unchanged(
         }
     }
     Ok(())
+}
+
+fn retained_constant_request_matches(
+    original: &crate::source_state::constant::ConstDeclaration,
+    constant: &crate::source_state::constant::ConstDeclaration,
+) -> bool {
+    let crate::source_state::constant::ConstDeclaration {
+        symbol,
+        is_public,
+        declared_type,
+        initializer_source_span,
+        pending_target_observation,
+        evaluated_value: _,
+        authored_initializer,
+        materialized_initializer: _,
+        evaluation_entry,
+        evaluation_expression,
+        evaluated_record_conformance,
+    } = original;
+    *symbol == constant.symbol
+        && *is_public == constant.is_public
+        && *declared_type == constant.declared_type
+        && *initializer_source_span == constant.initializer_source_span
+        && *pending_target_observation == constant.pending_target_observation
+        && *authored_initializer == constant.authored_initializer
+        && *evaluation_entry == constant.evaluation_entry
+        && *evaluation_expression == constant.evaluation_expression
+        && (!evaluated_record_conformance.is_valid()
+            || *evaluated_record_conformance == constant.evaluated_record_conformance)
 }
 
 /// Verify each evaluated constant against its evaluation record: requester,
@@ -190,7 +215,9 @@ pub fn validate_constant_evaluations(
         .iter()
         .map(|constant| constant.symbol)
         .collect::<Vec<_>>();
-    wanted.sort_unstable_by_key(|symbol| key(*symbol));
+    if wanted.len() > 1 {
+        wanted.sort_unstable_by_key(|symbol| key(*symbol));
+    }
     for symbol in &wanted {
         if !program.symbols.symbols().nodes().is_valid(*symbol) {
             return Err("constant source has a stale declaration".into());
@@ -199,6 +226,7 @@ pub fn validate_constant_evaluations(
     // Target-independent constants have one record; layout-dependent constants
     // have one record per target that reads them.
     let mut receipts = vec![Vec::new(); wanted.len()];
+    let mut any_receipt = false;
     // Skip layout-policy runs that list the constant as requester; they run a
     // policy plan rather than the constant's initializer machine.
     let initializer = |machine: SymbolHandle| {
@@ -239,9 +267,11 @@ pub fn validate_constant_evaluations(
                 return Err("constant result has ambiguous invocation custody".into());
             }
             rows.push(receipt);
+            any_receipt = true;
         }
     }
     let mut computations = vec![false; wanted.len()];
+    let mut any_computation = false;
     if !wanted.is_empty() {
         for machine in program.machines() {
             if !program.symbols.symbols().nodes().is_valid(machine.symbol) {
@@ -251,11 +281,12 @@ pub fn validate_constant_evaluations(
                 family_position(&wanted, program.symbols.get(machine.symbol).generated_from)
             {
                 computations[index] = true;
+                any_computation = true;
             }
         }
     }
-    if !computations.iter().any(|present| *present)
-        && receipts.iter().all(Vec::is_empty)
+    if !any_computation
+        && !any_receipt
         && program.const_declarations().iter().all(|constant| {
             !constant.evaluation_entry.is_valid() && !constant.evaluation_expression.is_valid()
         })
@@ -302,6 +333,8 @@ pub fn validate_constant_evaluations(
                 "internal compiler error: constant result has no accepted invocation record".into(),
             );
         }
+        let mut constant_reached: Option<&[SymbolHandle]> = None;
+        let mut request_refs: Option<References> = None;
         for receipt in &receipts[index] {
             if receipt.machine() != entry.symbol {
                 return Err("constant result has swapped invocation custody".into());
@@ -317,23 +350,24 @@ pub fn validate_constant_evaluations(
             // this constant (`Initializers` binds them). Later rounds may update
             // unrelated declarations, so compare only this constant's reached
             // declarations, its own declaration, and its initializer expressions.
-            let reached = reaches
-                .of(constant.symbol)
-                .or_else(|| accounting.constant_reach(constant.symbol))
-                .ok_or(
-                    "internal compiler error: constant evaluation record has no recorded reach",
-                )?;
+            let reached = match constant_reached {
+                Some(reached) => reached,
+                None => {
+                    let reached = reaches
+                        .of(constant.symbol)
+                        .or_else(|| accounting.constant_reach(constant.symbol))
+                        .ok_or(
+                            "internal compiler error: constant evaluation record has no recorded reach",
+                        )?;
+                    constant_reached = Some(reached);
+                    reached
+                }
+            };
             reached_declarations_unchanged(source, program, reached)?;
             let original = source
                 .const_declaration_by_symbol(constant.symbol)
                 .ok_or("constant receipt lost its original requesting declaration")?;
-            let mut retained = original.clone();
-            retained.materialized_initializer = constant.materialized_initializer;
-            retained.evaluated_value = constant.evaluated_value.clone();
-            if !original.evaluated_record_conformance.is_valid() {
-                retained.evaluated_record_conformance = constant.evaluated_record_conformance;
-            }
-            if &retained != constant {
+            if !retained_constant_request_matches(original, constant) {
                 return Err("internal compiler error: constant evaluation record belongs to another initializer request".into());
             }
             if !program
@@ -345,8 +379,9 @@ pub fn validate_constant_evaluations(
             {
                 return Err("constant lost its authored or materialized expression".into());
             }
-            let references = request_references(program, constant.authored_initializer);
-            for expression in references.expressions {
+            let references = request_refs
+                .get_or_insert_with(|| request_references(program, constant.authored_initializer));
+            for &expression in &references.expressions {
                 if !source.expression_table.expression_is_valid(expression)
                     || source.expression_table.expression(expression)
                         != program.expression_table.expression(expression)
@@ -498,10 +533,16 @@ impl References {
         let mut override_used = vec![false; overrides.len()];
         let mut default_used = vec![false; defaults.len()];
         let mut reached = Vec::new();
-        let mut expanded_count = 0usize;
+        let mut expanded = Vec::new();
+        let mut seen_symbol_count = 0usize;
 
-        let add_symbol_and_owners = |reached: &mut Vec<SymbolHandle>, symbol: SymbolHandle| {
-            if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
+        let add_symbol_and_owners = |reached: &mut Vec<SymbolHandle>,
+                                     expanded: &mut Vec<SymbolHandle>,
+                                     symbol: SymbolHandle| {
+            if !symbol.is_valid()
+                || !program.symbols.symbols().nodes().is_valid(symbol)
+                || !insert(expanded, symbol)
+            {
                 return;
             }
             insert(reached, symbol);
@@ -515,6 +556,16 @@ impl References {
             }
         };
 
+        let enqueue_conformance = |calls: &mut Vec<SymbolHandle>, symbol: SymbolHandle| {
+            if let Some(conformance) = program.conformance_by_symbol(symbol) {
+                for row in &conformance.rows {
+                    if row.realization_machine.is_valid() {
+                        calls.push(row.realization_machine);
+                    }
+                }
+            }
+        };
+
         let enqueue_provider =
             |calls: &mut Vec<SymbolHandle>,
              selection: &provider_choice_inputs::ProviderSelection| {
@@ -524,17 +575,10 @@ impl References {
                 }
                 let head = program.implementation_value_head(provider);
                 calls.push(provider);
+                enqueue_conformance(calls, provider);
                 if head != provider && head.is_valid() {
                     calls.push(head);
-                }
-                for conformance in program.conformances() {
-                    if conformance.symbol == provider || conformance.symbol == head {
-                        for row in &conformance.rows {
-                            if row.realization_machine.is_valid() {
-                                calls.push(row.realization_machine);
-                            }
-                        }
-                    }
+                    enqueue_conformance(calls, head);
                 }
             };
 
@@ -563,10 +607,11 @@ impl References {
             };
 
         loop {
-            while expanded_count < self.symbols.len() {
-                let symbol = self.symbols[expanded_count];
-                expanded_count += 1;
-                add_symbol_and_owners(&mut reached, symbol);
+            if self.symbols.len() > seen_symbol_count {
+                for &symbol in &self.symbols {
+                    add_symbol_and_owners(&mut reached, &mut expanded, symbol);
+                }
+                seen_symbol_count = self.symbols.len();
             }
             let mut added = false;
             for (index, selection) in overrides.iter().enumerate() {
@@ -679,7 +724,6 @@ fn decode_snapshot(
     }
     if let Some(declaration) = program.closed_data_definition(underlying) {
         let members = program.data_members(declaration);
-        let declared_name = declaration.name.as_str().to_owned();
         return match value {
             BuildTimeValue::Struct { type_name, fields } => {
                 if *type_name != program.normalized_type_identity_text(underlying) {
@@ -691,7 +735,7 @@ fn decode_snapshot(
                     fields,
                 )?;
                 Ok(DecodedCanonicalConstValue::Record {
-                    type_name: declared_name,
+                    type_name: declaration.name.as_str().to_owned(),
                     fields,
                 })
             }
@@ -710,7 +754,7 @@ fn decode_snapshot(
                     payload,
                 )?;
                 Ok(DecodedCanonicalConstValue::Variant {
-                    type_name: declared_name,
+                    type_name: declaration.name.as_str().to_owned(),
                     case_name: case.name.as_str().to_owned(),
                     fields,
                 })
