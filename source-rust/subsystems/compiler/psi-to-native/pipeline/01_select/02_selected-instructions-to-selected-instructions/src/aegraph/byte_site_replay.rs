@@ -6,9 +6,10 @@ pub(super) struct Coverage {
     serials: Vec<usize>,
     plans: Vec<Plan>,
     functions: Vec<Function>,
-    passes: Vec<(usize, Function)>,
+    passes: Vec<(usize, Visit)>,
     expected: Vec<Span>,
     observed: Vec<Span>,
+    emptied: Vec<Span>,
     totals: [Totals; 2],
 }
 
@@ -30,6 +31,66 @@ struct Totals {
     input_operations: usize,
     admitted_operations: usize,
     surviving_operations: usize,
+    missing: Missing,
+}
+
+/// Partition by the last observation. An absent reference alone cannot tell
+/// whether a fact was lost, an instruction was folded or a path was dead.
+#[derive(Default)]
+struct Missing {
+    unvisited: usize,
+    never_seen: usize,
+    earlier_visit: usize,
+    final_excluded: usize,
+    final_mixed: usize,
+    final_empty: usize,
+    final_other: usize,
+}
+
+struct Visit {
+    serial: usize,
+    machine: u64,
+    // An operation can occur on excluded sites and in several regions.
+    // Use indices into the unsorted expected spans, never instruction IDs.
+    claims: Vec<(u64, Option<usize>)>,
+}
+
+impl Visit {
+    fn claims_for(&self, operation: u64) -> &[(u64, Option<usize>)] {
+        let start = self.claims.partition_point(|&(id, _)| id < operation);
+        let count = self.claims[start..].partition_point(|&(id, _)| id == operation);
+        &self.claims[start..start + count]
+    }
+}
+
+impl Missing {
+    fn record(&mut self, operation: u64, visits: &[&Visit], expected: &[Span], emptied: &[Span]) {
+        let Some((last, earlier)) = visits.split_last() else {
+            self.unvisited += 1;
+            return;
+        };
+        let claims = last.claims_for(operation);
+        if claims.is_empty() {
+            if earlier
+                .iter()
+                .any(|visit| !visit.claims_for(operation).is_empty())
+            {
+                self.earlier_visit += 1;
+            } else {
+                self.never_seen += 1;
+            }
+        } else if claims.iter().all(|(_, region)| region.is_none()) {
+            self.final_excluded += 1;
+        } else if claims.iter().any(|(_, region)| region.is_none()) {
+            self.final_mixed += 1;
+        } else if claims.iter().all(|&(_, region)| {
+            region.is_some_and(|index| emptied.binary_search(&expected[index]).is_ok())
+        }) {
+            self.final_empty += 1;
+        } else {
+            self.final_other += 1;
+        }
+    }
 }
 
 struct Function {
@@ -55,7 +116,7 @@ impl Function {
     }
 }
 
-#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Span {
     visit: usize,
     target: usize,
@@ -81,11 +142,7 @@ fn target(name: &str) -> usize {
         .expect("unknown coverage architecture")
 }
 
-fn kinds<'sites>(
-    sites: &'sites str,
-    function: &'sites mut Function,
-    visit: bool,
-) -> impl Iterator<Item = u8> + 'sites {
+fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u64>)> {
     assert!(sites.is_empty() || sites.ends_with(','));
     sites.split_terminator(',').map(move |site| {
         let (kind, ids) = site.split_at(1);
@@ -95,15 +152,10 @@ fn kinds<'sites>(
             .unwrap()
             .parse::<u32>()
             .expect("instruction id");
-        let kind = kind.as_bytes()[0];
-        function.instructions += 1;
-        for operation in numbers {
-            let operation = operation.parse::<u64>().expect("operation id");
-            if !visit || matches!(kind, b'p' | b'c' | b'r' | b'd') {
-                function.operations.push(operation);
-            }
-        }
-        kind
+        (
+            kind.as_bytes()[0],
+            numbers.map(|operation| operation.parse().expect("operation id")),
+        )
     })
 }
 
@@ -117,14 +169,15 @@ impl Coverage {
         let mut reads = false;
         let mut writes = false;
         let mut active = false;
-        let mut function = Function::new(visit, machine);
-        for kind in kinds(sites, &mut function, true) {
+        let mut claims = Vec::new();
+        for (kind, operations) in instructions(sites) {
             match kind {
                 b'b' => totals.barriers += 1,
                 b's' => totals.settlements += 1,
                 b'u' => totals.unavailable += 1,
                 b'n' => totals.no_registers += 1,
                 b't' => {
+                    claims.extend(operations.map(|id| (id, None)));
                     totals.terminators += 1;
                     block += 1;
                     position = 0;
@@ -149,18 +202,29 @@ impl Coverage {
                     reads |= read;
                     writes |= write;
                     self.expected.last_mut().unwrap().width += 1;
+                    let index = self.expected.len() - 1;
+                    claims.extend(operations.map(|id| (id, Some(index))));
                     totals.admitted += 1;
                     position += 1;
                     continue;
                 }
                 _ => panic!("invalid site kind"),
             }
+            claims.extend(operations.map(|id| (id, None)));
             active = false;
             position += 1;
         }
         assert_eq!(position, 0, "unterminated block");
-        function.deduplicate();
-        self.passes.push((target, function));
+        claims.sort_unstable();
+        claims.dedup();
+        self.passes.push((
+            target,
+            Visit {
+                serial: visit,
+                machine,
+                claims,
+            },
+        ));
     }
 
     pub(super) fn read<'line>(&mut self, line: &'line str) -> Option<(&'line str, &'line str)> {
@@ -174,14 +238,19 @@ impl Coverage {
         if let Some(row) = line.strip_prefix("DAGBYTES3 ") {
             let mut fields = row.splitn(6, ' ');
             let arch = fields.next().unwrap();
-            self.observed.push(Span {
+            let span = Span {
                 target: target(arch),
                 visit: fields.next().unwrap().parse().unwrap(),
                 block: fields.next().unwrap().parse().unwrap(),
                 start: fields.next().unwrap().parse().unwrap(),
                 width: fields.next().unwrap().parse().unwrap(),
-            });
-            return Some((arch, fields.next().unwrap()));
+            };
+            let observation = fields.next().unwrap();
+            if observation.starts_with("rewrite ") && observation.ends_with(" 0 empty/ empty") {
+                self.emptied.push(span.clone());
+            }
+            self.observed.push(span);
+            return Some((arch, observation));
         }
         if let Some(row) = line.strip_prefix("DAGSTAGE1 ") {
             let mut fields = row.split(' ');
@@ -201,8 +270,10 @@ impl Coverage {
             let machine = fields.next().unwrap().parse().unwrap();
             let mut function = Function::new(serial, machine);
             let mut complete = true;
-            for kind in kinds(fields.next().unwrap(), &mut function, false) {
+            for (kind, operations) in instructions(fields.next().unwrap()) {
                 assert!(matches!(kind, b'i' | b't'));
+                function.instructions += 1;
+                function.operations.extend(operations);
                 complete = kind == b't';
             }
             assert!(complete && fields.next().is_none());
@@ -259,6 +330,7 @@ impl Coverage {
     }
 
     fn compare_operations(&mut self) {
+        self.emptied.sort_unstable();
         self.plans
             .sort_unstable_by_key(|plan| (plan.owner, plan.serial));
         assert!(!self.plans.is_empty(), "missing stage boundaries");
@@ -270,8 +342,8 @@ impl Coverage {
             let output = &pair[1];
             assert_eq!(input.serial, input.owner);
             assert_eq!(input.target, output.target);
-            // No chronology inside a stage is assumed. Overlapping stages for
-            // one architecture would make the machine IDs ambiguous.
+            // Different machines may interleave. Overlapping stages for one
+            // architecture would make the machine IDs ambiguous.
             assert!(
                 last_end[input.target].is_none_or(|end| end < input.serial),
                 "ambiguous stage"
@@ -292,7 +364,7 @@ impl Coverage {
                 })
                 .collect();
             assigned += visits.len();
-            visits.sort_unstable_by_key(|function| function.machine);
+            visits.sort_unstable_by_key(|visit| (visit.machine, visit.serial));
             let start = self
                 .functions
                 .partition_point(|function| function.serial < input.serial);
@@ -314,17 +386,23 @@ impl Coverage {
                     .ok();
                 for operation in &function.operations {
                     total.input_operations += 1;
-                    total.admitted_operations += usize::from(
-                        passes
+                    total.admitted_operations += usize::from(passes.iter().any(|pass| {
+                        pass.claims_for(*operation)
                             .iter()
-                            .any(|pass| pass.operations.binary_search(operation).is_ok()),
-                    );
-                    total.surviving_operations += usize::from(retained.is_some_and(|index| {
+                            .any(|(_, region)| region.is_some())
+                    }));
+                    if retained.is_some_and(|index| {
                         self.functions[index]
                             .operations
                             .binary_search(operation)
                             .is_ok()
-                    }));
+                    }) {
+                        total.surviving_operations += 1;
+                    } else {
+                        total
+                            .missing
+                            .record(*operation, passes, &self.expected, &self.emptied);
+                    }
                 }
             }
         }
@@ -363,8 +441,33 @@ impl Coverage {
                 input_operations,
                 admitted_operations,
                 surviving_operations,
+                missing:
+                    Missing {
+                        unvisited,
+                        never_seen,
+                        earlier_visit,
+                        final_excluded,
+                        final_mixed,
+                        final_empty,
+                        final_other,
+                    },
             } = total;
             if input + output + visits != 0 {
+                assert_eq!(
+                    input_operations,
+                    surviving_operations
+                        + unvisited
+                        + never_seen
+                        + earlier_visit
+                        + final_excluded
+                        + final_mixed
+                        + final_empty
+                        + final_other,
+                    "incomplete operation accounting"
+                );
+                eprintln!(
+                    "DAG absent {name} unvisited={unvisited} never_seen={never_seen} earlier_visit={earlier_visit} final_excluded={final_excluded} final_mixed={final_mixed} final_empty={final_empty} final_other={final_other}"
+                );
                 eprintln!(
                     "DAG functions {name} input={input_functions} unvisited={unvisited_functions} revisited={revisited_functions}"
                 );
@@ -421,6 +524,38 @@ mod tests {
         assert_eq!(total.unvisited_sites, 2);
         assert_eq!(total.unvisited_functions, 1);
         assert_eq!(total.revisited_functions, 1);
+        assert_eq!(total.missing.unvisited, 1);
+        assert_eq!(total.missing.earlier_visit, 1);
+    }
+
+    #[test]
+    fn last_observation_requires_every_claim_to_match_an_empty_rewrite() {
+        let mut coverage = Coverage::default();
+        for row in [
+            "DAGSTAGE1 0 0 X86_64 2 1",
+            "DAGFUNC1 0 7 i0.1.2.3.4.5.6.7.8,t1,",
+            "DAGPASS1 2 X86_64 7 p0.1.2.3.8,b1.3,p2.2.4,t3.5,",
+            "DAGPASS1 1 X86_64 7 b0.1.6,t1,",
+            "DAGBYTES3 X86_64 2 0 2 1 keep 4 4 0/ 0 VecZero~1@4",
+            "DAGBYTES3 X86_64 2 0 0 1 rewrite 4 0 empty/ empty",
+            "DAGSTAGE1 3 0 X86_64 1 1",
+            "DAGFUNC1 3 7 t0.8.9,",
+        ] {
+            coverage.read(row);
+        }
+        coverage.reconcile_plans();
+        coverage.compare_operations();
+        let total = &coverage.totals[0];
+        assert_eq!(total.input_operations, 8);
+        assert_eq!(total.surviving_operations, 1);
+        assert_eq!(total.admitted_operations, 5);
+        assert_eq!(total.missing.final_empty, 1);
+        assert_eq!(total.missing.final_other, 2);
+        assert_eq!(total.missing.final_mixed, 1);
+        assert_eq!(total.missing.final_excluded, 1);
+        assert_eq!(total.missing.earlier_visit, 1);
+        assert_eq!(total.missing.never_seen, 1);
+        assert_eq!(total.missing.unvisited, 0);
     }
 
     #[test]
