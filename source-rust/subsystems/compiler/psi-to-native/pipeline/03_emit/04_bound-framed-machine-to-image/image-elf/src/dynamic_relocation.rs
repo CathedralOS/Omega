@@ -78,8 +78,6 @@ enum FixupStorage {
     SourceText,
     Plt,
     GotPlt,
-    RelaPlt,
-    RelaDyn,
 }
 
 #[derive(Clone, Copy)]
@@ -96,22 +94,10 @@ enum FixupKind {
 enum FixupTarget {
     DynamicSection,
     PltHeader,
-    PltEntry {
-        logical_ordinal: u32,
-    },
-    PltLazyTail {
-        logical_ordinal: u32,
-    },
-    GotPltHeaderWord {
-        word_index: u8,
-    },
-    GotPltSlot {
-        logical_ordinal: u32,
-    },
-    ImageSection {
-        section: FinalImageSection,
-        byte_offset: usize,
-    },
+    PltEntry { logical_ordinal: u32 },
+    PltLazyTail { logical_ordinal: u32 },
+    GotPltHeaderWord { word_index: u8 },
+    GotPltSlot { logical_ordinal: u32 },
 }
 
 /// Classify all import relocations into direct PLT call sites or general `.rela.dyn` slots.
@@ -179,7 +165,10 @@ pub(crate) fn classify_import_relocations(
                 general_relocations.push(general);
             }
         }
-        call_sites.sort_unstable_by_key(|site| (site.instruction_offset, site.relocation_offset));
+        if !call_sites.is_sorted_by_key(|site| (site.instruction_offset, site.relocation_offset)) {
+            call_sites
+                .sort_unstable_by_key(|site| (site.instruction_offset, site.relocation_offset));
+        }
         slots.push(LogicalPltSlot {
             logical_ordinal,
             request_index: binding.request_index,
@@ -188,7 +177,10 @@ pub(crate) fn classify_import_relocations(
         });
     }
 
-    all_call_sites.sort_unstable_by_key(|site| (site.instruction_offset, site.relocation_offset));
+    if !all_call_sites.is_sorted_by_key(|site| (site.instruction_offset, site.relocation_offset)) {
+        all_call_sites
+            .sort_unstable_by_key(|site| (site.instruction_offset, site.relocation_offset));
+    }
     for pair in all_call_sites.windows(2) {
         let left_end = checked_sum(
             pair[0].relocation_offset,
@@ -201,7 +193,9 @@ pub(crate) fn classify_import_relocations(
         )?;
     }
 
-    general_relocations.sort_unstable_by_key(|reloc| reloc.source_offset);
+    if !general_relocations.is_sorted_by_key(|reloc| reloc.source_offset) {
+        general_relocations.sort_unstable_by_key(|reloc| reloc.source_offset);
+    }
     for pair in general_relocations.windows(2) {
         let left_end = checked_sum(pair[0].source_offset, 8, "general relocation slot end")?;
         require(
@@ -302,13 +296,31 @@ pub(crate) fn resolve_dynamic_relocations(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
     })?;
 
+    let plt_vaddr = plan
+        .section(DynamicSectionIndex::ProcedureLinkage)
+        .virtual_address;
+    let got_vaddr = plan
+        .section(DynamicSectionIndex::ProcedureGot)
+        .virtual_address;
+    let dyn_vaddr = plan
+        .section(DynamicSectionIndex::DynamicTable)
+        .virtual_address;
+
     let mut plt_bytes = Vec::with_capacity(
         plan.section(DynamicSectionIndex::ProcedureLinkage)
             .byte_size as usize,
     );
     plt_bytes.extend_from_slice(&resolver.bytes);
     let mut plt_entry_offsets = Vec::with_capacity(plan.linkage.slots.len());
-    let mut fixup_list = Vec::new();
+    let total_call_sites: usize = plan
+        .linkage
+        .slots
+        .iter()
+        .map(|slot| slot.call_sites.len())
+        .sum();
+    let mut fixup_list = Vec::with_capacity(
+        resolver.operands.len() + plan.linkage.slots.len() * 4 + total_call_sites + 1,
+    );
     collect_plt_operands(&mut fixup_list, resolver, 0, None)?;
 
     for slot in &plan.linkage.slots {
@@ -348,7 +360,13 @@ pub(crate) fn resolve_dynamic_relocations(
         "rela.plt size",
     )?);
     for slot in &plan.linkage.slots {
-        write_u64(&mut rela_plt_bytes, 0);
+        let got_slot_address = checked_sum_u64(
+            got_vaddr,
+            (GOT_PLT_HEADER_WORDS as u64 + u64::from(slot.logical_ordinal))
+                * ELF64_GOT_WORD_SIZE as u64,
+            "GOT slot address",
+        )?;
+        write_u64(&mut rela_plt_bytes, got_slot_address);
         let info =
             (u64::from(slot.dynamic_symbol_index) << 32) | u64::from(plan.linkage.jump_slot_type);
         write_u64(&mut rela_plt_bytes, info);
@@ -361,7 +379,23 @@ pub(crate) fn resolve_dynamic_relocations(
         "rela.dyn size",
     )?);
     for reloc in &plan.linkage.general_relocations {
-        write_u64(&mut rela_dyn_bytes, 0);
+        let section_base = match reloc.source_section {
+            FinalImageSection::Text => plan.image_layout.text_address,
+            FinalImageSection::Data => plan.image_layout.data_address,
+            FinalImageSection::Bss => plan.image_layout.bss_address,
+            FinalImageSection::None => {
+                return Err(Diagnostic::error(
+                    "general relocation targets no materialized image section",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
+            }
+        };
+        let slot_address = checked_sum_u64(
+            section_base,
+            checked_u64(reloc.source_offset, "general slot offset")?,
+            "general relocation target address",
+        )?;
+        write_u64(&mut rela_dyn_bytes, slot_address);
         let info = (u64::from(reloc.dynamic_symbol_index) << 32) | u64::from(reloc.relocation_type);
         write_u64(&mut rela_dyn_bytes, info);
         write_u64(&mut rela_dyn_bytes, reloc.addend as u64);
@@ -436,27 +470,6 @@ pub(crate) fn resolve_dynamic_relocations(
         _ => unreachable!(),
     }
 
-    for (index, slot) in plan.linkage.slots.iter().enumerate() {
-        fixup_list.push((
-            FixupStorage::RelaPlt,
-            index * ELF64_RELA_SIZE,
-            FixupKind::Absolute64,
-            FixupTarget::GotPltSlot {
-                logical_ordinal: slot.logical_ordinal,
-            },
-        ));
-    }
-    for (index, reloc) in plan.linkage.general_relocations.iter().enumerate() {
-        fixup_list.push((
-            FixupStorage::RelaDyn,
-            index * ELF64_RELA_SIZE,
-            FixupKind::Absolute64,
-            FixupTarget::ImageSection {
-                section: reloc.source_section,
-                byte_offset: reloc.source_offset,
-            },
-        ));
-    }
     let call_kind = match plan.target {
         TargetProfile::LinuxX64 => FixupKind::X86PcRelative32,
         TargetProfile::LinuxArm64 => FixupKind::Aarch64Branch26,
@@ -475,29 +488,11 @@ pub(crate) fn resolve_dynamic_relocations(
         }
     }
 
-    let plt_vaddr = plan
-        .section(DynamicSectionIndex::ProcedureLinkage)
-        .virtual_address;
-    let got_vaddr = plan
-        .section(DynamicSectionIndex::ProcedureGot)
-        .virtual_address;
-    let rela_plt_vaddr = plan
-        .section(DynamicSectionIndex::ProcedureRelocation)
-        .virtual_address;
-    let rela_dyn_vaddr = plan
-        .section(DynamicSectionIndex::GeneralRelocation)
-        .virtual_address;
-    let dyn_vaddr = plan
-        .section(DynamicSectionIndex::DynamicTable)
-        .virtual_address;
-
     for (storage, byte_offset, kind, target) in fixup_list {
         let storage_base = match storage {
             FixupStorage::SourceText => plan.image_layout.text_address,
             FixupStorage::Plt => plt_vaddr,
             FixupStorage::GotPlt => got_vaddr,
-            FixupStorage::RelaPlt => rela_plt_vaddr,
-            FixupStorage::RelaDyn => rela_dyn_vaddr,
         };
         let source_address = checked_sum_u64(
             storage_base,
@@ -532,37 +527,12 @@ pub(crate) fn resolve_dynamic_relocations(
                     * ELF64_GOT_WORD_SIZE as u64,
                 "GOT slot address",
             )?,
-            FixupTarget::ImageSection {
-                section,
-                byte_offset,
-            } => {
-                let base = match section {
-                    FinalImageSection::Text => plan.image_layout.text_address,
-                    FinalImageSection::Data => plan.image_layout.data_address,
-                    FinalImageSection::Bss => plan.image_layout.bss_address,
-                    FinalImageSection::None => {
-                        return Err(Diagnostic::error(
-                            "general relocation targets no materialized image section",
-                        )
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ElfImageEmissionFailed,
-                        ));
-                    }
-                };
-                checked_sum_u64(
-                    base,
-                    checked_u64(byte_offset, "general slot offset")?,
-                    "general relocation target address",
-                )?
-            }
         };
 
         let section_bytes: &mut [u8] = match storage {
             FixupStorage::SourceText => &mut text_bytes,
             FixupStorage::Plt => &mut plt_bytes,
             FixupStorage::GotPlt => &mut got_plt_bytes,
-            FixupStorage::RelaPlt => &mut rela_plt_bytes,
-            FixupStorage::RelaDyn => &mut rela_dyn_bytes,
         };
         apply_fixup(
             section_bytes,
@@ -716,7 +686,12 @@ fn apply_image_local_relocations(
     image: &FinalImage,
     plan: &DynamicLayoutPlan,
 ) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
-    let mut imported_handles: Vec<Option<FinalImageSymbolHandle>> = Vec::new();
+    let mut imported_handles: Vec<Option<FinalImageSymbolHandle>> =
+        if image.symbol_table.imports.is_empty() {
+            Vec::new()
+        } else {
+            vec![None; image.symbol_table.symbols.len()]
+        };
     for (_, import) in image.symbol_table.imports.iter() {
         let slot = import.symbol_handle.arena_index() as usize;
         if slot >= imported_handles.len() {
@@ -739,7 +714,7 @@ fn apply_image_local_relocations(
     let mut local_image = FinalImage {
         target: image.target,
         memory: image.memory.clone(),
-        import_program: image.import_program.clone(),
+        import_program: machine_code::import_code::EncodedImportProgram::empty(image.target),
         symbol_table: image.symbol_table.clone(),
         relocation_table,
         executable_regions: Vec::new(),
