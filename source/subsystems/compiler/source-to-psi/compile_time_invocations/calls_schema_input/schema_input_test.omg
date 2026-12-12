@@ -1,0 +1,332 @@
+use schema_input.omg as si;
+
+public trait CompileTimeCallsSchemaInputTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_admit_record_array_runs_sum_and_clauses()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap
+{
+    // Integer admission edge cases (signed and unsigned bit widths).
+    require_true(|si|::integer_admits(|si|::IntSpec { is_signed: true, width_bits: 8u8 }, -128i64));
+    require_true(|si|::integer_admits(|si|::IntSpec { is_signed: true, width_bits: 8u8 }, 127i64));
+    require_true(!|si|::integer_admits(|si|::IntSpec { is_signed: true, width_bits: 8u8 }, 128i64));
+    require_true(|si|::integer_admits(|si|::IntSpec { is_signed: false, width_bits: 8u8 }, 255i64));
+    require_true(!|si|::integer_admits(|si|::IntSpec { is_signed: false, width_bits: 8u8 }, 256i64));
+    require_true(!|si|::integer_admits(|si|::IntSpec { is_signed: false, width_bits: 16u8 }, -1i64));
+
+    // Types:
+    // 0: Record { size: u32 (id=10, ident=100), elems: [u8; 4] (id=11, ident=101), mode: Sum (id=12, ident=102) }
+    //    requires: size >= 4
+    // 1: FixedArray { element: ty 2 (u8), len = 4 }
+    // 2: PrimitiveInt u8
+    // 3: Sum { case 0 (ident=200): { align: u32 (id=20, ident=201) } }
+    let u8_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 8u8 };
+    let u32_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 32u8 };
+
+    let formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
+
+    let types: [|si|::SchemaTypeDecl; 4] = [
+        |si|::SchemaTypeDecl {
+            identity: 1u64,
+            has_quotient_carrier: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_scalar_restriction: false,
+            shape_kind: |si|::SHAPE_RECORD,
+            array_element_type: 0u32,
+            array_has_literal_len: false,
+            array_literal_len: 0u64,
+            prim_int_spec: u8_spec,
+            field_start: 0u64,
+            field_len: 3u64,
+            case_start: 0u64,
+            case_len: 0u64,
+            requires_start: 0u64,
+            requires_len: 1u64
+        },
+        |si|::SchemaTypeDecl {
+            identity: 2u64,
+            has_quotient_carrier: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_scalar_restriction: false,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY,
+            array_element_type: 2u32,
+            array_has_literal_len: true,
+            array_literal_len: 4u64,
+            prim_int_spec: u8_spec,
+            field_start: 0u64,
+            field_len: 0u64,
+            case_start: 0u64,
+            case_len: 0u64,
+            requires_start: 0u64,
+            requires_len: 0u64
+        },
+        |si|::SchemaTypeDecl {
+            identity: 3u64,
+            has_quotient_carrier: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_scalar_restriction: false,
+            shape_kind: |si|::SHAPE_PRIMITIVE_INT,
+            array_element_type: 0u32,
+            array_has_literal_len: false,
+            array_literal_len: 0u64,
+            prim_int_spec: u8_spec,
+            field_start: 0u64,
+            field_len: 0u64,
+            case_start: 0u64,
+            case_len: 0u64,
+            requires_start: 0u64,
+            requires_len: 0u64
+        },
+        |si|::SchemaTypeDecl {
+            identity: 4u64,
+            has_quotient_carrier: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_scalar_restriction: false,
+            shape_kind: |si|::SHAPE_SUM,
+            array_element_type: 0u32,
+            array_has_literal_len: false,
+            array_literal_len: 0u64,
+            prim_int_spec: u8_spec,
+            field_start: 0u64,
+            field_len: 0u64,
+            case_start: 0u64,
+            case_len: 1u64,
+            requires_start: 0u64,
+            requires_len: 0u64
+        }
+    ];
+
+    let cases: [|si|::SchemaCaseDecl; 1] = [|si|::SchemaCaseDecl { identity: 200u64, field_start: 3u64, field_len: 1u64 }];
+
+    let fields: [|si|::SchemaFieldDecl; 4] = [
+        |si|::SchemaFieldDecl {
+            field_id: 10u32,
+            identity: 100u64,
+            is_erased: false,
+            field_type_kind: |si|::FIELD_TYPE_SCALAR_INT,
+            structural_type: 0u32,
+            int_spec: u32_spec
+        },
+        |si|::SchemaFieldDecl {
+            field_id: 11u32,
+            identity: 101u64,
+            is_erased: false,
+            field_type_kind: |si|::FIELD_TYPE_STRUCTURAL,
+            structural_type: 1u32,
+            int_spec: u8_spec
+        },
+        |si|::SchemaFieldDecl {
+            field_id: 12u32,
+            identity: 102u64,
+            is_erased: false,
+            field_type_kind: |si|::FIELD_TYPE_STRUCTURAL,
+            structural_type: 3u32,
+            int_spec: u8_spec
+        },
+        |si|::SchemaFieldDecl {
+            field_id: 20u32,
+            identity: 201u64,
+            is_erased: false,
+            field_type_kind: |si|::FIELD_TYPE_SCALAR_INT,
+            structural_type: 0u32,
+            int_spec: u32_spec
+        }
+    ];
+
+    let clauses: [|si|::SchemaClause; 1] = [|si|::SchemaClause { op: |si|::CLAUSE_GE, uses_machine_value: false, uses_case_observation: false, lhs_version: |si|::VERSION_CURRENT, lhs_root: 1u32, lhs_seg_count: 1u8, lhs_field_id: 10u32, lhs_int_spec: u32_spec, rhs_is_field: false, rhs_version: |si|::VERSION_CURRENT, rhs_root: 1u32, rhs_seg_count: 1u8, rhs_field_id: 0u32, rhs_int_spec: u32_spec, rhs_const_val: 4i64 }];
+
+    // Values:
+    // 0: root struct (bindings 0..3)
+    // 1: int 16 (size)
+    // 2: array of 4 u8s: [7, 7, 7, 9] -> 2 adjacent duplicates skipped!
+    // 3: int 7 (hash 7)
+    // 4: int 7 (hash 7)
+    // 5: int 7 (hash 7)
+    // 6: int 9 (hash 9)
+    // 7: sum case 200 (bindings 3..4)
+    // 8: int 8 (align)
+    let values: [|si|::SchemaValueNode; 9] = [
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_STRUCT,
+            int_bits: 0i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 3u64,
+            content_hash: 1000u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 16i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 16u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_ARRAY,
+            int_bits: 0i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 4u64,
+            content_hash: 2000u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 7i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 7u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 7i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 7u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 7i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 7u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 9i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 9u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_CASE,
+            int_bits: 0i64,
+            variant_identity: 200u64,
+            child_start: 3u64,
+            child_len: 1u64,
+            content_hash: 3000u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 8i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 8u64
+        }
+    ];
+    let array_items: [u32; 4] = [3u32, 4u32, 5u32, 6u32];
+    let field_bindings: [|si|::SchemaFieldBinding; 4] = [
+        |si|::SchemaFieldBinding { label_identity: 100u64, value_idx: 1u32 },
+        |si|::SchemaFieldBinding { label_identity: 101u64, value_idx: 2u32 },
+        |si|::SchemaFieldBinding { label_identity: 102u64, value_idx: 7u32 },
+        |si|::SchemaFieldBinding { label_identity: 201u64, value_idx: 8u32 }
+    ];
+
+    let ok_out: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
+        @formals[..],
+        @types[..],
+        @cases[..],
+        @fields[..],
+        @clauses[..],
+        @values[..],
+        @array_items[..],
+        @field_bindings[..],
+        0u32
+    );
+    require_true(ok_out.error == |si|::SCHEMA_OK);
+    // Checked: root(0), sum(7), array(2), elem(6), elem(3) = 5 nodes; skipped 2 adjacent duplicates!
+    require_true(ok_out.checked_nodes == 5u64);
+    require_true(ok_out.skipped_array_runs == 2u64);
+    require_true(ok_out.evaluated_clauses == 1u64);
+}
+
+public machine test_admit_refusals()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap
+{
+    let u32_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 32u8 };
+    let qualified_formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_BORROWED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
+    let owned_formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
+    let types: [|si|::SchemaTypeDecl; 1] = [|si|::SchemaTypeDecl { identity: 1u64, has_quotient_carrier: false, owns_linear_claim: false, has_nominal_cleanup: false, no_code_affine_cleanup: true, has_scalar_restriction: false, shape_kind: |si|::SHAPE_RECORD, array_element_type: 0u32, array_has_literal_len: false, array_literal_len: 0u64, prim_int_spec: u32_spec, field_start: 0u64, field_len: 1u64, case_start: 0u64, case_len: 0u64, requires_start: 0u64, requires_len: 1u64 }];
+    let cases: [|si|::SchemaCaseDecl; 1] = [|si|::SchemaCaseDecl { identity: 0u64, field_start: 0u64, field_len: 0u64 }];
+    let fields: [|si|::SchemaFieldDecl; 1] = [|si|::SchemaFieldDecl { field_id: 1u32, identity: 10u64, is_erased: false, field_type_kind: |si|::FIELD_TYPE_SCALAR_INT, structural_type: 0u32, int_spec: u32_spec }];
+    let clauses: [|si|::SchemaClause; 1] = [|si|::SchemaClause { op: |si|::CLAUSE_GT, uses_machine_value: false, uses_case_observation: false, lhs_version: |si|::VERSION_CURRENT, lhs_root: 1u32, lhs_seg_count: 1u8, lhs_field_id: 1u32, lhs_int_spec: u32_spec, rhs_is_field: false, rhs_version: |si|::VERSION_CURRENT, rhs_root: 1u32, rhs_seg_count: 1u8, rhs_field_id: 0u32, rhs_int_spec: u32_spec, rhs_const_val: 10i64 }];
+    let values: [|si|::SchemaValueNode; 2] = [
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_STRUCT,
+            int_bits: 0i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 1u64,
+            content_hash: 1u64
+        },
+        |si|::SchemaValueNode {
+            kind: |si|::VAL_INT,
+            int_bits: 3i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 3u64
+        }
+    ];
+    let array_items: [u32; 1] = [0u32];
+    let bindings: [|si|::SchemaFieldBinding; 1] = [|si|::SchemaFieldBinding { label_identity: 10u64, value_idx: 1u32 }];
+
+    let r1: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
+        @qualified_formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[..],
+        @clauses[..],
+        @values[..],
+        @array_items[0u64..0u64],
+        @bindings[..],
+        0u32
+    );
+    require_true(r1.error == |si|::SCHEMA_ERR_FORMAL_QUALIFIED);
+
+    // Value 3 fails clause `field > 10`.
+    let r2: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
+        @owned_formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[..],
+        @clauses[..],
+        @values[..],
+        @array_items[0u64..0u64],
+        @bindings[..],
+        0u32
+    );
+    require_true(r2.error == |si|::SCHEMA_ERR_CLAUSE_FALSE);
+}

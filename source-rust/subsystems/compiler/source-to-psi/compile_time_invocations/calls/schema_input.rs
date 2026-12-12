@@ -64,8 +64,13 @@ fn check(module: &TerminalModule, ty: StructuralTypeId, value: &Value) -> Result
             {
                 // Adjacent equal values have identical construction obligations in
                 // a fixed array. Their position does not change their element type.
-                for run in items.chunk_by(|a, b| a == b) {
-                    check(module, *element, &run[0])?;
+                let mut prev: Option<&Value> = None;
+                for item in items {
+                    if prev == Some(item) {
+                        continue;
+                    }
+                    check(module, *element, item)?;
+                    prev = Some(item);
                 }
                 (&[], &[])
             }
@@ -101,6 +106,9 @@ fn check(module: &TerminalModule, ty: StructuralTypeId, value: &Value) -> Result
                 if integer(ty, child).is_some() => {}
             _ => return Err("reflected schema requires a representable field value".into()),
         }
+    }
+    if decl.requires.is_empty() {
+        return Ok(());
     }
     closed_predicates::check_predicate_evaluation_size(&decl.requires)
         .map_err(|e| e.to_string())?;
