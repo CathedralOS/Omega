@@ -167,6 +167,27 @@ machine push_constituents_rev(
     }
 }
 
+machine pair_seen(
+    seen_sym: @[u32; 64],
+    seen_id: @[u32; 64],
+    len: u64,
+    sym: u32,
+    sem_id: u32,
+    idx: u64
+) -> bool
+    requires len <= 64u64 && idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match seen_sym[idx] == sym && seen_id[idx] == sem_id {
+                true -> true,
+                false -> pair_seen(seen_sym, seen_id, len, sym, sem_id, idx + 1u64)
+            }
+    }
+}
+
 machine expand_declared_loop(
     domains: @[DomainDefNode],
     constituents: @[ConstituentNode],
@@ -176,58 +197,105 @@ machine expand_declared_loop(
     alias_len: u64,
     out: @mutable [DispatchTerm],
     out_len: u64,
-    fuel: u64
+    seen_sym: @mutable [u32; 64],
+    seen_id: @mutable [u32; 64],
+    seen_len: u64
 ) -> u64
-    requires work.length >= 4u64 && sp <= work.length && alias_len <= alias_stack.length && out_len <= out.length
+    requires work.length >= 4u64
+        && work.length <= 1000000u64
+        && sp <= work.length
+        && alias_len <= alias_stack.length
+        && out_len <= out.length
+        && seen_len <= 64u64
     ensures result <= out.length
-    terminates by fuel
+    terminates by 1000001u64 * (64u64 - seen_len) + sp
 {
-    match fuel == 0u64 {
+    match sp == 0u64 {
         true -> out_len,
-        false ->
-            match sp == 0u64 {
-                true -> out_len,
-                false -> {
-                    let next_sp: u64 = sp - 1u64;
-                    let item: ExpandWorkItem = work[next_sp];
-                    let k: ExpandActionKind = item.kind;
-                    match k {
-                        ExpandActionKind::PopAlias -> {
-                            let next_alias: u64 = match alias_len > 0u64 {
-                                true -> alias_len - 1u64,
-                                false -> 0u64
-                            };
-                            expand_declared_loop(domains, constituents, work, next_sp, alias_stack, next_alias, out, out_len, fuel - 1u64)
-                        },
-                        ExpandActionKind::EmitDeclared ->
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let item: ExpandWorkItem = work[next_sp];
+            let k: ExpandActionKind = item.kind;
+            match k {
+                ExpandActionKind::PopAlias -> {
+                    let next_alias: u64 = match alias_len > 0u64 {
+                        true -> alias_len - 1u64,
+                        false -> 0u64
+                    };
+                    expand_declared_loop(domains, constituents, work, next_sp, alias_stack, next_alias, out, out_len, seen_sym, seen_id, seen_len)
+                },
+                ExpandActionKind::EmitDeclared ->
+                    match out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = DispatchTerm { kind: DispatchTermKind::Declared, id: item.semantic_id };
+                            expand_declared_loop(domains, constituents, work, next_sp, alias_stack, alias_len, out, out_len + 1u64, seen_sym, seen_id, seen_len)
+                        }
+                    },
+                ExpandActionKind::ExpandDomain -> {
+                    let dslot: u64 = item.domain_symbol as u64;
+                    match dslot < domains.length {
+                        false ->
                             match out_len < out.length {
                                 false -> out_len,
                                 true -> {
                                     out[out_len] = DispatchTerm { kind: DispatchTermKind::Declared, id: item.semantic_id };
-                                    expand_declared_loop(domains, constituents, work, next_sp, alias_stack, alias_len, out, out_len + 1u64, fuel - 1u64)
+                                    expand_declared_loop(
+                                        domains,
+                                        constituents,
+                                        work,
+                                        next_sp,
+                                        alias_stack,
+                                        alias_len,
+                                        out,
+                                        out_len + 1u64,
+                                        seen_sym,
+                                        seen_id,
+                                        seen_len
+                                    )
                                 }
                             },
-                        ExpandActionKind::ExpandDomain -> {
-                            let dslot: u64 = item.domain_symbol as u64;
-                            match dslot < domains.length {
+                        true -> {
+                            let def: DomainDefNode = domains[dslot];
+                            match stack_contains(@alias_stack[..], alias_len, def.symbol, 0u64) {
+                                true ->
+                                    expand_declared_loop(
+                                        domains,
+                                        constituents,
+                                        work,
+                                        next_sp,
+                                        alias_stack,
+                                        alias_len,
+                                        out,
+                                        out_len,
+                                        seen_sym,
+                                        seen_id,
+                                        seen_len
+                                    ),
                                 false ->
-                                    match out_len < out.length {
-                                        false -> out_len,
-                                        true -> {
-                                            out[out_len] = DispatchTerm { kind: DispatchTermKind::Declared, id: item.semantic_id };
-                                            expand_declared_loop(domains, constituents, work, next_sp, alias_stack, alias_len, out, out_len + 1u64, fuel - 1u64)
-                                        }
-                                    },
-                                true -> {
-                                    let def: DomainDefNode = domains[dslot];
-                                    match stack_contains(@alias_stack[..], alias_len, def.symbol, 0u64) {
-                                        true -> expand_declared_loop(domains, constituents, work, next_sp, alias_stack, alias_len, out, out_len, fuel - 1u64),
-                                        false ->
-                                            match def.is_alias {
+                                    match def.is_alias {
+                                        true ->
+                                            match pair_seen(seen_sym, seen_id, seen_len, item.domain_symbol, item.semantic_id, 0u64) {
                                                 true ->
-                                                    match alias_len < alias_stack.length {
+                                                    expand_declared_loop(
+                                                        domains,
+                                                        constituents,
+                                                        work,
+                                                        next_sp,
+                                                        alias_stack,
+                                                        alias_len,
+                                                        out,
+                                                        out_len,
+                                                        seen_sym,
+                                                        seen_id,
+                                                        seen_len
+                                                    ),
+                                                false ->
+                                                    match alias_len < alias_stack.length && seen_len < 64u64 {
                                                         false -> out_len,
                                                         true -> {
+                                                            seen_sym[seen_len] = item.domain_symbol;
+                                                            seen_id[seen_len] = item.semantic_id;
                                                             alias_stack[alias_len] = def.symbol;
                                                             work[next_sp] = ExpandWorkItem {
                                                                 kind: ExpandActionKind::PopAlias,
@@ -242,21 +310,51 @@ machine expand_declared_loop(
                                                                 work,
                                                                 next_sp + 1u64
                                                             );
+                                                            match after_sp <= work.length && 1000001u64 * (64u64 - (seen_len + 1u64)) + after_sp < 1000001u64 * (64u64 - seen_len) + sp {
+                                                                false -> out_len,
+                                                                true ->
+                                                                    expand_declared_loop(
+                                                                        domains,
+                                                                        constituents,
+                                                                        work,
+                                                                        after_sp,
+                                                                        alias_stack,
+                                                                        alias_len + 1u64,
+                                                                        out,
+                                                                        out_len,
+                                                                        seen_sym,
+                                                                        seen_id,
+                                                                        seen_len + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        false ->
+                                            match def.has_refinement_parent {
+                                                false ->
+                                                    match out_len < out.length {
+                                                        false -> out_len,
+                                                        true -> {
+                                                            out[out_len] = DispatchTerm { kind: DispatchTermKind::Declared, id: item.semantic_id };
                                                             expand_declared_loop(
                                                                 domains,
                                                                 constituents,
                                                                 work,
-                                                                after_sp,
+                                                                next_sp,
                                                                 alias_stack,
-                                                                alias_len + 1u64,
+                                                                alias_len,
                                                                 out,
-                                                                out_len,
-                                                                fuel - 1u64
+                                                                out_len + 1u64,
+                                                                seen_sym,
+                                                                seen_id,
+                                                                seen_len
                                                             )
                                                         }
                                                     },
-                                                false ->
-                                                    match def.has_refinement_parent {
+                                                true -> {
+                                                    let pslot: u64 = def.parent_symbol as u64;
+                                                    match pslot < domains.length {
                                                         false ->
                                                             match out_len < out.length {
                                                                 false -> out_len,
@@ -271,87 +369,81 @@ machine expand_declared_loop(
                                                                         alias_len,
                                                                         out,
                                                                         out_len + 1u64,
-                                                                        fuel - 1u64
+                                                                        seen_sym,
+                                                                        seen_id,
+                                                                        seen_len
                                                                     )
                                                                 }
                                                             },
-                                                        true -> {
-                                                            let pslot: u64 = def.parent_symbol as u64;
-                                                            match pslot < domains.length {
+                                                        true ->
+                                                            match pair_seen(seen_sym, seen_id, seen_len, item.domain_symbol, item.semantic_id, 0u64) {
+                                                                true ->
+                                                                    expand_declared_loop(
+                                                                        domains,
+                                                                        constituents,
+                                                                        work,
+                                                                        next_sp,
+                                                                        alias_stack,
+                                                                        alias_len,
+                                                                        out,
+                                                                        out_len,
+                                                                        seen_sym,
+                                                                        seen_id,
+                                                                        seen_len
+                                                                    ),
                                                                 false ->
-                                                                    match out_len < out.length {
+                                                                    match alias_len < alias_stack.length && seen_len < 64u64 && next_sp <= work.length - 3u64 {
                                                                         false -> out_len,
                                                                         true -> {
-                                                                            out[out_len] = DispatchTerm {
-                                                                                kind: DispatchTermKind::Declared,
-                                                                                id: item.semantic_id
+                                                                            seen_sym[seen_len] = item.domain_symbol;
+                                                                            seen_id[seen_len] = item.semantic_id;
+                                                                            alias_stack[alias_len] = def.symbol;
+                                                                            let pdef: DomainDefNode = domains[pslot];
+                                                                            let pid: u32 = match def.parent_semantic_id != 0u32 {
+                                                                                true -> def.parent_semantic_id,
+                                                                                false -> pdef.semantic_id
+                                                                            };
+                                                                            work[next_sp] = ExpandWorkItem {
+                                                                                kind: ExpandActionKind::EmitDeclared,
+                                                                                domain_symbol: def.symbol,
+                                                                                semantic_id: item.semantic_id
+                                                                            };
+                                                                            work[next_sp + 1u64] = ExpandWorkItem {
+                                                                                kind: ExpandActionKind::PopAlias,
+                                                                                domain_symbol: 0u32,
+                                                                                semantic_id: 0u32
+                                                                            };
+                                                                            work[next_sp + 2u64] = ExpandWorkItem {
+                                                                                kind: ExpandActionKind::ExpandDomain,
+                                                                                domain_symbol: def.parent_symbol,
+                                                                                semantic_id: pid
                                                                             };
                                                                             expand_declared_loop(
                                                                                 domains,
                                                                                 constituents,
                                                                                 work,
-                                                                                next_sp,
+                                                                                next_sp + 3u64,
                                                                                 alias_stack,
-                                                                                alias_len,
+                                                                                alias_len + 1u64,
                                                                                 out,
-                                                                                out_len + 1u64,
-                                                                                fuel - 1u64
+                                                                                out_len,
+                                                                                seen_sym,
+                                                                                seen_id,
+                                                                                seen_len + 1u64
                                                                             )
                                                                         }
-                                                                    },
-                                                                true ->
-                                                                    match alias_len < alias_stack.length {
-                                                                        false -> out_len,
-                                                                        true ->
-                                                                            match next_sp <= work.length - 3u64 {
-                                                                                false -> out_len,
-                                                                                true -> {
-                                                                                    alias_stack[alias_len] = def.symbol;
-                                                                                    let pdef: DomainDefNode = domains[pslot];
-                                                                                    let pid: u32 = match def.parent_semantic_id != 0u32 {
-                                                                                        true -> def.parent_semantic_id,
-                                                                                        false -> pdef.semantic_id
-                                                                                    };
-                                                                                    work[next_sp] = ExpandWorkItem {
-                                                                                        kind: ExpandActionKind::EmitDeclared,
-                                                                                        domain_symbol: def.symbol,
-                                                                                        semantic_id: item.semantic_id
-                                                                                    };
-                                                                                    work[next_sp + 1u64] = ExpandWorkItem {
-                                                                                        kind: ExpandActionKind::PopAlias,
-                                                                                        domain_symbol: 0u32,
-                                                                                        semantic_id: 0u32
-                                                                                    };
-                                                                                    work[next_sp + 2u64] = ExpandWorkItem {
-                                                                                        kind: ExpandActionKind::ExpandDomain,
-                                                                                        domain_symbol: def.parent_symbol,
-                                                                                        semantic_id: pid
-                                                                                    };
-                                                                                    expand_declared_loop(
-                                                                                        domains,
-                                                                                        constituents,
-                                                                                        work,
-                                                                                        next_sp + 3u64,
-                                                                                        alias_stack,
-                                                                                        alias_len + 1u64,
-                                                                                        out,
-                                                                                        out_len,
-                                                                                        fuel - 1u64
-                                                                                    )
-                                                                                }
-                                                                            }
                                                                     }
                                                             }
-                                                        }
                                                     }
+                                                }
                                             }
                                     }
-                                }
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -368,10 +460,17 @@ public machine collect_declared_dispatch_terms(
     requires work.length >= 4u64 && out_len <= out.length
     ensures result <= out.length
 {
-    work[0] = ExpandWorkItem {
-        kind: ExpandActionKind::ExpandDomain,
-        domain_symbol: root_domain,
-        semantic_id: root_semantic_id
-    };
-    expand_declared_loop(domains, constituents, work, 1u64, alias_stack, 0u64, out, out_len, 64u64)
+    match work.length <= 1000000u64 {
+        false -> out_len,
+        true -> {
+            mutable seen_sym: [u32; 64];
+            mutable seen_id: [u32; 64];
+            work[0] = ExpandWorkItem {
+                kind: ExpandActionKind::ExpandDomain,
+                domain_symbol: root_domain,
+                semantic_id: root_semantic_id
+            };
+            expand_declared_loop(domains, constituents, work, 1u64, alias_stack, 0u64, out, out_len, @mutable seen_sym, @mutable seen_id, 0u64)
+        }
+    }
 }

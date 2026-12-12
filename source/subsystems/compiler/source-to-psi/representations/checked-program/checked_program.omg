@@ -185,9 +185,35 @@ public machine proposition_is_publishable(
 ) -> bool
     reaches none
 {
-    mutable stack: [u64; 64];
-    stack[0] = prop_idx;
-    work(@mutable stack[..], 1u64, props, child_props, clause_values, 256u64)
+    match props.length <= 256u64 {
+        false -> false,
+        true -> {
+            mutable stack: [u64; 64];
+            mutable visited: [u8; 256];
+            zero_visited(@mutable visited, 0u64, props.length);
+            stack[0] = prop_idx;
+            work(@mutable stack[..], 1u64, props, child_props, clause_values, @mutable visited, props.length)
+        }
+    }
+
+    machine zero_visited(
+        visited: @mutable [u8; 256],
+        idx: u64,
+        len: u64
+    )
+        requires len <= 256u64 && idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        transition idx < len {
+            true -> {
+                visited[idx] = 0u8;
+                zero_visited(visited, idx + 1u64, len)
+            },
+            _ -> {
+            }
+        }
+    }
 
     machine push_children(
         stack: @mutable [u64],
@@ -221,74 +247,79 @@ public machine proposition_is_publishable(
         props: @[PropositionNode],
         child_props: @[u64],
         clause_values: @[ClauseValueView],
-        fuel: u64
+        visited: @mutable [u8; 256],
+        rem_unvisited: u64
     ) -> bool
-        requires stack.length <= 64u64 && sp <= stack.length
+        requires stack.length <= 64u64 && sp <= stack.length && props.length <= 256u64 && rem_unvisited <= 256u64
         reaches none
-        terminates by fuel
+        terminates by 65u64 * rem_unvisited + sp
     {
         transition sp > 0u64 {
             false -> true,
             true -> {
-                transition fuel > 0u64 {
+                let next_sp: u64 = sp - 1u64;
+                let idx: u64 = stack[next_sp];
+                match idx < props.length {
                     false -> false,
-                    true -> {
-                        let next_sp: u64 = sp - 1u64;
-                        let idx: u64 = stack[next_sp];
-                        match idx < props.length {
-                            false -> false,
-                            true -> {
-                                let node: PropositionNode = props[idx];
-                                match node.kind {
-                                    1u8 ->
-                                        match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= clause_values.length {
-                                            true -> {
-                                                let end: u64 = node.range_start + node.range_len;
-                                                match declaration_identity_is_portable(@clause_values[node.range_start..end]) {
-                                                    true -> work(stack, next_sp, props, child_props, clause_values, fuel - 1u64),
+                    true ->
+                        match visited[idx] != 0u8 {
+                            true -> work(stack, next_sp, props, child_props, clause_values, visited, rem_unvisited),
+                            false ->
+                                match rem_unvisited == 0u64 {
+                                    true -> false,
+                                    false -> {
+                                        visited[idx] = 1u8;
+                                        let node: PropositionNode = props[idx];
+                                        match node.kind {
+                                            1u8 ->
+                                                match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= clause_values.length {
+                                                    true -> {
+                                                        let end: u64 = node.range_start + node.range_len;
+                                                        match declaration_identity_is_portable(@clause_values[node.range_start..end]) {
+                                                            true -> work(stack, next_sp, props, child_props, clause_values, visited, rem_unvisited - 1u64),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                },
+                                            2u8 ->
+                                                match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
+                                                    true -> {
+                                                        let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
+                                                        match pushed <= stack.length && 65u64 * (rem_unvisited - 1u64) + pushed < 65u64 * rem_unvisited + sp {
+                                                            true -> work(stack, pushed, props, child_props, clause_values, visited, rem_unvisited - 1u64),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                },
+                                            3u8 ->
+                                                match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
+                                                    true -> {
+                                                        let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
+                                                        match pushed <= stack.length && 65u64 * (rem_unvisited - 1u64) + pushed < 65u64 * rem_unvisited + sp {
+                                                            true -> work(stack, pushed, props, child_props, clause_values, visited, rem_unvisited - 1u64),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                },
+                                            4u8 -> {
+                                                let sp1: u64 = next_sp + 1u64;
+                                                match sp1 < stack.length && 65u64 * (rem_unvisited - 1u64) + (sp1 + 1u64) < 65u64 * rem_unvisited + sp {
+                                                    true -> {
+                                                        stack[next_sp] = node.premise;
+                                                        stack[sp1] = node.conclusion;
+                                                        work(stack, sp1 + 1u64, props, child_props, clause_values, visited, rem_unvisited - 1u64)
+                                                    },
                                                     _ -> false
                                                 }
                                             },
-                                            _ -> false
-                                        },
-                                    2u8 ->
-                                        match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
-                                            true -> {
-                                                let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
-                                                match pushed <= stack.length {
-                                                    true -> work(stack, pushed, props, child_props, clause_values, fuel - 1u64),
-                                                    _ -> false
-                                                }
-                                            },
-                                            _ -> false
-                                        },
-                                    3u8 ->
-                                        match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
-                                            true -> {
-                                                let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
-                                                match pushed <= stack.length {
-                                                    true -> work(stack, pushed, props, child_props, clause_values, fuel - 1u64),
-                                                    _ -> false
-                                                }
-                                            },
-                                            _ -> false
-                                        },
-                                    4u8 -> {
-                                        let sp1: u64 = next_sp + 1u64;
-                                        match sp1 < stack.length {
-                                            true -> {
-                                                stack[next_sp] = node.premise;
-                                                stack[sp1] = node.conclusion;
-                                                work(stack, sp1 + 1u64, props, child_props, clause_values, fuel - 1u64)
-                                            },
-                                            _ -> false
+                                            _ -> work(stack, next_sp, props, child_props, clause_values, visited, rem_unvisited - 1u64)
                                         }
-                                    },
-                                    _ -> work(stack, next_sp, props, child_props, clause_values, fuel - 1u64)
+                                    }
                                 }
-                            }
                         }
-                    }
                 }
             }
         }

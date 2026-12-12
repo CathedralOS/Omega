@@ -88,6 +88,43 @@ machine push_generic_args(
     }
 }
 
+machine zero_visited_deps(
+    visited: @mutable [u8; 256],
+    idx: u64,
+    len: u64
+)
+    requires len <= 256u64 && idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            visited[idx] = 0u8;
+            zero_visited_deps(visited, idx + 1u64, len)
+        }
+    }
+}
+
+machine in_ancestors(
+    ancestors: @[u32; 66],
+    depth: u64,
+    needle: u32,
+    idx: u64
+) -> bool
+    requires depth <= 65u64 && idx <= depth
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> false,
+        false ->
+            match ancestors[idx] == needle {
+                true -> true,
+                false -> in_ancestors(ancestors, depth, needle, idx + 1u64)
+            }
+    }
+}
+
 machine mentions_loop(
     nodes: @[DepTypeNode],
     args: @[u32],
@@ -95,115 +132,201 @@ machine mentions_loop(
     work_refs: @mutable [u32],
     work_depths: @mutable [u64],
     sp: u64,
-    fuel: u64
+    ancestors: @mutable [u32; 66],
+    visited: @mutable [u8; 256],
+    rem_unvisited: u64
 ) -> MentionsStatus
-    requires work_refs.length >= 2u64 && work_refs.length == work_depths.length && sp <= work_refs.length
-    terminates by fuel
+    requires work_refs.length >= 2u64
+        && work_refs.length <= 1000000u64
+        && work_refs.length == work_depths.length
+        && sp <= work_refs.length
+        && nodes.length <= 256u64
+        && rem_unvisited <= 256u64
+    terminates by 1000001u64 * rem_unvisited + sp
 {
-    match fuel == 0u64 {
-        true -> MentionsStatus::TooDeep,
-        false ->
-            match sp == 0u64 {
-                true -> MentionsStatus::NotFound,
-                false -> {
-                    let next_sp: u64 = sp - 1u64;
-                    let cur: u32 = work_refs[next_sp];
-                    let depth: u64 = work_depths[next_sp];
-                    match cur == target {
-                        true -> MentionsStatus::Found,
-                        false ->
-                            match cur == 0u32 {
-                                true -> mentions_loop(nodes, args, target, work_refs, work_depths, next_sp, fuel - 1u64),
-                                false -> {
-                                    let slot: u64 = cur as u64;
-                                    match slot < nodes.length {
+    match sp == 0u64 {
+        true -> MentionsStatus::NotFound,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let cur: u32 = work_refs[next_sp];
+            let depth: u64 = work_depths[next_sp];
+            match cur == target {
+                true -> MentionsStatus::Found,
+                false ->
+                    match cur == 0u32 {
+                        true -> mentions_loop(nodes, args, target, work_refs, work_depths, next_sp, ancestors, visited, rem_unvisited),
+                        false -> {
+                            let slot: u64 = cur as u64;
+                            match slot < nodes.length {
+                                false -> MentionsStatus::MissingRef,
+                                true -> {
+                                    let node: DepTypeNode = nodes[slot];
+                                    match node.valid {
                                         false -> MentionsStatus::MissingRef,
-                                        true -> {
-                                            let node: DepTypeNode = nodes[slot];
-                                            match node.valid {
-                                                false -> MentionsStatus::MissingRef,
-                                                true ->
-                                                    match depth > 64u64 {
+                                        true ->
+                                            match depth > 64u64 {
+                                                true -> MentionsStatus::TooDeep,
+                                                false ->
+                                                    match in_ancestors(ancestors, depth, cur, 0u64) {
                                                         true -> MentionsStatus::TooDeep,
-                                                        false -> {
-                                                            let nd: u64 = depth + 1u64;
-                                                            let k: DepTypeKind = node.kind;
-                                                            match k {
-                                                                DepTypeKind::Reference -> {
-                                                                    work_refs[next_sp] = node.inner;
-                                                                    work_depths[next_sp] = nd;
-                                                                    mentions_loop(nodes, args, target, work_refs, work_depths, next_sp + 1u64, fuel - 1u64)
-                                                                },
-                                                                DepTypeKind::Slice -> {
-                                                                    work_refs[next_sp] = node.inner;
-                                                                    work_depths[next_sp] = nd;
-                                                                    mentions_loop(nodes, args, target, work_refs, work_depths, next_sp + 1u64, fuel - 1u64)
-                                                                },
-                                                                DepTypeKind::Constrained -> {
-                                                                    work_refs[next_sp] = node.inner;
-                                                                    work_depths[next_sp] = nd;
-                                                                    mentions_loop(nodes, args, target, work_refs, work_depths, next_sp + 1u64, fuel - 1u64)
-                                                                },
-                                                                DepTypeKind::FixedArray ->
-                                                                    match node.has_extent_expr {
+                                                        false ->
+                                                            match visited[slot] != 0u8 {
+                                                                true ->
+                                                                    mentions_loop(
+                                                                        nodes,
+                                                                        args,
+                                                                        target,
+                                                                        work_refs,
+                                                                        work_depths,
+                                                                        next_sp,
+                                                                        ancestors,
+                                                                        visited,
+                                                                        rem_unvisited
+                                                                    ),
+                                                                false ->
+                                                                    match rem_unvisited == 0u64 {
+                                                                        true -> MentionsStatus::TooDeep,
                                                                         false -> {
-                                                                            work_refs[next_sp] = node.inner;
-                                                                            work_depths[next_sp] = nd;
-                                                                            mentions_loop(
-                                                                                nodes,
-                                                                                args,
-                                                                                target,
-                                                                                work_refs,
-                                                                                work_depths,
-                                                                                next_sp + 1u64,
-                                                                                fuel - 1u64
-                                                                            )
-                                                                        },
-                                                                        true ->
-                                                                            match next_sp <= work_refs.length - 2u64 {
-                                                                                false -> MentionsStatus::TooDeep,
-                                                                                true -> {
+                                                                            ancestors[depth] = cur;
+                                                                            visited[slot] = 1u8;
+                                                                            let nd: u64 = depth + 1u64;
+                                                                            let k: DepTypeKind = node.kind;
+                                                                            match k {
+                                                                                DepTypeKind::Reference -> {
                                                                                     work_refs[next_sp] = node.inner;
                                                                                     work_depths[next_sp] = nd;
-                                                                                    work_refs[next_sp + 1u64] = node.extent_expr;
-                                                                                    work_depths[next_sp + 1u64] = nd;
                                                                                     mentions_loop(
                                                                                         nodes,
                                                                                         args,
                                                                                         target,
                                                                                         work_refs,
                                                                                         work_depths,
-                                                                                        next_sp + 2u64,
-                                                                                        fuel - 1u64
+                                                                                        next_sp + 1u64,
+                                                                                        ancestors,
+                                                                                        visited,
+                                                                                        rem_unvisited - 1u64
                                                                                     )
-                                                                                }
+                                                                                },
+                                                                                DepTypeKind::Slice -> {
+                                                                                    work_refs[next_sp] = node.inner;
+                                                                                    work_depths[next_sp] = nd;
+                                                                                    mentions_loop(
+                                                                                        nodes,
+                                                                                        args,
+                                                                                        target,
+                                                                                        work_refs,
+                                                                                        work_depths,
+                                                                                        next_sp + 1u64,
+                                                                                        ancestors,
+                                                                                        visited,
+                                                                                        rem_unvisited - 1u64
+                                                                                    )
+                                                                                },
+                                                                                DepTypeKind::Constrained -> {
+                                                                                    work_refs[next_sp] = node.inner;
+                                                                                    work_depths[next_sp] = nd;
+                                                                                    mentions_loop(
+                                                                                        nodes,
+                                                                                        args,
+                                                                                        target,
+                                                                                        work_refs,
+                                                                                        work_depths,
+                                                                                        next_sp + 1u64,
+                                                                                        ancestors,
+                                                                                        visited,
+                                                                                        rem_unvisited - 1u64
+                                                                                    )
+                                                                                },
+                                                                                DepTypeKind::FixedArray ->
+                                                                                    match node.has_extent_expr {
+                                                                                        false -> {
+                                                                                            work_refs[next_sp] = node.inner;
+                                                                                            work_depths[next_sp] = nd;
+                                                                                            mentions_loop(
+                                                                                                nodes,
+                                                                                                args,
+                                                                                                target,
+                                                                                                work_refs,
+                                                                                                work_depths,
+                                                                                                next_sp + 1u64,
+                                                                                                ancestors,
+                                                                                                visited,
+                                                                                                rem_unvisited - 1u64
+                                                                                            )
+                                                                                        },
+                                                                                        true ->
+                                                                                            match next_sp <= work_refs.length - 2u64 {
+                                                                                                false -> MentionsStatus::TooDeep,
+                                                                                                true -> {
+                                                                                                    work_refs[next_sp] = node.inner;
+                                                                                                    work_depths[next_sp] = nd;
+                                                                                                    work_refs[next_sp + 1u64] = node.extent_expr;
+                                                                                                    work_depths[next_sp + 1u64] = nd;
+                                                                                                    mentions_loop(
+                                                                                                        nodes,
+                                                                                                        args,
+                                                                                                        target,
+                                                                                                        work_refs,
+                                                                                                        work_depths,
+                                                                                                        next_sp + 2u64,
+                                                                                                        ancestors,
+                                                                                                        visited,
+                                                                                                        rem_unvisited - 1u64
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                    },
+                                                                                DepTypeKind::Generic -> {
+                                                                                    let pushed: u64 = push_generic_args(
+                                                                                        args,
+                                                                                        node.args_start,
+                                                                                        node.args_len,
+                                                                                        nd,
+                                                                                        work_refs,
+                                                                                        work_depths,
+                                                                                        next_sp
+                                                                                    );
+                                                                                    match pushed <= work_refs.length && 1000001u64 * (rem_unvisited - 1u64) + pushed < 1000001u64 * rem_unvisited + sp {
+                                                                                        false -> MentionsStatus::TooDeep,
+                                                                                        true ->
+                                                                                            mentions_loop(
+                                                                                                nodes,
+                                                                                                args,
+                                                                                                target,
+                                                                                                work_refs,
+                                                                                                work_depths,
+                                                                                                pushed,
+                                                                                                ancestors,
+                                                                                                visited,
+                                                                                                rem_unvisited - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                DepTypeKind::Leaf ->
+                                                                                    mentions_loop(
+                                                                                        nodes,
+                                                                                        args,
+                                                                                        target,
+                                                                                        work_refs,
+                                                                                        work_depths,
+                                                                                        next_sp,
+                                                                                        ancestors,
+                                                                                        visited,
+                                                                                        rem_unvisited - 1u64
+                                                                                    )
                                                                             }
-                                                                    },
-                                                                DepTypeKind::Generic -> {
-                                                                    let pushed: u64 = push_generic_args(
-                                                                        args,
-                                                                        node.args_start,
-                                                                        node.args_len,
-                                                                        nd,
-                                                                        work_refs,
-                                                                        work_depths,
-                                                                        next_sp
-                                                                    );
-                                                                    mentions_loop(nodes, args, target, work_refs, work_depths, pushed, fuel - 1u64)
-                                                                },
-                                                                DepTypeKind::Leaf ->
-                                                                    mentions_loop(nodes, args, target, work_refs, work_depths, next_sp, fuel - 1u64)
+                                                                        }
+                                                                    }
                                                             }
-                                                        }
                                                     }
                                             }
-                                        }
                                     }
                                 }
                             }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -217,7 +340,15 @@ public machine mentions_argument(
 ) -> MentionsStatus
     requires work_refs.length >= 2u64 && work_refs.length == work_depths.length
 {
-    work_refs[0] = root;
-    work_depths[0] = 0u64;
-    mentions_loop(nodes, args, target, work_refs, work_depths, 1u64, 128u64)
+    match work_refs.length <= 1000000u64 && nodes.length <= 256u64 {
+        false -> MentionsStatus::TooDeep,
+        true -> {
+            mutable ancestors: [u32; 66];
+            mutable visited: [u8; 256];
+            zero_visited_deps(@mutable visited, 0u64, nodes.length);
+            work_refs[0] = root;
+            work_depths[0] = 0u64;
+            mentions_loop(nodes, args, target, work_refs, work_depths, 1u64, @mutable ancestors, @mutable visited, nodes.length)
+        }
+    }
 }
