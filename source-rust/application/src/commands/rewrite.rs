@@ -113,14 +113,19 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
     let mut planned_files: Vec<(RewriteSourceId, PathBuf, Arc<str>, String, Vec<PlannedEdit>)> =
         Vec::new();
     let mut candidates: Vec<RewriteCandidate> = Vec::new();
+    let mut snapshot_cursor = 0usize;
     let mut iter = findings.into_iter().peekable();
     while let Some(first) = iter.next() {
         let source_id_raw = first.source_id.0;
-        let Ok(snap_idx) = snapshots.binary_search_by_key(&source_id_raw, |snap| snap.source_id.0)
+        let Some(snap_idx) =
+            find_by_usize_key_from(&snapshots, snapshot_cursor, source_id_raw, |snap| {
+                snap.source_id.0
+            })
         else {
             eprintln!("internal rewrite error: missing source snapshot for finding");
             return REWRITE_FAILURE_EXIT;
         };
+        snapshot_cursor = snap_idx + 1;
         let snap = &snapshots[snap_idx];
         candidates.clear();
         let (rule, target) = convert_finding(first.kind);
@@ -292,4 +297,29 @@ fn report_compiler_failure(diagnostics: &[Diagnostic], output: DiagnosticOutput)
     } else {
         code
     }
+}
+
+fn find_by_usize_key_from<T>(
+    items: &[T],
+    start: usize,
+    target: usize,
+    key: impl Fn(&T) -> usize,
+) -> Option<usize> {
+    let tail = items.get(start..)?;
+    let (first, rest) = tail.split_first()?;
+    match key(first).cmp(&target) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(start),
+        std::cmp::Ordering::Less => {}
+    }
+    let (last, middle) = rest.split_last()?;
+    match key(last).cmp(&target) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(items.len() - 1),
+        std::cmp::Ordering::Greater => {}
+    }
+    middle
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|offset| start + 1 + offset)
 }

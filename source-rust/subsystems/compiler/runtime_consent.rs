@@ -132,15 +132,7 @@ impl<'a> RealizedServicePermissions<'a> {
             .text(grant.requirement_identity())
             .filter(|name| !name.is_empty())
             .ok_or("a supplied receiver permission has no requirement identity")?;
-        let realized = self
-            .rows
-            .binary_search_by(|&(schema, req, _)| {
-                schema
-                    .cmp(&grant.service_schema())
-                    .then_with(|| req.cmp(requirement))
-            })
-            .ok()
-            .map(|slot| self.rows[slot].2);
+        let realized = lookup_realized_permission(&self.rows, grant.service_schema(), requirement);
         if realized != Some(grant.permitted()) {
             return Err(
                 "the selected target does not realize the supplied requirement's exact disposition",
@@ -148,6 +140,42 @@ impl<'a> RealizedServicePermissions<'a> {
         }
         Ok(requirement)
     }
+}
+
+fn lookup_realized_permission<'a>(
+    rows: &[(
+        ServiceSchemaDigest,
+        &'a str,
+        &'a TerminalAuthorityDisposition,
+    )],
+    target_schema: ServiceSchemaDigest,
+    target_requirement: &str,
+) -> Option<&'a TerminalAuthorityDisposition> {
+    let compare = |&(schema, req, _): &(
+        ServiceSchemaDigest,
+        &'a str,
+        &'a TerminalAuthorityDisposition,
+    )| {
+        schema
+            .cmp(&target_schema)
+            .then_with(|| req.cmp(target_requirement))
+    };
+    let (first, rest) = rows.split_first()?;
+    match compare(first) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(first.2),
+        std::cmp::Ordering::Less => {}
+    }
+    let (last, middle) = rest.split_last()?;
+    match compare(last) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(last.2),
+        std::cmp::Ordering::Greater => {}
+    }
+    middle
+        .binary_search_by(compare)
+        .ok()
+        .map(|slot| middle[slot].2)
 }
 
 /// Project scoped, verified supplier premises into the same rows for review and execution.
