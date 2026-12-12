@@ -9,10 +9,23 @@ use terminal_psi::{
 };
 
 fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if let Some(&last) = values.last() {
+        match last.cmp(&value) {
+            std::cmp::Ordering::Less => {
+                values.push(value);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        values.push(value);
+        return true;
+    }
     match values.binary_search(&value) {
         Ok(_) => false,
-        Err(slot) => {
-            values.insert(slot, value);
+        Err(insert_index) => {
+            values.insert(insert_index, value);
             true
         }
     }

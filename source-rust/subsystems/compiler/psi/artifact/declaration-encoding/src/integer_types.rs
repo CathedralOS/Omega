@@ -12,10 +12,27 @@ impl EncodedIntegerTypes {
         if integer.width().is_none() {
             return Ok(());
         }
-        if let Err(slot) = self.0.binary_search_by_key(&integer, |&(key, _)| key) {
+        if let Some(&(last_key, _)) = self.0.last() {
+            match last_key.cmp(&integer) {
+                std::cmp::Ordering::Less => {
+                    let closed = ClosedIntegerType::try_from(integer)
+                        .map_err(CodecError::IntegerWidthClosure)?;
+                    self.0.push((integer, closed));
+                    return Ok(());
+                }
+                std::cmp::Ordering::Equal => return Ok(()),
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
             let closed =
                 ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure)?;
-            self.0.insert(slot, (integer, closed));
+            self.0.push((integer, closed));
+            return Ok(());
+        }
+        if let Err(insert_index) = self.0.binary_search_by_key(&integer, |&(key, _)| key) {
+            let closed =
+                ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure)?;
+            self.0.insert(insert_index, (integer, closed));
         }
         Ok(())
     }

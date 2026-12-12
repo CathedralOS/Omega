@@ -64,42 +64,32 @@ impl ProductSchemaCustody {
                 declarations: Vec::new(),
             };
         }
-        let mut requests: Vec<(&str, SchemaDeclaration)> =
-            Vec::with_capacity(policy_requests.len() + entry_contracts.len());
+        let mut requests: std::collections::BTreeMap<&str, SchemaDeclaration> =
+            std::collections::BTreeMap::new();
         for request in policy_requests {
             if let Ok(identity) = request.declaration.as_ref()
                 && let Some(name) = module.identities.text(*identity)
             {
-                match requests.binary_search_by_key(&name, |&(key, _)| key) {
-                    Ok(index) => requests[index].1.calling_policy = true,
-                    Err(index) => {
-                        let mut decl = SchemaDeclaration::new(*identity);
-                        decl.calling_policy = true;
-                        requests.insert(index, (name, decl));
-                    }
-                }
+                requests
+                    .entry(name)
+                    .or_insert_with(|| SchemaDeclaration::new(*identity))
+                    .calling_policy = true;
             }
         }
         for contract in entry_contracts {
             let identity = contract.schema_declaration;
             if let Some(name) = module.identities.text(identity) {
-                match requests.binary_search_by_key(&name, |&(key, _)| key) {
-                    Ok(index) => requests[index].1.entry = true,
-                    Err(index) => {
-                        let mut decl = SchemaDeclaration::new(identity);
-                        decl.entry = true;
-                        requests.insert(index, (name, decl));
-                    }
-                }
+                requests
+                    .entry(name)
+                    .or_insert_with(|| SchemaDeclaration::new(identity))
+                    .entry = true;
             }
         }
         if !requests.is_empty() {
             for (_, row) in questions.declarations.iter() {
                 if row.purpose == SelectionPurpose::Product
-                    && let Ok(index) =
-                        requests.binary_search_by_key(&row.identity.as_str(), |&(key, _)| key)
+                    && let Some(schema) = requests.get_mut(row.identity.as_str())
                 {
-                    let schema = &mut requests[index].1;
                     if let Some(previous) = schema.owner {
                         schema.conflicting |= previous != row.custody;
                     } else {
@@ -108,7 +98,7 @@ impl ProductSchemaCustody {
                 }
             }
         }
-        let mut declarations: Vec<_> = requests.into_iter().map(|(_, decl)| decl).collect();
+        let mut declarations: Vec<_> = requests.into_values().collect();
         if declarations.len() > 1 {
             declarations.sort_unstable_by_key(|row| row.identity);
         }

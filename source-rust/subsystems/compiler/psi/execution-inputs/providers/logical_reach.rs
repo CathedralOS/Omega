@@ -378,8 +378,10 @@ fn close_roots_with_analyses(
             let raw = id.get() as usize;
             if raw < dense.len() {
                 dense[raw] = true;
-            } else if let Err(slot) = overflow.binary_search(&id) {
-                overflow.insert(slot, id);
+            } else if overflow.last().is_none_or(|&last| last < id) {
+                overflow.push(id);
+            } else if let Err(insert_index) = overflow.binary_search(&id) {
+                overflow.insert(insert_index, id);
             }
         }
     };
