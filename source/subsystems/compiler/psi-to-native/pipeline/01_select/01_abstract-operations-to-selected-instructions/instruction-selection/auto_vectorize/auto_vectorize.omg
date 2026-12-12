@@ -127,6 +127,23 @@ public data AutoVecPolicyResult [copy] {
     domain: ElementDomainInfo;
 }
 
+public data BodyPrecheckSummary [copy] {
+    has_unit_stride_store: bool;
+    has_unit_stride_load: bool;
+    has_const_mat: bool;
+    has_desc_load: bool;
+    has_scaled_iv: bool;
+    has_local_slot_op: bool;
+}
+
+public data BodyPrecheckPlan [copy] {
+    proceed: bool;
+    const_vals_len: u64;
+    desc_loads_len: u64;
+    scaled_iv_len: u64;
+    slot_ptr_len: u64;
+}
+
 public machine element_domain_info(
     domain_kind: u8,
     elem_size: u8
@@ -337,6 +354,76 @@ public machine match_header_branch(
     }
 }
 
+public machine structural_param_is_exclusive(
+    param: StructuralParamDesc
+) -> bool {
+    param.access == ACCESS_MUTABLE_BORROW || param.access == ACCESS_WRITE_ONLY_BORROW || param.access == ACCESS_OWNED || param.view_access_kind == VIEW_MUTABLE_OR_WRITE_ONLY
+}
+
+// Mirrors `has_exclusive_structural_parameter`.
+public machine has_exclusive_structural_parameter(
+    has_structural_contract: bool,
+    parameters: @[StructuralParamDesc]
+) -> bool {
+    match has_structural_contract {
+        false -> false,
+        true -> any_exclusive(parameters, 0u64)
+    }
+
+    machine any_exclusive(
+        params: @[StructuralParamDesc],
+        param_index: u64
+    ) -> bool
+        requires param_index <= params.length
+        terminates by params.length - param_index
+    {
+        transition param_index < params.length {
+            false -> false,
+            true ->
+                match structural_param_is_exclusive(params[param_index]) {
+                    true -> true,
+                    false -> any_exclusive(params, param_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors the zero-allocation body pre-scan and conditional VregTable sizing in `analyze_loop_at_header`.
+public machine plan_auto_vectorize_body_precheck(
+    summary: BodyPrecheckSummary,
+    vreg_count: u64
+) -> BodyPrecheckPlan {
+    match summary.has_unit_stride_store && summary.has_unit_stride_load {
+        false -> BodyPrecheckPlan {
+                proceed: false,
+                const_vals_len: 0u64,
+                desc_loads_len: 0u64,
+                scaled_iv_len: 0u64,
+                slot_ptr_len: 0u64
+            },
+        true ->
+            BodyPrecheckPlan {
+                proceed: true,
+                const_vals_len: match summary.has_const_mat {
+                    true -> vreg_count,
+                    false -> 0u64
+                },
+                desc_loads_len: match summary.has_desc_load {
+                    true -> vreg_count,
+                    false -> 0u64
+                },
+                scaled_iv_len: match summary.has_scaled_iv {
+                    true -> vreg_count,
+                    false -> 0u64
+                },
+                slot_ptr_len: match summary.has_local_slot_op {
+                    true -> vreg_count,
+                    false -> 0u64
+                }
+            }
+    }
+}
+
 // Mirrors `proves_stage03_disjointness`.
 public machine proves_stage03_disjointness(
     has_structural_contract: bool,
@@ -390,8 +477,7 @@ public machine proves_stage03_disjointness(
                 let param: StructuralParamDesc = params[param_index];
                 match param.place_id == target_place {
                     false -> dst_param_is_exclusive(params, target_place, param_index + 1u64),
-                    true ->
-                        param.access == ACCESS_MUTABLE_BORROW || param.access == ACCESS_WRITE_ONLY_BORROW || param.access == ACCESS_OWNED || param.view_access_kind == VIEW_MUTABLE_OR_WRITE_ONLY
+                    true -> structural_param_is_exclusive(param)
                 }
             }
         }
