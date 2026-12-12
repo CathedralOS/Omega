@@ -175,16 +175,20 @@ pub(in crate::names) fn assign_machine_symbols(
             });
         }
 
-        if let Some((owner, _)) = owner {
+        if let Some((owner, _)) = owner
+            && !owner.type_parameters.is_empty()
+        {
             local_type_parameters = crate::names::scopes::declaration_type_scope(
                 &local_type_parameters,
                 data_type_parameters.span_or_empty(owner.type_parameters),
             );
         }
 
-        local_type_parameters.extend(crate::names::scopes::evidence_type_parameters(
-            &machine.conformance_bounds,
-        ));
+        if !machine.conformance_bounds.is_empty() {
+            local_type_parameters.extend(crate::names::scopes::evidence_type_parameters(
+                &machine.conformance_bounds,
+            ));
+        }
 
         SignatureSymbolTables {
             symbols,
@@ -277,15 +281,16 @@ pub(in crate::names) fn assign_machine_symbols(
                         requirement.source_span(),
                     )
                     .unwrap_or_else(SymbolHandle::invalid);
-                let requirement_family = !matches!(
-                    symbols.lookup_signature_free_top_level_from_source_matching(
-                        &path,
-                        &[SymbolKind::Machine],
-                        requirement.source_span(),
-                        |candidate| top_level_requirement_symbols.contains(&candidate),
-                    ),
-                    crate::source_symbols::SymbolLookup::NotFound
-                );
+                let requirement_family = !top_level_requirement_symbols.is_empty()
+                    && !matches!(
+                        symbols.lookup_signature_free_top_level_from_source_matching(
+                            &path,
+                            &[SymbolKind::Machine],
+                            requirement.source_span(),
+                            |candidate| top_level_requirement_symbols.contains(&candidate),
+                        ),
+                        crate::source_symbols::SymbolLookup::NotFound
+                    );
                 (path, symbol, requirement, requirement_family)
             });
             let target_is_trait = match exact_requirement {
@@ -363,30 +368,32 @@ pub(in crate::names) fn assign_machine_symbols(
                     false
                 }
             };
-            assign_type_reference_argument_symbols_with_constraints(
-                symbols,
-                child_type_references,
-                type_constraints,
-                &local_type_parameters,
-                conformance.arguments,
-            );
-            assign_packed_trait_slot_arguments(
-                symbols,
-                child_type_references,
-                &local_type_parameters,
-                conformance.symbol,
-                conformance.arguments,
-                &trait_slots.slots,
-                SLOT_FLAG_IMPLEMENTATION,
-            );
-            crate::names::type_references::assign_type_argument_value_expression_symbols(
-                symbols,
-                &expression_scope,
-                conformance.symbol,
-                expression_table,
-                child_type_references,
-                conformance.arguments,
-            );
+            if !conformance.arguments.is_empty() {
+                assign_type_reference_argument_symbols_with_constraints(
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    &local_type_parameters,
+                    conformance.arguments,
+                );
+                assign_packed_trait_slot_arguments(
+                    symbols,
+                    child_type_references,
+                    &local_type_parameters,
+                    conformance.symbol,
+                    conformance.arguments,
+                    &trait_slots.slots,
+                    SLOT_FLAG_IMPLEMENTATION,
+                );
+                crate::names::type_references::assign_type_argument_value_expression_symbols(
+                    symbols,
+                    &expression_scope,
+                    conformance.symbol,
+                    expression_table,
+                    child_type_references,
+                    conformance.arguments,
+                );
+            }
             if conformance.via_expression.is_valid() {
                 assign_expression_table_symbols(
                     symbols,
@@ -398,7 +405,7 @@ pub(in crate::names) fn assign_machine_symbols(
                     conformance.via_expression,
                 );
             }
-            if target_is_trait {
+            if target_is_trait && !conformance.arguments.is_empty() {
                 assign_packed_trait_slot_arguments(
                     symbols,
                     child_type_references,
@@ -411,14 +418,16 @@ pub(in crate::names) fn assign_machine_symbols(
             }
         }
 
-        crate::names::top_level::assign_conformance_bound_symbols(
-            symbols,
-            child_type_references,
-            type_constraints,
-            &local_type_parameters,
-            &mut machine.conformance_bounds,
-            trait_slots,
-        );
+        if !machine.conformance_bounds.is_empty() {
+            crate::names::top_level::assign_conformance_bound_symbols(
+                symbols,
+                child_type_references,
+                type_constraints,
+                &local_type_parameters,
+                &mut machine.conformance_bounds,
+                trait_slots,
+            );
+        }
 
         for state in machine_state_handles
             .span_or_empty(machine.states)
@@ -481,41 +490,35 @@ pub(in crate::names) fn assign_machine_symbols(
         if templates.len() > 1 && !templates.is_sorted_by_key(|(key, _)| *key) {
             templates.sort_by_key(|(key, _)| *key);
         }
-        let origins = machines
-            .iter()
-            .map(|machine| {
-                let origin = &machine.generic_data_origin;
-                if !origin.template_source.is_source_backed() {
-                    return None;
-                }
-                let key = span_key(origin.template_source.source_span());
-                let position = templates.partition_point(|(candidate, _)| *candidate < key);
-                let first = templates.get(position).filter(|(candidate, _)| *candidate == key);
-                let duplicate = templates
-                    .get(position + 1)
-                    .is_some_and(|(candidate, _)| *candidate == key);
-                match (first, duplicate) {
-                    (Some(&(_, template)), false) => Some((template, machine.attached_data_symbol)),
-                    _ => {
-                        diagnostics.push(
-                            Diagnostic::error(
-                                "internal compiler error: generic-data method does not map to a unique template declaration",
-                            )
-                            .with_source_span(origin.template_source.source_span())
-                            .with_refusal_kind(
-                                diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                            ),
-                        );
-                        None
-                    }
-                }
-            })
-            .collect::<Vec<_>>();
-        let mut origins = origins.into_iter();
         machines.for_each_mut(|machine| {
-            if let Some((template, owner)) = origins.next().flatten() {
-                machine.generic_data_origin.template = template;
-                machine.generic_data_origin.closed_owner = owner;
+            let origin = &machine.generic_data_origin;
+            if !origin.template_source.is_source_backed() {
+                return;
+            }
+            let key = span_key(origin.template_source.source_span());
+            let position = templates.partition_point(|(candidate, _)| *candidate < key);
+            let first = templates
+                .get(position)
+                .filter(|(candidate, _)| *candidate == key);
+            let duplicate = templates
+                .get(position + 1)
+                .is_some_and(|(candidate, _)| *candidate == key);
+            match (first, duplicate) {
+                (Some(&(_, template)), false) => {
+                    machine.generic_data_origin.template = template;
+                    machine.generic_data_origin.closed_owner = machine.attached_data_symbol;
+                }
+                _ => {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "internal compiler error: generic-data method does not map to a unique template declaration",
+                        )
+                        .with_source_span(origin.template_source.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                    );
+                }
             }
         });
     }
