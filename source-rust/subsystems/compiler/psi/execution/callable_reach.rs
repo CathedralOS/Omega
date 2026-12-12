@@ -88,8 +88,10 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
     if values.windows(2).all(|pair| pair[0] < pair[1]) {
         if incoming.len() == 1 {
             let item = incoming.pop().unwrap();
-            if let Err(pos) = values.binary_search(&item) {
-                values.insert(pos, item);
+            if values.last().is_none_or(|last| *last < item) {
+                values.push(item);
+            } else if let Err(insert_index) = values.binary_search(&item) {
+                values.insert(insert_index, item);
             }
             return;
         }

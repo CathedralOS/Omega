@@ -140,11 +140,19 @@ fn contains_membership(
 ) -> Result<bool, CodecError> {
     let has_field_qualifications = !module.types.scalar_qualifications.fields.is_empty();
     let mut pending = vec![root];
-    let mut visited = Vec::new();
+    let mut visited: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
     while let Some(current) = pending.pop() {
-        match visited.binary_search(&current) {
-            Ok(_) => continue,
-            Err(slot) => visited.insert(slot, current),
+        if let Some(&last) = visited.last() {
+            match last.cmp(&current) {
+                std::cmp::Ordering::Less => visited.push(current),
+                std::cmp::Ordering::Equal => continue,
+                std::cmp::Ordering::Greater => match visited.binary_search(&current) {
+                    Ok(_) => continue,
+                    Err(insert_index) => visited.insert(insert_index, current),
+                },
+            }
+        } else {
+            visited.push(current);
         }
         let declaration =
             module
