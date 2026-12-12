@@ -118,17 +118,18 @@ machine inc_counter(
 machine all_hex_in_slice64(
     buf: @[u8; 64],
     idx: u64,
-    rem: u64
+    end: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end
+    terminates by end - idx
 {
-    transition (rem == 0u64) {
+    transition (idx == end) {
         true -> true,
         false -> {
             transition (idx < 64u64) {
                 true -> {
                     transition (is_ascii_hex(buf[idx])) {
-                        true -> all_hex_in_slice64(buf, idx + 1u64, rem - 1u64),
+                        true -> all_hex_in_slice64(buf, idx + 1u64, end),
                         false -> false
                     }
                 },
@@ -142,11 +143,12 @@ machine all_hex_in_slice80(
     buf: @[u8; 80],
     start: u64,
     idx: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64) {
+    transition (idx == len) {
         true -> true,
         false -> {
             transition (start <= 80u64 && idx < 80u64) {
@@ -155,7 +157,7 @@ machine all_hex_in_slice80(
                     transition (pos < 80u64) {
                         true -> {
                             transition (is_ascii_hex(buf[pos])) {
-                                true -> all_hex_in_slice80(buf, start, idx + 1u64, rem - 1u64),
+                                true -> all_hex_in_slice80(buf, start, idx + 1u64, len),
                                 false -> false
                             }
                         },
@@ -223,17 +225,18 @@ machine eq_ignore_ascii_case_loop(
     a: @[u8; 64],
     b: @[u8; 64],
     idx: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64) {
+    transition (idx == len) {
         true -> true,
         false -> {
             transition (idx < 64u64) {
                 true -> {
                     transition (ascii_lower(a[idx]) == ascii_lower(b[idx])) {
-                        true -> eq_ignore_ascii_case_loop(a, b, idx + 1u64, rem - 1u64),
+                        true -> eq_ignore_ascii_case_loop(a, b, idx + 1u64, len),
                         false -> false
                     }
                 },
@@ -271,17 +274,17 @@ public machine verify_exact_git_revision(
 machine find_newline_loop(
     payload: @[u8; 80],
     len: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64 || idx >= len || idx >= 80u64) {
+    transition (idx >= len || idx >= 80u64) {
         true -> len,
         false -> {
             transition (payload[idx] == 10u8) {
                 true -> idx,
-                false -> find_newline_loop(payload, len, idx + 1u64, rem - 1u64)
+                false -> find_newline_loop(payload, len, idx + 1u64)
             }
         }
     }
@@ -308,11 +311,12 @@ machine eq_exact_80_64_loop(
     a_start: u64,
     b: @[u8; 64],
     idx: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64) {
+    transition (idx == len) {
         true -> true,
         false -> {
             transition (a_start <= 80u64 && idx < 64u64) {
@@ -321,7 +325,7 @@ machine eq_exact_80_64_loop(
                     transition (a_pos < 80u64) {
                         true -> {
                             transition (a[a_pos] == b[idx]) {
-                                true -> eq_exact_80_64_loop(a, a_start, b, idx + 1u64, rem - 1u64),
+                                true -> eq_exact_80_64_loop(a, a_start, b, idx + 1u64, len),
                                 false -> false
                             }
                         },
@@ -412,7 +416,7 @@ public machine validate_commit_payload_header(
                         tree_oid_len: 0u64
                     },
                 false -> {
-                    let first_line_len: u64 = find_newline_loop(payload, payload_len, 0u64, 80u64);
+                    let first_line_len: u64 = find_newline_loop(payload, payload_len, 0u64);
                     transition (first_line_len >= 5u64 && has_tree_prefix(payload, first_line_len)) {
                         false -> CommitHeaderResult {
                                 err: COMMIT_ERR_MISSING_TREE_PREFIX,
@@ -541,12 +545,12 @@ machine lower_bound_loop(
     slots: @[DirectorySlot; 8],
     key: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    hi: u64
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    terminates by hi - lo
 {
-    transition (rem == 0u64 || lo >= hi) {
+    transition (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -554,8 +558,18 @@ machine lower_bound_loop(
                 true -> {
                     let mid_key: u64 = slots[mid].key;
                     transition (mid_key < key) {
-                        true -> lower_bound_loop(slots, key, mid + 1u64, hi, rem - 1u64),
-                        false -> lower_bound_loop(slots, key, lo, mid, rem - 1u64)
+                        true -> {
+                            transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
+                                true -> lower_bound_loop(slots, key, mid + 1u64, hi),
+                                false -> lo
+                            }
+                        },
+                        false -> {
+                            transition (mid >= lo && mid - lo < hi - lo) {
+                                true -> lower_bound_loop(slots, key, lo, mid),
+                                false -> lo
+                            }
+                        }
                     }
                 },
                 false -> lo
@@ -567,16 +581,15 @@ machine lower_bound_loop(
 machine shift_right_loop(
     slots: @mutable [DirectorySlot; 8],
     pos: u64,
-    cur: u64,
-    rem: u64
+    cur: u64
 )
-    terminates by rem
+    terminates by cur
 {
-    transition (rem > 0u64 && cur > pos && cur < 8u64) {
+    transition (cur > pos && cur < 8u64) {
         true -> {
             let prev: u64 = cur - 1u64;
             slots[cur] = slots[prev];
-            shift_right_loop(slots, pos, prev, rem - 1u64)
+            shift_right_loop(slots, pos, prev)
         },
         false -> {
         }
@@ -656,7 +669,7 @@ public machine insert_directory_entry(
                             InsertOutcome { err: AUTH_OK, table: updated, found_index: idx }
                         },
                         false -> {
-                            let pos: u64 = lower_bound_loop(@table.slots, key, 0u64, table.len, 8u64);
+                            let pos: u64 = lower_bound_loop(@table.slots, key, 0u64, table.len);
                             let is_dup: bool = slot_matches_key(@table.slots, table.len, pos, key);
                             transition (is_dup) {
                                 true ->
@@ -673,7 +686,7 @@ public machine insert_directory_entry(
                                     },
                                 false -> {
                                     mutable next_slots: [DirectorySlot; 8] = table.slots;
-                                    shift_right_loop(@mutable next_slots, pos, table.len, 8u64);
+                                    shift_right_loop(@mutable next_slots, pos, table.len);
                                     let clamped_pos: u64 = pos & 7u64;
                                     next_slots[clamped_pos] = DirectorySlot { key: key, is_tree: is_tree };
                                     let updated: DirectoryTable = DirectoryTable {
@@ -722,7 +735,7 @@ public machine resolve_parent_directory(
             }
         },
         false -> {
-            let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len, 8u64);
+            let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len);
             let updated: DirectoryTable = DirectoryTable {
                 slots: table.slots,
                 len: table.len,

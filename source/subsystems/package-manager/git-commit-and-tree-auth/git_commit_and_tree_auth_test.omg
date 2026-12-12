@@ -98,14 +98,15 @@ machine fill_hex64_loop(
     buf: @mutable [u8; 64],
     ch: u8,
     idx: u64,
-    rem: u64
+    end: u64
 )
-    terminates by rem
+    requires idx <= end
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < 64u64) {
+    transition (idx < end && idx < 64u64) {
         true -> {
             buf[idx] = ch;
-            fill_hex64_loop(buf, ch, idx + 1u64, rem - 1u64)
+            fill_hex64_loop(buf, ch, idx + 1u64, end)
         },
         false -> {
         }
@@ -216,7 +217,11 @@ machine make_commit_payload(
             buf[4u64] = 32u8; // ' '
         }
     };
-    fill_payload_oid_loop(@mutable buf, oid_ch, 5u64, oid_len);
+    let capped_oid_len: u64 = match oid_len > 75u64 {
+        true -> 75u64,
+        false -> oid_len
+    };
+    fill_payload_oid_loop(@mutable buf, oid_ch, 5u64, 5u64 + capped_oid_len);
     match (with_newline && oid_len <= 64u64) {
         true -> {
             let nl_pos: u64 = 5u64 + oid_len;
@@ -232,14 +237,15 @@ machine fill_payload_oid_loop(
     buf: @mutable [u8; 80],
     ch: u8,
     idx: u64,
-    rem: u64
+    end: u64
 )
-    terminates by rem
+    requires idx <= end
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < 80u64) {
+    transition (idx < end && idx < 80u64) {
         true -> {
             buf[idx] = ch;
-            fill_payload_oid_loop(buf, ch, idx + 1u64, rem - 1u64)
+            fill_payload_oid_loop(buf, ch, idx + 1u64, end)
         },
         false -> {
         }
