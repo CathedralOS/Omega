@@ -57,6 +57,111 @@ machine dep_strictly_less(
     }
 }
 
+machine candidates_sorted_by_boundary(
+    cands: @[ProviderCandidate],
+    idx: u64,
+    cand_count: u64
+) -> bool
+    requires idx >= 1u64 && idx <= cand_count && cand_count <= cands.length
+    terminates by cand_count - idx
+{
+    transition idx < cand_count {
+        true ->
+            match cands[idx - 1u64].boundary_id <= cands[idx].boundary_id {
+                true -> candidates_sorted_by_boundary(cands, idx + 1u64, cand_count),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine lower_bound_candidate_boundary(
+    cands: @[ProviderCandidate],
+    cand_count: u64,
+    boundary_id: u64
+) -> u64
+    requires cand_count <= cands.length
+    ensures result <= cand_count
+{
+    match cand_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match boundary_id <= cands[0u64].boundary_id {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = cand_count - 1u64;
+                    match boundary_id > cands[last_index].boundary_id {
+                        true -> cand_count,
+                        false ->
+                            match last_index == 1u64 {
+                                true -> 1u64,
+                                false -> bsearch(cands, cand_count, boundary_id, 1u64, last_index)
+                            }
+                    }
+                }
+            }
+    }
+
+    machine bsearch(
+        cands: @[ProviderCandidate],
+        cand_count: u64,
+        boundary_id: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires cand_count <= cands.length && lo <= cand_count && span <= cand_count - lo
+        ensures result <= cand_count
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= cand_count - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match cands[mid].boundary_id < boundary_id {
+                            true -> bsearch(cands, cand_count, boundary_id, mid + 1u64, rem - 1u64),
+                            false -> bsearch(cands, cand_count, boundary_id, lo, half)
+                        }
+                    },
+                    false -> lo
+                }
+            },
+            false -> lo
+        }
+    }
+}
+
+machine count_matching_candidates_sorted_loop(
+    dep: FoldedDep,
+    cands: @[ProviderCandidate],
+    idx: u64,
+    cand_count: u64,
+    acc: u64
+) -> u64
+    requires cand_count <= cands.length
+    requires idx <= cand_count
+    terminates by cand_count - idx
+{
+    transition idx >= cand_count || acc >= 2u64 {
+        true -> acc,
+        false -> {
+            let c: ProviderCandidate = cands[idx];
+            match c.boundary_id != dep.boundary_id {
+                true -> acc,
+                false -> {
+                    let m: bool = c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
+                    match m {
+                        true -> count_matching_candidates_sorted_loop(dep, cands, idx + 1u64, cand_count, acc + 1u64),
+                        false -> count_matching_candidates_sorted_loop(dep, cands, idx + 1u64, cand_count, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine count_matching_candidates_loop(
     dep: FoldedDep,
     cands: @[ProviderCandidate],
@@ -99,7 +204,8 @@ machine validate_deps_loop(
     dep_count: u64,
     req_non_empty: @[u8],
     cands: @[ProviderCandidate],
-    cand_count: u64
+    cand_count: u64,
+    cands_sorted: bool
 ) -> u8
     requires dep_count <= deps.length
     requires cand_count <= cands.length
@@ -123,13 +229,19 @@ machine validate_deps_loop(
                         false -> {
                             transition dep.has_candidate {
                                 true -> {
-                                    let matches: u64 = count_matching_candidates_loop(dep, cands, 0u64, cand_count, 0u64);
+                                    let matches: u64 = match cands_sorted {
+                                        true -> {
+                                            let start: u64 = lower_bound_candidate_boundary(cands, cand_count, dep.boundary_id);
+                                            count_matching_candidates_sorted_loop(dep, cands, start, cand_count, 0u64)
+                                        },
+                                        false -> count_matching_candidates_loop(dep, cands, 0u64, cand_count, 0u64)
+                                    };
                                     transition matches != 1u64 {
                                         true -> FC_ERR_BAD_CANDIDATE,
-                                        false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count)
+                                        false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
                                     }
                                 },
-                                false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count)
+                                false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
                             }
                         }
                     }
@@ -161,7 +273,10 @@ public machine validate_folded_constant_closure(
         false -> {
             transition !has_target || target_id == 0u64 {
                 true -> FC_ERR_DEPS_NO_TARGET,
-                false -> validate_deps_loop(deps, 0u64, dep_count, req_non_empty, cands, cand_count)
+                false -> {
+                    let cands_sorted: bool = cand_count <= 1u64 || candidates_sorted_by_boundary(cands, 1u64, cand_count);
+                    validate_deps_loop(deps, 0u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
+                }
             }
         }
     }

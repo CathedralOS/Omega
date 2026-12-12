@@ -72,6 +72,62 @@ machine bsearch_type_id(
     }
 }
 
+machine find_type_id_sorted(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    id: u64
+) -> u64
+    requires types_len <= types.length
+{
+    match types_len == 0u64 {
+        true -> types.length,
+        false ->
+            match id > 0u64 {
+                true -> {
+                    let probe: u64 = id - 1u64;
+                    match probe < types_len && types[probe].id == id {
+                        true -> probe,
+                        false -> find_type_id_bounded(types, types_len, id)
+                    }
+                },
+                false -> find_type_id_bounded(types, types_len, id)
+            }
+    }
+
+    machine find_type_id_bounded(
+        types: @[StructuralTypeRow],
+        types_len: u64,
+        id: u64
+    ) -> u64
+        requires types_len > 0u64 && types_len <= types.length
+    {
+        let first: u64 = types[0u64].id;
+        match id <= first {
+            true ->
+                match id == first {
+                    true -> 0u64,
+                    false -> types.length
+                },
+            false -> {
+                let last_index: u64 = types_len - 1u64;
+                let last: u64 = types[last_index].id;
+                match id >= last {
+                    true ->
+                        match id == last {
+                            true -> last_index,
+                            false -> types.length
+                        },
+                    false ->
+                        match last_index <= 1u64 {
+                            true -> types.length,
+                            false -> bsearch_type_id(types, 1u64, last_index, id)
+                        }
+                }
+            }
+        }
+    }
+}
+
 machine plan_opaque_step(
     types: @[StructuralTypeRow],
     types_len: u64,
@@ -92,7 +148,7 @@ machine plan_opaque_step(
         true -> OPAQUE_OK,
         false -> {
             let target_id: u64 = opaque_ids[opaque_index];
-            let found: u64 = bsearch_type_id(types, 0u64, types_len, target_id);
+            let found: u64 = find_type_id_sorted(types, types_len, target_id);
             transition found < types_len {
                 false -> OPAQUE_ERR_MISSING_DECL,
                 true -> {

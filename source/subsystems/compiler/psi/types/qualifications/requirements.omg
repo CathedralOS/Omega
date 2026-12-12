@@ -488,6 +488,24 @@ machine collect_content_independent_step(
     }
 }
 
+machine rows_ids_strictly_ascending(
+    rows: @[|q|::StructuralDomainDecl],
+    idx: u64,
+    domain_count: u64
+) -> bool
+    requires idx >= 1u64 && idx <= domain_count && domain_count <= rows.length
+    terminates by domain_count - idx
+{
+    transition idx < domain_count {
+        true ->
+            match rows[idx - 1u64].id < rows[idx].id {
+                true -> rows_ids_strictly_ascending(rows, idx + 1u64, domain_count),
+                false -> false
+            },
+        false -> true
+    }
+}
+
 // Mirrors `StructuralDomainDeclaration::content_independent_memberships`.
 public machine content_independent_memberships(
     rows: @[|q|::StructuralDomainDecl],
@@ -497,13 +515,16 @@ public machine content_independent_memberships(
 ) -> u64
     requires domain_count <= rows.length
 {
-    transition domain_count == 0u64 {
+    match domain_count == 0u64 {
         true -> 0u64,
-        false -> {
-            transition has_dup_id_outer(rows, 0u64, domain_count) {
-                true -> 0u64,
-                false -> collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64)
+        false ->
+            match domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count) {
+                true -> collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64),
+                false ->
+                    match has_dup_id_outer(rows, 0u64, domain_count) {
+                        true -> 0u64,
+                        false -> collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64)
+                    }
             }
-        }
     }
 }
