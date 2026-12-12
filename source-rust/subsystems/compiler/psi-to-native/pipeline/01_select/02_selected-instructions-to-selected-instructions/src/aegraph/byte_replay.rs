@@ -741,6 +741,7 @@ fn compare_production_traces() {
     let mut correspondence = [0usize; 3];
     let mut proof_tokens = [0usize; 3];
     let mut conditional = 0usize;
+    let mut transfers = 0usize;
     let mut packed = 0usize;
     let mut rejected = 0usize;
     for path in std::env::split_paths(&traces) {
@@ -766,6 +767,7 @@ fn compare_production_traces() {
         }
         let [checked, unsupported] = coverage.correspondence;
         conditional += coverage.conditional;
+        transfers += coverage.transfers;
         packed += coverage.packed;
         proof_tokens[0] += coverage.proof_tokens[0];
         proof_tokens[1] += coverage.proof_tokens[1];
@@ -784,7 +786,7 @@ fn compare_production_traces() {
         input - retained
     );
     eprintln!(
-        "DAG correspondence checked={checked} scalar={} packed={packed} unsupported={unsupported} rejected={rejected} missing={missing} of_unsupported_need_entry_range={conditional}",
+        "DAG correspondence checked={checked} scalar={} packed={packed} unsupported={unsupported} rejected={rejected} missing={missing} of_unsupported_need_entry_range={conditional} of_checked_authorized_transfers={transfers}",
         checked - packed
     );
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();

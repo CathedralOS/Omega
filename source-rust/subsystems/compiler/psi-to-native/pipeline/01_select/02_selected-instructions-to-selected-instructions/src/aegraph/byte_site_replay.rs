@@ -10,6 +10,7 @@ pub(super) struct Coverage {
     pub(super) correspondence: [usize; 2],
     pub(super) proof_tokens: [usize; 3],
     pub(super) conditional: usize,
+    pub(super) transfers: usize,
     pub(super) packed: usize,
     legacy: bool,
     serials: Vec<usize>,
@@ -271,7 +272,7 @@ impl Coverage {
             let mut verdict = Ok(());
             let observation = fields.next().unwrap();
             let observation = if line.starts_with("DAGBYTES4 ") {
-                use super::byte_replay::correspondence::{Failure, Premises, verify};
+                use super::byte_replay::correspondence::{Failure, Premises, transfers, verify};
                 let (witness, region) = observation.split_once(' ').expect("missing witness");
                 let index = self
                     .pending
@@ -302,6 +303,12 @@ impl Coverage {
                         self.proof_tokens[0] += input;
                         self.proof_tokens[1] += retained;
                         self.proof_tokens[2] += commuted;
+                    }
+                    Err(Failure::Invalid("distinct external operands"))
+                        if transfers::verify(witness, span.width, region, &premises).is_ok() =>
+                    {
+                        self.transfers += 1;
+                        self.correspondence[0] += 1;
                     }
                     Err(Failure::Unsupported) => self.correspondence[1] += 1,
                     Err(Failure::Invalid(_))
