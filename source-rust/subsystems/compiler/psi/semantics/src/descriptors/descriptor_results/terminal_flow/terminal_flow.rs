@@ -335,6 +335,21 @@ fn adapt_flow(
                 matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
                     .then(|| DescriptorLocation::whole(result.place))
             })
+            // Owned parameters and block arrivals also have independent
+            // inline storage. A borrowed parameter still names its lender.
+            .chain(
+                machine
+                    .structural_parameters
+                    .iter()
+                    .chain(
+                        machine
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.structural_parameters),
+                    )
+                    .filter(|parameter| parameter.access == StructuralAccess::Owned)
+                    .map(|parameter| DescriptorLocation::whole(parameter.place)),
+            )
             .collect(),
     );
     let private_tags = super::private_parameters::PrivateLocations::new(
