@@ -38,38 +38,44 @@ pub(super) fn extend_symbol_table(
 ) {
     let has_sources = true;
     let mut extension = std::mem::take(&mut program.symbols)
-        .begin_extension(Some(sources.clone()), source_scoped_top_level_bindings);
+        .begin_extension(Some(sources), source_scoped_top_level_bindings);
 
     macro_rules! extend_root_family {
         ($roster:ident, $kind:ident, $insert:path $(, $evidence:expr)*) => {
             for index in roots.$roster..program.$roster.len() {
-                let definition = program.$roster[index].clone();
-                let symbol = extension.insert_top_level([symbol_seed(
-                    SymbolKind::$kind,
-                    &definition.name,
-                    has_sources,
-                )])[0];
-                $insert(&mut extension $(, $evidence)*, program, symbol, &definition, has_sources);
+                let symbol = {
+                    let definition = &program.$roster[index];
+                    let symbol = extension.insert_top_level([symbol_seed(
+                        SymbolKind::$kind,
+                        &definition.name,
+                        has_sources,
+                    )])[0];
+                    $insert(&mut extension $(, $evidence)*, program, symbol, definition, has_sources);
+                    symbol
+                };
                 program.$roster[index].symbol = symbol;
             }
         };
     }
     extend_root_family!(domain_definitions, Domain, insert_domain_symbol_children);
     for index in roots.data_definitions..program.data_definitions.len() {
-        let definition = program.data_definitions[index].clone();
-        let symbol = extension.insert_top_level([symbol_seed(
-            SymbolKind::Data,
-            &definition.name,
-            has_sources,
-        )])[0];
-        insert_data_symbol_children(
-            &mut extension,
-            evidence,
-            program,
-            symbol,
-            &definition,
-            has_sources,
-        );
+        let symbol = {
+            let definition = &program.data_definitions[index];
+            let symbol = extension.insert_top_level([symbol_seed(
+                SymbolKind::Data,
+                &definition.name,
+                has_sources,
+            )])[0];
+            insert_data_symbol_children(
+                &mut extension,
+                evidence,
+                program,
+                symbol,
+                definition,
+                has_sources,
+            );
+            symbol
+        };
         program.data_definitions.set_symbol(index, symbol);
     }
     extend_root_family!(
@@ -79,29 +85,36 @@ pub(super) fn extend_symbol_table(
         evidence
     );
     for index in roots.conformances..program.conformances.len() {
-        let conformance = program.conformances[index].clone();
-        let Some(alias) = &conformance.alias else {
-            continue;
+        let symbol = {
+            let conformance = &program.conformances[index];
+            let Some(alias) = &conformance.alias else {
+                continue;
+            };
+            let symbol = extension.insert_top_level([symbol_seed(
+                SymbolKind::Conformance,
+                alias,
+                has_sources,
+            )])[0];
+            insert_conformance_symbol_children(
+                &mut extension,
+                evidence,
+                program,
+                symbol,
+                conformance,
+                has_sources,
+            );
+            symbol
         };
-        let symbol =
-            extension.insert_top_level([symbol_seed(SymbolKind::Conformance, alias, has_sources)])
-                [0];
-        insert_conformance_symbol_children(
-            &mut extension,
-            evidence,
-            program,
-            symbol,
-            &conformance,
-            has_sources,
-        );
         program.conformances[index].symbol = symbol;
     }
     for index in roots.machines..program.machines.len() {
-        let machine = program.machines[index].clone();
-        if machine.lexical_parent.is_valid() {
-            continue;
-        }
-        let symbol = extension.insert_top_level([machine_symbol_seed(&machine, has_sources)])[0];
+        let symbol = {
+            let machine = &program.machines[index];
+            if machine.lexical_parent.is_valid() {
+                continue;
+            }
+            extension.insert_top_level([machine_symbol_seed(machine, has_sources)])[0]
+        };
         program.machines.set_symbol(index, symbol);
     }
     extend_root_family!(
@@ -115,23 +128,25 @@ pub(super) fn extend_symbol_table(
         insert_mathematical_symbol_children
     );
     for index in roots.measures..program.measures.len() {
-        let measure = program.measures[index].clone();
-        let name = measure_symbol_name(program, &measure);
-        let symbol = extension.insert_top_level([measure_symbol_seed(
-            program,
-            &measure,
-            &name,
-            has_sources,
-        )])[0];
-        insert_measure_symbol_children(&mut extension, symbol, &measure, has_sources);
+        let symbol = {
+            let measure = &program.measures[index];
+            let name = measure_symbol_name(program, measure);
+            let symbol = extension.insert_top_level([measure_symbol_seed(
+                program,
+                measure,
+                &name,
+                has_sources,
+            )])[0];
+            insert_measure_symbol_children(&mut extension, symbol, measure, has_sources);
+            symbol
+        };
         program.measures[index].symbol = symbol;
     }
     extend_root_family!(traits, Trait, insert_trait_symbol_children, evidence);
     for index in roots.wire_schemas..program.wire_schemas.len() {
-        let schema = program.wire_schemas[index].clone();
         let symbol = extension.insert_top_level([symbol_seed(
             SymbolKind::WireSchema,
-            &schema.name,
+            &program.wire_schemas[index].name,
             has_sources,
         )])[0];
         program.wire_schemas[index].symbol = symbol;
@@ -167,7 +182,7 @@ pub(super) fn build_symbol_table(
         .map(|measure| measure_symbol_name(program, measure))
         .collect::<Vec<_>>();
     let mut builder = SymbolTableBuilder::with_sources_and_top_level_bindings(
-        sources.clone(),
+        sources,
         source_scoped_top_level_bindings,
     );
     let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
@@ -334,26 +349,31 @@ pub(super) fn insert_selected_machine_children(
     first_machine: usize,
     has_sources: bool,
 ) -> SymbolTable {
-    let mut extension = table.begin_extension(sources.clone(), Vec::new());
+    let mut extension = table.begin_extension(sources, Vec::new());
     for index in first_machine..program.machines.len() {
-        let machine = program.machines[index].clone();
-        let symbol = if machine.lexical_parent.is_valid() {
-            let parent = program.machines.get(machine.lexical_parent).symbol;
-            let children =
-                extension.append_children(parent, [machine_symbol_seed(&machine, has_sources)]);
-            program.machines.set_symbol(index, children.start());
-            children.start()
-        } else {
-            machine.symbol
+        let (needs_set, symbol) = {
+            let machine = &program.machines[index];
+            let (needs_set, symbol) = if machine.lexical_parent.is_valid() {
+                let parent = program.machines.get(machine.lexical_parent).symbol;
+                let children =
+                    extension.append_children(parent, [machine_symbol_seed(machine, has_sources)]);
+                (true, children.start())
+            } else {
+                (false, machine.symbol)
+            };
+            insert_machine_symbol_children(
+                &mut extension,
+                evidence,
+                program,
+                symbol,
+                machine,
+                has_sources,
+            );
+            (needs_set, symbol)
         };
-        insert_machine_symbol_children(
-            &mut extension,
-            evidence,
-            program,
-            symbol,
-            &machine,
-            has_sources,
-        );
+        if needs_set {
+            program.machines.set_symbol(index, symbol);
+        }
     }
     extension.finish()
 }
@@ -368,7 +388,7 @@ pub(super) fn append_runtime_callable_symbols(
         .runtime_callable_contracts
         .iter_from(start)
         .filter(|(_, contract)| !contract.signature.symbol.is_valid())
-        .map(|(handle, contract)| (handle, contract.signature.clone()))
+        .map(|(handle, _)| handle)
         .collect::<Vec<_>>();
     if pending.is_empty() {
         return Vec::new();
@@ -378,26 +398,34 @@ pub(super) fn append_runtime_callable_symbols(
     let has_sources = sources.is_some();
     let mut extension = std::mem::take(&mut program.symbols).begin_extension(sources, Vec::new());
     let mut evidence = Vec::new();
-    let mut appended = Vec::with_capacity(pending.len());
-    for (handle, signature) in pending {
-        let symbol = extension
-            .append_children(
-                root,
-                [symbol_seed(
-                    SymbolKind::CallableContract,
-                    &signature.name,
-                    has_sources,
-                )],
-            )
-            .start();
-        children::insert_callable_signature_children(
-            &mut extension,
-            &mut evidence,
-            program,
-            symbol,
-            &signature,
-            has_sources,
-        );
+    for &handle in &pending {
+        let symbol = {
+            let signature = &program
+                .tables
+                .declarations
+                .runtime_callable_contracts
+                .get(handle)
+                .signature;
+            let symbol = extension
+                .append_children(
+                    root,
+                    [symbol_seed(
+                        SymbolKind::CallableContract,
+                        &signature.name,
+                        has_sources,
+                    )],
+                )
+                .start();
+            children::insert_callable_signature_children(
+                &mut extension,
+                &mut evidence,
+                program,
+                symbol,
+                signature,
+                has_sources,
+            );
+            symbol
+        };
         program
             .tables
             .declarations
@@ -405,12 +433,11 @@ pub(super) fn append_runtime_callable_symbols(
             .get_mut(handle)
             .signature
             .symbol = symbol;
-        appended.push(handle);
     }
     let mut symbols = extension.finish();
     super::requirement_namespaces::install_evidence(program, &mut symbols, evidence);
     program.symbols = symbols;
-    appended
+    pending
 }
 
 /*
@@ -423,13 +450,10 @@ pub(super) fn append_body_symbols(
     program: &mut SymbolResolvedTrees,
     selected_machines: &[symbols::SymbolHandle],
 ) -> Result<bool, Vec<diagnostics::Diagnostic>> {
-    if selected_machines.iter().any(|selected| {
-        !selected.is_valid()
-            || !program
-                .machines
-                .iter()
-                .any(|machine| machine.symbol == *selected)
-    }) {
+    if selected_machines
+        .iter()
+        .any(|selected| !selected.is_valid() || program.machines.by_symbol(*selected).is_none())
+    {
         return Err(vec![
             diagnostics::Diagnostic::error(
                 "body symbol completion requires an existing machine declaration",
@@ -440,6 +464,7 @@ pub(super) fn append_body_symbols(
     let selected = crate::resolver::SelectedMachines::new(selected_machines);
     let has_sources = program.symbols.source_files().next().is_some();
     let mut new_states = Vec::new();
+    let mut graphs = Vec::new();
     let declarations = &mut program.tables.declarations;
     for machine in program.roots.machines.iter() {
         if !selected.contains(machine.symbol) {
@@ -481,19 +506,15 @@ pub(super) fn append_body_symbols(
                 .state_statements
                 .span_mut_or_empty(state.construction_statement_span());
             append_local_symbols(&mut program.symbols, state.symbol, statements);
-            let graphs: Vec<_> = statements
-                .iter()
-                .filter_map(|statement| {
-                    if let crate::source_resolved::statement::Statement::Assembly(handle) =
-                        statement
-                    {
-                        Some(*handle)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for handle in graphs {
+            graphs.clear();
+            graphs.extend(statements.iter().filter_map(|statement| {
+                if let crate::source_resolved::statement::Statement::Assembly(handle) = statement {
+                    Some(*handle)
+                } else {
+                    None
+                }
+            }));
+            for &handle in &graphs {
                 let graph = declarations.assembly_graphs.get(handle);
                 for block in declarations.assembly_blocks.span_or_empty(graph.blocks) {
                     append_local_symbols(

@@ -1,0 +1,188 @@
+/*
+    Stage 02 symbol-table extension planning, borrow-first cohort indexing,
+    pending runtime callable handle selection, assembly precheck, and package
+    opening validation (`names/symbol_table/symbol_table.rs`).
+*/
+
+public const ROOT_KIND_OTHER: u8 = 0u8;
+public const ROOT_KIND_CONFORMANCE: u8 = 1u8;
+public const ROOT_KIND_MACHINE: u8 = 2u8;
+
+public const EXT_SKIP_UNNAMED_CONFORMANCE: u8 = 0u8;
+public const EXT_INSERT_AND_BIND: u8 = 1u8;
+public const EXT_SKIP_NESTED_MACHINE: u8 = 2u8;
+
+public const OPENING_KEEP_EXISTING: u8 = 0u8;
+public const OPENING_BIND_OR_APPEND: u8 = 1u8;
+public const OPENING_ERR_DUPLICATE: u8 = 2u8;
+public const OPENING_ERR_WRONG_OWNER: u8 = 3u8;
+
+public data MachineChildInsertPlan [copy] {
+    parent_symbol: u32;
+    reuse_symbol: u32;
+    needs_symbol_writeback: bool;
+}
+
+/*
+    Classifies a declaration row during `extend_symbol_table` by borrowing the
+    roster entry directly instead of cloning the full declaration struct.
+*/
+public machine classify_root_extension_entry(
+    kind: u8,
+    has_alias: bool,
+    has_lexical_parent: bool
+) -> u8 {
+    match kind == ROOT_KIND_CONFORMANCE {
+        true ->
+            match has_alias {
+                true -> EXT_INSERT_AND_BIND,
+                false -> EXT_SKIP_UNNAMED_CONFORMANCE
+            },
+        false ->
+            match kind == ROOT_KIND_MACHINE {
+                true ->
+                    match has_lexical_parent {
+                        true -> EXT_SKIP_NESTED_MACHINE,
+                        false -> EXT_INSERT_AND_BIND
+                    },
+                false -> EXT_INSERT_AND_BIND
+            }
+    }
+}
+
+/*
+    Plans `insert_selected_machine_children` for a borrowed `Machine`: nested
+    machines append under their lexical parent and write back the allocated
+    symbol after child insertion, while top-level machines reuse their symbol.
+*/
+public machine plan_selected_machine_child_insert(
+    has_lexical_parent: bool,
+    parent_symbol: u32,
+    own_symbol: u32
+) -> MachineChildInsertPlan {
+    match has_lexical_parent {
+        true -> MachineChildInsertPlan {
+                parent_symbol: parent_symbol,
+                reuse_symbol: 0u32,
+                needs_symbol_writeback: true
+            },
+        false -> MachineChildInsertPlan {
+                parent_symbol: 0u32,
+                reuse_symbol: own_symbol,
+                needs_symbol_writeback: false
+            }
+    }
+}
+
+machine collect_pending_callable_step(
+    contract_has_valid_symbol: @[bool],
+    idx: u64,
+    out_indices: @mutable [u64],
+    written: u64
+) -> u64
+    requires contract_has_valid_symbol.length <= out_indices.length
+    requires idx <= contract_has_valid_symbol.length
+    requires written <= idx
+    terminates by contract_has_valid_symbol.length - idx
+{
+    match idx >= contract_has_valid_symbol.length {
+        true -> written,
+        false ->
+            match contract_has_valid_symbol[idx] {
+                true -> collect_pending_callable_step(contract_has_valid_symbol, idx + 1u64, out_indices, written),
+                false -> {
+                    out_indices[written] = idx;
+                    collect_pending_callable_step(contract_has_valid_symbol, idx + 1u64, out_indices, written + 1u64)
+                }
+            }
+    }
+}
+
+/*
+    Collects copy-only indices of runtime callable contracts from `start..len`
+    that still lack a symbol, avoiding cloning `StateSignature` payloads.
+*/
+public machine collect_pending_runtime_callable_handles(
+    contract_has_valid_symbol: @[bool],
+    start: u64,
+    out_indices: @mutable [u64]
+) -> u64
+    requires contract_has_valid_symbol.length <= out_indices.length
+    requires start <= contract_has_valid_symbol.length
+{
+    collect_pending_callable_step(contract_has_valid_symbol, start, out_indices, 0u64)
+}
+
+machine any_assembly_step(
+    stmt_is_assembly: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= stmt_is_assembly.length
+    terminates by stmt_is_assembly.length - idx
+{
+    match idx >= stmt_is_assembly.length {
+        true -> false,
+        false ->
+            match stmt_is_assembly[idx] {
+                true -> true,
+                false -> any_assembly_step(stmt_is_assembly, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Precheck gating assembly graph handle collection inside `append_body_symbols`.
+*/
+public machine state_has_assembly_graph(
+    stmt_is_assembly: @[bool]
+) -> bool {
+    any_assembly_step(stmt_is_assembly, 0u64)
+}
+
+machine contains_opening_hash_step(
+    prior_name_hashes: @[u64],
+    prior_len: u64,
+    name_hash: u64,
+    idx: u64
+) -> bool
+    requires prior_len <= prior_name_hashes.length
+    requires idx <= prior_len
+    terminates by prior_len - idx
+{
+    match idx >= prior_len {
+        true -> false,
+        false ->
+            match prior_name_hashes[idx] == name_hash {
+                true -> true,
+                false -> contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Validates a package opening entry in `bind_package_openings` against prior
+    sibling names and the owning binding symbol.
+*/
+public machine check_package_opening_binding(
+    prior_name_hashes: @[u64],
+    prior_len: u64,
+    name_hash: u64,
+    has_valid_symbol: bool,
+    symbol_parent: u32,
+    owner: u32
+) -> u8
+    requires prior_len <= prior_name_hashes.length
+{
+    match contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, 0u64) {
+        true -> OPENING_ERR_DUPLICATE,
+        false ->
+            match has_valid_symbol {
+                false -> OPENING_BIND_OR_APPEND,
+                true ->
+                    match symbol_parent == owner {
+                        true -> OPENING_KEEP_EXISTING,
+                        false -> OPENING_ERR_WRONG_OWNER
+                    }
+            }
+    }
+}
