@@ -43,7 +43,12 @@ machine OmegaScalarCompiler::sum_operand(@mutable self, state: i32, value: i32) 
 
 machine OmegaScalarCompiler::same_sum_operand(@mutable self, state: i32, a: i32, b: i32) -> i32 {
     let slot: i32 = self.sum_operand(state, a);
-    transition slot >= 0 { true -> return slot == self.sum_operand(state, b) _ -> return 0 }
+    transition slot >= 0 {
+        true -> return slot == self.sum_operand(state, b)
+        _ -> return (self.stable_predicate(state, a) == 1) &&
+            (self.stable_predicate(state, b) == 1) &&
+            ((self.same_unsigned_value(a, b) == 1) || (self.same_scalar_place(a, b) == 1))
+    }
 }
 
 // A comparison with the checked difference limit-b proves the relation
@@ -71,6 +76,14 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
     machine capacity(low: i32, high: i32) {
         transition self.value_kinds[high] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(low, self.parser.binary_expressions[self.value_payloads[high]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            _ -> return 0
+        }
+    }
+    machine word_difference(low: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(low, row)
             _ -> return 0
         }
     }
@@ -85,7 +98,7 @@ machine OmegaScalarCompiler::same_variable_addends(@mutable self, state: i32, a:
         ((self.same_sum_operand(state, a, y) == 1) && (self.same_sum_operand(state, b, x) == 1));
 }
 
-machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, a: i32, b: i32,
+machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, before: i32, a: i32, b: i32,
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
     let x: i32 = self.interval_literal(a);
     let y: i32 = self.interval_literal(b);
@@ -122,10 +135,18 @@ machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, a: i3
     }
     machine branch() {
         transition relation {
-            OmegaSumRelation::AtMost -> return self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0), guard, truth)
-            OmegaSumRelation::Strict -> return self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 1), guard, truth)
-            OmegaSumRelation::Equal -> return (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0), guard, truth) == 1) &&
-                (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 1, 0), guard, truth) == 1)
+            OmegaSumRelation::AtMost -> return ((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0), guard, truth) == 1)) ||
+                (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0)) == 1)
+            OmegaSumRelation::Strict -> return ((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 1), guard, truth) == 1)) ||
+                (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 1)) == 1)
+            OmegaSumRelation::Equal -> return (((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0), guard, truth) == 1)) ||
+                    (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0)) == 1)) &&
+                (((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 1, 0), guard, truth) == 1)) ||
+                    (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 1, 0)) == 1))
         }
     }
 }
@@ -191,7 +212,7 @@ machine OmegaScalarCompiler::variable_sum_fact(@mutable self, state: i32, query:
     }
 }
 
-machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32, left: i32,
+machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32, before: i32, left: i32,
     right: i32, strict: i32, guard: i32, truth: i32) -> i32 {
     let value: i32 = self.immutable_value_source(right);
     transition self.value_kinds[value] {
@@ -199,7 +220,7 @@ machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32,
         _ -> left_sum(self.immutable_value_source(left))
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
-        return self.prove_variable_sum(state, left, row.right, row.left, omega_sum_relation(strict), guard, truth);
+        return self.prove_variable_sum(state, before, left, row.right, row.left, omega_sum_relation(strict), guard, truth);
     }
     machine left_sum(lval: i32) {
         transition self.value_kinds[lval] {
@@ -216,7 +237,7 @@ machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32,
         }
     }
     machine prove_add(row: OmegaBinaryExpressionSyntax) {
-        transition self.prove_variable_sum(state, row.left, row.right, right, omega_sum_relation(strict), guard, truth) {
+        transition self.prove_variable_sum(state, before, row.left, row.right, right, omega_sum_relation(strict), guard, truth) {
             1 -> return 1
             _ -> fallback()
         }

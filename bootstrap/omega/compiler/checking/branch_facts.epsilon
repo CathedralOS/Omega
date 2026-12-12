@@ -974,7 +974,9 @@ machine OmegaScalarCompiler::match_result_meets_bound(
             OmegaMatchBound::Interval{minimum, maximum} ->
                 return self.result_bound_satisfies(callee, minimum, maximum)
             OmegaMatchBound::Word{low, high} ->
-                return (high == 0) && (low >= 0) && (self.result_bound_satisfies(callee, 0, low) == 1)
+                return (((self.result_bound_flags[callee] & 4) != 0) &&
+                        (omega_word_at_most(self.result_word_max_low[callee], self.result_word_max_high[callee], low, high) == 1)) ||
+                    ((high == 0) && (low >= 0) && (self.result_bound_satisfies(callee, 0, low) == 1))
             OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
                 return self.result_signed_bound_satisfies(callee, has_min, minimum, has_max, maximum)
             _ -> return 0

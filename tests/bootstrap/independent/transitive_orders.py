@@ -10107,6 +10107,181 @@ machine main() -> u8 {
     )
 
 
+def word_exit_value_order_field_sum_and_record_rank_cases():
+    pos_src = b"""const U32_MAX_U64: u64 = 4294967295u64;
+
+data PageRow [copy] {
+    live: u64;
+}
+
+data SpanHead [copy] {
+    a: u32;
+    b: u32;
+}
+
+data SpanInfo [copy] {
+    head: SpanHead;
+    count: u32;
+}
+
+machine scan_capped(rows: @[PageRow], idx: u64, acc: u64) -> u64
+    requires idx <= rows.length && acc <= U32_MAX_U64
+    ensures result <= U32_MAX_U64
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> acc,
+        true -> {
+            let r: PageRow = rows[idx];
+            match r.live <= U32_MAX_U64 - acc {
+                true -> scan_capped(rows, idx + 1u64, acc + r.live),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine use_capped(rows: @[PageRow]) -> u64
+    ensures result <= U32_MAX_U64
+{
+    scan_capped(rows, 0u64, 0u64)
+}
+
+machine has_slot(occ: @[bool], s: u64, e: u64) -> bool
+    requires s <= e && e <= occ.length
+{
+    s < e
+}
+
+machine check_widened_order(n: u64, occ: @[bool], raw: u32) -> u8
+    requires n <= 64u64 && occ.length == n
+{
+    match raw >= 1u32 && ((raw - 1u32) as u64) < n {
+        false -> 1u8,
+        true -> {
+            let slot_index: u64 = (raw - 1u32) as u64;
+            match has_slot(occ, 0u64, slot_index) || has_slot(occ, slot_index + 1u64, n) {
+                true -> 42u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+machine sum_rows_exact(rows: @[PageRow], idx: u64, acc: u64, expected: u64) -> bool
+    requires idx <= rows.length && acc <= expected
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> acc == expected,
+        true -> {
+            let r: PageRow = rows[idx];
+            match r.live <= expected - acc {
+                false -> false,
+                true -> sum_rows_exact(rows, idx + 1u64, acc + r.live, expected)
+            }
+        }
+    }
+}
+
+machine count_span_by_val(span: SpanInfo, off: u32, acc: u32) -> u32
+    requires off <= span.count && acc <= 100u32
+    terminates by span.count - off
+{
+    transition off < span.count && acc < 100u32 {
+        true -> count_span_by_val(span, off + 1u32, acc + 1u32),
+        _ -> acc
+    }
+}
+
+machine count_span_by_ref(span: @SpanInfo, off: u32, acc: u32) -> u32
+    requires off <= span.count && acc <= 100u32
+    terminates by span.count - off
+{
+    transition off < span.count && acc < 100u32 {
+        true -> count_span_by_ref(span, off + 1u32, acc + 1u32),
+        _ -> acc
+    }
+}
+
+machine main() -> u8 {
+    let rows: [PageRow; 3] = [PageRow { live: 10u64 }, PageRow { live: 20u64 }, PageRow { live: 12u64 }];
+    let cap: u64 = use_capped(@rows[..]);
+    let occ: [bool; 4] = [false, false, false, false];
+    let ord: u8 = check_widened_order(4u64, @occ[..], 2u32);
+    let exact: bool = sum_rows_exact(@rows[..], 0u64, 0u64, 42u64);
+    let span: SpanInfo = SpanInfo { head: SpanHead { a: 1u32, b: 2u32 }, count: 5u32 };
+    let v1: u32 = count_span_by_val(span, 0u32, 0u32);
+    let v2: u32 = count_span_by_ref(@span, 0u32, 0u32);
+    transition (cap == 42u64) && (ord == 42u8) && exact && (v1 == 5u32) && (v2 == 5u32) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "word-exit-ceiling-unproved-return-refused",
+            b"const U32_MAX_U64: u64 = 4294967295u64;\nmachine bad(acc: u64) -> u64 requires acc <= U32_MAX_U64 ensures result <= U32_MAX_U64 { acc + 1u64 }\nmachine main() -> u8 { transition bad(1u64) == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result <= U32_MAX_U64",
+        ),
+        neg_case(
+            "word-exit-ceiling-looser-callee-refused",
+            b"const U32_MAX_U64: u64 = 4294967295u64;\nconst BIG_U64: u64 = 4294967296u64;\nmachine loose(acc: u64) -> u64 requires acc <= BIG_U64 ensures result <= BIG_U64 { acc }\nmachine bad(acc: u64) -> u64 requires acc <= BIG_U64 ensures result <= U32_MAX_U64 { loose(acc) }\nmachine main() -> u8 { transition bad(1u64) == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result <= U32_MAX_U64",
+        ),
+        neg_case(
+            "value-order-inclusive-guard-plus-one-refused",
+            b"machine need_le(a: u64, b: u64) -> u64 requires a <= b { a }\nmachine bad(n: u64, raw: u32) -> u64 requires n <= 64u64 {\n    match raw >= 1u32 && ((raw - 1u32) as u64) <= n {\n        false -> 0u64,\n        true -> {\n            let idx: u64 = (raw - 1u32) as u64;\n            need_le(idx + 1u64, n)\n        }\n    }\n}\nmachine main() -> u8 { transition bad(4u64, 2u32) == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need_le(idx + 1u64, n)",
+        ),
+        neg_case(
+            "value-order-mutable-bound-refused",
+            b"machine need_le(a: u64, b: u64) -> u64 requires a <= b { a }\nmachine bad(k: u64, raw: u32) -> u64 requires k <= 64u64 {\n    mutable n: u64 = k;\n    match raw >= 1u32 && ((raw - 1u32) as u64) < n {\n        false -> 0u64,\n        true -> {\n            let idx: u64 = (raw - 1u32) as u64;\n            n = 0u64;\n            need_le(idx + 1u64, n)\n        }\n    }\n}\nmachine main() -> u8 { transition bad(4u64, 2u32) == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need_le(idx + 1u64, n)",
+        ),
+        neg_case(
+            "variable-sum-mutable-record-field-refused",
+            b"data E [copy] { live: u64; }\nmachine need_le(a: u64, b: u64) -> u64 requires a <= b { a }\nmachine bad(acc: u64, exp: u64) -> u64 requires acc <= exp {\n    mutable e: E = E { live: 1u64 };\n    match e.live <= exp - acc {\n        false -> 0u64,\n        true -> {\n            e.live = 99u64;\n            need_le(acc + e.live, exp)\n        }\n    }\n}\nmachine main() -> u8 { transition bad(1u64, 10u64) == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ e.live",
+        ),
+        neg_case(
+            "record-field-rank-missing-entry-bound-refused",
+            b"data S [copy] { count: u32; }\nmachine bad(s: S, i: u32) terminates by s.count - i {\n    transition i < s.count { true -> bad(s, i + 1u32), _ -> {} }\n}\nmachine main() -> u8 { let s: S = S { count: 2u32 }; bad(s, 0u32); 42 }\n",
+            1,
+            b"machine bad(s: S, i: u32)",
+        ),
+        neg_case(
+            "record-field-rank-non-decreasing-step-refused",
+            b"data S [copy] { count: u32; }\nmachine bad(s: S, i: u32) requires i <= s.count terminates by s.count - i {\n    transition i < s.count { true -> bad(s, i), _ -> {} }\n}\nmachine main() -> u8 { let s: S = S { count: 2u32 }; bad(s, 0u32); 42 }\n",
+            2,
+            b"bad(s, i)",
+        ),
+        neg_case(
+            "record-field-rank-different-record-arg-refused",
+            b"data S [copy] { count: u32; }\nmachine bad(s: S, other: S, i: u32) requires i <= s.count && i < other.count terminates by s.count - i {\n    transition i < s.count { true -> bad(other, s, i + 1u32), _ -> {} }\n}\nmachine main() -> u8 { let s: S = S { count: 2u32 }; bad(s, s, 0u32); 42 }\n",
+            2,
+            b"bad(other, s, i + 1u32)",
+        ),
+    ]
+
+    return (
+        [("word-exit-value-order-field-sum-and-record-rank", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -10311,6 +10486,9 @@ if __name__ == "__main__":
     hr_pr67_pos, hr_pr67_neg = helper_rank_inherit_match_trans_and_slice_eq_cases()
     programs.extend(hr_pr67_pos)
     refusals.extend(hr_pr67_neg)
+    we_pr68_pos, we_pr68_neg = word_exit_value_order_field_sum_and_record_rank_cases()
+    programs.extend(we_pr68_pos)
+    refusals.extend(we_pr68_neg)
     run_cases(__doc__, programs, refusals)
 
 

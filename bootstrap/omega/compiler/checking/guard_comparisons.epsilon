@@ -25,6 +25,7 @@ data OmegaGuardGoal {
     case MulQuotient(left: i32, right: i32, width: i32);
     case DiffFloor(state: i32, minuend: i32, subtrahend: i32, minimum: i32);
     case DiffRankStrict(state: i32, next_limit: i32, next_current: i32, caller_limit_kind: i32, caller_limit: i32, current: i32);
+    case ValueOrder(state: i32, left: i32, right: i32, strictness: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -376,6 +377,14 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return self.guard_diff_floor(state, minuend, subtrahend, minimum, subject, other, strict)
         OmegaGuardGoal::DiffRankStrict{state, next_limit, next_current, caller_limit_kind, caller_limit, current} ->
             return self.guard_diff_rank_strict(state, next_limit, next_current, caller_limit_kind, caller_limit, current, subject, other, strict)
+        OmegaGuardGoal::ValueOrder{state, left, right, strictness} ->
+            return (strict >= strictness) &&
+                (self.stable_predicate(state, left) == 1) &&
+                (self.stable_predicate(state, right) == 1) &&
+                (self.stable_predicate(state, subject) == 1) &&
+                (self.stable_predicate(state, other) == 1) &&
+                ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)) &&
+                ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1))
     }
 }
 
@@ -947,7 +956,8 @@ machine OmegaScalarCompiler::guard_owned_record_field(@mutable self, expression:
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::Place -> return (self.place_roots[origin] == root) &&
             (self.place_offsets[origin] == offset) && (self.place_fields[origin] >= 0) &&
-            (self.place_indirect[origin] == 0) && (self.place_types[origin] == 64) &&
+            ((self.place_indirect[origin] == 0) || (self.place_indirect[origin] == 1)) &&
+            (omega_unsigned_width(self.place_types[origin]) > 0) &&
             (self.immutable_integer_place(self.value_states[origin], origin) == 1)
         _ -> return 0
     }
@@ -1076,8 +1086,14 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
     machine unwrap_binary(orig_a: i32, orig_b: i32, ua: i32, ub: i32) {
         transition ((ua == orig_a) || (self.stable_predicate(self.value_states[orig_a], ua) == 1)) &&
             ((ub == orig_b) || (self.stable_predicate(self.value_states[orig_b], ub) == 1)) {
-            true -> binary_a(ua, ub)
+            true -> unwrapped_match(self.unwrap_unsigned_widening(ua), self.unwrap_unsigned_widening(ub))
             _ -> binary_a(orig_a, orig_b)
+        }
+    }
+    machine unwrapped_match(wa: i32, wb: i32) {
+        transition self.same_unsigned_atom(wa, wb) {
+            1 -> return 1
+            _ -> binary_a(wa, wb)
         }
     }
     machine binary_a(a: i32, b: i32) {
