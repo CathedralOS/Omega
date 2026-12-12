@@ -221,6 +221,9 @@ impl<T> ContractTable<T> {
 /// machines. Runs after specialization finishes so generic bodies have already
 /// substituted their static value parameters.
 pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
+    if program.runtime_callable_contracts.is_empty() {
+        return Ok(());
+    }
     // Phase 1: synthesize (and deduplicate by canonical identity) one `[copy]`
     // descriptor record per finite-family callable contract. Iterate by index
     // so nested finite-family contracts cloned while instantiating row
@@ -763,8 +766,9 @@ fn classify_call_arguments(
             arguments.len()
         )));
     }
-    let mut static_values: Vec<Option<FiniteFamilyValue>> = Vec::with_capacity(arguments.len());
-    for (arg, fparam) in arguments.iter().zip(&family.parameters) {
+    let mut static_tuple: Vec<FiniteFamilyValue> = Vec::new();
+    let mut runtime_exprs: Option<Vec<ExpressionHandle>> = None;
+    for (arg_index, (arg, fparam)) in arguments.iter().zip(&family.parameters).enumerate() {
         let resolved = extract_argument_static_value(program, arg, fparam.carrier);
         let is_enclosing_static_param =
             arg.symbol.is_valid() && enclosing_static_params.contains(&arg.symbol);
@@ -774,43 +778,71 @@ fn classify_call_arguments(
                 fparam.name.as_str()
             )));
         }
-        static_values.push(resolved);
-    }
-    if static_values.iter().all(Option::is_some) {
-        let tuple: Vec<FiniteFamilyValue> = static_values.into_iter().flatten().collect();
-        let Some(index) = family.row_index(&tuple) else {
-            return Err(Stop::Rejected(
-                "static argument tuple is not in the declared finite family roster".to_owned(),
-            ));
-        };
-        return Ok(CallDispatchKind::StaticRow(index));
-    }
-    let mut runtime_exprs = Vec::with_capacity(arguments.len());
-    for ((arg, fparam), static_val) in arguments.iter().zip(&family.parameters).zip(static_values) {
-        if let Some(val) = static_val {
-            runtime_exprs.push(val.to_expression(program, fparam.carrier));
-        } else if arg.symbol.is_valid() {
-            let name = arg
-                .path
-                .last()
-                .cloned()
-                .unwrap_or_else(|| Identifier::generated(program.symbols.name(arg.symbol)));
-            let path = NamePath::resolved(vec![name], arg.symbol, arg.symbol);
-            runtime_exprs.push(program.expression_table.insert_name_path(&path));
-        } else if arg.type_reference.is_valid()
-            && let TypeReferenceNode::ConstExpression(expr) = *program
-                .type_reference_table
-                .type_reference(arg.type_reference)
-        {
-            runtime_exprs.push(expr);
-        } else {
-            return Err(Stop::Rejected(format!(
-                "finite-family runtime argument for `{}` is not a valid value expression",
-                fparam.name.as_str()
-            )));
+        if let Some(exprs) = runtime_exprs.as_mut() {
+            exprs.push(materialize_runtime_family_argument(
+                program, arg, fparam, resolved,
+            )?);
+            continue;
         }
+        if let Some(val) = resolved {
+            if static_tuple.is_empty() {
+                static_tuple.reserve(arguments.len());
+            }
+            static_tuple.push(val);
+            continue;
+        }
+        let mut exprs = Vec::with_capacity(arguments.len());
+        for (prefix_param, prefix_val) in family.parameters[..arg_index]
+            .iter()
+            .zip(static_tuple.drain(..))
+        {
+            exprs.push(prefix_val.to_expression(program, prefix_param.carrier));
+        }
+        exprs.push(materialize_runtime_family_argument(
+            program, arg, fparam, None,
+        )?);
+        runtime_exprs = Some(exprs);
     }
-    Ok(CallDispatchKind::RuntimeValues(runtime_exprs))
+    if let Some(exprs) = runtime_exprs {
+        return Ok(CallDispatchKind::RuntimeValues(exprs));
+    }
+    let Some(index) = family.row_index(&static_tuple) else {
+        return Err(Stop::Rejected(
+            "static argument tuple is not in the declared finite family roster".to_owned(),
+        ));
+    };
+    Ok(CallDispatchKind::StaticRow(index))
+}
+
+fn materialize_runtime_family_argument(
+    program: &mut TypedTrees,
+    arg: &StaticMachineArgument,
+    fparam: &typed_trees::finite_family::FiniteFamilyParameter,
+    static_val: Option<FiniteFamilyValue>,
+) -> Served<ExpressionHandle> {
+    if let Some(val) = static_val {
+        return Ok(val.to_expression(program, fparam.carrier));
+    }
+    if arg.symbol.is_valid() {
+        let name = arg
+            .path
+            .last()
+            .cloned()
+            .unwrap_or_else(|| Identifier::generated(program.symbols.name(arg.symbol)));
+        let path = NamePath::resolved(vec![name], arg.symbol, arg.symbol);
+        return Ok(program.expression_table.insert_name_path(&path));
+    }
+    if arg.type_reference.is_valid()
+        && let TypeReferenceNode::ConstExpression(expr) = *program
+            .type_reference_table
+            .type_reference(arg.type_reference)
+    {
+        return Ok(expr);
+    }
+    Err(Stop::Rejected(format!(
+        "finite-family runtime argument for `{}` is not a valid value expression",
+        fparam.name.as_str()
+    )))
 }
 
 fn extract_argument_static_value(
@@ -1122,4 +1154,60 @@ fn callable_contract_of(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ContractTable, callable_contract_of};
+    use crate::source_state::callable_values::RuntimeCallableContractHandle;
+    use crate::source_state::types::{TypeReferenceNode, TypeReferenceTable};
+
+    #[test]
+    fn contract_table_tracks_sparse_arena_indices_and_overwrites() {
+        let mut table: ContractTable<u32> = ContractTable::default();
+        assert!(table.is_empty());
+        let first = RuntimeCallableContractHandle::from_parts(3, 1);
+        let second = RuntimeCallableContractHandle::from_parts(12, 1);
+        assert!(!table.contains(first));
+
+        table.insert(first, 100);
+        table.insert(second, 200);
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.get(first), Some(&100));
+        assert_eq!(table.get(second), Some(&200));
+
+        table.insert(first, 150);
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.get(first), Some(&150));
+    }
+
+    #[test]
+    fn callable_contract_of_unwraps_constrained_chains_and_stops_on_cycles() {
+        let mut table = TypeReferenceTable::default();
+        let target_contract = RuntimeCallableContractHandle::from_parts(7, 1);
+        let leaf = table.insert(TypeReferenceNode::Callable {
+            contract: target_contract,
+        });
+        let mut current = leaf;
+        for _ in 0..10 {
+            current = table.insert(TypeReferenceNode::Constrained {
+                base_type: current,
+                constraints: Default::default(),
+            });
+        }
+        assert_eq!(callable_contract_of(&table, current), Some(target_contract));
+
+        let cycle_head = table.insert(TypeReferenceNode::Constrained {
+            base_type: Default::default(),
+            constraints: Default::default(),
+        });
+        table.replace_type_reference(
+            cycle_head,
+            TypeReferenceNode::Constrained {
+                base_type: cycle_head,
+                constraints: Default::default(),
+            },
+        );
+        assert_eq!(callable_contract_of(&table, cycle_head), None);
+    }
 }
