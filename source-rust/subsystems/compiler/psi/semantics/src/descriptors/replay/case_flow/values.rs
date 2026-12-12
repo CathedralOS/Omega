@@ -19,11 +19,27 @@ impl PartialEq for Copies {
         }
         // Every label occurs. With equally many groups, a consistent mapping
         // at every member pairs the two partitions one to one.
-        let mut paired = vec![None; self.groups];
-        self.members
-            .iter()
-            .zip(&other.members)
-            .all(|((left, a), (right, b))| left == right && *paired[*a].get_or_insert(*b) == *b)
+        let mut inline = [0usize; 8];
+        let mut larger;
+        let paired = if self.groups <= inline.len() {
+            &mut inline[..]
+        } else {
+            larger = vec![0; self.groups];
+            &mut larger[..]
+        };
+        for ((left, left_group), (right, right_group)) in self.members.iter().zip(&other.members) {
+            if left != right {
+                return false;
+            }
+            let label = right_group + 1;
+            let existing = &mut paired[*left_group];
+            if *existing == 0 {
+                *existing = label;
+            } else if *existing != label {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -212,35 +228,73 @@ impl Copies {
         if self == other {
             return self.clone();
         }
-        let mut result = Self::default();
-        let mut pairs: Vec<((usize, usize), usize)> = Vec::new();
-        let (mut i, mut j) = (0usize, 0usize);
-        while i < self.members.len() && j < other.members.len() {
-            match self.members[i].0.cmp(&other.members[j].0) {
-                std::cmp::Ordering::Less => i += 1,
-                std::cmp::Ordering::Greater => j += 1,
+        // Sort only indices, never projected paths. Allocate scratch only
+        // after the ninth shared location, even when both inputs are large.
+        let mut inline = [(0usize, 0usize); 8];
+        let mut larger = Vec::new();
+        let mut count = 0;
+        let mut left_index = 0;
+        let mut right_index = 0;
+        while left_index < self.members.len() && right_index < other.members.len() {
+            let left = &self.members[left_index];
+            let right = &other.members[right_index];
+            match left.0.cmp(&right.0) {
+                std::cmp::Ordering::Less => left_index += 1,
+                std::cmp::Ordering::Greater => right_index += 1,
                 std::cmp::Ordering::Equal => {
-                    let key = (self.members[i].1, other.members[j].1);
-                    let group = match pairs.binary_search_by_key(&key, |&(existing, _)| existing) {
-                        Ok(index) => pairs[index].1,
-                        Err(index) => {
-                            let next = pairs.len();
-                            pairs.insert(index, (key, next));
-                            next
+                    let member = (left_index, right.1);
+                    if let Some(slot) = inline.get_mut(count) {
+                        *slot = member;
+                    } else {
+                        if larger.is_empty() {
+                            larger.reserve_exact(self.members.len().min(other.members.len()));
+                            larger.extend_from_slice(&inline);
                         }
-                    };
-                    result.members.push((self.members[i].0.clone(), group));
-                    i += 1;
-                    j += 1;
+                        larger.push(member);
+                    }
+                    count += 1;
+                    left_index += 1;
+                    right_index += 1;
                 }
             }
         }
-        if result.members.len() < 2 {
+        if count < 2 {
             return Self::default();
         }
-        result.groups = pairs.len();
-        result.normalize();
-        result
+
+        // A pair of input labels survives only if it occurs at least twice.
+        // Reuse the right label slot for a one-based output label (zero drops).
+        let matches = if larger.is_empty() {
+            &mut inline[..count]
+        } else {
+            &mut larger[..]
+        };
+        let pair = |&(index, right_group): &(usize, usize)| (self.members[index].1, right_group);
+        matches.sort_unstable_by_key(pair);
+        let mut groups = 0;
+        let mut kept = 0;
+        for class in matches.chunk_by_mut(|first, second| pair(first) == pair(second)) {
+            if class.len() == 1 {
+                class[0].1 = 0;
+            } else {
+                groups += 1;
+                kept += class.len();
+                for (_, label) in class {
+                    *label = groups;
+                }
+            }
+        }
+        if kept == 0 {
+            return Self::default();
+        }
+        matches.sort_unstable_by_key(|&(index, _)| index);
+        let mut members = Vec::with_capacity(kept);
+        for &(index, label) in matches.iter() {
+            if label != 0 {
+                members.push((self.members[index].0.clone(), label - 1));
+            }
+        }
+        Self { members, groups }
     }
 }
 
@@ -801,6 +855,63 @@ mod tests {
         let removed = locations(&[1]);
         joined.retain(|location| !removed.contains(location));
         assert_groups(&joined, &[&[3, 4]]);
+    }
+
+    #[test]
+    fn join_preserves_location_order_across_interleaved_classes() {
+        let mut left = Copies::default();
+        left.insert_class(locations(&[2, 4, 6, 8]), 8).unwrap();
+        left.insert_class(locations(&[1, 3, 5, 7]), 8).unwrap();
+        let mut right = Copies::default();
+        right.insert_class(locations(&[2, 3, 4, 5, 6]), 8).unwrap();
+        right.insert_class(locations(&[7, 9]), 8).unwrap();
+
+        let joined = left.meet(&right);
+        assert_groups(&joined, &[&[2, 4, 6], &[3, 5]]);
+        assert!(joined == right.meet(&left));
+
+        let mut split = Copies::default();
+        split.insert_class(locations(&[2, 3]), 8).unwrap();
+        split.insert_class(locations(&[4, 5]), 8).unwrap();
+        assert!(left.meet(&split).is_empty());
+    }
+
+    #[test]
+    fn join_spans_more_than_eight_projected_members() {
+        let element = |index| DescriptorLocation {
+            root: PlaceId::new(1).unwrap(),
+            path: vec![DescriptorPathSegment::FixedIndex(index)],
+        };
+        let mut left = Copies::default();
+        left.insert_class((0..12).map(element).collect(), 12)
+            .unwrap();
+        let mut right = Copies::default();
+        right
+            .insert_class((0..12).step_by(2).map(element).collect(), 12)
+            .unwrap();
+        right
+            .insert_class((1..12).step_by(2).map(element).collect(), 12)
+            .unwrap();
+        assert!(left.meet(&right) == right);
+        assert!(right.meet(&left) == right);
+    }
+
+    #[test]
+    fn reordered_labels_preserve_large_partitions_but_split_classes_do_not() {
+        let mut forward = Copies::default();
+        let mut backward = Copies::default();
+        for index in 1..=9 {
+            forward
+                .insert_class(locations(&[index, index + 9]), 18)
+                .unwrap();
+            backward
+                .insert_class(locations(&[10 - index, 19 - index]), 18)
+                .unwrap();
+        }
+        assert!(forward == backward);
+        let (first, remaining) = backward.members.split_at_mut(1);
+        std::mem::swap(&mut first[0].1, &mut remaining[0].1);
+        assert!(forward != backward);
     }
 
     #[test]

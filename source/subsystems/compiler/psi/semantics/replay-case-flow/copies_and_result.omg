@@ -174,34 +174,6 @@ public data Copies [copy] {
     labels: [u64; 8];
 }
 
-machine pick_u64(
-    cond: bool,
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_u64_8(
-    arr: [u64; 8],
-    slot: u64,
-    val: u64
-) -> [u64; 8] {
-    [
-        pick_u64(slot == 0u64, val, arr[0u64]),
-        pick_u64(slot == 1u64, val, arr[1u64]),
-        pick_u64(slot == 2u64, val, arr[2u64]),
-        pick_u64(slot == 3u64, val, arr[3u64]),
-        pick_u64(slot == 4u64, val, arr[4u64]),
-        pick_u64(slot == 5u64, val, arr[5u64]),
-        pick_u64(slot == 6u64, val, arr[6u64]),
-        pick_u64(slot == 7u64, val, arr[7u64])
-    ]
-}
-
 public machine copies_empty(
 ) -> Copies
     ensures result.len == 0u64
@@ -214,45 +186,34 @@ public machine copies_empty(
     }
 }
 
-// Partition isomorphism check mirroring `PartialEq for Copies`.
-// `paired` stores `target_label + 1` (0 = unpaired).
-machine copies_iso_loop(
-    a: Copies,
-    b: Copies,
-    idx: u64,
-    paired: [u64; 8]
+// All groups occur. With equal group counts a consistent mapping pairs
+// the two partitions one to one. Zero in the table means unpaired.
+machine same_partition(
+    left: @Copies,
+    right: @Copies,
+    paired: @mutable [u64],
+    index: u64
 ) -> bool
-    requires a.len <= 8u64
-    requires b.len <= 8u64
-    requires a.len == b.len
-    requires idx <= a.len
-    terminates by a.len - idx
+    requires left.len <= 8u64 && left.len == right.len
+    requires index <= left.len && paired.length == 8u64
+    reaches none
+    terminates by left.len - index
 {
-    transition (idx < a.len) {
+    transition index < left.len {
         false -> true,
         true -> {
-            transition (a.locs[idx] == b.locs[idx]) {
+            let left_group: u64 = left.labels[index];
+            let right_group: u64 = right.labels[index];
+            transition left.locs[index] == right.locs[index] && left_group < paired.length && right_group < 8u64 {
                 false -> false,
                 true -> {
-                    let la: u64 = a.labels[idx];
-                    let lb: u64 = b.labels[idx];
-                    transition (la < 8u64 && lb < 8u64) {
+                    let existing: u64 = paired[left_group];
+                    let label: u64 = right_group + 1u64;
+                    transition existing == 0u64 || existing == label {
                         false -> false,
                         true -> {
-                            let existing: u64 = paired[la];
-                            let want: u64 = lb + 1u64;
-                            transition (existing == 0u64) {
-                                true -> {
-                                    let next_p: [u64; 8] = set_u64_8(paired, la, want);
-                                    copies_iso_loop(a, b, idx + 1u64, next_p)
-                                },
-                                false -> {
-                                    transition (existing == want) {
-                                        true -> copies_iso_loop(a, b, idx + 1u64, paired),
-                                        false -> false
-                                    }
-                                }
-                            }
+                            paired[left_group] = label;
+                            same_partition(left, right, paired, index + 1u64)
                         }
                     }
                 }
@@ -262,185 +223,110 @@ machine copies_iso_loop(
 }
 
 public machine copies_equal(
-    a: Copies,
-    b: Copies
+    left: Copies,
+    right: Copies
 ) -> bool
-    requires a.len <= 8u64
-    requires b.len <= 8u64
+    requires left.len <= 8u64
+    requires right.len <= 8u64
 {
-    transition (a.groups == b.groups && a.len == b.len) {
+    transition left.groups == right.groups && left.len == right.len {
         false -> false,
-        true -> copies_iso_loop(a, b, 0u64, [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64])
-    }
-}
-
-// Two-pointer linear meet mirroring `Copies::meet`, returning raw matched
-// `(loc, combined_pair_key)` entries before singleton pruning.
-machine count_group_size(
-    labels: [u64; 8],
-    len: u64,
-    target: u64,
-    idx: u64,
-    acc: u64
-) -> u64
-    requires len <= 8u64
-    requires idx <= len
-    requires acc <= idx
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> acc,
         true -> {
-            transition (labels[idx] == target) {
-                true -> count_group_size(labels, len, target, idx + 1u64, acc + 1u64),
-                false -> count_group_size(labels, len, target, idx + 1u64, acc)
-            }
+            mutable paired: [u64; 8];
+            same_partition(@left, @right, @mutable paired[..], 0u64)
         }
     }
 }
 
-machine find_relabel(
-    seen: [u64; 8],
-    seen_len: u64,
+// One slot per left location. Zero means unmatched for a pair key and
+// unconfirmed for an output label. Only a second occurrence confirms a class.
+data CopyMatches {
+    keys: [u64; 8];
+    labels: [u64; 8];
+}
+
+machine first_pair(
+    keys: @[u64],
     key: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires seen_len <= 8u64
-    requires idx <= seen_len
-    terminates by seen_len - idx
+    requires index <= keys.length
+    ensures result <= keys.length
+    reaches none
+    terminates by keys.length - index
 {
-    transition (idx < seen_len) {
-        false -> seen_len,
-        true -> {
-            transition (seen[idx] == key) {
-                true -> idx,
-                false -> find_relabel(seen, seen_len, key, idx + 1u64)
-            }
-        }
+    match index < keys.length && keys[index] != key {
+        true -> first_pair(keys, key, index + 1u64),
+        false -> index
     }
 }
 
-machine normalize_loop(
-    raw_locs: [u64; 8],
-    raw_labels: [u64; 8],
-    raw_len: u64,
-    idx: u64,
-    out_locs: [u64; 8],
-    out_labels: [u64; 8],
-    out_len: u64,
-    seen: [u64; 8],
-    seen_len: u64
-) -> Copies
-    requires raw_len <= 8u64
-    requires idx <= raw_len
-    requires out_len <= idx
-    requires seen_len <= out_len
-    ensures result.len <= 8u64
-    terminates by raw_len - idx
+machine record_pair(
+    matches: @mutable CopyMatches,
+    index: u64,
+    key: u64,
+    groups: u64
+) -> u64
+    requires index < 8u64 && groups <= index
+    ensures result <= index + 1u64
+    reaches none
 {
-    transition (idx < raw_len) {
-        false -> Copies {
-                len: out_len,
-                groups: seen_len,
-                locs: out_locs,
-                labels: out_labels
-            },
+    let first: u64 = first_pair(@matches.keys[..index], key, 0u64);
+    transition first < index {
+        false -> {
+            matches.keys[index] = key;
+            groups
+        },
         true -> {
-            let lbl: u64 = raw_labels[idx];
-            let sz: u64 = count_group_size(raw_labels, raw_len, lbl, 0u64, 0u64);
-            transition (sz > 1u64) {
-                false -> normalize_loop(raw_locs, raw_labels, raw_len, idx + 1u64, out_locs, out_labels, out_len, seen, seen_len),
+            let label: u64 = matches.labels[first];
+            transition label == 0u64 {
                 true -> {
-                    let mapped: u64 = find_relabel(seen, seen_len, lbl, 0u64);
-                    let next_locs: [u64; 8] = set_u64_8(out_locs, out_len, raw_locs[idx]);
-                    let next_labels: [u64; 8] = set_u64_8(out_labels, out_len, mapped);
-                    transition (mapped == seen_len) {
-                        true -> {
-                            let next_seen: [u64; 8] = set_u64_8(seen, seen_len, lbl);
-                            normalize_loop(raw_locs, raw_labels, raw_len, idx + 1u64, next_locs, next_labels, out_len + 1u64, next_seen, seen_len + 1u64)
-                        },
-                        false -> normalize_loop(raw_locs, raw_labels, raw_len, idx + 1u64, next_locs, next_labels, out_len + 1u64, seen, seen_len)
-                    }
+                    matches.labels[first] = groups + 1u64;
+                    matches.labels[index] = groups + 1u64;
+                    groups + 1u64
+                },
+                false -> {
+                    matches.labels[index] = label;
+                    groups
                 }
             }
         }
     }
 }
 
-machine meet_merge_loop(
-    a: Copies,
-    b: Copies,
-    i: u64,
-    j: u64,
-    raw_locs: [u64; 8],
-    raw_labels: [u64; 8],
-    raw_len: u64
-) -> Copies
-    requires a.len <= 8u64
-    requires b.len <= 8u64
-    requires i <= a.len
-    requires j <= b.len
-    requires raw_len <= i
-    ensures result.len <= 8u64
-    terminates by 16u64 - i - j
+machine match_copies(
+    left: @Copies,
+    right: @Copies,
+    matches: @mutable CopyMatches,
+    left_index: u64,
+    right_index: u64,
+    groups: u64
+) -> u64
+    requires left.len <= 8u64 && right.len <= 8u64
+    requires left_index <= left.len && right_index <= right.len
+    requires groups <= left_index
+    reaches none
+    terminates by 16u64 - left_index - right_index
 {
-    transition (i < a.len) {
-        false -> {
-            transition (raw_len < 2u64) {
-                true -> copies_empty(),
-                false ->
-                    normalize_loop(
-                        raw_locs,
-                        raw_labels,
-                        raw_len,
-                        0u64,
-                        [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                        [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                        0u64,
-                        [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                        0u64
-                    )
-            }
-        },
+    transition left_index < left.len && right_index < right.len {
+        false -> groups,
         true -> {
-            transition (j < b.len) {
+            let left_location: u64 = left.locs[left_index];
+            let right_location: u64 = right.locs[right_index];
+            transition left_location < right_location {
+                true -> match_copies(left, right, matches, left_index + 1u64, right_index, groups),
                 false -> {
-                    transition (raw_len < 2u64) {
-                        true -> copies_empty(),
-                        false ->
-                            normalize_loop(
-                                raw_locs,
-                                raw_labels,
-                                raw_len,
-                                0u64,
-                                [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                                [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                                0u64,
-                                [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                                0u64
-                            )
-                    }
-                },
-                true -> {
-                    let la: u64 = a.locs[i];
-                    let lb: u64 = b.locs[j];
-                    transition (la < lb) {
-                        true -> meet_merge_loop(a, b, i + 1u64, j, raw_locs, raw_labels, raw_len),
+                    transition left_location > right_location {
+                        true -> match_copies(left, right, matches, left_index, right_index + 1u64, groups),
                         false -> {
-                            transition (la > lb) {
-                                true -> meet_merge_loop(a, b, i, j + 1u64, raw_locs, raw_labels, raw_len),
-                                false -> {
-                                    let l_a: u64 = a.labels[i];
-                                    let l_b: u64 = b.labels[j];
-                                    transition (l_a < 16u64 && l_b < 16u64) {
-                                        false -> copies_empty(),
-                                        true -> {
-                                            let pair_key: u64 = l_a * 16u64 + l_b;
-                                            let next_locs: [u64; 8] = set_u64_8(raw_locs, raw_len, la);
-                                            let next_labels: [u64; 8] = set_u64_8(raw_labels, raw_len, pair_key);
-                                            meet_merge_loop(a, b, i + 1u64, j + 1u64, next_locs, next_labels, raw_len + 1u64)
-                                        }
-                                    }
+                            let left_label: u64 = left.labels[left_index];
+                            let right_label: u64 = right.labels[right_index];
+                            transition left_label < 16u64 && right_label < 16u64 {
+                                false -> 0u64,
+                                true -> {
+                                    let key: u64 = 1u64 + left_label * 16u64 + right_label;
+                                    let next_groups: u64 = record_pair(matches, left_index, key, groups);
+                                    match_copies(left, right, matches, left_index + 1u64, right_index + 1u64, next_groups)
                                 }
                             }
                         }
@@ -451,21 +337,61 @@ machine meet_merge_loop(
     }
 }
 
+machine write_copy_classes(
+    left: @Copies,
+    matches: @CopyMatches,
+    joined: @mutable Copies,
+    index: u64,
+    written: u64
+) -> u64
+    requires left.len <= 8u64 && index <= left.len && written <= index
+    ensures result <= 8u64
+    reaches none
+    terminates by left.len - index
+{
+    transition index < left.len {
+        false -> written,
+        true -> {
+            let label: u64 = matches.labels[index];
+            transition label == 0u64 {
+                true -> write_copy_classes(left, matches, joined, index + 1u64, written),
+                false -> {
+                    joined.locs[written] = left.locs[index];
+                    joined.labels[written] = label - 1u64;
+                    write_copy_classes(left, matches, joined, index + 1u64, written + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine copies_meet(
-    a: Copies,
-    b: Copies
+    left: Copies,
+    right: Copies
 ) -> Copies
-    requires a.len <= 8u64
-    requires b.len <= 8u64
+    requires left.len <= 8u64
+    requires right.len <= 8u64
     ensures result.len <= 8u64
 {
-    transition (a.len == 0u64 || b.len == 0u64) {
+    transition left.len == 0u64 || right.len == 0u64 {
         true -> copies_empty(),
         false -> {
-            transition (copies_equal(a, b)) {
-                true -> a,
-                false ->
-                    meet_merge_loop(a, b, 0u64, 0u64, [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], 0u64)
+            transition copies_equal(left, right) {
+                true -> left,
+                false -> {
+                    mutable matches: CopyMatches;
+                    let groups: u64 = match_copies(@left, @right, @mutable matches, 0u64, 0u64, 0u64);
+                    transition groups == 0u64 {
+                        true -> copies_empty(),
+                        false -> {
+                            mutable joined: Copies;
+                            let count: u64 = write_copy_classes(@left, @matches, @mutable joined, 0u64, 0u64);
+                            joined.len = count;
+                            joined.groups = groups;
+                            joined
+                        }
+                    }
+                }
             }
         }
     }
