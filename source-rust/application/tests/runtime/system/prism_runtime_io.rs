@@ -127,6 +127,23 @@ data Buffer [linear] {
     storage: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8>;
     count: u64;
 }
+data Result {
+    case Present(buffer: Buffer);
+    case Failed;
+}
+machine allocate() -> Result
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> {
+            let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+            Result::Present { buffer: Buffer { storage: move live, count: 4096u64 } }
+        },
+        |vm|::VirtualMemoryResult::Failed { .. } -> (Result::Failed)
+    }
+}
 machine touch(bytes: @mutable [u8]) {
     transition bytes.length > 0u64 {
         true -> { bytes[0u64] = 1u8; },
@@ -141,19 +158,38 @@ machine release(buffer: Buffer)
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move buffer.storage);
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
+machine transfer(dst: @mutable [u8], src: @Buffer) -> bool {
+    let view: @[u8] = |run|::Run::as_slice(@src.storage);
+    transition view.length > 0u64 && dst.length > 0u64 {
+        true -> { dst[0u64] = view[0u64]; (true) },
+        _ -> (false)
+    }
+}
+machine grow(buffer: Buffer) -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate() {
+        Result::Present { buffer as replacement } -> {
+            mutable larger: Buffer = move replacement;
+            touch(|run|::Run::as_mut_slice(@mutable larger.storage));
+            let copied: bool = transfer(|run|::Run::as_mut_slice(@mutable larger.storage), @buffer);
+            release(move buffer);
+            release(move larger);
+            (copied)
+        },
+        Result::Failed -> { release(move buffer); (false) }
+    }
+}
 machine entry_start()
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
-            mutable buffer: Buffer = Buffer { storage: move live, count: 4096u64 };
-            touch(|run|::Run::as_mut_slice(@mutable buffer.storage));
-            release(move buffer);
-        },
-        |vm|::VirtualMemoryResult::Failed { .. } -> {}
+    transition allocate() {
+        Result::Present { buffer } -> { _ = grow(move buffer); },
+        Result::Failed -> {}
     }
 }
 "#).unwrap();

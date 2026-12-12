@@ -260,6 +260,51 @@ impl FlowAdapter<'_> {
         Some(())
     }
 
+    // A caller may lend one owner for reading while the callee writes
+    // through an unrelated view. Keep the owner's inline image private
+    // only if none of its actuals can convey a writable alias. In
+    // particular, a shared borrow of atomic storage can still write.
+    fn read_only_owner_input(&self, operation: &Operation, root: PlaceId) -> bool {
+        if !self.graph.private_storage.typed_memory
+            || !self.graph.private_storage.no_native_write_reach
+            || operation.result.as_structural().is_some()
+        {
+            return false;
+        }
+        let Some(call) = operation.module_invocation() else {
+            return false;
+        };
+        let Some(callee) = self.callee_machine(call.callee) else {
+            return false;
+        };
+        let Some(&carrier) = self.graph.place_types.get(&root) else {
+            return false;
+        };
+        let mut supplied = false;
+        for (index, argument) in call.structural_arguments.iter().enumerate() {
+            if argument.place != root {
+                continue;
+            }
+            if !argument.path.is_empty()
+                || argument.access != StructuralAccess::SharedBorrow
+                || !callee
+                    .structural_parameters
+                    .get(index)
+                    .is_some_and(|formal| {
+                        formal.access == StructuralAccess::SharedBorrow
+                            && formal.structural_type == carrier
+                    })
+            {
+                return false;
+            }
+            supplied = true;
+        }
+        let types = self.zeroed_cases.types();
+        supplied
+            && plain_owned_shape_indexed(types, carrier)
+            && crate::shared_mutation_indexed(types, carrier, &[]) == crate::SharedMutation::None
+    }
+
     pub(super) fn record_storage_uses(
         &mut self,
         operation: &Operation,
@@ -366,7 +411,7 @@ impl FlowAdapter<'_> {
                 }
                 _ => false,
             };
-            if !value_only {
+            if !value_only && !self.read_only_owner_input(operation, root) {
                 self.local_homes.observe(root, None);
             }
             let selected = match selected {
