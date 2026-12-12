@@ -146,3 +146,170 @@ public machine test_fragment_layouts_and_leaf_copy_strategies()
         }
     };
 }
+
+public machine test_owned_copy_same_block_alignment_and_reseat_mode()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    assert_true(|aliasing|::is_owned_parameter_copy_candidate(
+        true,
+        0u64,
+        0u64,
+        false,
+        false,
+        |aliasing|::StorageMultiplicityKind::Unrestricted,
+        true,
+        |aliasing|::StorageAccessKind::Owned,
+        true
+    ));
+    assert_true(!|aliasing|::is_owned_parameter_copy_candidate(
+        true,
+        0u64,
+        0u64,
+        false,
+        false,
+        |aliasing|::StorageMultiplicityKind::Affine,
+        true,
+        |aliasing|::StorageAccessKind::Owned,
+        true
+    ));
+    assert_true(!|aliasing|::is_owned_parameter_copy_candidate(
+        true,
+        0u64,
+        0u64,
+        false,
+        false,
+        |aliasing|::StorageMultiplicityKind::Unrestricted,
+        true,
+        |aliasing|::StorageAccessKind::SharedBorrow,
+        true
+    ));
+
+    let empty_strides: [u64; 0] = [];
+    let aligned_strides: [u64; 2] = [16u64, 32u64];
+    let misaligned_strides: [u64; 2] = [16u64, 12u64];
+
+    assert_true(|aliasing|::can_alias_same_block_leaf_copy(
+        true,
+        0u64,
+        16u64,
+        8u64,
+        24u64,
+        8u64,
+        false,
+        true,
+        false,
+        true,
+        |aliasing|::RegionBackingKind::OrdinaryRegion,
+        8u64,
+        8u64,
+        @empty_strides[..]
+    ));
+    assert_true(|aliasing|::can_alias_same_block_leaf_copy(
+        false,
+        8u64,
+        8u64,
+        8u64,
+        64u64,
+        8u64,
+        false,
+        true,
+        false,
+        true,
+        |aliasing|::RegionBackingKind::ElementView,
+        8u64,
+        1u64,
+        @aligned_strides[..]
+    ));
+    // Borrowed byte carrier always has alignment 1 -> rejects 8-byte aligned projection
+    assert_true(!|aliasing|::can_alias_same_block_leaf_copy(
+        false,
+        8u64,
+        8u64,
+        8u64,
+        64u64,
+        8u64,
+        false,
+        true,
+        false,
+        true,
+        |aliasing|::RegionBackingKind::BorrowedByteCarrier,
+        8u64,
+        8u64,
+        @aligned_strides[..]
+    ));
+    // Misaligned runtime index stride rejected
+    assert_true(!|aliasing|::can_alias_same_block_leaf_copy(
+        false,
+        8u64,
+        8u64,
+        8u64,
+        64u64,
+        8u64,
+        false,
+        true,
+        false,
+        true,
+        |aliasing|::RegionBackingKind::OrdinaryRegion,
+        8u64,
+        8u64,
+        @misaligned_strides[..]
+    ));
+
+    match |aliasing|::select_reseat_transfer_mode(false, true, true) {
+        |aliasing|::ReseatTransferMode::FragmentCopy -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |aliasing|::select_reseat_transfer_mode(true, true, true) {
+        |aliasing|::ReseatTransferMode::StreamingBulkCopy -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |aliasing|::select_reseat_transfer_mode(true, true, false) {
+        |aliasing|::ReseatTransferMode::ByteCopy -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let ascending_fragments: [|aliasing|::TransportFragmentEntry; 2] = [
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            register_id: 1u64,
+            class_matches: true
+        },
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 8u64,
+            byte_size: 4u64,
+            register_id: 2u64,
+            class_matches: true
+        }
+    ];
+    let unsorted_fragments: [|aliasing|::TransportFragmentEntry; 2] = [
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 8u64,
+            byte_size: 4u64,
+            register_id: 2u64,
+            class_matches: true
+        },
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            register_id: 1u64,
+            class_matches: true
+        }
+    ];
+    assert_true(!|aliasing|::fragments_need_offset_sort(@ascending_fragments[..], 7u64));
+    assert_true(|aliasing|::fragments_need_offset_sort(@unsorted_fragments[..], 7u64));
+}

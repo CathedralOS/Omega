@@ -538,3 +538,154 @@ public machine classify_deferred_reseat(
             }
     }
 }
+
+public data RegionBackingKind [copy] {
+    case ElementView;
+    case BorrowedByteCarrier;
+    case OrdinaryRegion;
+}
+
+public data ReseatTransferMode [copy] {
+    case FragmentCopy;
+    case StreamingBulkCopy;
+    case ByteCopy;
+}
+
+// Mirrors `leaf_copy.rs::owned_parameter_copy`.
+public machine is_owned_parameter_copy_candidate(
+    is_whole_ordinary_path: bool,
+    byte_offset: u64,
+    runtime_index_count: u64,
+    has_claims: bool,
+    has_qualification_establishments: bool,
+    result_multiplicity: StorageMultiplicityKind,
+    source_is_parameter: bool,
+    source_access: StorageAccessKind,
+    source_type_matches_result: bool
+) -> bool {
+    let result_unrestricted: bool = match result_multiplicity {
+        StorageMultiplicityKind::Unrestricted -> true,
+        _ -> false
+    };
+    let source_owned: bool = match source_access {
+        StorageAccessKind::Owned -> true,
+        _ -> false
+    };
+    is_whole_ordinary_path && byte_offset == 0u64 && runtime_index_count == 0u64 && !has_claims && !has_qualification_establishments && result_unrestricted
+        && source_is_parameter && source_owned && source_type_matches_result
+}
+
+// Mirrors `leaf_copy.rs::same_block_leaf_copy_alias` backing alignment selection.
+public machine resolve_same_block_backing_alignment(
+    backing_kind: RegionBackingKind,
+    element_alignment: u64,
+    region_alignment: u64
+) -> u64 {
+    match backing_kind {
+        RegionBackingKind::ElementView -> element_alignment,
+        RegionBackingKind::BorrowedByteCarrier -> 1u64,
+        RegionBackingKind::OrdinaryRegion -> region_alignment
+    }
+}
+
+machine all_strides_aligned_loop(
+    strides: @[u64],
+    required_alignment: u64,
+    stride_index: u64
+) -> bool
+    requires required_alignment > 0u64
+    requires stride_index <= strides.length
+    terminates by strides.length - stride_index
+{
+    match stride_index == strides.length {
+        true -> true,
+        false ->
+            match (strides[stride_index] % required_alignment) == 0u64 {
+                false -> false,
+                true -> all_strides_aligned_loop(strides, required_alignment, stride_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `leaf_copy.rs::same_block_leaf_copy_alias` geometry & alignment gates.
+public machine can_alias_same_block_leaf_copy(
+    is_whole_path: bool,
+    byte_offset: u64,
+    copy_byte_size: u64,
+    copy_alignment: u64,
+    source_byte_size: u64,
+    source_alignment: u64,
+    source_is_view_descriptor: bool,
+    projection_readable: bool,
+    has_scalar_descriptor_slot: bool,
+    runtime_indices_match_geometry: bool,
+    backing_kind: RegionBackingKind,
+    element_alignment: u64,
+    region_alignment: u64,
+    runtime_index_strides: @[u64]
+) -> bool {
+    match copy_byte_size == 0u64 || copy_alignment == 0u64 {
+        true -> false,
+        false ->
+            match is_whole_path {
+                true ->
+                    byte_offset == 0u64 && runtime_index_strides.length == 0u64 && !source_is_view_descriptor && source_byte_size >= copy_byte_size
+                        && source_alignment >= copy_alignment,
+                false -> {
+                    let backing_alignment: u64 = resolve_same_block_backing_alignment(backing_kind, element_alignment, region_alignment);
+                    projection_readable && !has_scalar_descriptor_slot && runtime_indices_match_geometry && (byte_offset % copy_alignment) == 0u64
+                        && backing_alignment >= copy_alignment && all_strides_aligned_loop(runtime_index_strides, copy_alignment, 0u64)
+                }
+            }
+    }
+}
+
+// Mirrors `leaf_copy.rs::reseat` transfer dispatch after destination address calculation.
+public machine select_reseat_transfer_mode(
+    has_source_home_pointer: bool,
+    streaming_requested: bool,
+    streaming_copy_supported: bool
+) -> ReseatTransferMode {
+    match has_source_home_pointer {
+        false -> ReseatTransferMode::FragmentCopy,
+        true ->
+            match streaming_requested && streaming_copy_supported {
+                true -> ReseatTransferMode::StreamingBulkCopy,
+                false -> ReseatTransferMode::ByteCopy
+            }
+    }
+}
+
+machine fragments_need_offset_sort_loop(
+    fragments: @[TransportFragmentEntry],
+    target_slot: u64,
+    fragment_index: u64,
+    seen_any: bool,
+    previous_offset: u64
+) -> bool
+    requires fragment_index <= fragments.length
+    terminates by fragments.length - fragment_index
+{
+    match fragment_index == fragments.length {
+        true -> false,
+        false -> {
+            let entry: TransportFragmentEntry = fragments[fragment_index];
+            match entry.slot_id == target_slot && entry.byte_size > 0u64 {
+                false -> fragments_need_offset_sort_loop(fragments, target_slot, fragment_index + 1u64, seen_any, previous_offset),
+                true ->
+                    match seen_any && entry.byte_offset < previous_offset {
+                        true -> true,
+                        false -> fragments_need_offset_sort_loop(fragments, target_slot, fragment_index + 1u64, true, entry.byte_offset)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors the ascending-offset sort guard in `fragment_copy_alias` and `copy_from_fragments`.
+public machine fragments_need_offset_sort(
+    fragments: @[TransportFragmentEntry],
+    target_slot: u64
+) -> bool {
+    fragments_need_offset_sort_loop(fragments, target_slot, 0u64, false, 0u64)
+}
