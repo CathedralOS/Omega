@@ -301,3 +301,38 @@ public machine collect_machine_or_proof_closure_indices(
         true -> collect_closure_indices_loop(parameter_kinds, arguments, 0u64, out_indices, 0u64)
     }
 }
+
+public const SYMBOL_KIND_TYPE_PARAMETER: u8 = 0u8;
+public const SYMBOL_KIND_CONFORMANCE: u8 = 1u8;
+public const SYMBOL_KIND_TRAIT: u8 = 2u8;
+public const SYMBOL_KIND_CONST: u8 = 3u8;
+public const SYMBOL_KIND_OTHER: u8 = 4u8;
+
+public const RECEIVER_PROBE_NONE: u8 = 0u8;
+public const RECEIVER_PROBE_CONST_RECORD: u8 = 1u8;
+public const RECEIVER_PROBE_BOUNDARY_TRAIT: u8 = 2u8;
+public const RECEIVER_PROBE_CONFORMANCE: u8 = 3u8;
+
+// Mirrors the `SymbolKind::TypeParameter` guard in `selected_implementation_parameter`
+// before scanning the parent declaration's type parameters.
+public machine should_probe_implementation_parameter_owner(
+    symbol_valid: bool,
+    symbol_kind: u8
+) -> bool {
+    symbol_valid && symbol_kind == SYMBOL_KIND_TYPE_PARAMETER
+}
+
+// Mirrors the `SymbolKind` pre-checks in `apply_requirement` before probing
+// const declarations, boundary traits, or conformance tables.
+public machine classify_requirement_receiver_probe(
+    symbol_valid: bool,
+    symbol_kind: u8
+) -> u8 {
+    match {
+        !symbol_valid -> RECEIVER_PROBE_NONE,
+        symbol_kind == SYMBOL_KIND_CONST -> RECEIVER_PROBE_CONST_RECORD,
+        symbol_kind == SYMBOL_KIND_TRAIT -> RECEIVER_PROBE_BOUNDARY_TRAIT,
+        symbol_kind == SYMBOL_KIND_CONFORMANCE -> RECEIVER_PROBE_CONFORMANCE,
+        _ -> RECEIVER_PROBE_NONE
+    }
+}

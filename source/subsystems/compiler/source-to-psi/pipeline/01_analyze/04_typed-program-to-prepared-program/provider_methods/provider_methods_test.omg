@@ -146,3 +146,57 @@ public machine test_probe_prepared_pair_fast_tail_and_binary_search()
     assert_true(!mid_insert.already_prepared);
     assert_true(mid_insert.insert_index == 2u64);
 }
+
+public machine test_revision_gated_rescan_and_requirement_group_chunking()
+    satisfies Stage04ProviderMethodsTests::run
+    crashes? Trap
+{
+    let initial_cache: |pm|::ProviderScanCache = |pm|::ProviderScanCache {
+        has_scanned_revision: false,
+        last_applied_signatures_revision: 0u64
+    };
+    let scanned_cache: |pm|::ProviderScanCache = |pm|::ProviderScanCache {
+        has_scanned_revision: true,
+        last_applied_signatures_revision: 7u64
+    };
+
+    // Empty provider table never scans.
+    assert_true(!|pm|::should_rescan_provider_applications(0u64, true, initial_cache, 7u64));
+    // Initial scan always runs when providers exist.
+    assert_true(|pm|::should_rescan_provider_applications(4u64, false, initial_cache, 7u64));
+    // Unchanged revision with no provider growth skips rescan.
+    assert_true(!|pm|::should_rescan_provider_applications(4u64, false, scanned_cache, 7u64));
+    // Revision change or provider growth triggers rescan.
+    assert_true(|pm|::should_rescan_provider_applications(4u64, false, scanned_cache, 8u64));
+    assert_true(|pm|::should_rescan_provider_applications(4u64, true, scanned_cache, 7u64));
+
+    let req_10: |pm|::SymbolKey = make_symbol(10u32, 1u32);
+    let req_20_g1: |pm|::SymbolKey = make_symbol(20u32, 1u32);
+    let req_20_g2: |pm|::SymbolKey = make_symbol(20u32, 2u32);
+    let prov_a: |pm|::SymbolKey = make_symbol(100u32, 1u32);
+    let prov_b: |pm|::SymbolKey = make_symbol(101u32, 1u32);
+    let mem_a: |pm|::SymbolKey = make_symbol(200u32, 1u32);
+    let mem_b: |pm|::SymbolKey = make_symbol(201u32, 1u32);
+
+    let sorted_rows: [|pm|::ProviderRow; 4] = [
+        |pm|::ProviderRow { requirement: req_10, provider: prov_a, member: mem_a },
+        |pm|::ProviderRow { requirement: req_20_g1, provider: prov_a, member: mem_a },
+        |pm|::ProviderRow { requirement: req_20_g1, provider: prov_b, member: mem_b },
+        |pm|::ProviderRow { requirement: req_20_g2, provider: prov_b, member: mem_b }
+    ];
+
+    let group_0: |pm|::ProviderRange = |pm|::next_provider_requirement_group(@sorted_rows[0u64..4u64], 0u64, 4u64);
+    assert_true(group_0.start_index == 0u64);
+    assert_true(group_0.row_count == 1u64);
+
+    let group_1: |pm|::ProviderRange = |pm|::next_provider_requirement_group(@sorted_rows[0u64..4u64], 1u64, 4u64);
+    assert_true(group_1.start_index == 1u64);
+    assert_true(group_1.row_count == 2u64);
+
+    let group_2: |pm|::ProviderRange = |pm|::next_provider_requirement_group(@sorted_rows[0u64..4u64], 3u64, 4u64);
+    assert_true(group_2.start_index == 3u64);
+    assert_true(group_2.row_count == 1u64);
+
+    let group_end: |pm|::ProviderRange = |pm|::next_provider_requirement_group(@sorted_rows[0u64..4u64], 4u64, 4u64);
+    assert_true(group_end.row_count == 0u64);
+}

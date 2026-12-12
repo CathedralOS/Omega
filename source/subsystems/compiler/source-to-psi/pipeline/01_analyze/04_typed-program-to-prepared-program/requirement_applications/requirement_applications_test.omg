@@ -277,3 +277,19 @@ public machine test_requirement_dispatch_and_zero_clone_closure_indices()
     assert_true(out_indices[0u64] == 1u64);
     assert_true(out_indices[1u64] == 3u64);
 }
+
+public machine test_symbol_kind_guards_for_impl_param_and_receiver_probes()
+    satisfies Stage04RequirementApplicationsTests::run
+    crashes? Trap
+{
+    assert_true(|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_TYPE_PARAMETER));
+    assert_true(!|reqs|::should_probe_implementation_parameter_owner(false, |reqs|::SYMBOL_KIND_TYPE_PARAMETER));
+    assert_true(!|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_CONFORMANCE));
+    assert_true(!|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_OTHER));
+
+    assert_true(|reqs|::classify_requirement_receiver_probe(false, |reqs|::SYMBOL_KIND_CONST) == |reqs|::RECEIVER_PROBE_NONE);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_CONST) == |reqs|::RECEIVER_PROBE_CONST_RECORD);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_TRAIT) == |reqs|::RECEIVER_PROBE_BOUNDARY_TRAIT);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_CONFORMANCE) == |reqs|::RECEIVER_PROBE_CONFORMANCE);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_OTHER) == |reqs|::RECEIVER_PROBE_NONE);
+}

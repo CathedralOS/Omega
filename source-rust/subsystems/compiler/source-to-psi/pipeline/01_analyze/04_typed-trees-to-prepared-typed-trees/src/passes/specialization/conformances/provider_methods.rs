@@ -41,18 +41,14 @@ fn sort_and_dedup_providers(providers: &mut Vec<ProviderRow>) {
     providers.dedup();
 }
 
-fn requirement_bounds(providers: &[ProviderRow]) -> (u32, u32) {
-    match (providers.first(), providers.last()) {
-        (Some(&(first, _, _)), Some(&(last, _, _))) => (first.arena_index(), last.arena_index()),
-        _ => (u32::MAX, 0),
-    }
-}
-
 fn push_generic_provider_rows(
     program: &TypedTrees,
     symbol: SymbolHandle,
     providers: &mut Vec<ProviderRow>,
 ) {
+    if !symbol.is_valid() || program.symbols.get(symbol).kind != symbols::SymbolKind::Conformance {
+        return;
+    }
     let Some(provider) = program.conformance_by_symbol(symbol) else {
         return;
     };
@@ -70,9 +66,8 @@ fn push_generic_provider_rows(
 
 pub(super) struct SelectedMethods {
     providers: Vec<ProviderRow>,
-    min_requirement_index: u32,
-    max_requirement_index: u32,
     scanned_conformances: usize,
+    scanned_applied_signatures_revision: Option<u64>,
     prepared: Vec<(SymbolHandle, SymbolHandle)>,
 }
 
@@ -111,20 +106,18 @@ impl SelectedMethods {
             push_generic_provider_rows(program, symbol, &mut providers);
         }
         sort_and_dedup_providers(&mut providers);
-        let (min_requirement_index, max_requirement_index) = requirement_bounds(&providers);
         Self {
             providers,
-            min_requirement_index,
-            max_requirement_index,
             scanned_conformances: program.conformances().len(),
+            scanned_applied_signatures_revision: None,
             prepared: Vec::new(),
         }
     }
 
-    fn refresh_conformances(&mut self, program: &TypedTrees) {
+    fn refresh_conformances(&mut self, program: &TypedTrees) -> bool {
         let total = program.conformances().len();
         if total <= self.scanned_conformances {
-            return;
+            return false;
         }
         let prev_len = self.providers.len();
         for conformance in program
@@ -152,32 +145,19 @@ impl SelectedMethods {
                 self.providers.sort_unstable_by_key(provider_order);
                 self.providers.dedup();
             }
-            let (min_index, max_index) = requirement_bounds(&self.providers);
-            self.min_requirement_index = min_index;
-            self.max_requirement_index = max_index;
+            return true;
         }
+        false
     }
 
-    fn provider_row_range(&self, requirement: SymbolHandle) -> std::ops::Range<usize> {
-        if self.providers.is_empty() || !requirement.is_valid() {
-            return 0..0;
-        }
-        let arena_index = requirement.arena_index();
-        if arena_index < self.min_requirement_index || arena_index > self.max_requirement_index {
-            return 0..0;
-        }
-        let key = symbol_order(requirement);
-        let start = self
-            .providers
-            .partition_point(|&(row_requirement, _, _)| symbol_order(row_requirement) < key);
-        if start == self.providers.len() || self.providers[start].0 != requirement {
-            return 0..0;
-        }
-        let count = self.providers[start..]
-            .iter()
-            .take_while(|row| row.0 == requirement)
-            .count();
-        start..start + count
+    fn should_rescan_applications(
+        &self,
+        providers_grew: bool,
+        applied_signatures_revision: u64,
+    ) -> bool {
+        !self.providers.is_empty()
+            && (providers_grew
+                || self.scanned_applied_signatures_revision != Some(applied_signatures_revision))
     }
 
     pub(super) fn prepare_applications(
@@ -185,49 +165,53 @@ impl SelectedMethods {
         program: &mut TypedTrees,
         generated: &mut GeneratedMachines,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.refresh_conformances(program);
-        if self.providers.is_empty() {
+        let providers_grew = self.refresh_conformances(program);
+        let current_revision = program.applied_callable_signatures_revision();
+        if !self.should_rescan_applications(providers_grew, current_revision) {
             return Ok(());
         }
+        self.scanned_applied_signatures_revision = Some(current_revision);
         let mut pending = Vec::new();
-        for closed in program.closed_requirement_applications() {
-            let matching_rows = self.provider_row_range(closed.template);
-            for row_index in matching_rows {
-                let (_, provider, member) = self.providers[row_index];
-                let pair = (member, closed.signature.symbol);
-                let prepared_key = prepared_order(&pair);
-                let slot = match self.prepared.last() {
-                    None => 0,
-                    Some(last) => match prepared_order(last).cmp(&prepared_key) {
-                        Ordering::Equal => continue,
-                        Ordering::Less => self.prepared.len(),
-                        Ordering::Greater => {
-                            let Err(slot) = self
-                                .prepared
-                                .binary_search_by_key(&prepared_key, prepared_order)
-                            else {
-                                continue;
-                            };
-                            slot
+        for requirement_group in self.providers.chunk_by(|left, right| left.0 == right.0) {
+            let requirement_template = requirement_group[0].0;
+            for closed in program.closed_requirement_applications_for_template(requirement_template)
+            {
+                for &(_, provider, member) in requirement_group {
+                    let pair = (member, closed.signature.symbol);
+                    let prepared_key = prepared_order(&pair);
+                    let slot = match self.prepared.last() {
+                        None => 0,
+                        Some(last) => match prepared_order(last).cmp(&prepared_key) {
+                            Ordering::Equal => continue,
+                            Ordering::Less => self.prepared.len(),
+                            Ordering::Greater => {
+                                let Err(slot) = self
+                                    .prepared
+                                    .binary_search_by_key(&prepared_key, prepared_order)
+                                else {
+                                    continue;
+                                };
+                                slot
+                            }
+                        },
+                    };
+                    let scope = program
+                        .conformance_by_symbol(provider)
+                        .and_then(|record| AppliedTraitScope::from_conformance(program, record))
+                        .and_then(|scope| scope.declaring_scope(program, closed.declaring_trait));
+                    if scope.is_some_and(|scope| {
+                        program.requirement_application_matches_contract_scope(
+                            closed.signature.symbol,
+                            &scope,
+                        )
+                    }) {
+                        if slot == self.prepared.len() {
+                            self.prepared.push(pair);
+                        } else {
+                            self.prepared.insert(slot, pair);
                         }
-                    },
-                };
-                let scope = program
-                    .conformance_by_symbol(provider)
-                    .and_then(|record| AppliedTraitScope::from_conformance(program, record))
-                    .and_then(|scope| scope.declaring_scope(program, closed.declaring_trait));
-                if scope.is_some_and(|scope| {
-                    program.requirement_application_matches_contract_scope(
-                        closed.signature.symbol,
-                        &scope,
-                    )
-                }) {
-                    if slot == self.prepared.len() {
-                        self.prepared.push(pair);
-                    } else {
-                        self.prepared.insert(slot, pair);
+                        pending.push((closed.signature.symbol, closed.application, member));
                     }
-                    pending.push((closed.signature.symbol, closed.application, member));
                 }
             }
         }
@@ -303,7 +287,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn provider_rows_sort_dedup_and_filter_by_requirement_envelope() {
+    fn provider_rows_group_by_requirement_and_gate_rescans_on_revision() {
         let req_10 = SymbolHandle::from_parts(10, 1);
         let req_20_g1 = SymbolHandle::from_parts(20, 1);
         let req_20_g2 = SymbolHandle::from_parts(20, 2);
@@ -320,54 +304,30 @@ mod tests {
             (req_10, prov_a, mem_a),
         ];
         sort_and_dedup_providers(&mut providers);
-        let (min_requirement_index, max_requirement_index) = requirement_bounds(&providers);
-        let selected = SelectedMethods {
+        let mut selected = SelectedMethods {
             providers,
-            min_requirement_index,
-            max_requirement_index,
             scanned_conformances: 0,
+            scanned_applied_signatures_revision: None,
             prepared: Vec::new(),
         };
 
-        assert_eq!(selected.min_requirement_index, 10);
-        assert_eq!(selected.max_requirement_index, 20);
+        let groups: Vec<&[ProviderRow]> = selected
+            .providers
+            .chunk_by(|left, right| left.0 == right.0)
+            .collect();
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0], &[(req_10, prov_a, mem_a)]);
         assert_eq!(
-            &selected.providers[selected.provider_row_range(req_10)],
-            &[(req_10, prov_a, mem_a)]
-        );
-        assert_eq!(
-            &selected.providers[selected.provider_row_range(req_20_g1)],
+            groups[1],
             &[(req_20_g1, prov_a, mem_a), (req_20_g1, prov_b, mem_b)]
         );
-        assert_eq!(
-            &selected.providers[selected.provider_row_range(req_20_g2)],
-            &[(req_20_g2, prov_b, mem_b)]
-        );
-        // Out-of-envelope, missing generation, and invalid symbols return empty ranges.
-        assert!(
-            selected
-                .provider_row_range(SymbolHandle::from_parts(9, 1))
-                .is_empty()
-        );
-        assert!(
-            selected
-                .provider_row_range(SymbolHandle::from_parts(21, 1))
-                .is_empty()
-        );
-        assert!(
-            selected
-                .provider_row_range(SymbolHandle::from_parts(15, 1))
-                .is_empty()
-        );
-        assert!(
-            selected
-                .provider_row_range(SymbolHandle::from_parts(20, 3))
-                .is_empty()
-        );
-        assert!(
-            selected
-                .provider_row_range(SymbolHandle::invalid())
-                .is_empty()
-        );
+        assert_eq!(groups[2], &[(req_20_g2, prov_b, mem_b)]);
+
+        // First call scans, unchanged revision skips, new revision or provider growth rescans.
+        assert!(selected.should_rescan_applications(false, 7));
+        selected.scanned_applied_signatures_revision = Some(7);
+        assert!(!selected.should_rescan_applications(false, 7));
+        assert!(selected.should_rescan_applications(false, 8));
+        assert!(selected.should_rescan_applications(true, 7));
     }
 }

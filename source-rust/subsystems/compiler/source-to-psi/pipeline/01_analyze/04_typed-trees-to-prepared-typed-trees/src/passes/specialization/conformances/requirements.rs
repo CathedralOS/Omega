@@ -183,6 +183,7 @@ pub(super) fn apply_requirement(
         } else {
             None
         })
+        && program.symbols.get(selected_symbol).kind == symbols::SymbolKind::Conformance
         && let Some(conformance) = program.conformance_by_symbol(selected_symbol)
     {
         let conformance_symbol = conformance.symbol;
@@ -268,7 +269,9 @@ pub(super) fn apply_requirement(
             _ => None,
         };
         let resolved_receiver = receiver_symbol.map(|symbol| {
-            if program.const_declaration_by_symbol(symbol).is_some()
+            if symbol.is_valid()
+                && program.symbols.get(symbol).kind == symbols::SymbolKind::Const
+                && program.const_declaration_by_symbol(symbol).is_some()
                 && let Ok(selected) = program.named_record_selection(symbol)
             {
                 match selected.target {
@@ -285,6 +288,9 @@ pub(super) fn apply_requirement(
             }
         });
         if let Some(slot) = resolved_receiver
+            .filter(|symbol| {
+                symbol.is_valid() && program.symbols.get(*symbol).kind == symbols::SymbolKind::Trait
+            })
             .and_then(|symbol| program.trait_definition_by_symbol(symbol))
             .filter(|declaration| declaration.is_boundary && declaration.type_parameters.is_empty())
         {
@@ -348,9 +354,10 @@ pub(super) fn apply_requirement(
         lexical_owner,
         generated,
     )?;
-    if arguments
-        .iter()
-        .any(|argument| argument.application.is_some())
+    if trait_sig.is_some()
+        && arguments
+            .iter()
+            .any(|argument| argument.application.is_some())
     {
         let mut to_close = Vec::new();
         if let Some((_, requirement)) = program.trait_machine_signature(applied.target) {
@@ -467,6 +474,10 @@ pub(super) fn selections(program: &TypedTrees, operands: &[Operand]) -> Served<V
         }
         let Some(implementation) = operand
             .declaration()
+            .filter(|declaration| {
+                declaration.is_valid()
+                    && program.symbols.get(*declaration).kind == symbols::SymbolKind::Conformance
+            })
             .and_then(|declaration| program.conformance_by_symbol(declaration))
         else {
             return Err(unserved(
@@ -555,14 +566,19 @@ fn selected_implementation_parameter(
     {
         return None;
     }
-    let symbol = match program
-        .type_reference_table
-        .type_reference(selected.type_reference)
-    {
-        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
-        _ => selected.symbol,
+    let symbol = if selected.type_reference.is_valid() {
+        match program
+            .type_reference_table
+            .type_reference(selected.type_reference)
+        {
+            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
+            _ => selected.symbol,
+        }
+    } else {
+        selected.symbol
     };
-    if !symbol.is_valid() {
+    if !symbol.is_valid() || program.symbols.get(symbol).kind != symbols::SymbolKind::TypeParameter
+    {
         return None;
     }
     let parent = program.symbols.get(symbol).parent;
