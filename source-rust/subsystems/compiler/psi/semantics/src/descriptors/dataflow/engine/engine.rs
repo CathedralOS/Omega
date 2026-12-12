@@ -306,7 +306,7 @@ pub(crate) enum HistoryStates<'state> {
     Map(&'state States),
     Ranked {
         states: &'state [Option<State>],
-        ranks: &'state states::RankTable,
+        ranks: &'state states::RankTable<'state>,
     },
 }
 

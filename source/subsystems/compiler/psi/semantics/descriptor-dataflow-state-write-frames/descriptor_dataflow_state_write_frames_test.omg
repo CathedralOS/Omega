@@ -231,26 +231,94 @@ public machine test_write_frame_policy_and_scc_publication()
     assert_true(!|wf|::precise_write_frame_publishable(2u64, 3u64));
 }
 
-public machine test_rank_table_and_root_destinations()
+machine rank_is(
+    lookup: |rd|::RankLookup,
+    expected: u64
+) -> bool
+    reaches none
+{
+    match lookup {
+        |rd|::RankLookup::Missing -> false,
+        |rd|::RankLookup::Found { rank as actual } -> actual == expected
+    }
+}
+
+machine rank_missing(
+    lookup: |rd|::RankLookup
+) -> bool
+    reaches none
+{
+    match lookup {
+        |rd|::RankLookup::Missing -> true,
+        _ -> false
+    }
+}
+
+public machine test_sparse_flow_ranks_require_a_permutation()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap
 {
-    // RankTable sorted insertion, overwrite, hit and miss
-    mutable ranks: |rd|::RankTable;
-    |rd|::rank_table_reset(@mutable ranks);
-    assert_true(|rd|::rank_table_insert(@mutable ranks, 3u64, 2u64, 10u64));
-    assert_true(|rd|::rank_table_insert(@mutable ranks, 1u64, 0u64, 4u64));
-    assert_true(|rd|::rank_table_insert(@mutable ranks, 1u64, 5u64, 7u64));
-    assert_true(|rd|::rank_table_insert(@mutable ranks, 3u64, 2u64, 11u64));
-    let hit1: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 1u64, 0u64);
-    let hit2: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 1u64, 5u64);
-    let hit3: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 3u64, 2u64);
-    let miss: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 2u64, 0u64);
-    assert_true(hit1.found && hit1.rank == 4u64);
-    assert_true(hit2.found && hit2.rank == 7u64);
-    assert_true(hit3.found && hit3.rank == 11u64);
-    assert_true(!miss.found);
+    let first: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 1u64, op_index: 0u64 };
+    let second: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 1u64, op_index: 5u64 };
+    let last: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 90u64, op_index: 2u64 };
+    let missing: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 1u64, op_index: 1u64 };
+    let rows: [|rd|::FlowPosition; 3] = [first, second, last];
+    mutable order: [|rd|::FlowPosition; 3] = [last, first, second];
+    mutable links: [|rd|::RankLink; 3];
+    assert_true(|rd|::rank_table_build(@rows[..0u64], @order[..0u64], @mutable links[..0u64]));
+    assert_true(rank_missing(|rd|::rank_table_get(@rows[..], @links[..], first)));
+    assert_true(|rd|::rank_table_build(@rows[..], @order[..], @mutable links[..]));
+    assert_true(links[0u64].row_for_rank == 2u64 && links[1u64].row_for_rank == 0u64 && links[2u64].row_for_rank == 1u64);
+    assert_true(rank_is(|rd|::rank_table_get(@rows[..], @links[..], last), 0u64));
+    assert_true(rank_is(|rd|::rank_table_get(@rows[..], @links[..], first), 1u64));
+    assert_true(rank_is(|rd|::rank_table_get(@rows[..], @links[..], second), 2u64));
+    assert_true(rank_missing(|rd|::rank_table_get(@rows[..], @links[..], missing)));
+    assert_true(!|rd|::rank_table_build(@order[..], @rows[..], @mutable links[..]));
+    assert_true(!|rd|::rank_table_build(@rows[..], @order[..2u64], @mutable links[..]));
+    assert_true(!|rd|::rank_table_build(@rows[..], @order[..], @mutable links[..2u64]));
+    order[2u64] = missing;
+    assert_true(!|rd|::rank_table_build(@rows[..], @order[..], @mutable links[..]));
+    order[2u64] = last;
+    assert_true(!|rd|::rank_table_build(@rows[..], @order[..], @mutable links[..]));
+    assert_true(rank_missing(|rd|::rank_table_get(@rows[..], @links[..], last)));
+    assert_true(|rd|::rank_table_build(@rows[..], @rows[..], @mutable links[..]));
+    assert_true(rank_is(|rd|::rank_table_get(@rows[..], @links[..], first), 0u64));
+}
 
+public machine test_flow_ranks_beyond_sixteen_rows()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|rd|::FlowPosition; 17];
+    mutable links: [|rd|::RankLink; 17];
+    fill(@mutable rows[..], 0u64);
+    assert_true(|rd|::rank_table_build(@rows[..], @rows[..], @mutable links[..]));
+    assert_true(rank_is(|rd|::rank_table_get(@rows[..], @links[..], rows[16u64]), 16u64));
+    assert_true(links[16u64].row_for_rank == 16u64);
+
+    machine fill(
+        positions: @mutable [|rd|::FlowPosition],
+        index: u64
+    )
+        requires index <= positions.length
+        reaches none
+        terminates by positions.length - index
+    {
+        transition index < positions.length {
+            true -> {
+                positions[index] = |rd|::FlowPosition { block_id: 7u64, op_index: index };
+                fill(positions, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+public machine test_root_destinations()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
     mutable weak: |rd|::WeakParams;
     assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
     weak = |rd|::weak_params_insert(weak, 2u64);
