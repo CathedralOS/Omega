@@ -15,22 +15,42 @@ pub(super) struct TestFixture {
     expected_files: Vec<(Vec<u8>, Retained<TestFileExpectation>)>,
 }
 
-fn upsert_sorted<T>(entries: &mut Vec<(Vec<u8>, T)>, path: &[u8], value: T) {
-    if let Some((last_path, last_value)) = entries.last_mut() {
-        match last_path.as_slice().cmp(path) {
-            std::cmp::Ordering::Less => {
-                entries.push((path.to_vec(), value));
-                return;
+fn lookup_sorted_tail_first_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match compare(last) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match compare(&slice[0]) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
             }
-            std::cmp::Ordering::Equal => {
-                *last_value = value;
-                return;
-            }
-            std::cmp::Ordering::Greater => {}
         }
     }
-    match entries.binary_search_by(|(existing, _)| existing.as_slice().cmp(path)) {
+}
+
+fn upsert_sorted<T>(entries: &mut Vec<(Vec<u8>, T)>, path: &[u8], value: T) {
+    match lookup_sorted_tail_first_by(entries, |(existing, _)| existing.as_slice().cmp(path)) {
         Ok(index) => entries[index].1 = value,
+        Err(index) if index == entries.len() => entries.push((path.to_vec(), value)),
         Err(index) => entries.insert(index, (path.to_vec(), value)),
     }
 }
