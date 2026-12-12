@@ -272,7 +272,9 @@ impl Footprint {
             if tracks_write {
                 if let Some(register) = register {
                     registers.push(register);
-                } else if declaration.kind != RegisterUnitKind::StackPointer {
+                } else if declaration.kind != RegisterUnitKind::StackPointer
+                    && !is_evex_volatile_zmm_unit(model, unit)
+                {
                     return Err(Error::Unsupported(
                         "entry register unit has no calling-plan identity",
                     ));
@@ -316,6 +318,21 @@ const X86_XMM_NAMES: [&str; 16] = [
     "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",
     "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
 ];
+// EVEX-only zmm16..zmm31 are caller-saved on both System V and Microsoft x64
+// ABIs and are never part of the 16-lane XMM calling-plan register bank; their
+// architectural use/clobber is still tracked via `MachineState::VectorRegisters`.
+const X86_EVEX_ZMM_NAMES: [&str; 16] = [
+    "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25",
+    "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31",
+];
+
+fn is_evex_volatile_zmm_unit(model: &PhysicalRegisterModel, unit: RegisterUnitId) -> bool {
+    X86_EVEX_ZMM_NAMES.iter().any(|name| {
+        model
+            .view_named(name)
+            .is_some_and(|view| view.units.contains(&unit))
+    })
+}
 
 fn register_for_unit(
     model: &PhysicalRegisterModel,
@@ -501,4 +518,78 @@ pub const fn is_call(control: MachineEncodedControlEffect) -> bool {
             | MachineEncodedControlEffect::HostedReadReturnOrTrapV1
             | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterUnit, RegisterView, RegisterWriteSemantics};
+
+    fn minimal_x86_model() -> PhysicalRegisterModel {
+        let zmm16_unit = RegisterUnitId(0);
+        let mystery_unit = RegisterUnitId(1);
+        PhysicalRegisterModel {
+            architecture: target::Architecture::X86_64,
+            units: vec![
+                RegisterUnit {
+                    id: zmm16_unit,
+                    name: "zmm16.bits0_511".into(),
+                    bits: 512,
+                    kind: RegisterUnitKind::VectorLane,
+                },
+                RegisterUnit {
+                    id: mystery_unit,
+                    name: "unknown_vec.bits0_511".into(),
+                    bits: 512,
+                    kind: RegisterUnitKind::VectorLane,
+                },
+            ],
+            views: vec![
+                RegisterView {
+                    id: RegisterViewId(0),
+                    name: "zmm16".into(),
+                    class: RegisterClassId(0),
+                    units: vec![zmm16_unit],
+                    write_units: vec![zmm16_unit],
+                    bits: 512,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+                RegisterView {
+                    id: RegisterViewId(1),
+                    name: "unknown_vec".into(),
+                    class: RegisterClassId(0),
+                    units: vec![mystery_unit],
+                    write_units: vec![mystery_unit],
+                    bits: 512,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+            ],
+            classes: Vec::new(),
+            conventions: Vec::new(),
+            reservations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn evex_volatile_zmm_clobbers_track_vector_state_while_unknown_vector_units_reject() {
+        let model = minimal_x86_model();
+        let mut zmm_footprint = Footprint::default();
+        zmm_footprint.units.push(RegisterUnitId(0));
+        let zmm_effects = zmm_footprint
+            .finish(&model)
+            .expect("EVEX volatile zmm16..zmm31 clobber must not fail calling-plan identity")
+            .into_effects();
+        let vec_state = MachineStateSet::new([MachineState::VectorRegisters]);
+        assert!(zmm_effects.machine_state().contains_all(vec_state));
+        assert!(zmm_effects.clobbered_state().contains_all(vec_state));
+
+        let mut unknown_footprint = Footprint::default();
+        unknown_footprint.units.push(RegisterUnitId(1));
+        let err = unknown_footprint
+            .finish(&model)
+            .expect_err("unrecognized VectorLane unit must still fail closed");
+        assert!(err.to_string().contains("no calling-plan identity"));
+    }
 }
