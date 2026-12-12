@@ -78,6 +78,33 @@ machine find_block_pos_loop(
     }
 }
 
+machine find_block_pos(
+    nodes: @[BlockGraphNode],
+    block_id: u64
+) -> u64 {
+    match block_id < nodes.length && nodes[block_id].block_id == block_id {
+        true -> block_id,
+        false -> find_block_pos_loop(nodes, block_id, 0u64)
+    }
+}
+
+machine block_ids_strictly_increasing(
+    nodes: @[BlockGraphNode],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx < nodes.length {
+        false -> true,
+        true ->
+            match nodes[idx - 1u64].block_id < nodes[idx].block_id {
+                false -> false,
+                true -> block_ids_strictly_increasing(nodes, idx + 1u64)
+            }
+    }
+}
+
 machine has_duplicate_block_id_inner(
     nodes: @[BlockGraphNode],
     target_id: u64,
@@ -96,7 +123,7 @@ machine has_duplicate_block_id_inner(
     }
 }
 
-machine has_duplicate_block_ids(
+machine has_duplicate_block_ids_slow(
     nodes: @[BlockGraphNode],
     idx: u64
 ) -> bool
@@ -108,7 +135,20 @@ machine has_duplicate_block_ids(
         false ->
             match has_duplicate_block_id_inner(nodes, nodes[idx].block_id, idx + 1u64) {
                 true -> true,
-                false -> has_duplicate_block_ids(nodes, idx + 1u64)
+                false -> has_duplicate_block_ids_slow(nodes, idx + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_block_ids(
+    nodes: @[BlockGraphNode]
+) -> bool {
+    match nodes.length <= 1u64 {
+        true -> false,
+        false ->
+            match block_ids_strictly_increasing(nodes, 1u64) {
+                true -> false,
+                false -> has_duplicate_block_ids_slow(nodes, 0u64)
             }
     }
 }
@@ -125,19 +165,26 @@ machine init_arrays_loop(
     visited: @mutable [u8]
 )
     requires idx <= count
+    requires count <= following.length
+        && count <= preceding.length
+        && count <= in_degree.length
+        && count <= jump_target.length
+        && count <= chain_head.length
+        && count <= chain_tail.length
+        && count <= visited.length
     terminates by count - idx
 {
     match idx >= count {
         true -> {
         },
         false -> {
-            set_u64(following, idx, NONE_POS);
-            set_u64(preceding, idx, NONE_POS);
-            set_u64(in_degree, idx, 0u64);
-            set_u64(jump_target, idx, NONE_POS);
-            set_u64(chain_head, idx, idx);
-            set_u64(chain_tail, idx, idx);
-            set_u8(visited, idx, 0u8);
+            following[idx] = NONE_POS;
+            preceding[idx] = NONE_POS;
+            in_degree[idx] = 0u64;
+            jump_target[idx] = NONE_POS;
+            chain_head[idx] = idx;
+            chain_tail[idx] = idx;
+            visited[idx] = 0u8;
             init_arrays_loop(count, idx + 1u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited)
         }
     }
@@ -148,14 +195,14 @@ machine clear_visited_loop(
     idx: u64,
     visited: @mutable [u8]
 )
-    requires idx <= count
+    requires idx <= count && count <= visited.length
     terminates by count - idx
 {
     match idx >= count {
         true -> {
         },
         false -> {
-            set_u8(visited, idx, 0u8);
+            visited[idx] = 0u8;
             clear_visited_loop(count, idx + 1u64, visited)
         }
     }
@@ -226,7 +273,7 @@ machine wire_fallthrough_loop(
             match node.term_kind == TERM_CONDITIONAL {
                 false -> wire_fallthrough_loop(nodes, entry_pos, idx + 1u64, following, preceding),
                 true -> {
-                    let dest: u64 = find_block_pos_loop(nodes, node.fallthrough_block_id, 0u64);
+                    let dest: u64 = find_block_pos(nodes, node.fallthrough_block_id);
                     match dest == NONE_POS || dest == idx || dest == entry_pos {
                         true -> false,
                         false ->
@@ -248,20 +295,20 @@ machine wire_fallthrough_loop(
 machine count_edges_loop(
     nodes: @[BlockGraphNode],
     idx: u64,
+    has_jump: bool,
     in_degree: @mutable [u64],
     jump_target: @mutable [u64]
-)
+) -> bool
     requires idx <= nodes.length
     terminates by nodes.length - idx
 {
     match idx >= nodes.length {
-        true -> {
-        },
+        true -> has_jump,
         false -> {
             let node: BlockGraphNode = nodes[idx];
-            match node.term_kind == TERM_JUMP {
+            let next_has_jump: bool = match node.term_kind == TERM_JUMP {
                 true -> {
-                    let dest: u64 = find_block_pos_loop(nodes, node.taken_block_id, 0u64);
+                    let dest: u64 = find_block_pos(nodes, node.taken_block_id);
                     match dest != NONE_POS && dest < nodes.length {
                         true -> {
                             let prev_deg: u64 = get_u64(in_degree, dest);
@@ -273,15 +320,15 @@ machine count_edges_loop(
                                 }
                             };
                             set_u64(jump_target, idx, dest);
+                            true
                         },
-                        false -> {
-                        }
-                    };
+                        false -> has_jump
+                    }
                 },
-                false ->
+                false -> {
                     match node.term_kind == TERM_CONDITIONAL {
                         true -> {
-                            let d1: u64 = find_block_pos_loop(nodes, node.taken_block_id, 0u64);
+                            let d1: u64 = find_block_pos(nodes, node.taken_block_id);
                             match d1 != NONE_POS && d1 < nodes.length {
                                 true -> {
                                     let p1: u64 = get_u64(in_degree, d1);
@@ -296,7 +343,7 @@ machine count_edges_loop(
                                 false -> {
                                 }
                             };
-                            let d2: u64 = find_block_pos_loop(nodes, node.fallthrough_block_id, 0u64);
+                            let d2: u64 = find_block_pos(nodes, node.fallthrough_block_id);
                             match d2 != NONE_POS && d2 < nodes.length {
                                 true -> {
                                     let p2: u64 = get_u64(in_degree, d2);
@@ -314,9 +361,11 @@ machine count_edges_loop(
                         },
                         false -> {
                         }
-                    }
+                    };
+                    has_jump
+                }
             };
-            count_edges_loop(nodes, idx + 1u64, in_degree, jump_target)
+            count_edges_loop(nodes, idx + 1u64, next_has_jump, in_degree, jump_target)
         }
     }
 }
@@ -524,6 +573,28 @@ machine emit_other_roots_loop(
     }
 }
 
+machine emit_order_from_chains(
+    nodes: @[BlockGraphNode],
+    count: u64,
+    entry_pos: u64,
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    visited: @mutable [u8],
+    out_order: @mutable [u64]
+) -> OrderResult {
+    let first: EmitChainResult = emit_chain_loop(nodes, entry_pos, 0u64, count, following, visited, out_order);
+    match first.ok {
+        false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
+        true -> {
+            let rest: EmitChainResult = emit_other_roots_loop(nodes, entry_pos, 0u64, first.written, following, preceding, visited, out_order);
+            match rest.ok && rest.written == count {
+                true -> OrderResult { status: STATUS_OK, count: rest.written },
+                false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 }
+            }
+        }
+    }
+}
+
 public machine derive_block_order(
     nodes: @[BlockGraphNode],
     entry_block_id: u64,
@@ -538,96 +609,106 @@ public machine derive_block_order(
     out_order: @mutable [u64]
 ) -> OrderResult {
     let count: u64 = nodes.length;
-    let cap_ok: bool = following.length >= count && preceding.length >= count && in_degree.length >= count && jump_target.length >= count && chain_head.length >= count
-        && chain_tail.length >= count && visited.length >= count && out_order.length >= count;
-    match !cap_ok || has_duplicate_block_ids(nodes, 0u64) {
-        true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
-        false -> {
-            let entry_pos: u64 = find_block_pos_loop(nodes, entry_block_id, 0u64);
-            match entry_pos == NONE_POS || entry_pos >= count {
-                true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
-                false -> {
-                    let single_bad: bool = policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && (count != 1u64 || nodes[entry_pos].term_kind != TERM_RETURN);
-                    match single_bad {
+    match count <= following.length && count <= preceding.length && count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
+            && count <= chain_tail.length && count <= visited.length && count <= out_order.length {
+        false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
+        true ->
+            match count == 1u64 {
+                true -> {
+                    let only: BlockGraphNode = nodes[0u64];
+                    match only.block_id != entry_block_id || (policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && only.term_kind != TERM_RETURN) || only.term_kind == TERM_CONDITIONAL {
                         true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                         false -> {
-                            init_arrays_loop(count, 0u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited);
-                            match wire_fallthrough_loop(nodes, entry_pos, 0u64, following, preceding) {
-                                false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
-                                true ->
-                                    match get_u64(preceding, entry_pos) != NONE_POS {
+                            out_order[0u64] = entry_block_id;
+                            OrderResult { status: STATUS_OK, count: 1u64 }
+                        }
+                    }
+                },
+                false ->
+                    match has_duplicate_block_ids(nodes) {
+                        true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
+                        false -> {
+                            let entry_pos: u64 = find_block_pos(nodes, entry_block_id);
+                            match entry_pos == NONE_POS || entry_pos >= count {
+                                true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
+                                false -> {
+                                    let single_bad: bool = policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && (count != 1u64 || nodes[entry_pos].term_kind != TERM_RETURN);
+                                    match single_bad {
                                         true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                         false -> {
-                                            count_edges_loop(nodes, 0u64, in_degree, jump_target);
-                                            match init_chains_loop(count, 0u64, following, preceding, chain_head, chain_tail, visited) {
+                                            init_arrays_loop(count, 0u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited);
+                                            match wire_fallthrough_loop(nodes, entry_pos, 0u64, following, preceding) {
                                                 false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
-                                                true -> {
-                                                    link_jumps_pass(
-                                                        count,
-                                                        entry_pos,
-                                                        0u64,
-                                                        0u64,
-                                                        in_degree,
-                                                        jump_target,
-                                                        following,
-                                                        preceding,
-                                                        chain_head,
-                                                        chain_tail
-                                                    );
-                                                    link_jumps_pass(
-                                                        count,
-                                                        entry_pos,
-                                                        1u64,
-                                                        0u64,
-                                                        in_degree,
-                                                        jump_target,
-                                                        following,
-                                                        preceding,
-                                                        chain_head,
-                                                        chain_tail
-                                                    );
-                                                    link_jumps_pass(
-                                                        count,
-                                                        entry_pos,
-                                                        2u64,
-                                                        0u64,
-                                                        in_degree,
-                                                        jump_target,
-                                                        following,
-                                                        preceding,
-                                                        chain_head,
-                                                        chain_tail
-                                                    );
-                                                    clear_visited_loop(count, 0u64, visited);
-                                                    let first: EmitChainResult = emit_chain_loop(nodes, entry_pos, 0u64, count, following, visited, out_order);
-                                                    match first.ok {
-                                                        false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
-                                                        true -> {
-                                                            let rest: EmitChainResult = emit_other_roots_loop(
-                                                                nodes,
-                                                                entry_pos,
-                                                                0u64,
-                                                                first.written,
-                                                                following,
-                                                                preceding,
-                                                                visited,
-                                                                out_order
-                                                            );
-                                                            match rest.ok && rest.written == count {
-                                                                true -> OrderResult { status: STATUS_OK, count: rest.written },
-                                                                false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 }
+                                                true ->
+                                                    match get_u64(preceding, entry_pos) != NONE_POS {
+                                                        true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
+                                                        false -> {
+                                                            let has_jump: bool = count_edges_loop(nodes, 0u64, false, in_degree, jump_target);
+                                                            match !has_jump {
+                                                                true ->
+                                                                    emit_order_from_chains(nodes, count, entry_pos, following, preceding, visited, out_order),
+                                                                false ->
+                                                                    match init_chains_loop(count, 0u64, following, preceding, chain_head, chain_tail, visited) {
+                                                                        false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
+                                                                        true -> {
+                                                                            link_jumps_pass(
+                                                                                count,
+                                                                                entry_pos,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                in_degree,
+                                                                                jump_target,
+                                                                                following,
+                                                                                preceding,
+                                                                                chain_head,
+                                                                                chain_tail
+                                                                            );
+                                                                            link_jumps_pass(
+                                                                                count,
+                                                                                entry_pos,
+                                                                                1u64,
+                                                                                0u64,
+                                                                                in_degree,
+                                                                                jump_target,
+                                                                                following,
+                                                                                preceding,
+                                                                                chain_head,
+                                                                                chain_tail
+                                                                            );
+                                                                            link_jumps_pass(
+                                                                                count,
+                                                                                entry_pos,
+                                                                                2u64,
+                                                                                0u64,
+                                                                                in_degree,
+                                                                                jump_target,
+                                                                                following,
+                                                                                preceding,
+                                                                                chain_head,
+                                                                                chain_tail
+                                                                            );
+                                                                            clear_visited_loop(count, 0u64, visited);
+                                                                            emit_order_from_chains(
+                                                                                nodes,
+                                                                                count,
+                                                                                entry_pos,
+                                                                                following,
+                                                                                preceding,
+                                                                                visited,
+                                                                                out_order
+                                                                            )
+                                                                        }
+                                                                    }
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
-        }
     }
 }

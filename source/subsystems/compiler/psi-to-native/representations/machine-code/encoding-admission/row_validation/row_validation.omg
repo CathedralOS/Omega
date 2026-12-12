@@ -135,53 +135,27 @@ public machine admits_address_operation(
     inst: InstructionAddressSpec,
     addr: AddressOperationSpec
 ) -> bool {
-    match inst.inst_kind == KIND_ACCESSOR_SCALAR && addr.op_kind == ADDR_ACCESSOR_SCALAR {
-        true ->
-            addr.base_operand == 0u64 && inst.form_id == addr.form_id && inst.contract_id == addr.contract_id && inst.byte_offset == addr.byte_offset
-                && addr.is_ordinary_semantic,
-        false ->
-            match inst.inst_kind == KIND_LOAD16_INDEXED && addr.op_kind == ADDR_LOAD_SCALED_INDEX {
-                true -> addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 2u64,
-                false ->
-                    match inst.inst_kind == KIND_LOAD32_INDEXED && addr.op_kind == ADDR_LOAD_SCALED_INDEX {
-                        true -> addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 4u64,
-                        false ->
-                            match inst.inst_kind == KIND_LOAD64_INDEXED && addr.op_kind == ADDR_LOAD_SCALED_INDEX {
-                                true -> addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 8u64,
-                                false ->
-                                    match inst.inst_kind == KIND_LOAD_FRAME && addr.op_kind == ADDR_LOAD_FRAME {
-                                        true -> inst.byte_size == addr.byte_size,
-                                        false ->
-                                            match inst.inst_kind == KIND_STORE_FRAME && addr.op_kind == ADDR_STORE_FRAME {
-                                                true -> inst.byte_size == addr.byte_size,
-                                                false ->
-                                                    match (inst.inst_kind == KIND_LOAD_INDEXED && addr.op_kind == ADDR_LOAD_INDEXED) || (inst.inst_kind == KIND_STORE_INDEXED
-                                                            && addr.op_kind == ADDR_STORE_INDEXED) {
-                                                        true ->
-                                                            addr.base_operand == 0u64 && addr.index_operand == 1u64 && inst.byte_offset == addr.byte_offset
-                                                                && inst.byte_size == addr.byte_size && inst.scale == addr.scale,
-                                                        false ->
-                                                            match inst.inst_kind == KIND_COMPARE_MEM_I64 && addr.op_kind == ADDR_COMPARE_MEM_I64 {
-                                                                true ->
-                                                                    addr.base_operand == 1u64 && inst.byte_offset == addr.byte_offset && inst.mem_on_left == addr.mem_on_left,
-                                                                false ->
-                                                                    match inst.inst_kind == KIND_COMPARE_MEM_I64_IMM && addr.op_kind == ADDR_COMPARE_MEM_I64_IMM {
-                                                                        true ->
-                                                                            addr.base_operand == 0u64 && inst.byte_offset == addr.byte_offset
-                                                                                && inst.byte_size == addr.byte_size,
-                                                                        false ->
-                                                                            match inst.inst_kind == KIND_ADD_MEM_I64 && addr.op_kind == ADDR_ADD_MEM_I64 {
-                                                                                true -> addr.base_operand == 1u64 && inst.byte_offset == addr.byte_offset,
-                                                                                false -> false
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match inst.inst_kind {
+        11u64 ->
+            addr.op_kind == ADDR_ACCESSOR_SCALAR && addr.base_operand == 0u64 && inst.form_id == addr.form_id && inst.contract_id == addr.contract_id
+                && inst.byte_offset == addr.byte_offset && addr.is_ordinary_semantic,
+        1u64 -> addr.op_kind == ADDR_LOAD_SCALED_INDEX && addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 2u64,
+        2u64 -> addr.op_kind == ADDR_LOAD_SCALED_INDEX && addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 4u64,
+        3u64 -> addr.op_kind == ADDR_LOAD_SCALED_INDEX && addr.base_operand == 0u64 && addr.index_operand == 1u64 && addr.byte_size == 8u64,
+        4u64 -> addr.op_kind == ADDR_LOAD_FRAME && inst.byte_size == addr.byte_size,
+        5u64 -> addr.op_kind == ADDR_STORE_FRAME && inst.byte_size == addr.byte_size,
+        6u64 ->
+            addr.op_kind == ADDR_LOAD_INDEXED && addr.base_operand == 0u64 && addr.index_operand == 1u64 && inst.byte_offset == addr.byte_offset
+                && inst.byte_size == addr.byte_size && inst.scale == addr.scale,
+        7u64 ->
+            addr.op_kind == ADDR_STORE_INDEXED && addr.base_operand == 0u64 && addr.index_operand == 1u64 && inst.byte_offset == addr.byte_offset
+                && inst.byte_size == addr.byte_size && inst.scale == addr.scale,
+        8u64 ->
+            addr.op_kind == ADDR_COMPARE_MEM_I64 && addr.base_operand == 1u64 && inst.byte_offset == addr.byte_offset && inst.mem_on_left == addr.mem_on_left,
+        9u64 ->
+            addr.op_kind == ADDR_COMPARE_MEM_I64_IMM && addr.base_operand == 0u64 && inst.byte_offset == addr.byte_offset && inst.byte_size == addr.byte_size,
+        10u64 -> addr.op_kind == ADDR_ADD_MEM_I64 && addr.base_operand == 1u64 && inst.byte_offset == addr.byte_offset,
+        _ -> false
     }
 }
 
@@ -203,6 +177,16 @@ machine find_operand_view_loop(
     }
 }
 
+machine find_operand_view(
+    slots: @[MachineOperandSlot],
+    operand_id: u64
+) -> u64 {
+    match operand_id < slots.length && slots[operand_id].operand_id == operand_id {
+        true -> operand_id,
+        false -> find_operand_view_loop(slots, operand_id, 0u64)
+    }
+}
+
 machine external_operands_match_loop(
     slots: @[MachineOperandSlot],
     operands: @[u64],
@@ -215,7 +199,7 @@ machine external_operands_match_loop(
     match idx >= operands.length {
         true -> true,
         false -> {
-            let slot_idx: u64 = find_operand_view_loop(slots, operands[idx], 0u64);
+            let slot_idx: u64 = find_operand_view(slots, operands[idx]);
             match slot_idx < slots.length {
                 false -> false,
                 true ->
@@ -303,6 +287,22 @@ public machine admit_decoded_parts(
     }
 }
 
+const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+machine overflow_counts(
+) -> RowStateCounts {
+    RowStateCounts {
+        status: ERR_COUNT_OVERFLOW,
+        ordinary_encoded: 0u64,
+        ordinary_deferred_control: 0u64,
+        ordinary_encoded_call_templates: 0u64,
+        ordinary_deferred_internal_control: 0u64,
+        ordinary_internal_fixups: 0u64,
+        ordinary_normalized_foreign_import_fixups: 0u64,
+        ordinary_image_address_fixups: 0u64
+    }
+}
+
 machine counts_of_loop(
     states: @[u64],
     idx: u64,
@@ -313,23 +313,11 @@ machine counts_of_loop(
 {
     match idx >= states.length {
         true -> acc,
-        false -> {
-            let st: u64 = states[idx];
-            let max_u64: u64 = 0xffffffffffffffffu64;
-            match st == STATE_ENCODED {
-                true ->
-                    match acc.ordinary_encoded == max_u64 {
-                        true ->
-                            RowStateCounts {
-                                status: ERR_COUNT_OVERFLOW,
-                                ordinary_encoded: 0u64,
-                                ordinary_deferred_control: 0u64,
-                                ordinary_encoded_call_templates: 0u64,
-                                ordinary_deferred_internal_control: 0u64,
-                                ordinary_internal_fixups: 0u64,
-                                ordinary_normalized_foreign_import_fixups: 0u64,
-                                ordinary_image_address_fixups: 0u64
-                            },
+        false ->
+            match states[idx] {
+                1u64 ->
+                    match acc.ordinary_encoded == MAX_U64 {
+                        true -> overflow_counts(),
                         false ->
                             counts_of_loop(
                                 states,
@@ -346,134 +334,83 @@ machine counts_of_loop(
                                 }
                             )
                     },
-                false ->
-                    match st == STATE_DEFERRED_CONTROL {
-                        true ->
-                            match acc.ordinary_deferred_control == max_u64 {
-                                true ->
-                                    RowStateCounts {
-                                        status: ERR_COUNT_OVERFLOW,
-                                        ordinary_encoded: 0u64,
-                                        ordinary_deferred_control: 0u64,
-                                        ordinary_encoded_call_templates: 0u64,
-                                        ordinary_deferred_internal_control: 0u64,
-                                        ordinary_internal_fixups: 0u64,
-                                        ordinary_normalized_foreign_import_fixups: 0u64,
-                                        ordinary_image_address_fixups: 0u64
-                                    },
-                                false ->
-                                    counts_of_loop(
-                                        states,
-                                        idx + 1u64,
-                                        RowStateCounts {
-                                            status: STATUS_OK,
-                                            ordinary_encoded: acc.ordinary_encoded,
-                                            ordinary_deferred_control: acc.ordinary_deferred_control + 1u64,
-                                            ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
-                                            ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                            ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                            ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                            ordinary_image_address_fixups: acc.ordinary_image_address_fixups
-                                        }
-                                    )
-                            },
+                2u64 ->
+                    match acc.ordinary_deferred_control == MAX_U64 {
+                        true -> overflow_counts(),
                         false ->
-                            match st == STATE_UNRESOLVED_INTERNAL_CALL {
-                                true ->
-                                    match acc.ordinary_encoded_call_templates == max_u64 || acc.ordinary_deferred_internal_control == max_u64
-                                            || acc.ordinary_internal_fixups == max_u64 {
-                                        true ->
-                                            RowStateCounts {
-                                                status: ERR_COUNT_OVERFLOW,
-                                                ordinary_encoded: 0u64,
-                                                ordinary_deferred_control: 0u64,
-                                                ordinary_encoded_call_templates: 0u64,
-                                                ordinary_deferred_internal_control: 0u64,
-                                                ordinary_internal_fixups: 0u64,
-                                                ordinary_normalized_foreign_import_fixups: 0u64,
-                                                ordinary_image_address_fixups: 0u64
-                                            },
-                                        false ->
-                                            counts_of_loop(
-                                                states,
-                                                idx + 1u64,
-                                                RowStateCounts {
-                                                    status: STATUS_OK,
-                                                    ordinary_encoded: acc.ordinary_encoded,
-                                                    ordinary_deferred_control: acc.ordinary_deferred_control,
-                                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates + 1u64,
-                                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control + 1u64,
-                                                    ordinary_internal_fixups: acc.ordinary_internal_fixups + 1u64,
-                                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
-                                                }
-                                            )
-                                    },
-                                false ->
-                                    match st == STATE_UNRESOLVED_FOREIGN_CALL {
-                                        true ->
-                                            match acc.ordinary_encoded_call_templates == max_u64 || acc.ordinary_normalized_foreign_import_fixups == max_u64 {
-                                                true ->
-                                                    RowStateCounts {
-                                                        status: ERR_COUNT_OVERFLOW,
-                                                        ordinary_encoded: 0u64,
-                                                        ordinary_deferred_control: 0u64,
-                                                        ordinary_encoded_call_templates: 0u64,
-                                                        ordinary_deferred_internal_control: 0u64,
-                                                        ordinary_internal_fixups: 0u64,
-                                                        ordinary_normalized_foreign_import_fixups: 0u64,
-                                                        ordinary_image_address_fixups: 0u64
-                                                    },
-                                                false ->
-                                                    counts_of_loop(
-                                                        states,
-                                                        idx + 1u64,
-                                                        RowStateCounts {
-                                                            status: STATUS_OK,
-                                                            ordinary_encoded: acc.ordinary_encoded,
-                                                            ordinary_deferred_control: acc.ordinary_deferred_control,
-                                                            ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates + 1u64,
-                                                            ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                                            ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                                            ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups + 1u64,
-                                                            ordinary_image_address_fixups: acc.ordinary_image_address_fixups
-                                                        }
-                                                    )
-                                            },
-                                        false ->
-                                            match acc.ordinary_image_address_fixups == max_u64 {
-                                                true ->
-                                                    RowStateCounts {
-                                                        status: ERR_COUNT_OVERFLOW,
-                                                        ordinary_encoded: 0u64,
-                                                        ordinary_deferred_control: 0u64,
-                                                        ordinary_encoded_call_templates: 0u64,
-                                                        ordinary_deferred_internal_control: 0u64,
-                                                        ordinary_internal_fixups: 0u64,
-                                                        ordinary_normalized_foreign_import_fixups: 0u64,
-                                                        ordinary_image_address_fixups: 0u64
-                                                    },
-                                                false ->
-                                                    counts_of_loop(
-                                                        states,
-                                                        idx + 1u64,
-                                                        RowStateCounts {
-                                                            status: STATUS_OK,
-                                                            ordinary_encoded: acc.ordinary_encoded,
-                                                            ordinary_deferred_control: acc.ordinary_deferred_control,
-                                                            ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
-                                                            ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                                            ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                                            ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                                            ordinary_image_address_fixups: acc.ordinary_image_address_fixups + 1u64
-                                                        }
-                                                    )
-                                            }
-                                    }
-                            }
+                            counts_of_loop(
+                                states,
+                                idx + 1u64,
+                                RowStateCounts {
+                                    status: STATUS_OK,
+                                    ordinary_encoded: acc.ordinary_encoded,
+                                    ordinary_deferred_control: acc.ordinary_deferred_control + 1u64,
+                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
+                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                }
+                            )
+                    },
+                3u64 ->
+                    match acc.ordinary_encoded_call_templates == MAX_U64 || acc.ordinary_deferred_internal_control == MAX_U64 || acc.ordinary_internal_fixups == MAX_U64 {
+                        true -> overflow_counts(),
+                        false ->
+                            counts_of_loop(
+                                states,
+                                idx + 1u64,
+                                RowStateCounts {
+                                    status: STATUS_OK,
+                                    ordinary_encoded: acc.ordinary_encoded,
+                                    ordinary_deferred_control: acc.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates + 1u64,
+                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control + 1u64,
+                                    ordinary_internal_fixups: acc.ordinary_internal_fixups + 1u64,
+                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                }
+                            )
+                    },
+                4u64 ->
+                    match acc.ordinary_encoded_call_templates == MAX_U64 || acc.ordinary_normalized_foreign_import_fixups == MAX_U64 {
+                        true -> overflow_counts(),
+                        false ->
+                            counts_of_loop(
+                                states,
+                                idx + 1u64,
+                                RowStateCounts {
+                                    status: STATUS_OK,
+                                    ordinary_encoded: acc.ordinary_encoded,
+                                    ordinary_deferred_control: acc.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates + 1u64,
+                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups + 1u64,
+                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                }
+                            )
+                    },
+                _ ->
+                    match acc.ordinary_image_address_fixups == MAX_U64 {
+                        true -> overflow_counts(),
+                        false ->
+                            counts_of_loop(
+                                states,
+                                idx + 1u64,
+                                RowStateCounts {
+                                    status: STATUS_OK,
+                                    ordinary_encoded: acc.ordinary_encoded,
+                                    ordinary_deferred_control: acc.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
+                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups + 1u64
+                                }
+                            )
                     }
             }
-        }
     }
 }
 
