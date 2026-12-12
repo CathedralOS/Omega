@@ -2,8 +2,7 @@ use declaration_reflection.omg as refl;
 
 public trait DeclarationReflectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_nominal_interning_and_description_range()
     satisfies DeclarationReflectionTests::run
     crashes? Trap
-    terminates?
 {
     let zero_key: |refl|::NominalKey = |refl|::NominalKey { owner_id: 0u64, application_id: 0u64 };
     mutable nodes: [|refl|::NominalKey; 6] = [zero_key, zero_key, zero_key, zero_key, zero_key, zero_key];
@@ -88,7 +86,6 @@ machine test_nominal_interning_and_description_range()
 machine test_member_chain_and_schema_shape()
     satisfies DeclarationReflectionTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|refl|::classify_schema_shape(0u64, 0u64) == |refl|::SHAPE_EMPTY);
     require_true(|refl|::classify_schema_shape(2u64, 0u64) == |refl|::SHAPE_RECORD);

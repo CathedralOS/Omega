@@ -2,8 +2,7 @@ use service_boundary_signatures.omg as sigs;
 
 public trait ServiceBoundarySignaturesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_calling_selection_and_telescope_ordinals()
     satisfies ServiceBoundarySignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let vocabs: [u64; 2] = [10u64, 20u64];
     let reqs_none: [u64; 2] = [1u64, 2u64];
@@ -60,7 +58,6 @@ machine test_calling_selection_and_telescope_ordinals()
 machine test_sorted_abi_row_index()
     satisfies ServiceBoundarySignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let zero_entry: |sigs|::AbiRowIndexEntry = |sigs|::AbiRowIndexEntry { signature_id: 0u64, row_index: 0u64 };
     mutable index: [|sigs|::AbiRowIndexEntry; 4] = [zero_entry, zero_entry, zero_entry, zero_entry];

@@ -4,8 +4,7 @@ use static_members_and_calls.omg as smc;
 
 public trait StaticMembersAndCallsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_call_shapes_and_binary_ops()
     satisfies StaticMembersAndCallsTests::run
     crashes? Trap
-    terminates?
 {
     let ordinary: |smc|::CallShapeFlags = |smc|::CallShapeFlags {
         has_receiver: false,
@@ -69,7 +67,6 @@ machine test_call_shapes_and_binary_ops()
 machine test_static_remap_lifetimes_and_receivers()
     satisfies StaticMembersAndCallsTests::run
     crashes? Trap
-    terminates?
 {
     mutable args: [|smc|::StaticArgumentRow; 2] = [
         |smc|::StaticArgumentRow {

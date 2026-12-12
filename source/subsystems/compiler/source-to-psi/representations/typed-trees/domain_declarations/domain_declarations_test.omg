@@ -2,8 +2,7 @@ use domain_declarations.omg as dom;
 
 public trait DomainDeclarationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_theory_authority_and_scope_closure()
     satisfies DomainDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let no_policy: |dom|::AccessPolicyPacket = |dom|::AccessPolicyPacket {
         present: false,
@@ -88,7 +86,6 @@ machine test_theory_authority_and_scope_closure()
 machine test_alias_expansion_diamond_and_cycle()
     satisfies DomainDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond alias: 0 -> {1, 2}, 1 -> {3, 4}, 2 -> {4, 5}; leaves = 3, 4, 5.
     let nodes: [|dom|::AliasNode; 6] = [

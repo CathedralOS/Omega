@@ -4,8 +4,7 @@ use service_memberships_and_projection.omg as smp;
 
 public trait ServiceMembershipsAndProjectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_membership_subject_and_relevant_formals()
     satisfies ServiceMembershipsAndProjectionTests::run
     crashes? Trap
-    terminates?
 {
     // Requires + Input -> Input (1); Ensures + NormalResult -> NormalResult (2); Ensures + Input -> NormalInput (3).
     require_true(|smp|::classify_membership_subject(1u8, 1u8) == 1u8);
@@ -53,7 +51,6 @@ machine test_membership_subject_and_relevant_formals()
 machine test_live_traits_inherited_requirements_and_scope_checks()
     satisfies ServiceMembershipsAndProjectionTests::run
     crashes? Trap
-    terminates?
 {
     // Stale (non-live) arena rows for symbol 10 must not cause ambiguity; duplicate live rows for symbol 20 must.
     let traits: [|smp|::TraitRosterRow; 5] = [

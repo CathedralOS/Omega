@@ -9,15 +9,13 @@ public trait AppliedDomainApplicationsTests {
     machine run(
         workspace: @mutable AppliedDomainWorkspace
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data AppliedDomainTestFunction = machine(workspace: @mutable AppliedDomainWorkspace) crashes? Trap terminates?;
+public data AppliedDomainTestFunction = machine(workspace: @mutable AppliedDomainWorkspace) crashes? Trap;
 
 public machine with_applied_domain_workspace<const Test: AppliedDomainTestFunction>()
     crashes? Trap
-    terminates?
 {
     mutable workspace: AppliedDomainWorkspace;
     Test(@mutable workspace);
@@ -27,7 +25,6 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    terminates?
 {
     match condition {
         true -> {
@@ -65,7 +62,6 @@ public machine test_insert_lookup_dedup_and_rebuild_rejects_duplicates(
 )
     satisfies AppliedDomainApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_count: u64 = |domain_apps|::applied_domain_applications_clear(@mutable workspace.buckets[..]);
 
@@ -154,7 +150,6 @@ public machine test_domain_instance_resolution_and_projection_extension(
 )
     satisfies AppliedDomainApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_count: u64 = |domain_apps|::applied_domain_applications_clear(@mutable workspace.buckets[..]);
     let row_generic: |domain_apps|::AppliedDomainApplicationRow = make_application_row(12u32, 1u32, 99u64, 0u64, 1u64);

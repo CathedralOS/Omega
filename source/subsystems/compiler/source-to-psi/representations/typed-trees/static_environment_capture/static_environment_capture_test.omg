@@ -4,8 +4,7 @@ use static_environment_capture.omg as sec;
 
 public trait StaticEnvironmentCaptureTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_sorted_memo_and_dag_cycle_capture()
     satisfies StaticEnvironmentCaptureTests::run
     crashes? Trap
-    terminates?
 {
     let memo: [|sec|::HandleMemoEntry; 3] = [
         |sec|::HandleMemoEntry { arena_index: 2u32, generation: 1u32, output_handle: 10u64 },
@@ -72,7 +70,6 @@ machine test_sorted_memo_and_dag_cycle_capture()
 machine test_alias_and_call_capture_rules()
     satisfies StaticEnvironmentCaptureTests::run
     crashes? Trap
-    terminates?
 {
     let closed_ok: |sec|::CaptureTypeAliasPacket = |sec|::CaptureTypeAliasPacket {
         has_lexical_owner: false,

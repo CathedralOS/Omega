@@ -4,8 +4,7 @@ use callable_copies_and_occurrences.omg as cco;
 
 public trait CallableCopiesAndOccurrencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_callable_copy_payloads_and_reservation()
     satisfies CallableCopiesAndOccurrencesTests::run
     crashes? Trap
-    terminates?
 {
     // Payload-bearing expression classification skips leaf/binary/name/block expressions.
     let call_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_CALL);
@@ -67,7 +65,6 @@ machine test_callable_copy_payloads_and_reservation()
 machine test_consistent_header_and_ancestor_walk()
     satisfies CallableCopiesAndOccurrencesTests::run
     crashes? Trap
-    terminates?
 {
     let copies_same: [u64; 2] = [555u64, 555u64];
     let copies_diff: [u64; 2] = [555u64, 777u64];

@@ -4,8 +4,7 @@ use signature_substitution.omg as ss;
 
 public trait SignatureSubstitutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_symbol_shadowing_lifetime_owner_and_fresh_binders()
     satisfies SignatureSubstitutionTests::run
     crashes? Trap
-    terminates?
 {
     // Innermost (later) symbol entry shadows outer entry.
     let map: [|ss|::SymbolMapEntry; 3] = [
@@ -61,7 +59,6 @@ machine test_symbol_shadowing_lifetime_owner_and_fresh_binders()
 machine test_reach_rows_runtime_promotion_and_fact_offsets()
     satisfies SignatureSubstitutionTests::run
     crashes? Trap
-    terminates?
 {
     let plain_rows: [|ss|::ServiceReachRowEntry; 2] = [
         |ss|::ServiceReachRowEntry { exists: true, has_application: false },

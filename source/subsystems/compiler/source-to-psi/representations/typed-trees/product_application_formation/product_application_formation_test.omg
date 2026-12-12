@@ -2,8 +2,7 @@ use product_application_formation.omg as formation;
 
 public trait ProductApplicationFormationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_shape_and_argument_binding()
     satisfies ProductApplicationFormationTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|formation|::expected_argument_from_parameter(|formation|::PARAM_TYPE) == |formation|::EXPECTED_TYPE);
     require_true(|formation|::expected_argument_from_parameter(|formation|::PARAM_MACHINE) == |formation|::EXPECTED_MACHINE);
@@ -138,7 +136,6 @@ machine test_shape_and_argument_binding()
 machine test_boundary_requirements_diamond_dedup()
     satisfies ProductApplicationFormationTests::run
     crashes? Trap
-    terminates?
 {
     let req_counts: [u64; 4] = [2u64, 3u64, 5u64, 7u64];
     let parent_starts: [u64; 4] = [0u64, 2u64, 3u64, 4u64];

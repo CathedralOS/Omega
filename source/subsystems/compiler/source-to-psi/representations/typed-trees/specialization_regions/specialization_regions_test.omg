@@ -4,8 +4,7 @@ use specialization_regions.omg as sr;
 
 public trait SpecializationRegionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_region_union_find_and_pinning()
     satisfies SpecializationRegionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable parent: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     mutable pinned: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
@@ -56,7 +54,6 @@ machine test_region_union_find_and_pinning()
 machine test_executable_lifetimes_and_shared_binding_agreement()
     satisfies SpecializationRegionsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|sr|::executable_lifetime_owner_at(10u32, 20u32, 2u64, 0u64) == 10u32);
     require_true(|sr|::executable_lifetime_owner_at(10u32, 20u32, 2u64, 1u64) == 10u32);

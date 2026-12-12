@@ -4,8 +4,7 @@ use callable_application_substitution.omg as cas;
 
 public trait CallableApplicationSubstitutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_postcondition_merge_and_stmt_gating()
     satisfies CallableApplicationSubstitutionTests::run
     crashes? Trap
-    terminates?
 {
     let recv: [|cas|::ContractEntry; 1] = [|cas|::ContractEntry { kind: |cas|::CONTRACT_REQUIRES, facts_id: 10u32 }];
     let add_ok: [|cas|::ContractEntry; 2] = [
@@ -60,7 +58,6 @@ machine test_postcondition_merge_and_stmt_gating()
 machine test_identity_sub_frame_shadowing_and_nominal_cycles()
     satisfies CallableApplicationSubstitutionTests::run
     crashes? Trap
-    terminates?
 {
     // Pure identity substitution `T -> T` with no alias/origin metadata has no effect.
     let id_only: [|cas|::TypeSubstitutionRow; 1] = [|cas|::TypeSubstitutionRow { binder: 5u32, actual_symbol: 5u32, is_named_same_binder: true, has_alias_obligation: false, is_lexical_origin: true, has_constant_origins: false }];

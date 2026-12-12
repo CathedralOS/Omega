@@ -4,8 +4,7 @@ use namespaces_and_instances.omg as ni;
 
 public trait NamespacesAndInstancesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_namespace_calls_conformance_rows_and_lifetimes()
     satisfies NamespacesAndInstancesTests::run
     crashes? Trap
-    terminates?
 {
     let empty_calls: [u64; 0] = [];
     let one_call: [u64; 1] = [100u64];
@@ -78,7 +76,6 @@ machine test_namespace_calls_conformance_rows_and_lifetimes()
 machine test_closed_requirement_auth_and_dedup()
     satisfies NamespacesAndInstancesTests::run
     crashes? Trap
-    terminates?
 {
     let good_call: |ni|::ClosedRequirementCallPacket = |ni|::ClosedRequirementCallPacket {
         instance_valid: true,

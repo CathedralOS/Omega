@@ -4,8 +4,7 @@ use declaration_visibility.omg as dv;
 
 public trait DeclarationVisibilityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_visibility_consistency_and_owner_climb()
     satisfies DeclarationVisibilityTests::run
     crashes? Trap
-    terminates?
 {
     let kinds_ok: bool = |dv|::requires_declaration_visibility(|dv|::KIND_MACHINE) && |dv|::requires_declaration_visibility(|dv|::KIND_TYPE_ALIAS)
         && |dv|::requires_declaration_visibility(|dv|::KIND_WIRE_SCHEMA) && !|dv|::requires_declaration_visibility(|dv|::KIND_OTHER) && !|dv|::requires_declaration_visibility(|dv|::KIND_CONFORMANCE_PARAM);
@@ -73,7 +71,6 @@ machine test_visibility_consistency_and_owner_climb()
 machine test_authored_template_chain_and_cycles()
     satisfies DeclarationVisibilityTests::run
     crashes? Trap
-    terminates?
 {
     // Chain: state 401 -> machine 40 (invoked) -> machine 30 (captured) -> machine 20 (template).
     let syms: [|dv|::SymbolParentRow; 6] = [
