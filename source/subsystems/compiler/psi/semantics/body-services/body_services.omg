@@ -36,6 +36,16 @@ public data PredNode [copy] {
     pred_len: u64;
 }
 
+public data UnionPrefix [copy] {
+    t: u64;
+    s: u64;
+}
+
+public data UnionResult [copy] {
+    new_len: u64;
+    changed: bool;
+}
+
 public data MachineDecl [copy] {
     machine_id: u64;
     semantic_declaration: u64;
@@ -350,6 +360,256 @@ machine find_service_pos(
     }
 }
 
+// O(1) dense 1-based probe with binary-search fallback for service coordinates.
+public machine lookup_service_pos(
+    services: @[ServiceNode],
+    target_id: u64
+) -> u64 {
+    match target_id > 0u64 {
+        true -> {
+            let slot: u64 = target_id - 1u64;
+            match slot < services.length {
+                true ->
+                    match services[slot].id == target_id {
+                        true -> slot,
+                        false -> find_service_pos(services, target_id, 0u64, services.length)
+                    },
+                false -> find_service_pos(services, target_id, 0u64, services.length)
+            }
+        },
+        false -> find_service_pos(services, target_id, 0u64, services.length)
+    }
+}
+
+machine find_u64_pos(
+    items: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= items.length
+    terminates by hi - lo
+{
+    match lo == hi {
+        true -> items.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> items.length,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> items.length,
+                        true -> {
+                            let v: u64 = items[mid];
+                            match v == target {
+                                true -> mid,
+                                false ->
+                                    match v < target {
+                                        true -> find_u64_pos(items, target, mid + 1u64, hi),
+                                        false -> find_u64_pos(items, target, lo, mid)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// O(1) dense 1-based probe with binary-search fallback for machine coordinates
+// (mirrors BodyServiceReaches::get and machine_position in body_services.rs).
+public machine lookup_machine_pos(
+    machines: @[u64],
+    target_id: u64
+) -> u64 {
+    match target_id > 0u64 {
+        true -> {
+            let slot: u64 = target_id - 1u64;
+            match slot < machines.length {
+                true ->
+                    match machines[slot] == target_id {
+                        true -> slot,
+                        false -> find_u64_pos(machines, target_id, 0u64, machines.length)
+                    },
+                false -> find_u64_pos(machines, target_id, 0u64, machines.length)
+            }
+        },
+        false -> find_u64_pos(machines, target_id, 0u64, machines.length)
+    }
+}
+
+// O(1) ascending-push predecessor dedup with self-edge skip
+// (mirrors body_services.rs caller->callee predecessor insertion).
+public machine append_predecessor_ascending(
+    row: @mutable [u64],
+    len: u64,
+    caller: u64,
+    callee: u64
+) -> u64 {
+    match caller == callee || len >= row.length {
+        true -> len,
+        false ->
+            match len > 0u64 && row[len - 1u64] == caller {
+                true -> len,
+                false -> {
+                    row[len] = caller;
+                    len + 1u64
+                }
+            }
+    }
+}
+
+machine copy_u64_range(
+    dst: @mutable [u64],
+    dst_pos: u64,
+    src: @[u64],
+    src_pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> dst_pos,
+        false ->
+            match dst_pos < dst.length && src_pos < src.length {
+                false -> dst_pos,
+                true -> {
+                    dst[dst_pos] = src[src_pos];
+                    copy_u64_range(dst, dst_pos + 1u64, src, src_pos + 1u64, remaining - 1u64)
+                }
+            }
+    }
+}
+
+machine union_prefix_scan(
+    target: @[u64],
+    target_len: u64,
+    source: @[u64],
+    t: u64,
+    s: u64,
+    remaining: u64
+) -> UnionPrefix
+    requires t <= target_len && target_len <= target.length && s <= source.length
+    terminates by remaining
+{
+    match remaining == 0u64 || t == target_len || s == source.length {
+        true -> UnionPrefix { t: t, s: s },
+        false -> {
+            let tv: u64 = target [t];
+            let sv: u64 = source[s];
+            match tv < sv {
+                true -> union_prefix_scan(target, target_len, source, t + 1u64, s, remaining - 1u64),
+                false ->
+                    match tv == sv {
+                        true -> union_prefix_scan(target, target_len, source, t + 1u64, s + 1u64, remaining - 1u64),
+                        false -> UnionPrefix { t: t, s: s }
+                    }
+            }
+        }
+    }
+}
+
+machine union_merge_tail(
+    target: @[u64],
+    target_len: u64,
+    source: @[u64],
+    t: u64,
+    s: u64,
+    scratch: @mutable [u64],
+    out_pos: u64,
+    remaining: u64
+) -> u64
+    requires t <= target_len && target_len <= target.length && s <= source.length
+    terminates by remaining
+{
+    match t == target_len {
+        true -> copy_u64_range(scratch, out_pos, source, s, source.length - s),
+        false ->
+            match s == source.length {
+                true -> copy_u64_range(scratch, out_pos, target, t, target_len - t),
+                false ->
+                    match remaining == 0u64 || out_pos >= scratch.length {
+                        true -> out_pos,
+                        false -> {
+                            let tv: u64 = target [t];
+                            let sv: u64 = source[s];
+                            match tv < sv {
+                                true -> {
+                                    scratch[out_pos] = tv;
+                                    union_merge_tail(target, target_len, source, t + 1u64, s, scratch, out_pos + 1u64, remaining - 1u64)
+                                },
+                                false ->
+                                    match tv == sv {
+                                        true -> {
+                                            scratch[out_pos] = tv;
+                                            union_merge_tail(target, target_len, source, t + 1u64, s + 1u64, scratch, out_pos + 1u64, remaining - 1u64)
+                                        },
+                                        false -> {
+                                            scratch[out_pos] = sv;
+                                            union_merge_tail(target, target_len, source, t, s + 1u64, scratch, out_pos + 1u64, remaining - 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Sorted-set union with subset no-op and in-place tail-append fast path
+// (mirrors union() in body_services.rs).
+public machine union_sorted_u64(
+    target: @mutable [u64],
+    target_len: u64,
+    source: @[u64],
+    scratch: @mutable [u64]
+) -> UnionResult {
+    match source.length == 0u64 || target_len > target.length || target_len > 1000000000u64 || source.length > 1000000000u64 {
+        true -> UnionResult { new_len: target_len, changed: false },
+        false ->
+            match target_len == 0u64 {
+                true -> {
+                    let copied: u64 = copy_u64_range(target, 0u64, source, 0u64, source.length);
+                    UnionResult { new_len: copied, changed: copied > 0u64 }
+                },
+                false -> {
+                    let prefix_budget: u64 = target_len + source.length;
+                    let prefix: UnionPrefix = union_prefix_scan(@target [..], target_len, source, 0u64, 0u64, prefix_budget);
+                    match prefix.t <= target_len && prefix.s <= source.length {
+                        false -> UnionResult { new_len: target_len, changed: false },
+                        true ->
+                            match prefix.s == source.length {
+                                true -> UnionResult { new_len: target_len, changed: false },
+                                false ->
+                                    match prefix.t == target_len {
+                                        true -> {
+                                            let appended: u64 = copy_u64_range(target, target_len, source, prefix.s, source.length - prefix.s);
+                                            UnionResult { new_len: appended, changed: appended > target_len }
+                                        },
+                                        false -> {
+                                            let copied_prefix: u64 = copy_u64_range(scratch, 0u64, @target [..], 0u64, prefix.t);
+                                            let tail_budget: u64 = (target_len - prefix.t) + (source.length - prefix.s);
+                                            let merged_len: u64 = union_merge_tail(
+                                                @target [..],
+                                                target_len,
+                                                source,
+                                                prefix.t,
+                                                prefix.s,
+                                                scratch,
+                                                copied_prefix,
+                                                tail_budget
+                                            );
+                                            let final_len: u64 = copy_u64_range(target, 0u64, @scratch[..], 0u64, merged_len);
+                                            UnionResult { new_len: final_len, changed: true }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine check_row_parents_present(
     services: @[ServiceNode],
     parent_pool: @[u64],
@@ -403,7 +663,7 @@ machine validate_row_loop(
             match !order_ok {
                 true -> ROW_ERR_NOT_CANONICAL,
                 false -> {
-                    let pos: u64 = find_service_pos(services, cur_id, 0u64, services.length);
+                    let pos: u64 = lookup_service_pos(services, cur_id);
                     match pos < services.length {
                         false -> ROW_ERR_ABSENT_SERVICE,
                         true -> {
@@ -510,12 +770,24 @@ public machine expand_service_closure_mask(
     stamp: u64,
     pending: @mutable [u64]
 ) -> u64 {
-    match start_pos < services.length && pending.length > 0u64 && services.length <= 1000000u64 && pending.length <= 1000000u64 {
+    match start_pos < services.length {
         false -> 0u64,
-        true -> {
-            pending[0u64] = start_pos;
-            expand_closure_loop(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
-        }
+        true ->
+            match services[start_pos].parent_len == 0u64 {
+                true ->
+                    match start_pos < 64u64 {
+                        true -> 1u64 << start_pos,
+                        false -> 0u64
+                    },
+                false ->
+                    match pending.length > 0u64 && services.length <= 1000000u64 && pending.length <= 1000000u64 {
+                        false -> 0u64,
+                        true -> {
+                            pending[0u64] = start_pos;
+                            expand_closure_loop(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
+                        }
+                    }
+            }
     }
 }
 

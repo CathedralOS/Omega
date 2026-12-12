@@ -239,3 +239,72 @@ public machine test_domain_issuance_routes()
     require_true(|bs|::excludes_machine(true, decl, @denied_routes[..], @conformances[..], @candidates[..]));
     require_true(!|bs|::excludes_machine(true, decl, @mixed_routes[..], @conformances[..], @candidates[..]));
 }
+
+public machine test_dense_lookups_predecessors_and_union_fast_paths()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    // Dense 1-based services [1, 2, 3] and sparse services [10, 20, 30].
+    let dense_services: [|bs|::ServiceNode; 3] = [
+        |bs|::ServiceNode { id: 1u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 2u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 3u64, parent_start: 0u64, parent_len: 0u64 }
+    ];
+    require_true(|bs|::lookup_service_pos(@dense_services[..], 1u64) == 0u64);
+    require_true(|bs|::lookup_service_pos(@dense_services[..], 3u64) == 2u64);
+    require_true(|bs|::lookup_service_pos(@dense_services[..], 0u64) == 3u64);
+    require_true(|bs|::lookup_service_pos(@dense_services[..], 4u64) == 3u64);
+
+    let sparse_services: [|bs|::ServiceNode; 3] = [
+        |bs|::ServiceNode { id: 10u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 20u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 30u64, parent_start: 0u64, parent_len: 0u64 }
+    ];
+    require_true(|bs|::lookup_service_pos(@sparse_services[..], 20u64) == 1u64);
+    require_true(|bs|::lookup_service_pos(@sparse_services[..], 15u64) == 3u64);
+
+    // Parentless closure fast path skips marks and pending.
+    let empty_pool: [u64; 1] = [0u64];
+    mutable marks: [u64; 3] = [77u64, 77u64, 77u64];
+    mutable pending: [u64; 1] = [0u64];
+    let m2: u64 = |bs|::expand_service_closure_mask(@dense_services[..], @empty_pool[..], 2u64, @mutable marks[..], 9u64, @mutable pending[..]);
+    require_true(m2 == 4u64 && marks[2u64] == 77u64);
+
+    // Dense and sparse machine lookups.
+    let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
+    require_true(|bs|::lookup_machine_pos(@dense_machines[..], 2u64) == 1u64);
+    require_true(|bs|::lookup_machine_pos(@dense_machines[..], 9u64) == 3u64);
+    let sparse_machines: [u64; 3] = [5u64, 12u64, 40u64];
+    require_true(|bs|::lookup_machine_pos(@sparse_machines[..], 12u64) == 1u64);
+    require_true(|bs|::lookup_machine_pos(@sparse_machines[..], 0u64) == 3u64);
+
+    // Ascending predecessor dedup with self-edge skip.
+    mutable preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let l1: u64 = |bs|::append_predecessor_ascending(@mutable preds[..], 0u64, 2u64, 2u64);
+    require_true(l1 == 0u64);
+    let l2: u64 = |bs|::append_predecessor_ascending(@mutable preds[..], l1, 1u64, 2u64);
+    let l3: u64 = |bs|::append_predecessor_ascending(@mutable preds[..], l2, 1u64, 2u64);
+    let l4: u64 = |bs|::append_predecessor_ascending(@mutable preds[..], l3, 3u64, 2u64);
+    require_true(l4 == 2u64 && preds[0u64] == 1u64 && preds[1u64] == 3u64);
+
+    // Sorted-set union: empty target, subset no-op, tail-append fast path (scratch untouched), and interleaved merge.
+    mutable target: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable scratch: [u64; 8] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
+    let src1: [u64; 2] = [2u64, 4u64];
+    let u1: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], 0u64, @src1[..], @mutable scratch[..]);
+    require_true(u1.changed && u1.new_len == 2u64 && target [0u64] == 2u64 && target [1u64] == 4u64);
+
+    let sub: [u64; 1] = [4u64];
+    let u2: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], u1.new_len, @sub[..], @mutable scratch[..]);
+    require_true(!u2.changed && u2.new_len == 2u64);
+
+    // Tail-append fast path: [4, 7, 9] appends [7, 9] in place without touching scratch!
+    let tail_src: [u64; 3] = [4u64, 7u64, 9u64];
+    let u3: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], u2.new_len, @tail_src[..], @mutable scratch[..]);
+    require_true(u3.changed && u3.new_len == 4u64 && target [2u64] == 7u64 && target [3u64] == 9u64 && scratch[0u64] == 99u64);
+
+    // Interleaved merge: [1, 4, 5, 10] merges into [1, 2, 4, 5, 7, 9, 10].
+    let inter: [u64; 4] = [1u64, 4u64, 5u64, 10u64];
+    let u4: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], u3.new_len, @inter[..], @mutable scratch[..]);
+    require_true(u4.changed && u4.new_len == 7u64 && target [0u64] == 1u64 && target [1u64] == 2u64 && target [3u64] == 5u64 && target [6u64] == 10u64);
+}

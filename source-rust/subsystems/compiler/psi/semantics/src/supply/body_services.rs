@@ -4,7 +4,7 @@
 
 use crate::callable_values::{CallableInvocationTarget, CallableValueProgram, CallableValueView};
 use semantic_vocabulary::{MachineId, ServiceId};
-use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior};
+use terminal_psi::{ExternalReach, TerminalModule};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -15,10 +15,19 @@ pub struct BodyServiceReaches {
 }
 impl BodyServiceReaches {
     pub fn get(&self, machine: MachineId) -> Result<&[ServiceId]> {
-        let position = self
-            .machines
-            .binary_search(&machine)
-            .map_err(|_| "body service summary has no such machine")?;
+        let position = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            .filter(|&slot| self.machines.get(slot) == Some(&machine))
+            .map_or_else(
+                || {
+                    self.machines
+                        .binary_search(&machine)
+                        .map_err(|_| "body service summary has no such machine")
+                },
+                Ok,
+            )?;
         Ok(&self.rows[position])
     }
 }
@@ -82,7 +91,9 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         installed.push((implementation.boundary, implementation.machine));
     }
     if installed.len() > 1 {
-        installed.sort_unstable_by_key(|(boundary, _)| *boundary);
+        if !installed.is_sorted_by_key(|(boundary, _)| *boundary) {
+            installed.sort_unstable_by_key(|(boundary, _)| *boundary);
+        }
         if installed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("body service reach has ambiguous or absent provider bindings".into());
         }
@@ -107,12 +118,32 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         .iter()
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
-    let machine_position = |machine| {
+    let machine_position = |machine: MachineId| {
+        if let Some(slot) = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && machines.get(slot) == Some(&machine)
+        {
+            return Ok(slot);
+        }
         machines
             .binary_search(&machine)
             .map_err(|_| "body service edge names an absent machine")
     };
-    let service_position = |service| {
+    let service_position = |service: ServiceId| {
+        if let Some(slot) = service
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && module
+                .interfaces
+                .services
+                .get(slot)
+                .is_some_and(|row| row.id == service)
+        {
+            return Ok(slot);
+        }
         module
             .interfaces
             .services
@@ -212,7 +243,9 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                 CallableInvocationTarget::Machine(callee) => {
                     program.validate_actuals(machine.id, callee, invocation)?;
                     let callee = machine_position(callee)?;
-                    predecessors[callee].push(position);
+                    if callee != position && predecessors[callee].last() != Some(&position) {
+                        predecessors[callee].push(position);
+                    }
                 }
                 CallableInvocationTarget::Value(_, contract) => {
                     let contract = module
@@ -254,18 +287,27 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         && let Ok(index) =
                             installed.binary_search_by_key(&boundary.id, |(id, _)| *id)
                     {
-                        predecessors[machine_position(installed[index].1)?].push(position);
+                        let callee = machine_position(installed[index].1)?;
+                        if callee != position && predecessors[callee].last() != Some(&position) {
+                            predecessors[callee].push(position);
+                        }
                     } else {
                         union(&mut rows[position], &boundary.published_service_ceiling);
                     }
                 }
             }
         }
-        // This established operation classifier also includes instruction
-        // services that are not expressed as calls in the scalar graph.
-        for operation in UnoptimizedMachineBehavior::capture(machine).operations {
-            if let UnoptimizedBehaviorOperation::InstructionService { service, .. } = operation {
+        // Operation external reach also surfaces instruction services that are
+        // not expressed as calls in the scalar graph.
+        for operation in machine.operations() {
+            if let Some(ExternalReach::InstructionService(Some(service))) =
+                operation.kind.external_reach()
+            {
                 let start = service_position(service)?;
+                if parent_positions[start].is_empty() {
+                    union(&mut rows[position], &[service]);
+                    continue;
+                }
                 if service_marks.is_empty() {
                     service_marks.resize(module.interfaces.services.len(), 0);
                 }
@@ -287,18 +329,12 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                     service_pending.extend_from_slice(&parent_positions[service]);
                 }
                 if !discovered_services.is_empty() {
-                    if discovered_services.len() > 1 {
+                    if discovered_services.len() > 1 && !discovered_services.is_sorted() {
                         discovered_services.sort_unstable();
                     }
                     union(&mut rows[position], &discovered_services);
                 }
             }
-        }
-    }
-    for row in &mut predecessors {
-        if row.len() > 1 {
-            row.sort_unstable();
-            row.dedup();
         }
     }
     let mut pending = Vec::new();
@@ -357,6 +393,10 @@ fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
     }
     if s == source.len() {
         return false;
+    }
+    if t == target.len() {
+        target.extend_from_slice(&source[s..]);
+        return true;
     }
     let mut merged = Vec::with_capacity(target.len() + (source.len() - s));
     merged.extend_from_slice(&target[..t]);
