@@ -144,3 +144,67 @@ public machine test_validation_cycles_and_required_invocation()
     let res_unr: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_unr[..], 1u64, 0u64, @summaries[..], 2u64);
     require_true(|cg|::classify_invocation_on_return(res_unr) == |cg|::INVOC_UNREACHED);
 }
+
+public machine test_csr_transpose_reachability_and_postorder()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // 5-block graph:
+    //   0 -> [1, 2]
+    //   1 -> [3]
+    //   2 -> [3]
+    //   3 -> [1] (loop back-edge)
+    //   4 -> []  (unreachable island)
+    let target_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64];
+    let target_slots: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 1u64];
+
+    // 1. Flat CSR transpose (incoming predecessors):
+    //   in[0] = []         (0..0)
+    //   in[1] = [0, 3]     (0..2)
+    //   in[2] = [0]        (2..3)
+    //   in[3] = [1, 2]     (3..5)
+    //   in[4] = []         (5..5)
+    mutable incoming_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable incoming_slots: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    |cg|::csr_build_incoming(
+        @target_offsets[..],
+        @target_slots[..],
+        5u64,
+        5u64,
+        @mutable incoming_offsets[..],
+        @mutable write_cursors[..],
+        @mutable incoming_slots[..]
+    );
+    require_true(incoming_offsets[0u64] == 0u64 && incoming_offsets[1u64] == 0u64 && incoming_offsets[2u64] == 2u64);
+    require_true(incoming_offsets[3u64] == 3u64 && incoming_offsets[4u64] == 5u64 && incoming_offsets[5u64] == 5u64);
+    require_true(incoming_slots[0u64] == 0u64 && incoming_slots[1u64] == 3u64);
+    require_true(incoming_slots[2u64] == 0u64);
+    require_true(incoming_slots[3u64] == 1u64 && incoming_slots[4u64] == 2u64);
+
+    // 2. Stack DFS reachability from block 0 reaches {0, 1, 2, 3} and leaves 4 unreached.
+    mutable reached: [bool; 5] = [false, false, false, false, false];
+    mutable pending_stack: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let reached_count: u64 = |cg|::csr_reachable_from(@target_offsets[..], @target_slots[..], 5u64, 0u64, @mutable reached[..], @mutable pending_stack[..]);
+    require_true(reached_count == 4u64);
+    require_true(reached[0u64] && reached[1u64] && reached[2u64] && reached[3u64] && !reached[4u64]);
+
+    // 3. Iterative postorder DFS from block 0 finishes [3, 1, 2, 0] (entry 0 finishes last).
+    mutable entered: [bool; 5] = [false, false, false, false, false];
+    mutable stack_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack_edge_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable finished_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let finished_count: u64 = |cg|::csr_postorder_from(
+        @target_offsets[..],
+        @target_slots[..],
+        5u64,
+        5u64,
+        0u64,
+        @mutable entered[..],
+        @mutable stack_blocks[..],
+        @mutable stack_edge_cursors[..],
+        @mutable finished_out[..]
+    );
+    require_true(finished_count == 4u64);
+    require_true(finished_out[0u64] == 3u64 && finished_out[1u64] == 1u64 && finished_out[2u64] == 2u64 && finished_out[3u64] == 0u64);
+}

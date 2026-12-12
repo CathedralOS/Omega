@@ -33,7 +33,9 @@ pub fn successors(machine: &TerminalMachine) -> SuccessorTable {
         .iter()
         .map(|block| (block.id, block.terminator.successor_edges()))
         .collect();
-    rows.sort_unstable_by_key(|(block, _)| *block);
+    if rows.len() > 1 && !rows.is_sorted_by_key(|(block, _)| *block) {
+        rows.sort_unstable_by_key(|(block, _)| *block);
+    }
     rows
 }
 
@@ -139,10 +141,15 @@ pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
     let mut visited = Vec::new();
     let mut pending = vec![(initial, entry)];
     while let Some((machine, block)) = pending.pop() {
-        let Err(slot) = visited.binary_search(&(machine, block)) else {
-            continue;
-        };
-        visited.insert(slot, (machine, block));
+        let state = (machine, block);
+        if visited.last().is_some_and(|last| *last < state) {
+            visited.push(state);
+        } else {
+            let Err(slot) = visited.binary_search(&state) else {
+                continue;
+            };
+            visited.insert(slot, state);
+        }
         match graph.disposition(machine, block)? {
             NormalCompletionDisposition::Return => return Ok(true),
             NormalCompletionDisposition::Stop => {}
@@ -160,50 +167,86 @@ pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
 
 struct ModuleCompletionGraph<'a> {
     module: &'a terminal_psi::TerminalModule,
-    validated: Vec<MachineId>,
+    machine_index: Vec<(MachineId, usize)>,
+    validated: Vec<bool>,
+    block_indices: Vec<Option<Vec<(BlockId, usize)>>>,
 }
-impl ModuleCompletionGraph<'_> {
-    fn machine(&self, identity: MachineId) -> Result<&TerminalMachine, CompletionGraphError> {
-        let mut candidates = self
-            .module
+impl<'a> ModuleCompletionGraph<'a> {
+    fn new(module: &'a terminal_psi::TerminalModule) -> Self {
+        let machine_count = module.machines.len();
+        let mut machine_index: Vec<(MachineId, usize)> = module
             .machines
             .iter()
-            .filter(|machine| machine.id == identity);
-        let machine = candidates
-            .next()
-            .ok_or(CompletionGraphError::UnknownMachine(identity))?;
-        if candidates.next().is_some() {
+            .enumerate()
+            .map(|(machine_slot, machine)| (machine.id, machine_slot))
+            .collect();
+        if machine_index.len() > 1 && !machine_index.is_sorted_by_key(|(id, _)| *id) {
+            machine_index.sort_unstable_by_key(|(id, _)| *id);
+        }
+        Self {
+            module,
+            machine_index,
+            validated: vec![false; machine_count],
+            block_indices: vec![None; machine_count],
+        }
+    }
+
+    fn machine_slot(&self, identity: MachineId) -> Result<usize, CompletionGraphError> {
+        let first = self.machine_index.partition_point(|(id, _)| *id < identity);
+        if first >= self.machine_index.len() || self.machine_index[first].0 != identity {
+            return Err(CompletionGraphError::UnknownMachine(identity));
+        }
+        if first + 1 < self.machine_index.len() && self.machine_index[first + 1].0 == identity {
             return Err(CompletionGraphError::AmbiguousMachine(identity));
         }
-        Ok(machine)
+        Ok(self.machine_index[first].1)
     }
 }
 impl NormalCompletionGraph for ModuleCompletionGraph<'_> {
     type Error = CompletionGraphError;
     fn entry(&mut self, identity: MachineId) -> Result<BlockId, Self::Error> {
-        if let Err(slot) = self.validated.binary_search(&identity) {
-            validate_control_graph(self.machine(identity)?).map_err(|error| {
+        let machine_slot = self.machine_slot(identity)?;
+        let machine = &self.module.machines[machine_slot];
+        if !self.validated[machine_slot] {
+            validate_control_graph(machine).map_err(|error| {
                 CompletionGraphError::InvalidControl {
                     machine: identity,
                     error,
                 }
             })?;
-            self.validated.insert(slot, identity);
+            let mut block_index: Vec<(BlockId, usize)> = machine
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(block_slot, block)| (block.id, block_slot))
+                .collect();
+            if block_index.len() > 1 && !block_index.is_sorted_by_key(|(id, _)| *id) {
+                block_index.sort_unstable_by_key(|(id, _)| *id);
+            }
+            self.block_indices[machine_slot] = Some(block_index);
+            self.validated[machine_slot] = true;
         }
-        Ok(self.machine(identity)?.entry)
+        Ok(machine.entry)
     }
     fn disposition(
         &self,
-        machine: MachineId,
-        block: BlockId,
+        machine_id: MachineId,
+        block_id: BlockId,
     ) -> Result<NormalCompletionDisposition, Self::Error> {
-        let block =
-            self.machine(machine)?
-                .block(&block)
-                .ok_or(CompletionGraphError::InvalidControl {
-                    machine,
-                    error: ControlGraphError::UnknownTarget(block),
-                })?;
+        let machine_slot = self.machine_slot(machine_id)?;
+        let machine = &self.module.machines[machine_slot];
+        let block = if let Some(block_index) = &self.block_indices[machine_slot] {
+            block_index
+                .binary_search_by_key(&block_id, |(id, _)| *id)
+                .ok()
+                .map(|entry_index| &machine.blocks[block_index[entry_index].1])
+        } else {
+            machine.block(&block_id)
+        }
+        .ok_or(CompletionGraphError::InvalidControl {
+            machine: machine_id,
+            error: ControlGraphError::UnknownTarget(block_id),
+        })?;
         Ok(completion_disposition(&block.terminator))
     }
 }
@@ -232,19 +275,21 @@ pub fn normal_completion_possible(
     module: &terminal_psi::TerminalModule,
     initial: MachineId,
 ) -> Result<bool, CompletionGraphError> {
-    normal_completion_possible_in(
-        &mut ModuleCompletionGraph {
-            module,
-            validated: Vec::new(),
-        },
-        initial,
-    )
+    normal_completion_possible_in(&mut ModuleCompletionGraph::new(module), initial)
 }
 
 struct IndexedSuccessors {
     outgoing: SuccessorTable,
     entry_index: usize,
-    targets: Vec<Vec<usize>>,
+    target_offsets: Vec<usize>,
+    target_slots: Vec<usize>,
+}
+
+impl IndexedSuccessors {
+    #[inline]
+    fn targets_of(&self, block_index: usize) -> &[usize] {
+        &self.target_slots[self.target_offsets[block_index]..self.target_offsets[block_index + 1]]
+    }
 }
 
 fn index_successors_from(
@@ -257,21 +302,24 @@ fn index_successors_from(
     let entry_index = outgoing
         .binary_search_by_key(&entry, |(id, _)| *id)
         .map_err(|_| ControlGraphError::MissingEntry(entry))?;
-    let mut targets = Vec::with_capacity(outgoing.len());
+    let total_edges: usize = outgoing.iter().map(|(_, edges)| edges.len()).sum();
+    let mut target_offsets = Vec::with_capacity(outgoing.len() + 1);
+    let mut target_slots = Vec::with_capacity(total_edges);
+    target_offsets.push(0);
     for (_, edges) in &outgoing {
-        let mut row = Vec::with_capacity(edges.len());
         for (_, target) in edges {
             let target_index = outgoing
                 .binary_search_by_key(target, |(id, _)| *id)
                 .map_err(|_| ControlGraphError::UnknownTarget(*target))?;
-            row.push(target_index);
+            target_slots.push(target_index);
         }
-        targets.push(row);
+        target_offsets.push(target_slots.len());
     }
     Ok(IndexedSuccessors {
         outgoing,
         entry_index,
-        targets,
+        target_offsets,
+        target_slots,
     })
 }
 
@@ -283,7 +331,7 @@ fn validate_indexed_control_graph(
     reached[indexed.entry_index] = true;
     let mut pending = vec![indexed.entry_index];
     while let Some(block_index) = pending.pop() {
-        for &target_index in &indexed.targets[block_index] {
+        for &target_index in indexed.targets_of(block_index) {
             if !reached[target_index] {
                 reached[target_index] = true;
                 pending.push(target_index);
@@ -298,14 +346,20 @@ fn validate_indexed_control_graph(
     Ok(indexed)
 }
 
-fn finished_indices(entry_index: usize, targets: &[Vec<usize>]) -> Vec<usize> {
-    let mut entered = vec![false; targets.len()];
-    let mut finished = Vec::with_capacity(targets.len());
+fn finished_indices(
+    entry_index: usize,
+    target_offsets: &[usize],
+    target_slots: &[usize],
+) -> Vec<usize> {
+    let block_count = target_offsets.len().saturating_sub(1);
+    let mut entered = vec![false; block_count];
+    let mut finished = Vec::with_capacity(block_count);
     entered[entry_index] = true;
     let mut pending = vec![(entry_index, 0usize)];
     while let Some((block_index, position)) = pending.last_mut() {
         let current = *block_index;
-        let Some(&target_index) = targets[current].get(*position) else {
+        let edges = &target_slots[target_offsets[current]..target_offsets[current + 1]];
+        let Some(&target_index) = edges.get(*position) else {
             finished.push(current);
             pending.pop();
             continue;
@@ -321,11 +375,25 @@ fn finished_indices(entry_index: usize, targets: &[Vec<usize>]) -> Vec<usize> {
 
 fn cyclic_components_from(indexed: &IndexedSuccessors) -> Vec<Vec<BlockId>> {
     let count = indexed.outgoing.len();
-    let finished = finished_indices(indexed.entry_index, &indexed.targets);
-    let mut incoming = vec![Vec::new(); count];
-    for (block_index, edges) in indexed.targets.iter().enumerate() {
-        for &target_index in edges {
-            incoming[target_index].push(block_index);
+    let finished = finished_indices(
+        indexed.entry_index,
+        &indexed.target_offsets,
+        &indexed.target_slots,
+    );
+    let mut incoming_offsets = vec![0usize; count + 1];
+    for &target_index in &indexed.target_slots {
+        incoming_offsets[target_index + 1] += 1;
+    }
+    for block_index in 0..count {
+        incoming_offsets[block_index + 1] += incoming_offsets[block_index];
+    }
+    let mut incoming_slots = vec![0usize; indexed.target_slots.len()];
+    let mut write_cursors = incoming_offsets[..count].to_vec();
+    for block_index in 0..count {
+        for &target_index in indexed.targets_of(block_index) {
+            let slot = write_cursors[target_index];
+            incoming_slots[slot] = block_index;
+            write_cursors[target_index] = slot + 1;
         }
     }
     let mut assigned = vec![false; count];
@@ -339,7 +407,9 @@ fn cyclic_components_from(indexed: &IndexedSuccessors) -> Vec<Vec<BlockId>> {
         let mut component = vec![indexed.outgoing[root_index].0];
         pending.push(root_index);
         while let Some(block_index) = pending.pop() {
-            for &pred_index in &incoming[block_index] {
+            let preds =
+                &incoming_slots[incoming_offsets[block_index]..incoming_offsets[block_index + 1]];
+            for &pred_index in preds {
                 if !assigned[pred_index] {
                     assigned[pred_index] = true;
                     component.push(indexed.outgoing[pred_index].0);
@@ -347,12 +417,16 @@ fn cyclic_components_from(indexed: &IndexedSuccessors) -> Vec<Vec<BlockId>> {
                 }
             }
         }
-        component.sort_unstable();
-        if component.len() > 1 || indexed.targets[root_index].contains(&root_index) {
+        if component.len() > 1 && !component.is_sorted() {
+            component.sort_unstable();
+        }
+        if component.len() > 1 || indexed.targets_of(root_index).contains(&root_index) {
             components.push(component);
         }
     }
-    components.sort();
+    if components.len() > 1 && !components.is_sorted() {
+        components.sort();
+    }
     components
 }
 
@@ -370,7 +444,11 @@ pub(crate) fn validate_control_graph(machine: &TerminalMachine) -> Result<(), Co
 pub fn reverse_postorder(machine: &TerminalMachine) -> Vec<BlockId> {
     let indexed =
         index_successors_from(machine.entry, successors(machine)).expect("validated control graph");
-    let mut finished = finished_indices(indexed.entry_index, &indexed.targets);
+    let mut finished = finished_indices(
+        indexed.entry_index,
+        &indexed.target_offsets,
+        &indexed.target_slots,
+    );
     finished.reverse();
     finished
         .into_iter()
@@ -407,7 +485,11 @@ impl DominatorTree {
 }
 
 fn dominators_from(indexed: &IndexedSuccessors) -> DominatorTree {
-    let mut ordered_indices = finished_indices(indexed.entry_index, &indexed.targets);
+    let mut ordered_indices = finished_indices(
+        indexed.entry_index,
+        &indexed.target_offsets,
+        &indexed.target_slots,
+    );
     ordered_indices.reverse();
     let count = ordered_indices.len();
     let mut rpo_of_slot = vec![usize::MAX; indexed.outgoing.len()];
@@ -424,12 +506,12 @@ fn dominators_from(indexed: &IndexedSuccessors) -> DominatorTree {
         }
     }
     let mut predecessors = vec![Vec::new(); count];
-    for (slot, edges) in indexed.targets.iter().enumerate() {
+    for slot in 0..indexed.outgoing.len() {
         let source_position = rpo_of_slot[slot];
         if source_position == usize::MAX {
             continue;
         }
-        for &target_slot in edges {
+        for &target_slot in indexed.targets_of(slot) {
             let target_position = rpo_of_slot[target_slot];
             if target_position != usize::MAX {
                 predecessors[target_position].push(source_position);
