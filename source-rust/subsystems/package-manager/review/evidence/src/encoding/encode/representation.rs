@@ -10,7 +10,7 @@ use super::{
         identity::{encode_nominal, encode_selection_owner},
     },
 };
-use crate::encoding::{PACKAGE_REPRESENTATION_POLICY_VERSION, REPRESENTATION_POLICY_MAGIC};
+use crate::encoding::REPRESENTATION_POLICY_MAGIC;
 use crate::record::{
     PackagePolicyRepresentation, PackagePolicyRepresentationSelection,
     PackageReviewOpaqueRepresentationApplicationOrigin,
@@ -62,11 +62,7 @@ macro_rules! encode_opaque_representation_fields {
 pub(super) use encode_opaque_representation_fields;
 
 impl PackagePolicyRepresentation {
-    encode_canonical_component!(
-        REPRESENTATION_POLICY_MAGIC,
-        PACKAGE_REPRESENTATION_POLICY_VERSION,
-        policy,
-    );
+    encode_canonical_component!(REPRESENTATION_POLICY_MAGIC, policy,);
 }
 
 pub(super) fn policy(

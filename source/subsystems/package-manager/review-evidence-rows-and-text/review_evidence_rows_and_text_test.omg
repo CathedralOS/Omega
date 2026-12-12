@@ -46,8 +46,8 @@ machine test_policy_row_classification_and_ordering(
 {
     require_true(|re|::is_valid_row_kind_tag(|re|::ROW_HEADER));
     require_true(|re|::is_valid_row_kind_tag(|re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION));
-    require_true(!|re|::is_valid_row_kind_tag(23));
-    require_true(!|re|::is_valid_row_kind_tag(30));
+    require_true(|re|::is_valid_row_kind_tag(23));
+    require_true(!|re|::is_valid_row_kind_tag(29));
 
     require_true(|re|::row_kind_requires_runtime_consent(|re|::ROW_TERMINAL_PERMISSION));
     require_true(|re|::row_kind_requires_runtime_consent(|re|::ROW_COMPONENT_ASSUMPTION));
@@ -65,12 +65,6 @@ machine test_policy_row_classification_and_ordering(
     require_true(|re|::is_valid_intrinsic_tag_code(0));
     require_true(|re|::is_valid_intrinsic_tag_code(17));
     require_true(!|re|::is_valid_intrinsic_tag_code(18));
-
-    // Baseline schema promotion
-    require_true(|re|::select_row_baseline_schema(61, false, false) == 61);
-    require_true(|re|::select_row_baseline_schema(61, false, true) == 66);
-    require_true(|re|::select_row_baseline_schema(61, true, true) == 72);
-    require_true(|re|::select_row_baseline_schema(79, true, true) == 79);
 
     // Strictly ordered row coordinates fast-path check
     bufs.rows[0] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };

@@ -1,20 +1,9 @@
-// Canonical encoding for domain alias declarations and establishment routes.
+// Canonical encoding for domain establishment routes.
 
 use super::super::PackageReviewEncodingError;
 use super::super::encoder::Encoder;
 use super::super::values::identity::encode_nominal;
-use crate::record::{
-    PackageReviewDomainEstablishmentKind, PackageReviewDomainEstablishmentRoute,
-    PackageReviewNominalIdentity,
-};
-
-pub(crate) fn encode_domain_alias_atom(
-    encoder: &mut Encoder,
-    identity: &PackageReviewNominalIdentity,
-) -> Result<(), PackageReviewEncodingError> {
-    encoder.tag("declared", 0);
-    encoder.field("identity", |encoder| encode_nominal(encoder, identity))
-}
+use crate::record::{PackageReviewDomainEstablishmentKind, PackageReviewDomainEstablishmentRoute};
 
 pub(crate) fn encode_domain_establishment_route(
     encoder: &mut Encoder,

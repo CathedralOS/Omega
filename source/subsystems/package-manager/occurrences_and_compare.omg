@@ -18,7 +18,7 @@ public const OCC_ERR_UNKNOWN_PACKAGE: u8 = 2u8;
 public const OCC_ERR_UNREACHABLE_PACKAGE: u8 = 3u8;
 
 // Policy row kinds & change kinds (`PackagePolicyRowKind`, `PackagePolicyChangeKind`).
-public const ROW_KIND_DOMAIN_ISSUANCE: u8 = 28u8;
+public const ROW_KIND_DOMAIN_ISSUANCE: u8 = 27u8;
 
 public const CHANGE_ADDED: u8 = 0u8;
 public const CHANGE_REMOVED: u8 = 1u8;

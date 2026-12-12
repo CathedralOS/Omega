@@ -3,9 +3,7 @@
 use super::behavior::synchronous_invocation;
 use super::callable_policy::{crash_route, termination};
 use super::contracts::{callable_contract, contract_fact, evidence_interface};
-use super::declarations::{
-    alias_atom, data_member, establishment_route, operator_spelling, trait_parent,
-};
+use super::declarations::{data_member, establishment_route, operator_spelling, trait_parent};
 use super::identity::{nominal, operator_coordinate, signature_parameter, type_identity};
 use super::reader::Reader;
 use super::signatures::{conformance_bound, data_properties};
@@ -28,44 +26,32 @@ use crate::record::{
 
 pub(in crate::encoding::recovery) fn public_api(
     reader: &mut Reader<'_>,
-    schema_version: u16,
 ) -> Result<PackagePolicyPublicApi, Error> {
     Ok(PackagePolicyPublicApi {
-        traits: reader.sequence(1, |reader| trait_shape(reader, schema_version))?,
+        traits: reader.sequence(1, trait_shape)?,
         conformances: reader.sequence(1, conformance_shape)?,
-        domains: reader.sequence(1, |reader| domain_shape(reader, schema_version))?,
+        domains: reader.sequence(1, domain_shape)?,
         propositions: reader.sequence(1, declarations::proposition_shape)?,
         consts: reader.sequence(1, declarations::const_shape)?,
         operators: reader.sequence(1, operator_shape)?,
         data: reader.sequence(1, data_shape)?,
-        type_aliases: if schema_version >= crate::encoding::BASELINE_WITH_TYPE_ALIASES {
-            Some(reader.sequence(1, |reader| {
-                Ok(crate::record::PackagePolicyTypeAlias {
-                    identity: super::identity::nominal(reader)?,
-                    lifetime_parameter_count: reader.usize()?,
-                    type_parameters: reader.sequence(3, type_parameter)?,
-                    conformance_bounds: reader
-                        .sequence(62, super::signatures::conformance_bound)?,
-                    expansion: super::identity::type_identity(reader)?,
-                })
-            })?)
-        } else {
-            None
-        },
-        mathematical_definitions: if schema_version
-            >= crate::encoding::BASELINE_WITH_MATHEMATICAL_DEFINITIONS
-        {
-            reader.sequence(1, |reader| {
-                Ok(crate::record::PackagePolicyMathematicalDefinition {
-                    identity: nominal(reader)?,
-                    parameter_types: reader.sequence(1, type_identity)?,
-                    result_type: type_identity(reader)?,
-                    body: super::expressions::expression(reader)?,
-                })
-            })?
-        } else {
-            Vec::new()
-        },
+        type_aliases: reader.sequence(1, |reader| {
+            Ok(crate::record::PackagePolicyTypeAlias {
+                identity: super::identity::nominal(reader)?,
+                lifetime_parameter_count: reader.usize()?,
+                type_parameters: reader.sequence(3, type_parameter)?,
+                conformance_bounds: reader.sequence(62, super::signatures::conformance_bound)?,
+                expansion: super::identity::type_identity(reader)?,
+            })
+        })?,
+        mathematical_definitions: reader.sequence(1, |reader| {
+            Ok(crate::record::PackagePolicyMathematicalDefinition {
+                identity: nominal(reader)?,
+                parameter_types: reader.sequence(1, type_identity)?,
+                result_type: type_identity(reader)?,
+                body: super::expressions::expression(reader)?,
+            })
+        })?,
     })
 }
 
@@ -138,7 +124,6 @@ pub(in crate::encoding::recovery) fn machine_signature(
 
 pub(in crate::encoding::recovery) fn trait_shape(
     reader: &mut Reader<'_>,
-    schema_version: u16,
 ) -> Result<PackagePolicyTraitShape, Error> {
     Ok(PackagePolicyTraitShape {
         identity: nominal(reader)?,
@@ -147,13 +132,12 @@ pub(in crate::encoding::recovery) fn trait_shape(
         type_parameters: reader.sequence(3, type_parameter)?,
         conformance_bounds: reader.sequence(62, conformance_bound)?,
         parents: reader.sequence(58, trait_parent)?,
-        requirements: reader.sequence(112, |reader| trait_requirement(reader, schema_version))?,
+        requirements: reader.sequence(112, trait_requirement)?,
     })
 }
 
 pub(in crate::encoding::recovery) fn trait_requirement(
     reader: &mut Reader<'_>,
-    schema_version: u16,
 ) -> Result<PackagePolicyTraitRequirement, Error> {
     Ok(PackagePolicyTraitRequirement {
         identity: nominal(reader)?,
@@ -164,13 +148,7 @@ pub(in crate::encoding::recovery) fn trait_requirement(
         conformance_bounds: reader.sequence(62, conformance_bound)?,
         parameters: reader.sequence(18, signature_parameter)?,
         return_type: reader.option(type_identity)?,
-        structural_parameter_positions: if schema_version
-            == crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-        {
-            None
-        } else {
-            Some(reader.sequence(4, |reader| reader.u32())?)
-        },
+        structural_parameter_positions: reader.sequence(4, |reader| reader.u32())?,
         contracts: reader.sequence(4, callable_contract)?,
         published_crash: reader.option(|reader| reader.sequence(9, crash_route))?,
         service_reach: reader.option(|reader| reader.sequence(41, service))?,
@@ -180,8 +158,7 @@ pub(in crate::encoding::recovery) fn trait_requirement(
         blocks: reader.boolean()?,
         termination: termination(reader)?,
         admitted_same_stack_bytes: reader.u64()?,
-        returned_borrow_origins: reader
-            .sequence(5, |reader| returned_borrow_origin(reader, schema_version))?,
+        returned_borrow_origins: reader.sequence(5, returned_borrow_origin)?,
         parameter_qualification_preconditions: reader.sequence(5, parameter_qualification)?,
         native_callback_parameters: reader.sequence(6, |reader| {
             Ok(crate::record::PackageReviewNativeCallbackParameter {
@@ -195,35 +172,29 @@ pub(in crate::encoding::recovery) fn trait_requirement(
 
 pub(in crate::encoding::recovery::policy::components::public_api) fn returned_borrow_origin(
     reader: &mut Reader<'_>,
-    version: u16,
 ) -> Result<PackageReviewReturnedBorrowOrigin, Error> {
     use terminal_psi::{BoundaryLifetimeDependency, DeclaredResultLifetime, StructuralAccess};
     Ok(PackageReviewReturnedBorrowOrigin {
         origin: super::tag!(reader => {
-            1 => PackageReviewBorrowOrigin::Parameter { index: reader.u32()? },
-            2 => PackageReviewBorrowOrigin::Invocation { carrier: type_identity(reader)? },
-            3 => {
-                if version < crate::encoding::BASELINE_WITH_PROJECTED_BORROWS {
-                    return Err(Error::InvalidTag);
-                }
-                PackageReviewBorrowOrigin::Projected(DeclaredResultLifetime {
-                    inputs: reader.sequence(6, |reader| {
-                        let path = super::tag!(reader => {
-                            0 => None, 1 => Some(reader.sequence(1, lifetime_member)?),
-                        });
-                        let argument_index = reader.u32()?;
-                        let access = super::tag!(reader => {
-                            0 => StructuralAccess::SharedBorrow, 1 => StructuralAccess::MutableBorrow,
-                            2 => StructuralAccess::WriteOnlyBorrow,
-                        });
-                        Ok(match path {
-                            None => BoundaryLifetimeDependency::Referent { argument_index, access },
-                            Some(path) => BoundaryLifetimeDependency::Stored { argument_index, path, access },
-                        })
-                    })?,
-                    results: reader.sequence(4, |reader| reader.sequence(1, lifetime_member))?,
-                })
-            },
+            0 => PackageReviewBorrowOrigin::Parameter { index: reader.u32()? },
+            1 => PackageReviewBorrowOrigin::Invocation { carrier: type_identity(reader)? },
+            2 => PackageReviewBorrowOrigin::Projected(DeclaredResultLifetime {
+                inputs: reader.sequence(6, |reader| {
+                    let path = super::tag!(reader => {
+                        0 => None, 1 => Some(reader.sequence(1, lifetime_member)?),
+                    });
+                    let argument_index = reader.u32()?;
+                    let access = super::tag!(reader => {
+                        0 => StructuralAccess::SharedBorrow, 1 => StructuralAccess::MutableBorrow,
+                        2 => StructuralAccess::WriteOnlyBorrow,
+                    });
+                    Ok(match path {
+                        None => BoundaryLifetimeDependency::Referent { argument_index, access },
+                        Some(path) => BoundaryLifetimeDependency::Stored { argument_index, path, access },
+                    })
+                })?,
+                results: reader.sequence(4, |reader| reader.sequence(1, lifetime_member))?,
+            }),
         }),
     })
 }
@@ -315,7 +286,6 @@ pub(in crate::encoding::recovery) fn data_shape(
 
 pub(in crate::encoding::recovery) fn domain_shape(
     reader: &mut Reader<'_>,
-    version: u16,
 ) -> Result<PackagePolicyDomainShape, Error> {
     Ok(PackagePolicyDomainShape {
         identity: nominal(reader)?,
@@ -327,31 +297,21 @@ pub(in crate::encoding::recovery) fn domain_shape(
             1 => language_core::DomainPredicatePresence::Present,
         }),
         predicate_facts: reader.sequence(2, contract_fact)?,
-        requirements: if version < crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS {
-            PackageReviewDomainRequirements::Legacy(
-                reader.option(|reader| reader.sequence(2, alias_atom))?,
-            )
-        } else {
+        requirements: {
             let tag = reader.byte()?;
             match tag {
                 0 => PackageReviewDomainRequirements::Inherited(Vec::new()),
-                2 | 3 => {
+                1 | 2 => {
                     let atoms = reader.sequence(50, |reader| {
                         Ok(PackageReviewDomainAtom {
                             declaration: super::identity::nominal(reader)?,
                             arguments: reader.sequence(8, type_identity)?,
                             issuance: reader
                                 .option(|reader| reader.sequence(42, establishment_route))?,
-                            access_plan: if version
-                                >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
-                            {
-                                reader.option(domain_access_plan)?
-                            } else {
-                                None
-                            },
+                            access_plan: reader.option(domain_access_plan)?,
                         })
                     })?;
-                    if tag == 2 {
+                    if tag == 1 {
                         PackageReviewDomainRequirements::Inherited(atoms)
                     } else {
                         PackageReviewDomainRequirements::Alias(atoms)
@@ -371,16 +331,8 @@ pub(in crate::encoding::recovery) fn domain_shape(
             }))
         })?,
         issuance: reader.option(|reader| reader.sequence(42, establishment_route))?,
-        access_plan: if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
-            reader.option(domain_access_plan)?
-        } else {
-            None
-        },
-        uses: if version >= crate::encoding::BASELINE_WITH_DOMAIN_USES {
-            reader.sequence(18, domain_use)?
-        } else {
-            Vec::new()
-        },
+        access_plan: reader.option(domain_access_plan)?,
+        uses: reader.sequence(18, domain_use)?,
     })
 }
 

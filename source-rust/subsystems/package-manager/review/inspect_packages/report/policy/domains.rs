@@ -18,52 +18,38 @@ impl Names<'_> {
     ) -> fmt::Result {
         writeln!(output, "  domain {}", self.name(&domain.identity))?;
         let is_restricted = domain.has_restricted_issuance();
-        match &domain.requirements {
-            PackageReviewDomainRequirements::Legacy(aliases) => {
-                writeln!(output, "    declared issuance")?;
-                self.domain_issuance(output, "      ", domain.issuance())?;
-                if let Some(aliases) = aliases {
-                    for alias in aliases {
-                        writeln!(output, "    alias constituent {}", self.name(alias))?;
-                    }
-                }
-                writeln!(
-                    output,
-                    "    inherited issuance unavailable in this review format"
-                )?;
-            }
+        let atoms = match &domain.requirements {
             PackageReviewDomainRequirements::Alias(atoms)
-            | PackageReviewDomainRequirements::Inherited(atoms) => {
-                let direct = domain.issuance();
-                if is_restricted {
-                    writeln!(output, "    restricted issuance")?;
-                    if direct.is_some() {
-                        self.domain_issuance(output, "      ", direct)?;
+            | PackageReviewDomainRequirements::Inherited(atoms) => atoms,
+        };
+        let direct = domain.issuance();
+        if is_restricted {
+            writeln!(output, "    restricted issuance")?;
+            if direct.is_some() {
+                self.domain_issuance(output, "      ", direct)?;
+            }
+        } else {
+            writeln!(output, "    unrestricted issuance")?;
+        }
+        if let Some(plan) = &domain.access_plan {
+            self.domain_access_plan(output, "    ", plan)?;
+        }
+        for atom in atoms {
+            write!(output, "    requires {}", self.name(&atom.declaration))?;
+            if !atom.arguments.is_empty() {
+                write!(output, "<")?;
+                for (ordinal, argument) in atom.arguments.iter().enumerate() {
+                    if ordinal != 0 {
+                        write!(output, ", ")?;
                     }
-                } else {
-                    writeln!(output, "    unrestricted issuance")?;
+                    write!(output, "{}", argument.canonical())?;
                 }
-                if let Some(plan) = &domain.access_plan {
-                    self.domain_access_plan(output, "    ", plan)?;
-                }
-                for atom in atoms {
-                    write!(output, "    requires {}", self.name(&atom.declaration))?;
-                    if !atom.arguments.is_empty() {
-                        write!(output, "<")?;
-                        for (ordinal, argument) in atom.arguments.iter().enumerate() {
-                            if ordinal != 0 {
-                                write!(output, ", ")?;
-                            }
-                            write!(output, "{}", argument.canonical())?;
-                        }
-                        write!(output, ">")?;
-                    }
-                    writeln!(output)?;
-                    self.domain_issuance(output, "      ", atom.issuance.as_deref())?;
-                    if let Some(plan) = &atom.access_plan {
-                        self.domain_access_plan(output, "      ", plan)?;
-                    }
-                }
+                write!(output, ">")?;
+            }
+            writeln!(output)?;
+            self.domain_issuance(output, "      ", atom.issuance.as_deref())?;
+            if let Some(plan) = &atom.access_plan {
+                self.domain_access_plan(output, "      ", plan)?;
             }
         }
         let mut has_boundary_or_service = false;

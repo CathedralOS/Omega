@@ -42,8 +42,8 @@ pub struct PackagePolicyTraitRequirement {
     pub conformance_bounds: Vec<crate::record::PackageReviewConformanceBound>,
     pub parameters: Vec<PackageReviewSignatureParameter>,
     pub native_callback_parameters: Vec<crate::record::PackageReviewNativeCallbackParameter>,
-    /// Entry i names the source formal for structural parameter i. Version 37 omitted this list.
-    pub structural_parameter_positions: Option<Vec<u32>>,
+    /// Entry i names the source formal for structural parameter i.
+    pub structural_parameter_positions: Vec<u32>,
     pub return_type: Option<PackageReviewTypeIdentity>,
     pub contracts: Vec<PackageReviewCallableContract>,
     /// None is open; Some(empty) is an explicit empty ceiling.
@@ -93,49 +93,11 @@ impl PackagePolicyDomainShape {
             return true;
         }
         match &self.requirements {
-            PackageReviewDomainRequirements::Legacy(_) => false,
             PackageReviewDomainRequirements::Inherited(atoms)
             | PackageReviewDomainRequirements::Alias(atoms) => {
                 atoms.iter().any(|atom| atom.issuance.is_some())
             }
         }
-    }
-
-    pub(crate) fn requirements_for_version(
-        &self,
-        version: u16,
-    ) -> Result<&PackageReviewDomainRequirements, &'static str> {
-        if matches!(
-            self.requirements,
-            PackageReviewDomainRequirements::Legacy(_)
-        ) != (version < crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS)
-        {
-            return Err("reviewed domain requirements disagree with their policy version");
-        }
-        Ok(&self.requirements)
-    }
-
-    pub(crate) fn access_plan_for_version(&self, version: u16) -> Result<(), &'static str> {
-        if version < crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
-            let has_atom_plan = match &self.requirements {
-                PackageReviewDomainRequirements::Legacy(_) => false,
-                PackageReviewDomainRequirements::Inherited(atoms)
-                | PackageReviewDomainRequirements::Alias(atoms) => {
-                    atoms.iter().any(|atom| atom.access_plan.is_some())
-                }
-            };
-            if self.access_plan.is_some() || has_atom_plan {
-                return Err("this package policy version cannot record domain access plans");
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn uses_for_version(&self, version: u16) -> Result<(), &'static str> {
-        if version < crate::encoding::BASELINE_WITH_DOMAIN_USES && !self.uses.is_empty() {
-            return Err("this package policy version cannot record domain uses");
-        }
-        Ok(())
     }
 }
 

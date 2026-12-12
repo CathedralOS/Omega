@@ -47,8 +47,9 @@ public const TYPE_PARAM_CONST: u8 = 1u8;
 public const TYPE_PARAM_VALUE: u8 = 2u8;
 public const TYPE_PARAM_MACHINE: u8 = 3u8;
 
-public const BASELINE_WITH_CARRIED_TYPES: u16 = 8u16;
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 80u16;
 
+public const BASELINE_ERR_UNSUPPORTED_VERSION: u8 = 255u8;
 public const BASELINE_OK: u8 = 0u8;
 public const BASELINE_ERR_UNORDERED: u8 = 1u8;
 public const BASELINE_ERR_DUPLICATE_EXTERNAL_CALLABLE: u8 = 2u8;
@@ -66,7 +67,7 @@ public const BASELINE_ERR_SLACK_MISMATCH: u8 = 13u8;
 public const BASELINE_ERR_SLACK_NO_DANGEROUS_CAPABILITY: u8 = 14u8;
 public const BASELINE_ERR_UNRESOLVED_IDENTITY: u8 = 15u8;
 public const BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE: u8 = 16u8;
-public const BASELINE_ERR_CARRIED_TYPE_VERSION_OR_OWNER: u8 = 17u8;
+public const BASELINE_ERR_CARRIED_TYPE_OWNER: u8 = 17u8;
 public const BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH: u8 = 18u8;
 public const BASELINE_ERR_DEMAND_PRODUCER_NOT_PUBLIC_CHECKED: u8 = 19u8;
 public const BASELINE_ERR_DEMAND_PRODUCER_BINDER: u8 = 20u8;
@@ -781,10 +782,12 @@ public machine validate_semantic_dependencies(
 ) -> u8
     reaches none
 {
-    check(schema_version, package_id, callables, deps, 0u64, false, 0u64, 0u64, 0u64)
+    match schema_version == PACKAGE_POLICY_BASELINE_VERSION {
+        true -> check(package_id, callables, deps, 0u64, false, 0u64, 0u64, 0u64),
+        false -> BASELINE_ERR_UNSUPPORTED_VERSION
+    }
 
     machine check(
-        schema_version: u16,
         package_id: u64,
         callables: @[CallableSummary],
         deps: @[SemanticDependencyRow],
@@ -811,55 +814,25 @@ public machine validate_semantic_dependencies(
                                         match find_callable_by_id(callables, d.consumer_callable_id) >= callables.length {
                                             true -> BASELINE_ERR_MISSING_CALLABLE,
                                             false ->
-                                                check(
-                                                    schema_version,
-                                                    package_id,
-                                                    callables,
-                                                    deps,
-                                                    idx + 1u64,
-                                                    has_prev_carried,
-                                                    prev_owner_pkg,
-                                                    prev_dep_id,
-                                                    prev_commitment
-                                                )
+                                                check(package_id, callables, deps, idx + 1u64, has_prev_carried, prev_owner_pkg, prev_dep_id, prev_commitment)
                                         },
                                     false ->
                                         match d.exposure != EXPOSURE_PRIVATE_IMPL {
                                             true -> BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE,
                                             false ->
-                                                check(
-                                                    schema_version,
-                                                    package_id,
-                                                    callables,
-                                                    deps,
-                                                    idx + 1u64,
-                                                    has_prev_carried,
-                                                    prev_owner_pkg,
-                                                    prev_dep_id,
-                                                    prev_commitment
-                                                )
+                                                check(package_id, callables, deps, idx + 1u64, has_prev_carried, prev_owner_pkg, prev_dep_id, prev_commitment)
                                         }
                                 },
                             false ->
-                                match schema_version < BASELINE_WITH_CARRIED_TYPES || d.dep_owner_kind != OWNER_KIND_PACKAGE || d.dep_owner_pkg_id == package_id {
-                                    true -> BASELINE_ERR_CARRIED_TYPE_VERSION_OR_OWNER,
+                                match d.dep_owner_kind != OWNER_KIND_PACKAGE || d.dep_owner_pkg_id == package_id {
+                                    true -> BASELINE_ERR_CARRIED_TYPE_OWNER,
                                     false -> {
                                         let bad_prev: bool = has_prev_carried && ((prev_owner_pkg == d.dep_owner_pkg_id && prev_dep_id == d.dep_id)
                                             || (prev_owner_pkg == d.dep_owner_pkg_id && prev_commitment != d.supplier_commitment_id));
                                         match bad_prev {
                                             true -> BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH,
                                             false ->
-                                                check(
-                                                    schema_version,
-                                                    package_id,
-                                                    callables,
-                                                    deps,
-                                                    idx + 1u64,
-                                                    true,
-                                                    d.dep_owner_pkg_id,
-                                                    d.dep_id,
-                                                    d.supplier_commitment_id
-                                                )
+                                                check(package_id, callables, deps, idx + 1u64, true, d.dep_owner_pkg_id, d.dep_id, d.supplier_commitment_id)
                                         }
                                     }
                                 }

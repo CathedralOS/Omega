@@ -106,7 +106,7 @@ fn placement(
             source_lsb,
             width,
         } => {
-            encoder.tag("bits", 2);
+            encoder.tag("bits", 1);
             encoder.u64_field("container", container)?;
             encoder.u64_field("container_width", container_width)?;
             encoder.u64_field("destination_lsb", destination_lsb)?;

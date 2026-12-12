@@ -6,8 +6,8 @@ pub(in crate::encoding::recovery) mod opaque;
 use super::identity::{nominal, type_identity};
 use super::reader::Reader;
 use super::{Error, PackagePolicyRecoveryLimits};
+use crate::encoding::CALLING_POLICY_MAGIC;
 use crate::encoding::recovery::policy::conformance;
-use crate::encoding::{CALLING_POLICY_MAGIC, PACKAGE_CALLING_POLICY_VERSION};
 use crate::record::{
     PackagePolicyCallbackBinder, PackagePolicyCallbackDemand, PackagePolicyCallbackDestination,
     PackagePolicyCallbackInlineField, PackagePolicyCallbackLayout,
@@ -21,12 +21,7 @@ use crate::record::{
 };
 
 impl PackagePolicyCallingPlan {
-    super::recover_canonical_component!(
-        CALLING_POLICY_MAGIC,
-        PACKAGE_CALLING_POLICY_VERSION,
-        application,
-        validate,
-    );
+    super::recover_canonical_component!(CALLING_POLICY_MAGIC, application, validate,);
 }
 
 pub(in crate::encoding::recovery) fn application(
@@ -180,7 +175,7 @@ pub(in crate::encoding::recovery::policy::calling::calling_application) fn place
     use layout_plans::LayoutPlacementReport;
     Ok(super::tag!(reader => {
         0 => LayoutPlacementReport::At { offset: reader.u64()? },
-        2 => LayoutPlacementReport::Bits {
+        1 => LayoutPlacementReport::Bits {
             container: reader.u64()?,
             container_width: reader.u64()?,
             destination_lsb: reader.u64()?,

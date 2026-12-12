@@ -22,6 +22,9 @@ use crate::record::validation::ordered;
 
 impl PackagePolicyBaseline {
     pub fn validate_canonical_structure(&self) -> Result<(), &'static str> {
+        if self.schema_version != crate::encoding::PACKAGE_POLICY_BASELINE_VERSION {
+            return Err("unsupported package policy baseline version");
+        }
         if self.callables.package != self.package
             || self.callables.target != self.target
             || self.selected_providers.package != self.package
@@ -33,39 +36,10 @@ impl PackagePolicyBaseline {
         {
             return Err("package policy components disagree about package or target");
         }
-        self.public_api
-            .type_aliases_for_version(self.schema_version)?;
-        self.public_api
-            .mathematical_definitions_for_version(self.schema_version)?;
-        for domain in &self.public_api.domains {
-            domain.requirements_for_version(self.schema_version)?;
-            domain.access_plan_for_version(self.schema_version)?;
-            domain.uses_for_version(self.schema_version)?;
-        }
         self.public_api.validate_canonical_structure(self.package)?;
-        if self.schema_version < self.callables.minimum_reach_schema() {
-            return Err(
-                "this package policy version cannot record the callable's service reach dependencies",
-            );
-        }
         self.callables.validate_canonical_structure()?;
         self.selected_providers.validate_canonical_structure()?;
-        if self.schema_version < crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS
-            && self.selected_providers.has_application_grants()
-        {
-            return Err("this package policy version cannot record provider application grants");
-        }
-        if self.schema_version < crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS
-            && self.selected_providers.has_applied_providers()
-        {
-            return Err("this package policy version cannot record applied providers");
-        }
         self.terminal_permissions.validate_canonical_structure()?;
-        if self.schema_version < crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
-            && self.terminal_permissions.has_network_authority()
-        {
-            return Err("this package policy version cannot record physical network authority");
-        }
         self.representation.validate_canonical_structure()?;
         self.boundary_applications.validate_canonical_structure(
             self.package,
@@ -75,14 +49,6 @@ impl PackagePolicyBaseline {
         )?;
         self.symbolic_demands()?;
         for row in &self.native_bindings {
-            if self.schema_version < crate::encoding::BASELINE_WITH_UNUSED_GENERIC_IMPORTS
-                && matches!(
-                    row.application,
-                    crate::record::PackagePolicyNativeApplication::UnusedGeneric { .. }
-                )
-            {
-                return Err("this package policy version cannot record unused generic imports");
-            }
             row.validate(self.package, self.target)?;
         }
         if self
@@ -226,32 +192,6 @@ impl PackagePolicyBaseline {
             }
         }
         for request in &self.restricted_build_requests {
-            if self.schema_version < crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH
-                && matches!(
-                    request.operation,
-                    build_consent::RestrictedBuildOperation::ProgramLaunch(_)
-                )
-            {
-                return Err(
-                    "this package policy version cannot record path-based program launches",
-                );
-            }
-            if self.schema_version < crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
-                && matches!(
-                    request.operation,
-                    build_consent::RestrictedBuildOperation::ReceiveDatagram { .. }
-                )
-            {
-                return Err("this package policy version cannot record datagram receives");
-            }
-            if self.schema_version < crate::encoding::BASELINE_WITH_NETWORK_REQUESTS
-                && matches!(
-                    request.operation,
-                    build_consent::RestrictedBuildOperation::SendDatagram { .. }
-                )
-            {
-                return Err("this package policy version cannot record network requests");
-            }
             if request.selected_target_profile != Some(self.target) {
                 return Err("restricted build request belongs to another target activation");
             }
@@ -324,8 +264,7 @@ impl PackagePolicyBaseline {
                     supplier_sources,
                     ..
                 } => {
-                    if self.schema_version < crate::encoding::BASELINE_WITH_CARRIED_TYPES
-                        || !matches!(dependency.owner(), PackageReviewNominalOwner::Package(owner) if owner != self.package)
+                    if !matches!(dependency.owner(), PackageReviewNominalOwner::Package(owner) if owner != self.package)
                     {
                         return Err(
                             "carried type requires a different package's checked source commitment",
@@ -553,7 +492,7 @@ mod tests {
                 propositions: vec![],
                 consts: vec![],
                 data: vec![],
-                type_aliases: Some(vec![]),
+                type_aliases: vec![],
                 mathematical_definitions: vec![],
                 domains: vec![],
                 operators: vec![],

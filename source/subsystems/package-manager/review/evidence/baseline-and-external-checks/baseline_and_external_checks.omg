@@ -2,9 +2,10 @@
 // carried-type, and symbolic boundary-owner validation from
 // `source-rust/subsystems/package-manager/review/evidence/src/record/baseline/`.
 
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 80u16;
 public const BASELINE_OK: u8 = 0u8;
 public const BASELINE_ERROR_COMPONENT_MISMATCH: u8 = 1u8;
-public const BASELINE_ERROR_SCHEMA_TOO_OLD: u8 = 2u8;
+public const BASELINE_ERROR_UNSUPPORTED_SCHEMA: u8 = 2u8;
 public const BASELINE_ERROR_DUPLICATE_EXTERNAL_CALLABLE: u8 = 3u8;
 public const BASELINE_ERROR_MISSING_EXTERNAL_CALLABLE: u8 = 4u8;
 public const BASELINE_ERROR_EXTERNAL_SURFACE_MISMATCH: u8 = 5u8;
@@ -15,7 +16,7 @@ public const BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT: u8 = 9u8;
 public const BASELINE_ERROR_UNEXPOSED_DANGEROUS_CAPABILITY: u8 = 10u8;
 public const BASELINE_ERROR_SLACK_REACH_MISMATCH: u8 = 11u8;
 public const BASELINE_ERROR_SLACK_MISSING_CAPABILITY: u8 = 12u8;
-public const BASELINE_ERROR_CARRIED_TYPE_OWNER_OR_SCHEMA: u8 = 13u8;
+public const BASELINE_ERROR_CARRIED_TYPE_OWNER: u8 = 13u8;
 public const BASELINE_ERROR_CARRIED_TYPE_CONFLICT: u8 = 14u8;
 public const BASELINE_ERROR_MISSING_OWNER_OPERATOR: u8 = 15u8;
 public const BASELINE_ERROR_OPERATOR_TELESCOPE_MISMATCH: u8 = 16u8;
@@ -42,7 +43,7 @@ public const PARAMETER_KIND_CONST: u8 = 1u8;
 public const PARAMETER_KIND_MACHINE: u8 = 2u8;
 
 public data BaselineHeaderSummary [copy] {
-    schema_version: u32;
+    schema_version: u16;
     package_identity: u64;
     target_profile: u8;
     callables_package: u64;
@@ -53,10 +54,6 @@ public data BaselineHeaderSummary [copy] {
     terminal_target: u8;
     representation_package: u64;
     representation_target: u8;
-    minimum_reach_schema: u32;
-    has_provider_application_grants: bool;
-    has_applied_providers: bool;
-    has_network_authority: bool;
 }
 
 public data BaselineCallableRow [copy] {
@@ -105,24 +102,18 @@ public data OwnerOperatorRow [copy] {
 }
 
 public machine validate_baseline_headers(
-    header: BaselineHeaderSummary,
-    provider_grants_schema: u32,
-    applied_providers_schema: u32,
-    network_authority_schema: u32
+    header: BaselineHeaderSummary
 ) -> u8 {
     let aligned: bool = header.callables_package == header.package_identity && header.callables_target == header.target_profile && header.providers_package == header.package_identity
         && header.providers_target == header.target_profile && header.terminal_package == header.package_identity && header.terminal_target == header.target_profile
         && header.representation_package == header.package_identity && header.representation_target == header.target_profile;
     match !aligned {
         true -> BASELINE_ERROR_COMPONENT_MISMATCH,
-        _ -> {
-            let schema_ok: bool = header.schema_version >= header.minimum_reach_schema && (!header.has_provider_application_grants || header.schema_version >= provider_grants_schema)
-                && (!header.has_applied_providers || header.schema_version >= applied_providers_schema) && (!header.has_network_authority || header.schema_version >= network_authority_schema);
-            match !schema_ok {
-                true -> BASELINE_ERROR_SCHEMA_TOO_OLD,
-                _ -> BASELINE_OK
+        _ ->
+            match header.schema_version == PACKAGE_POLICY_BASELINE_VERSION {
+                true -> BASELINE_OK,
+                false -> BASELINE_ERROR_UNSUPPORTED_SCHEMA
             }
-        }
     }
 }
 
@@ -465,16 +456,12 @@ public machine validate_dangerous_capabilities_and_slack(
 }
 
 public machine validate_carried_type_dependencies(
-    schema_version: u32,
-    minimum_carried_schema: u32,
     package_identity: u64,
     carried_types: @[CarriedTypeRow]
 ) -> u8 {
-    check_rows(schema_version, minimum_carried_schema, package_identity, carried_types, 0u64)
+    check_rows(package_identity, carried_types, 0u64)
 
     machine check_rows(
-        schema_version: u32,
-        minimum_carried_schema: u32,
         package_identity: u64,
         carried_types: @[CarriedTypeRow],
         row_index: u64
@@ -485,8 +472,8 @@ public machine validate_carried_type_dependencies(
         transition row_index < carried_types.length {
             true -> {
                 let row: CarriedTypeRow = carried_types[row_index];
-                match schema_version < minimum_carried_schema || row.owner_package == package_identity {
-                    true -> BASELINE_ERROR_CARRIED_TYPE_OWNER_OR_SCHEMA,
+                match row.owner_package == package_identity {
+                    true -> BASELINE_ERROR_CARRIED_TYPE_OWNER,
                     _ -> {
                         let conflict: bool = match row_index > 0u64 {
                             true -> {
@@ -498,7 +485,7 @@ public machine validate_carried_type_dependencies(
                         };
                         match conflict {
                             true -> BASELINE_ERROR_CARRIED_TYPE_CONFLICT,
-                            _ -> check_rows(schema_version, minimum_carried_schema, package_identity, carried_types, row_index + 1u64)
+                            _ -> check_rows(package_identity, carried_types, row_index + 1u64)
                         }
                     }
                 }

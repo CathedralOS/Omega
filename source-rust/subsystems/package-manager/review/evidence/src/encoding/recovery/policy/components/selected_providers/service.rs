@@ -64,9 +64,9 @@ pub(in crate::encoding::recovery) fn method(
         service_reach: reader.sequence(8, Reader::string)?,
         synchronous_invocations: reader.sequence(5, |reader| {
             Ok(super::super::tag!(reader => {
-                1 => ServiceSynchronousInvocation::Parameter(reader.u32()?),
-                2 => ServiceSynchronousInvocation::Service(reader.string()?),
-                3 => super::super::behavior::projected_parameter(reader)?,
+                0 => ServiceSynchronousInvocation::Parameter(reader.u32()?),
+                1 => ServiceSynchronousInvocation::Service(reader.string()?),
+                2 => super::super::behavior::projected_parameter(reader)?,
             }))
         })?,
         may_suspend: reader.boolean()?,
@@ -77,7 +77,7 @@ pub(in crate::encoding::recovery) fn method(
             Ok(ServiceProgressPremise {
                 profile: reader.string()?,
                 subject: super::super::tag!(reader => {
-                    1 => ServiceProgressSubject::Parameter(reader.usize()?),
+                    0 => ServiceProgressSubject::Parameter(reader.usize()?),
                 }),
                 subject_projections: reader.sequence(8, Reader::string)?,
                 establishment_routes: reader.sequence(9, |reader| {
@@ -102,15 +102,15 @@ fn membership(reader: &mut Reader<'_>) -> Result<ServiceDomainMembership, Error>
     let (count, mut path) = reader.sequence_buffer(5)?;
     for position in 0..count {
         path.push(super::super::tag!(reader => {
-            1 => ServiceMembershipProjection::Field(reader.string()?),
-            2 => ServiceMembershipProjection::Case(reader.string()?),
-            3 => ServiceMembershipProjection::FixedIndex(reader.u64()?),
-            4 => {
+            0 => ServiceMembershipProjection::Field(reader.string()?),
+            1 => ServiceMembershipProjection::Case(reader.string()?),
+            2 => ServiceMembershipProjection::FixedIndex(reader.u64()?),
+            3 => {
                 if position != 0 { return Err(Error::InvalidValue); }
                 subject = ServiceMembershipSubject::Input(reader.u32()?);
                 continue;
             },
-            5 => {
+            4 => {
                 if position != 0 { return Err(Error::InvalidValue); }
                 subject = ServiceMembershipSubject::NormalInput(reader.u32()?);
                 continue;
@@ -159,7 +159,7 @@ mod tests {
             path: vec![ServiceMembershipProjection::FixedIndex(3)],
             domain: "Tickets::Issued".into(),
         };
-        let mut projected = vec![3];
+        let mut projected = vec![2];
         projected.extend(3u64.to_le_bytes());
         let mut domain_bytes = (result.domain.len() as u64).to_le_bytes().to_vec();
         domain_bytes.extend(result.domain.as_bytes());
@@ -181,9 +181,9 @@ mod tests {
                 | ServiceMembershipSubject::NormalInput(ordinal) => {
                     let mut prefix = 2u64.to_le_bytes().to_vec();
                     prefix.push(if matches!(subject, ServiceMembershipSubject::Input(_)) {
-                        4
+                        3
                     } else {
-                        5
+                        4
                     });
                     prefix.extend(ordinal.to_le_bytes());
                     prefix
@@ -199,7 +199,7 @@ mod tests {
 
         let mut late_subject = 2u64.to_le_bytes().to_vec();
         late_subject.extend(projected);
-        late_subject.push(4);
+        late_subject.push(3);
         late_subject.extend(1u32.to_le_bytes());
         late_subject.extend(domain_bytes);
         let mut reader =

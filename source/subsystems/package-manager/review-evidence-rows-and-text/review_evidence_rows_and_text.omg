@@ -4,11 +4,10 @@ and binary encoder budget/nesting guards.
 
 1:1 port of `review-evidence`:
   - `record/policy_rows/policy_rows.rs` (`PACKAGE_POLICY_ROW_VERSION`, row kind
-    canonical tags `0..22, 24..29`, runtime consent, acceptance retention, and
+    canonical tags `0..28`, runtime consent, acceptance retention, and
     row-change audit classification)
   - `record/policy_rows/limits.rs` & `encoding/limits.rs` (format ceiling clamping)
-  - `encoding/encode/policy_rows/builder.rs` (row count/byte charging, schema
-    selection, and strictly-ordered fast path in `Builder::finish`)
+  - `encoding/encode/policy_rows/builder.rs` (row count/byte charging and strictly-ordered fast path in `Builder::finish`)
   - `encoding/encode/encoder/text.rs` (`label`, `Writer` depth/bitset scope rules,
     byte-ceiling checks, decimal formatting, and quoted ASCII escape sizing)
   - `encoding/encode/encoder/encoder.rs` (byte/element/nesting budget guards)
@@ -16,12 +15,7 @@ and binary encoder budget/nesting guards.
 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 12;
-
-// Baseline schema constants (`encoding/mod.rs`)
-public const BASELINE_WITHOUT_STRUCTURAL_PARAMETERS: u16 = 61;
-public const BASELINE_WITH_APPLIED_SERVICES: u16 = 66;
-public const BASELINE_WITH_APPLIED_PROVIDERS: u16 = 72;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 80;
 
 // Row kind canonical tags (`policy_rows.rs::tag_and_name`)
 public const ROW_HEADER: u8 = 0;
@@ -47,12 +41,12 @@ public const ROW_DANGEROUS_SLACK: u8 = 19;
 public const ROW_SEMANTIC_DEPENDENCY: u8 = 20;
 public const ROW_SYMBOLIC_BOUNDARY_DEMAND: u8 = 21;
 public const ROW_RESTRICTED_BUILD_REQUEST: u8 = 22;
-public const ROW_SERVICE_AUDIT: u8 = 24;
-public const ROW_NATIVE_BINDING: u8 = 25;
-public const ROW_COMPONENT_ASSUMPTION: u8 = 26;
-public const ROW_PUBLIC_TYPE_ALIAS: u8 = 27;
-public const ROW_DOMAIN_ISSUANCE: u8 = 28;
-public const ROW_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 29;
+public const ROW_SERVICE_AUDIT: u8 = 23;
+public const ROW_NATIVE_BINDING: u8 = 24;
+public const ROW_COMPONENT_ASSUMPTION: u8 = 25;
+public const ROW_PUBLIC_TYPE_ALIAS: u8 = 26;
+public const ROW_DOMAIN_ISSUANCE: u8 = 27;
+public const ROW_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 28;
 
 // Default ceilings (`policy_rows/limits.rs`, `encoding/limits.rs`, `text.rs`)
 public const DEFAULT_MAX_ROWS: u64 = 65536;
@@ -114,7 +108,7 @@ public data EncoderBudget [copy] {
 public machine is_valid_row_kind_tag(
     tag: u8
 ) -> bool {
-    tag <= 29 && tag != 23
+    tag <= ROW_PUBLIC_MATHEMATICAL_DEFINITION
 }
 
 public machine row_kind_requires_runtime_consent(
@@ -172,29 +166,6 @@ public machine clamp_row_limits(
         maximum_key_bytes: min_u64(requested.maximum_key_bytes, DEFAULT_MAX_KEY_BYTES),
         maximum_canonical_bytes: min_u64(requested.maximum_canonical_bytes, DEFAULT_MAX_CANONICAL_BYTES),
         maximum_text_bytes: min_u64(requested.maximum_text_bytes, DEFAULT_MAX_TEXT_BYTES)
-    }
-}
-
-public machine select_row_baseline_schema(
-    base_schema: u16,
-    encoded_applied_provider: bool,
-    encoded_applied_service: bool
-) -> u16 {
-    match encoded_applied_provider {
-        true ->
-            match base_schema > BASELINE_WITH_APPLIED_PROVIDERS {
-                true -> base_schema,
-                false -> BASELINE_WITH_APPLIED_PROVIDERS
-            },
-        false ->
-            match encoded_applied_service {
-                true ->
-                    match base_schema > BASELINE_WITH_APPLIED_SERVICES {
-                        true -> base_schema,
-                        false -> BASELINE_WITH_APPLIED_SERVICES
-                    },
-                false -> base_schema
-            }
     }
 }
 

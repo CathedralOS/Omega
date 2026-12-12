@@ -32,7 +32,7 @@ public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
     crashes? Trap
 {
     let valid_header: |checks|::BaselineHeaderSummary = |checks|::BaselineHeaderSummary {
-        schema_version: 20u32,
+        schema_version: |checks|::PACKAGE_POLICY_BASELINE_VERSION,
         package_identity: 11u64,
         target_profile: 2u8,
         callables_package: 11u64,
@@ -42,14 +42,17 @@ public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
         terminal_package: 11u64,
         terminal_target: 2u8,
         representation_package: 11u64,
-        representation_target: 2u8,
-        minimum_reach_schema: 15u32,
-        has_provider_application_grants: true,
-        has_applied_providers: true,
-        has_network_authority: true
+        representation_target: 2u8
     };
-    require_true(|checks|::validate_baseline_headers(valid_header, 16u32, 17u32, 18u32) == |checks|::BASELINE_OK);
-    require_true(|checks|::validate_baseline_headers(valid_header, 16u32, 17u32, 21u32) == |checks|::BASELINE_ERROR_SCHEMA_TOO_OLD);
+    require_true(|checks|::validate_baseline_headers(valid_header) == |checks|::BASELINE_OK);
+    mutable incompatible: |checks|::BaselineHeaderSummary = valid_header;
+    incompatible.schema_version = 79u16;
+    require_true(|checks|::validate_baseline_headers(incompatible) == |checks|::BASELINE_ERROR_UNSUPPORTED_SCHEMA);
+    incompatible.schema_version = 81u16;
+    require_true(|checks|::validate_baseline_headers(incompatible) == |checks|::BASELINE_ERROR_UNSUPPORTED_SCHEMA);
+    incompatible = valid_header;
+    incompatible.providers_package = 12u64;
+    require_true(|checks|::validate_baseline_headers(incompatible) == |checks|::BASELINE_ERROR_COMPONENT_MISMATCH);
 
     let callables: [|checks|::BaselineCallableRow; 3] = [
         |checks|::BaselineCallableRow {
@@ -159,8 +162,8 @@ public machine test_dangerous_capabilities_slack_and_carried_types()
             supplier_commitment_digest: 901u64
         }
     ];
-    require_true(|checks|::validate_carried_type_dependencies(20u32, 18u32, 11u64, @carried_ok[..]) == |checks|::BASELINE_OK);
-    require_true(|checks|::validate_carried_type_dependencies(20u32, 18u32, 11u64, @carried_conflict[..]) == |checks|::BASELINE_ERROR_CARRIED_TYPE_CONFLICT);
+    require_true(|checks|::validate_carried_type_dependencies(11u64, @carried_ok[..]) == |checks|::BASELINE_OK);
+    require_true(|checks|::validate_carried_type_dependencies(11u64, @carried_conflict[..]) == |checks|::BASELINE_ERROR_CARRIED_TYPE_CONFLICT);
 }
 
 public machine test_symbolic_demand_owner_operator_checks()

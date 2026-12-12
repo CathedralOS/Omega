@@ -419,7 +419,7 @@ impl PolicySource<'_> {
                     },
                 )
                 .collect(),
-            structural_parameter_positions: Some(metadata.structural_parameter_positions.clone()),
+            structural_parameter_positions: metadata.structural_parameter_positions.clone(),
             return_type: metadata
                 .result_type
                 .as_ref()

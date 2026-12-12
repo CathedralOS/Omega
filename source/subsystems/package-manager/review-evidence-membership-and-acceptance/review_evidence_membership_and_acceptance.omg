@@ -14,7 +14,7 @@ malformed-identity excerpt windowing, and runtime permission acceptance comparis
 Zero `terminates?`: every traversal and binary search uses a proved
 `terminates by` bound.
 */
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 12;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 80;
 
 // Owner label parse status (`membership.rs::owner_label`)
 public const OWNER_ERR_MALFORMED: u8 = 0;

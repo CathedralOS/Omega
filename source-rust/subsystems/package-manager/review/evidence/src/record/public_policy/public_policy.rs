@@ -1,5 +1,4 @@
-// Complete public declaration meaning (`PackagePolicyPublicApi`), independent
-// of legacy review bytes.
+// Complete public declaration meaning (`PackagePolicyPublicApi`).
 
 mod declarations;
 mod getters;
@@ -30,41 +29,10 @@ pub struct PackagePolicyPublicApi {
     pub consts: Vec<PackageReviewConstShape>,
     pub operators: Vec<PackagePolicyOperatorShape>,
     pub data: Vec<PackagePolicyDataShape>,
-    /// Older baseline formats did not describe aliases, even when a package declared them.
-    pub type_aliases: Option<Vec<PackagePolicyTypeAlias>>,
+    pub type_aliases: Vec<PackagePolicyTypeAlias>,
 }
 
 impl PackagePolicyPublicApi {
-    pub(crate) fn mathematical_definitions_for_version(
-        &self,
-        version: u16,
-    ) -> Result<Option<&[PackagePolicyMathematicalDefinition]>, &'static str> {
-        if version >= crate::encoding::BASELINE_WITH_MATHEMATICAL_DEFINITIONS {
-            Ok(Some(&self.mathematical_definitions))
-        } else if self.mathematical_definitions.is_empty() {
-            Ok(None)
-        } else {
-            Err("this policy version cannot describe mathematical definitions")
-        }
-    }
-
-    pub(crate) fn type_aliases_for_version(
-        &self,
-        version: u16,
-    ) -> Result<Option<&[PackagePolicyTypeAlias]>, &'static str> {
-        use crate::encoding::{
-            BASELINE_WITH_TYPE_ALIASES, BASELINE_WITHOUT_STRUCTURAL_PARAMETERS,
-            PACKAGE_POLICY_BASELINE_VERSION,
-        };
-        match (version, self.type_aliases.as_deref()) {
-            (BASELINE_WITHOUT_STRUCTURAL_PARAMETERS..BASELINE_WITH_TYPE_ALIASES, None) => Ok(None),
-            (BASELINE_WITH_TYPE_ALIASES..=PACKAGE_POLICY_BASELINE_VERSION, Some(aliases)) => {
-                Ok(Some(aliases))
-            }
-            _ => Err("public type alias inventory disagrees with its policy version"),
-        }
-    }
-
     field_projection_accessors!(sliced traits: &[PackagePolicyTraitShape]);
     field_projection_accessors!(sliced conformances: &[PackagePolicyConformanceShape]);
     field_projection_accessors!(sliced domains: &[PackagePolicyDomainShape]);
@@ -72,6 +40,7 @@ impl PackagePolicyPublicApi {
     field_projection_accessors!(sliced consts: &[PackageReviewConstShape]);
     field_projection_accessors!(sliced operators: &[PackagePolicyOperatorShape]);
     field_projection_accessors!(sliced data: &[PackagePolicyDataShape]);
+    field_projection_accessors!(sliced type_aliases: &[PackagePolicyTypeAlias]);
 }
 
 // Public policy type parameters, machine parameter contracts, and signature telescopes.

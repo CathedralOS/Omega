@@ -33,7 +33,7 @@ pub(crate) fn encode_nominal(
     encoder.field("path", |encoder| encoder.string(&identity.path))
 }
 
-/// Plain services retain the nominal encoding used by earlier policies. Tag 2
+/// Plain services use the nominal encoding. Tag 2
 /// introduces an applied service and frames its original declaration separately.
 pub(crate) fn encode_service(
     encoder: &mut Encoder,
@@ -48,13 +48,7 @@ pub(crate) fn encode_service_receiver(
     application: Option<&crate::record::PackageReviewTypeIdentity>,
 ) -> Result<(), PackageReviewEncodingError> {
     if let Some(application) = application {
-        if !encoder.applied_services {
-            return Err(PackageReviewEncodingError::new(
-                "schema does not retain applied boundary services",
-            ));
-        }
         encoder.observe_service_application(&application.canonical)?;
-        encoder.encoded_applied_service = true;
         encoder.tag("applied_service", 2);
         encoder.field_by("declaration", declaration, encode_nominal)?;
         encoder.string_field("application", &application.canonical)
@@ -71,13 +65,7 @@ pub(crate) fn encode_provider_receiver(
     application: Option<&crate::record::PackageReviewTypeIdentity>,
 ) -> Result<(), PackageReviewEncodingError> {
     if let Some(application) = application {
-        if !encoder.applied_providers {
-            return Err(PackageReviewEncodingError::new(
-                "schema does not retain applied providers",
-            ));
-        }
         encoder.observe_static_argument(&application.canonical)?;
-        encoder.encoded_applied_provider = true;
         encoder.tag("applied_provider", 2);
         encoder.field_by("declaration", declaration, encode_nominal)?;
         encoder.string_field("application", &application.canonical)
