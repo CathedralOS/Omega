@@ -1,5 +1,6 @@
 use domain_aliases.omg as da;
 use domain_constraints_and_qualifications.omg as dcq;
+use carrier_qualifications.omg as cq;
 
 public trait DomainConstraintsAndAliasesTests {
     machine run()
@@ -193,4 +194,101 @@ public machine test_domain_constraint_selection_arity_ambiguity_and_qualificatio
     let sel_ambig: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 1u32, @pols_both[..], @doms_50[..]);
     require_true(sel_ambig.status == 2u8);
     require_true(sel_ambig.match_count == 2u64);
+}
+
+public machine test_refinement_ancestor_chain_and_alias_plan()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap
+{
+    // Chain: 100 -> 200 -> 300 -> 100 (cycle terminates cleanly at 3 nodes).
+    let rows: [|cq|::RefinementParentRow; 3] = [
+        |cq|::RefinementParentRow {
+            domain_symbol: 100u32,
+            parent_symbol: 200u32,
+            has_parent: true
+        },
+        |cq|::RefinementParentRow {
+            domain_symbol: 200u32,
+            parent_symbol: 300u32,
+            has_parent: true
+        },
+        |cq|::RefinementParentRow {
+            domain_symbol: 300u32,
+            parent_symbol: 100u32,
+            has_parent: true
+        }
+    ];
+    mutable chain: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let count: u64 = |cq|::walk_refinement_ancestor_chain(@rows[..], 100u32, @mutable chain[..]);
+    require_true(count == 3u64);
+    require_true(chain[0u64] == 100u32 && chain[1u64] == 200u32 && chain[2u64] == 300u32);
+
+    // Alias expansion entry routing.
+    require_true(|cq|::plan_domain_alias_expansion(false, false) == |cq|::ALIAS_PLAN_NON_ALIAS);
+    require_true(|cq|::plan_domain_alias_expansion(true, true) == |cq|::ALIAS_PLAN_TYPED_CACHE);
+    require_true(|cq|::plan_domain_alias_expansion(true, false) == |cq|::ALIAS_PLAN_EXPAND_AND_DEDUP);
+}
+
+public machine test_in_place_candidate_qualification_filtering()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap
+{
+    let policies: [u8; 1] = [2u8];
+    let avail_domains: [|cq|::QualifiedDomainEntry; 2] = [
+        |cq|::QualifiedDomainEntry {
+            symbol: 50u32,
+            instance_identity: 0u64,
+            is_parameterless: true
+        },
+        |cq|::QualifiedDomainEntry {
+            symbol: 60u32,
+            instance_identity: 777u64,
+            is_parameterless: false
+        }
+    ];
+    mutable candidates: [|cq|::CandidateQualRequirement; 4] = [
+        // 0: unconstrained target with valid canonical indices -> kept via fast path.
+        |cq|::CandidateQualRequirement {
+            candidate_symbol: 1u32,
+            canonical_indices_valid: true,
+            target_is_constrained: false,
+            requires_policy: 9u8,
+            required_domain_symbol: 99u32,
+            required_instance_identity: 0u64,
+            required_domain_is_parameterless: true
+        },
+        // 1: invalid canonical indices -> dropped even if unconstrained.
+        |cq|::CandidateQualRequirement {
+            candidate_symbol: 2u32,
+            canonical_indices_valid: false,
+            target_is_constrained: false,
+            requires_policy: 0u8,
+            required_domain_symbol: |cq|::QUAL_ABSENT,
+            required_instance_identity: 0u64,
+            required_domain_is_parameterless: false
+        },
+        // 2: constrained requiring policy 2 + parameterless domain 50 -> kept.
+        |cq|::CandidateQualRequirement {
+            candidate_symbol: 3u32,
+            canonical_indices_valid: true,
+            target_is_constrained: true,
+            requires_policy: 2u8,
+            required_domain_symbol: 50u32,
+            required_instance_identity: 999u64,
+            required_domain_is_parameterless: true
+        },
+        // 3: constrained requiring indexed domain 60 with wrong identity 888 -> dropped.
+        |cq|::CandidateQualRequirement {
+            candidate_symbol: 4u32,
+            canonical_indices_valid: true,
+            target_is_constrained: true,
+            requires_policy: 2u8,
+            required_domain_symbol: 60u32,
+            required_instance_identity: 888u64,
+            required_domain_is_parameterless: false
+        }
+    ];
+    let kept: u64 = |cq|::retain_possible_domain_candidates_in_place(@mutable candidates[..], @policies[..], @avail_domains[..]);
+    require_true(kept == 2u64);
+    require_true(candidates[0u64].candidate_symbol == 1u32 && candidates[1u64].candidate_symbol == 3u32);
 }

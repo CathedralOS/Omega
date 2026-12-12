@@ -1,0 +1,247 @@
+// Stage 03 carrier qualifications and domain alias expansion: refinement
+// ancestor chain closure, in-place candidate qualification filtering,
+// parameterless fast-path qualification membership, and alias expansion planning.
+// Mirrors `types/type_reference/{carrier_qualifications.rs, domain_aliases.rs}`.
+
+public const QUAL_ABSENT: u32 = 4294967295u32;
+
+public const ALIAS_PLAN_NON_ALIAS: u32 = 0u32;
+public const ALIAS_PLAN_TYPED_CACHE: u32 = 1u32;
+public const ALIAS_PLAN_EXPAND_AND_DEDUP: u32 = 2u32;
+
+public data RefinementParentRow [copy] {
+    domain_symbol: u32;
+    parent_symbol: u32;
+    has_parent: bool;
+}
+
+public data QualifiedDomainEntry [copy] {
+    symbol: u32;
+    instance_identity: u64;
+    is_parameterless: bool;
+}
+
+public data CandidateQualRequirement [copy] {
+    candidate_symbol: u32;
+    canonical_indices_valid: bool;
+    target_is_constrained: bool;
+    requires_policy: u8;
+    required_domain_symbol: u32;
+    required_instance_identity: u64;
+    required_domain_is_parameterless: bool;
+}
+
+machine find_refinement_row(
+    rows: @[RefinementParentRow],
+    target_symbol: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor == rows.length {
+        true -> rows.length,
+        false -> {
+            transition rows[cursor].domain_symbol == target_symbol {
+                true -> cursor,
+                false -> find_refinement_row(rows, target_symbol, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine symbol_already_in_chain(
+    out: @[u32],
+    count: u64,
+    target: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= count
+    requires count <= out.length
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> false,
+        false -> {
+            transition out[cursor] == target {
+                true -> true,
+                false -> symbol_already_in_chain(out, count, target, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine step_refinement_chain(
+    rows: @[RefinementParentRow],
+    current_symbol: u32,
+    out_chain: @mutable [u32],
+    out_count: u64,
+    fuel: u64
+) -> u64
+    requires out_count <= out_chain.length
+    ensures result <= out_chain.length
+    terminates by fuel
+{
+    transition (fuel == 0u64) || (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
+        true -> out_count,
+        false -> {
+            let row_idx: u64 = find_refinement_row(rows, current_symbol, 0u64);
+            transition row_idx == rows.length {
+                true -> out_count,
+                false -> {
+                    transition symbol_already_in_chain(@out_chain[..], out_count, current_symbol, 0u64) {
+                        true -> out_count,
+                        false -> {
+                            out_chain[out_count] = current_symbol;
+                            let next_count: u64 = out_count + 1u64;
+                            let row: RefinementParentRow = rows[row_idx];
+                            transition row.has_parent {
+                                false -> next_count,
+                                true -> step_refinement_chain(rows, row.parent_symbol, out_chain, next_count, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CarrierQualifications::include` refinement parent walk with cycle guard.
+public machine walk_refinement_ancestor_chain(
+    rows: @[RefinementParentRow],
+    start_symbol: u32,
+    out_chain: @mutable [u32]
+) -> u64 {
+    let max_steps: u64 = out_chain.length;
+    step_refinement_chain(rows, start_symbol, out_chain, 0u64, max_steps)
+}
+
+machine policy_slice_contains(
+    policies: @[u8],
+    target: u8,
+    cursor: u64
+) -> bool
+    requires cursor <= policies.length
+    terminates by policies.length - cursor
+{
+    transition cursor == policies.length {
+        true -> false,
+        false -> {
+            transition policies[cursor] == target {
+                true -> true,
+                false -> policy_slice_contains(policies, target, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_qualified_domains(
+    available: @[QualifiedDomainEntry],
+    symbol: u32,
+    expected_identity: u64,
+    is_parameterless: bool,
+    cursor: u64
+) -> bool
+    requires cursor <= available.length
+    terminates by available.length - cursor
+{
+    transition cursor == available.length {
+        true -> false,
+        false -> {
+            let entry: QualifiedDomainEntry = available[cursor];
+            let sym_eq: bool = entry.symbol == symbol;
+            let fast_ok: bool = sym_eq && is_parameterless && entry.is_parameterless;
+            let exact_ok: bool = sym_eq && (entry.instance_identity == expected_identity);
+            transition fast_ok || exact_ok {
+                true -> true,
+                false -> scan_qualified_domains(available, symbol, expected_identity, is_parameterless, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `CarrierQualifications::contains` with parameterless fast path.
+public machine check_qualification_contains_domain(
+    available: @[QualifiedDomainEntry],
+    symbol: u32,
+    expected_identity: u64,
+    is_parameterless: bool
+) -> bool {
+    scan_qualified_domains(available, symbol, expected_identity, is_parameterless, 0u64)
+}
+
+machine compact_possible_candidates(
+    candidates: @mutable [CandidateQualRequirement],
+    available_policies: @[u8],
+    available_domains: @[QualifiedDomainEntry],
+    read_cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires candidates.length <= 1048576u64
+    requires write_cursor <= read_cursor
+    requires read_cursor <= candidates.length
+    ensures result <= candidates.length
+    terminates by candidates.length - read_cursor
+{
+    transition read_cursor == candidates.length {
+        true -> write_cursor,
+        false -> {
+            let cand: CandidateQualRequirement = candidates[read_cursor];
+            let keep: bool = match cand.canonical_indices_valid {
+                false -> false,
+                true -> {
+                    match cand.target_is_constrained {
+                        false -> true,
+                        true -> {
+                            let pol_ok: bool = (cand.requires_policy == 0u8) || policy_slice_contains(available_policies, cand.requires_policy, 0u64);
+                            let dom_ok: bool = (cand.required_domain_symbol == QUAL_ABSENT) || check_qualification_contains_domain(
+                                available_domains,
+                                cand.required_domain_symbol,
+                                cand.required_instance_identity,
+                                cand.required_domain_is_parameterless
+                            );
+                            pol_ok && dom_ok
+                        }
+                    }
+                }
+            };
+            transition keep {
+                true -> {
+                    candidates[write_cursor] = cand;
+                    compact_possible_candidates(candidates, available_policies, available_domains, read_cursor + 1u64, write_cursor + 1u64)
+                },
+                false -> compact_possible_candidates(candidates, available_policies, available_domains, read_cursor + 1u64, write_cursor)
+            }
+        }
+    }
+}
+
+// Mirrors `CarrierQualifications::retain_possible` with in-place compaction and
+// unconstrained-target fast path.
+public machine retain_possible_domain_candidates_in_place(
+    candidates: @mutable [CandidateQualRequirement],
+    available_policies: @[u8],
+    available_domains: @[QualifiedDomainEntry]
+) -> u64
+    requires candidates.length <= 1048576u64
+{
+    compact_possible_candidates(candidates, available_policies, available_domains, 0u64, 0u64)
+}
+
+// Mirrors `domain_aliases::expand_domain_reference` entry routing.
+public machine plan_domain_alias_expansion(
+    resolved_is_alias: bool,
+    typed_alias_expanded_ready: bool
+) -> u32 {
+    transition resolved_is_alias {
+        false -> ALIAS_PLAN_NON_ALIAS,
+        true -> {
+            transition typed_alias_expanded_ready {
+                true -> ALIAS_PLAN_TYPED_CACHE,
+                false -> ALIAS_PLAN_EXPAND_AND_DEDUP
+            }
+        }
+    }
+}
