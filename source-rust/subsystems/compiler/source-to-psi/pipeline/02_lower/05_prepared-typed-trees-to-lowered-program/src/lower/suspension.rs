@@ -21,22 +21,24 @@ use terminal_semantics::suspension_frontier::{MachineFrontiers, call_may_suspend
 /// crossing, in machine, block and operation order, and publishes its site
 /// and plan.
 pub(crate) fn publish_crossings(module: &mut TerminalModule) -> Result<(), &'static str> {
-    let has_callable_calls = module.machines.iter().any(|machine| {
-        machine.blocks.iter().any(|block| {
-            block
-                .operations
-                .iter()
-                .any(|op| op.kind.callable_invocation().is_some())
-        })
-    });
-    let callable_values = has_callable_calls
-        .then(|| terminal_semantics::callable_values::terminal_callable_values(module).ok())
-        .flatten();
+    let mut callable_values: Option<
+        Option<terminal_semantics::callable_values::CallableValueProgram<'_>>,
+    > = None;
     let mut crossings = Vec::new();
     for (machine_position, machine) in module.machines.iter().enumerate() {
         for (block_position, block) in machine.blocks.iter().enumerate() {
             for (position, operation) in block.operations.iter().enumerate() {
-                if call_may_suspend_in(module, machine.id, operation, callable_values.as_ref())
+                let resolved_callables = if operation.kind.callable_invocation().is_some() {
+                    callable_values
+                        .get_or_insert_with(|| {
+                            terminal_semantics::callable_values::terminal_callable_values(module)
+                                .ok()
+                        })
+                        .as_ref()
+                } else {
+                    None
+                };
+                if call_may_suspend_in(module, machine.id, operation, resolved_callables)
                     == Some(true)
                 {
                     crossings.push((machine_position, block_position, position));
@@ -68,7 +70,9 @@ pub(crate) fn publish_crossings(module: &mut TerminalModule) -> Result<(), &'sta
             plans.push(frontiers.call_plan(operation.id, crossing)?);
         }
     }
-    plans.sort_by_key(|plan| (plan.operation, plan.crossing));
+    if plans.len() > 1 {
+        plans.sort_by_key(|plan| (plan.operation, plan.crossing));
+    }
     let sites = plans.iter().map(|plan| call_site(module, plan)).collect();
     module.execution.suspension_call_plan_count = u32::try_from(plans.len())
         .map_err(|_| "a module has more suspension plans than it can count")?;

@@ -36,7 +36,12 @@ impl Lowering<'_> {
         if !arguments.erased.is_empty() {
             return Err(self.internal("external completion cannot discard erased actuals"));
         }
-        let signature = self.boundary_signature(boundary)?;
+        let requires_len = self
+            .boundaries
+            .signature(boundary)
+            .ok_or_else(|| self.internal("boundary call has no retained signature"))?
+            .requires
+            .len();
         if !self.boundary_outcome(boundary)?.crash_routes.is_empty() {
             return Err(self.internal("external completion that declares a crash route"));
         }
@@ -51,7 +56,7 @@ impl Lowering<'_> {
             InvocationSite::ExternalCompletion(edge),
             EvaluatedCallTarget::Boundary { boundary },
             None,
-            signature.requires.len(),
+            requires_len,
             &arguments.actuals,
             before,
             source,

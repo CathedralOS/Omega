@@ -62,7 +62,11 @@ impl ExternalProviderNamespace {
                 "native candidates cannot overwrite checked provider publication",
             ));
         }
+        if self.rows.is_empty() {
+            return Ok(Vec::new());
+        }
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
+        let mut toolchain_sources = None;
         let mut candidates = Vec::with_capacity(self.rows.len());
         for source in &self.rows {
             let required = boundaries
@@ -108,9 +112,19 @@ impl ExternalProviderNamespace {
                     let typed = typed_source.ok_or_else(|| {
                         foreign("native provider owner lost its immutable source declaration table")
                     })?;
-                    let sources = typed.symbols.toolchain_source_identities().map_err(|_| {
-                        foreign("native provider owner lost its exact toolchain source identities")
-                    })?;
+                    let sources = match toolchain_sources {
+                        Some(sources) => sources,
+                        None => {
+                            let resolved =
+                                typed.symbols.toolchain_source_identities().map_err(|_| {
+                                    foreign(
+                                        "native provider owner lost its exact toolchain source identities",
+                                    )
+                                })?;
+                            toolchain_sources = Some(resolved);
+                            resolved
+                        }
+                    };
                     let declaration = crate::declare::nominal(
                         typed,
                         sources,
