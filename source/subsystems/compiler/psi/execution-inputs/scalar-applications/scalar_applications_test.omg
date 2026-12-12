@@ -494,8 +494,58 @@ public machine test_adaptive_sorted_lookup_and_extend_unique()
     require_true(|cond|::is_sorted_u64(@sorted_members[..]));
     require_true(!|cond|::is_sorted_u64(@unsorted_members[..]));
     require_true(|cond|::contains_u64_adaptive(@sorted_members[..], 2u64));
+    require_true(|cond|::contains_u64_adaptive(@sorted_members[..], 20u64));
     require_true(|cond|::contains_u64_adaptive(@sorted_members[..], 40u64));
+    require_true(!|cond|::contains_u64_adaptive(@sorted_members[..], 1u64));
     require_true(!|cond|::contains_u64_adaptive(@sorted_members[..], 3u64));
+    require_true(!|cond|::contains_u64_adaptive(@sorted_members[..], 41u64));
+    let empty_u64: [u64; 0] = [];
+    require_true(!|cond|::contains_sorted_u64(@empty_u64[..], 0u64));
+    require_true(!|cond|::contains_sorted_u64(@sorted_members[0u64..1u64], 1u64));
+    require_true(|cond|::contains_sorted_u64(@sorted_members[0u64..1u64], 2u64));
+    require_true(!|cond|::contains_sorted_u64(@sorted_members[0u64..1u64], 3u64));
+    require_true(|cond|::contains_sorted_u64(@sorted_members[0u64..2u64], 2u64));
+    require_true(|cond|::contains_sorted_u64(@sorted_members[0u64..2u64], 4u64));
+    require_true(!|cond|::contains_sorted_u64(@sorted_members[0u64..2u64], 3u64));
+    let large_rows: [|cond|::ScalarConditionRowView; 3] = [
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 2u64,
+            address_model: false,
+            row_kind: |cond|::ROW_RANGE,
+            position: 10u64
+        },
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 21u64,
+            address_model: false,
+            row_kind: |cond|::ROW_RANGE,
+            position: 11u64
+        },
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 40u64,
+            address_model: false,
+            row_kind: |cond|::ROW_PREDICATE,
+            position: 12u64
+        }
+    ];
+    mutable large_out_r: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable large_out_p: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable large_out_c: [u64; 3] = [0u64, 0u64, 0u64];
+    let large_cnt: |cond|::SelectCounts = |cond|::select_condition_rows(
+        @large_rows[..],
+        |cond|::SCOPE_SOURCE,
+        false,
+        @sorted_members[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable large_out_r[..],
+        @mutable large_out_p[..],
+        @mutable large_out_c[..]
+    );
+    require_true(large_cnt.ranges == 1u64 && large_out_r[0u64] == 10u64 && large_cnt.predicates == 1u64 && large_out_p[0u64] == 12u64 && large_cnt.completions == 0u64);
     require_true(|cond|::contains_u64_adaptive(@unsorted_members[..], 2u64));
     require_true(|cond|::contains_u64_adaptive(@unsorted_members[..], 40u64));
     require_true(!|cond|::contains_u64_adaptive(@unsorted_members[..], 3u64));

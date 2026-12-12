@@ -138,11 +138,13 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
             .proof_scope
             .callable_declaration(TargetMachineCallable::Machine(entry))
             .ok_or("scalar evaluation entry has no checked proof declaration")?;
-        if self
-            .application_machines
-            .as_ref()
-            .is_some_and(|machines| machines.contains(&declaration))
-        {
+        if self.application_machines.as_ref().is_some_and(|machines| {
+            if machines.len() > LINEAR_LOOKUP_LIMIT && machines.is_sorted() {
+                sorted_slice_contains(machines, &declaration)
+            } else {
+                machines.contains(&declaration)
+            }
+        }) {
             return Ok(());
         }
         let extra = Self::select(
@@ -348,6 +350,79 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
 
 const LINEAR_LOOKUP_LIMIT: usize = 16;
 
+pub(crate) fn sorted_slice_contains<T: Ord>(items: &[T], needle: &T) -> bool {
+    let Some(first) = items.first() else {
+        return false;
+    };
+    if needle <= first {
+        return needle == first;
+    }
+    let last_index = items.len() - 1;
+    let last = &items[last_index];
+    if needle >= last {
+        return needle == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    items[1..last_index].binary_search(needle).is_ok()
+}
+
+pub(crate) fn sorted_position_contains(positions: &[usize], position: usize) -> bool {
+    let Some(&first) = positions.first() else {
+        return false;
+    };
+    if positions.get(position) == Some(&position) {
+        return true;
+    }
+    if position <= first {
+        return position == first;
+    }
+    let last_index = positions.len() - 1;
+    let last = positions[last_index];
+    if position >= last {
+        return position == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    positions[1..last_index].binary_search(&position).is_ok()
+}
+
+fn insert_sorted_unique<T: Copy + Ord>(sparse_seen: &mut Vec<T>, item: T) -> bool {
+    let Some(&last) = sparse_seen.last() else {
+        sparse_seen.push(item);
+        return true;
+    };
+    if item >= last {
+        if item == last {
+            return false;
+        }
+        sparse_seen.push(item);
+        return true;
+    }
+    let first = sparse_seen[0];
+    if item <= first {
+        if item == first {
+            return false;
+        }
+        sparse_seen.insert(0, item);
+        return true;
+    }
+    let last_index = sparse_seen.len() - 1;
+    if last_index <= 1 {
+        sparse_seen.insert(1, item);
+        return true;
+    }
+    match sparse_seen[1..last_index].binary_search(&item) {
+        Ok(_) => false,
+        Err(offset) => {
+            sparse_seen.insert(1 + offset, item);
+            true
+        }
+    }
+}
+
 pub(crate) enum LookupSlice<'slice, T> {
     Linear(&'slice [T]),
     Sorted(&'slice [T]),
@@ -363,6 +438,7 @@ impl<'slice, T: Copy + Ord> LookupSlice<'slice, T> {
         } else {
             let mut sorted = slice.to_vec();
             sorted.sort_unstable();
+            sorted.dedup();
             Self::OwnedSorted(sorted)
         }
     }
@@ -370,8 +446,8 @@ impl<'slice, T: Copy + Ord> LookupSlice<'slice, T> {
     pub(crate) fn contains(&self, target: &T) -> bool {
         match self {
             Self::Linear(slice) => slice.contains(target),
-            Self::Sorted(slice) => slice.binary_search(target).is_ok(),
-            Self::OwnedSorted(sorted) => sorted.binary_search(target).is_ok(),
+            Self::Sorted(slice) => sorted_slice_contains(slice, target),
+            Self::OwnedSorted(sorted) => sorted_slice_contains(sorted, target),
         }
     }
 }
@@ -394,17 +470,8 @@ pub(crate) fn mark_seen_application(
             dense_seen[slot_index] = true;
             true
         }
-    } else if sparse_seen.last().is_some_and(|&last| last < application) {
-        sparse_seen.push(application);
-        true
     } else {
-        match sparse_seen.binary_search(&application) {
-            Ok(_) => false,
-            Err(insert_slot) => {
-                sparse_seen.insert(insert_slot, application);
-                true
-            }
-        }
+        insert_sorted_unique(sparse_seen, application)
     }
 }
 
@@ -460,17 +527,8 @@ impl UniqueProofDeclarations {
                 dense_seen[slot_index] = true;
                 true
             }
-        } else if sparse_seen.last().is_some_and(|&last| last < declaration) {
-            sparse_seen.push(declaration);
-            true
         } else {
-            match sparse_seen.binary_search(&declaration) {
-                Ok(_) => false,
-                Err(insert_slot) => {
-                    sparse_seen.insert(insert_slot, declaration);
-                    true
-                }
-            }
+            insert_sorted_unique(sparse_seen, declaration)
         }
     }
 
@@ -843,8 +901,22 @@ pub(crate) mod tests {
         let sorted_lookup = LookupSlice::new(&sorted);
         assert!(matches!(sorted_lookup, LookupSlice::Sorted(_)));
         assert!(sorted_lookup.contains(&2));
+        assert!(sorted_lookup.contains(&20));
         assert!(sorted_lookup.contains(&40));
+        assert!(!sorted_lookup.contains(&1));
         assert!(!sorted_lookup.contains(&3));
+        assert!(!sorted_lookup.contains(&41));
+
+        assert!(!sorted_position_contains(&[], 0));
+        assert!(sorted_position_contains(&[0, 1, 2], 0));
+        assert!(sorted_position_contains(&[0, 1, 2], 2));
+        assert!(!sorted_position_contains(&[0, 1, 2], 3));
+        assert!(sorted_position_contains(&[3, 7, 11, 19], 3));
+        assert!(sorted_position_contains(&[3, 7, 11, 19], 11));
+        assert!(sorted_position_contains(&[3, 7, 11, 19], 19));
+        assert!(!sorted_position_contains(&[3, 7, 11, 19], 2));
+        assert!(!sorted_position_contains(&[3, 7, 11, 19], 9));
+        assert!(!sorted_position_contains(&[3, 7, 11, 19], 20));
 
         let mut unsorted = sorted.clone();
         unsorted.swap(0, 19);

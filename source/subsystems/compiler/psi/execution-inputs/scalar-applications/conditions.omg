@@ -121,9 +121,30 @@ public machine contains_sorted_u64(
     items: @[u64],
     needle: u64
 ) -> bool {
-    match dense_hit_u64(items, needle) {
-        true -> true,
-        _ -> binary_search(items, needle, 0u64, items.length)
+    match items.length == 0u64 {
+        true -> false,
+        _ ->
+            match dense_hit_u64(items, needle) {
+                true -> true,
+                _ -> {
+                    let first: u64 = items[0u64];
+                    match needle <= first {
+                        true -> needle == first,
+                        _ -> {
+                            let last_index: u64 = items.length - 1u64;
+                            let last: u64 = items[last_index];
+                            match needle >= last {
+                                true -> needle == last,
+                                _ ->
+                                    match last_index <= 1u64 {
+                                        true -> false,
+                                        _ -> binary_search(items, needle, 1u64, last_index - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     }
 
     machine binary_search(
@@ -180,6 +201,54 @@ public machine contains_u64_adaptive(
     }
 }
 
+machine contains_u64_with_sorted(
+    items: @[u64],
+    is_sorted: bool,
+    needle: u64
+) -> bool {
+    match is_sorted {
+        true -> contains_sorted_u64(items, needle),
+        _ ->
+            match dense_hit_u64(items, needle) {
+                true -> true,
+                _ -> contains_u64(items, needle)
+            }
+    }
+}
+
+machine condition_row_applies_prechecked(
+    row: ScalarConditionRowView,
+    scope_kind: u8,
+    primary: bool,
+    machines: @[u64],
+    machines_sorted: bool,
+    declarations: @[u64],
+    declarations_sorted: bool,
+    all_declarations: @[u64],
+    all_declarations_sorted: bool,
+    demanded: @[u64],
+    demanded_sorted: bool
+) -> bool {
+    let source_formation: bool = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
+    match row.subject_kind == SUBJECT_MODULE {
+        true -> true,
+        _ ->
+            match row.subject_kind == SUBJECT_DECLARATION {
+                true ->
+                    contains_u64_with_sorted(machines, machines_sorted, row.subject_id) || (row.address_model && (contains_u64_with_sorted(
+                        declarations,
+                        declarations_sorted,
+                        row.subject_id
+                    ) || (source_formation && primary && contains_u64_with_sorted(all_declarations, all_declarations_sorted, row.subject_id)))),
+                _ ->
+                    match row.subject_kind == SUBJECT_APPLICATION {
+                        true -> contains_u64_with_sorted(demanded, demanded_sorted, row.subject_id),
+                        _ -> false
+                    }
+            }
+    }
+}
+
 public machine condition_row_applies(
     row: ScalarConditionRowView,
     scope_kind: u8,
@@ -222,14 +291,22 @@ public machine select_condition_rows(
     requires rows.length <= out_predicates.length
     requires rows.length <= out_completions.length
 {
+    let machines_sorted: bool = machines.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(machines);
+    let declarations_sorted: bool = declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(declarations);
+    let all_declarations_sorted: bool = all_declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(all_declarations);
+    let demanded_sorted: bool = demanded.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(demanded);
     loop_rows(
         rows,
         scope_kind,
         primary,
         machines,
+        machines_sorted,
         declarations,
+        declarations_sorted,
         all_declarations,
+        all_declarations_sorted,
         demanded,
+        demanded_sorted,
         out_ranges,
         out_predicates,
         out_completions,
@@ -244,9 +321,13 @@ public machine select_condition_rows(
         scope_kind: u8,
         primary: bool,
         machines: @[u64],
+        machines_sorted: bool,
         declarations: @[u64],
+        declarations_sorted: bool,
         all_declarations: @[u64],
+        all_declarations_sorted: bool,
         demanded: @[u64],
+        demanded_sorted: bool,
         out_ranges: @mutable [u64],
         out_predicates: @mutable [u64],
         out_completions: @mutable [u64],
@@ -267,16 +348,32 @@ public machine select_condition_rows(
         transition i < rows.length {
             true -> {
                 let row: ScalarConditionRowView = rows[i];
-                match condition_row_applies(row, scope_kind, primary, machines, declarations, all_declarations, demanded) {
+                match condition_row_applies_prechecked(
+                        row,
+                        scope_kind,
+                        primary,
+                        machines,
+                        machines_sorted,
+                        declarations,
+                        declarations_sorted,
+                        all_declarations,
+                        all_declarations_sorted,
+                        demanded,
+                        demanded_sorted
+                    ) {
                     false ->
                         loop_rows(
                             rows,
                             scope_kind,
                             primary,
                             machines,
+                            machines_sorted,
                             declarations,
+                            declarations_sorted,
                             all_declarations,
+                            all_declarations_sorted,
                             demanded,
+                            demanded_sorted,
                             out_ranges,
                             out_predicates,
                             out_completions,
@@ -294,9 +391,13 @@ public machine select_condition_rows(
                                     scope_kind,
                                     primary,
                                     machines,
+                                    machines_sorted,
                                     declarations,
+                                    declarations_sorted,
                                     all_declarations,
+                                    all_declarations_sorted,
                                     demanded,
+                                    demanded_sorted,
                                     out_ranges,
                                     out_predicates,
                                     out_completions,
@@ -315,9 +416,13 @@ public machine select_condition_rows(
                                             scope_kind,
                                             primary,
                                             machines,
+                                            machines_sorted,
                                             declarations,
+                                            declarations_sorted,
                                             all_declarations,
+                                            all_declarations_sorted,
                                             demanded,
+                                            demanded_sorted,
                                             out_ranges,
                                             out_predicates,
                                             out_completions,
@@ -334,9 +439,13 @@ public machine select_condition_rows(
                                             scope_kind,
                                             primary,
                                             machines,
+                                            machines_sorted,
                                             declarations,
+                                            declarations_sorted,
                                             all_declarations,
+                                            all_declarations_sorted,
                                             demanded,
+                                            demanded_sorted,
                                             out_ranges,
                                             out_predicates,
                                             out_completions,
