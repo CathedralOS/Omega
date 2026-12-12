@@ -104,10 +104,7 @@ pub(super) fn validate(
     };
     let fragment = fragment(container, machine)?;
     let span = fragment
-        .blocks
-        .iter()
-        .flat_map(|row| &row.instructions)
-        .find(|row| row.instruction == located.anchor)
+        .instruction_span(located.anchor)
         .ok_or_else(invalid)?;
     let [argument] = proposed.settlement.runtime_scalar_arguments.as_slice() else {
         return Err(invalid());

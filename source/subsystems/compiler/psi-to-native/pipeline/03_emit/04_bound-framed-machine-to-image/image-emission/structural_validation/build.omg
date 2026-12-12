@@ -1,0 +1,8 @@
+use structural_validation_test.omg as svtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_structural_validation" };
+    _ = builder.tests.group::<|svtest|::StructuralValidationTests::run>();
+}

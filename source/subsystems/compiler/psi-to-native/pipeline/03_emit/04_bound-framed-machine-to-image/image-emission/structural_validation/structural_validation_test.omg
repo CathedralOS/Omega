@@ -1,0 +1,209 @@
+use structural_validation.omg as sv;
+
+public trait StructuralValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_incoming_owned_and_borrowed_homes()
+    satisfies StructuralValidationTests::run
+    crashes? Trap
+{
+    let owned_reg_ok: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
+        access: |sv|::ACCESS_OWNED,
+        indirect: true,
+        shape_class: |sv|::VALUE_CLASS_INTEGER,
+        shape_byte_size: 24u64,
+        shape_alignment: 8u64,
+        location_count: 1u32,
+        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_reg: 3u32,
+        place_value_byte_offset: 0u64,
+        place_stack_byte_offset: 0u64,
+        place_byte_size: 24u64,
+        place_alignment: 8u64,
+        place_has_copy_slot: true,
+        place_ptr_kind: |sv|::PTR_LOC_REGISTER,
+        source_loc_kind: |sv|::SRC_LOC_INCOMING_INDIRECT_REG,
+        source_ptr_kind: |sv|::PTR_LOC_REGISTER,
+        source_reg: 3u32,
+        source_stack_byte_offset: 0u64,
+        source_alignment: 8u64
+    };
+    let borrowed_indirect_ok: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
+        access: |sv|::ACCESS_BORROWED,
+        indirect: true,
+        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        location_count: 1u32,
+        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_reg: 0u32,
+        place_value_byte_offset: 0u64,
+        place_stack_byte_offset: 32u64,
+        place_byte_size: 16u64,
+        place_alignment: 8u64,
+        place_has_copy_slot: false,
+        place_ptr_kind: |sv|::PTR_LOC_STACK,
+        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: |sv|::PTR_LOC_STACK,
+        source_reg: 0u32,
+        source_stack_byte_offset: 32u64,
+        source_alignment: 8u64
+    };
+    let unaligned_borrowed: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
+        access: |sv|::ACCESS_BORROWED,
+        indirect: true,
+        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        location_count: 1u32,
+        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_reg: 0u32,
+        place_value_byte_offset: 0u64,
+        place_stack_byte_offset: 36u64,
+        place_byte_size: 16u64,
+        place_alignment: 8u64,
+        place_has_copy_slot: false,
+        place_ptr_kind: |sv|::PTR_LOC_STACK,
+        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: |sv|::PTR_LOC_STACK,
+        source_reg: 0u32,
+        source_stack_byte_offset: 36u64,
+        source_alignment: 8u64
+    };
+    let homes_ok: [|sv|::IncomingHomeRow; 2] = [owned_reg_ok, borrowed_indirect_ok];
+    assert_true(|sv|::validate_incoming_homes(@homes_ok[..]) == |sv|::STATUS_OK);
+    assert_true(|sv|::validate_incoming_location(unaligned_borrowed) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
+}
+
+public machine test_unit_stack_envelope_with_normal_and_tail_calls()
+    satisfies StructuralValidationTests::run
+    crashes? Trap
+{
+    let calls: [|sv|::CallStackEdgeRow; 2] = [
+        |sv|::CallStackEdgeRow {
+            owner_id: 10u32,
+            callee_id: 2u32,
+            section_offset: 64u64,
+            tail_call: false
+        },
+        |sv|::CallStackEdgeRow {
+            owner_id: 11u32,
+            callee_id: 3u32,
+            section_offset: 96u64,
+            tail_call: true
+        }
+    ];
+    let recorded_ok: [|sv|::RecordedCallStackRow; 2] = [
+        |sv|::RecordedCallStackRow {
+            owner_id: 10u32,
+            target_id: 2u32,
+            text_offset: 64u64,
+            caller_live_bytes: 32u32,
+            has_decomposition: true,
+            active_frame_bytes: 24u32,
+            transient_bytes: 8u32
+        },
+        |sv|::RecordedCallStackRow {
+            owner_id: 11u32,
+            target_id: 3u32,
+            text_offset: 96u64,
+            caller_live_bytes: 0u32,
+            has_decomposition: true,
+            active_frame_bytes: 0u32,
+            transient_bytes: 0u32
+        }
+    ];
+    let recorded_bad_decomp: [|sv|::RecordedCallStackRow; 2] = [
+        |sv|::RecordedCallStackRow {
+            owner_id: 10u32,
+            target_id: 2u32,
+            text_offset: 64u64,
+            caller_live_bytes: 32u32,
+            has_decomposition: true,
+            active_frame_bytes: 32u32,
+            transient_bytes: 0u32
+        },
+        recorded_ok[1u64]
+    ];
+    let empty_scalar: [|sv|::RecordedCallStackRow; 0] = [];
+    let envelope: |sv|::StackEnvelopeRow = |sv|::StackEnvelopeRow {
+        is_unit: true,
+        has_unit_stack: true,
+        unit_frame_bytes: 24u32,
+        unit_local_peak_bytes: 32u32,
+        unit_stack_alignment: 16u32,
+        has_scalar_stack: false,
+        scalar_local_peak_bytes: 0u32,
+        scalar_stack_alignment: 0u32
+    };
+    assert_true(|sv|::validate_function_stack_envelope(envelope, 24u64, 16u16, true, |sv|::ARCH_X86_64, 0u32, @calls[..], @recorded_ok[..], @empty_scalar[..]) == |sv|::STATUS_OK);
+    assert_true(|sv|::validate_function_stack_envelope(
+        envelope,
+        24u64,
+        16u16,
+        true,
+        |sv|::ARCH_X86_64,
+        0u32,
+        @calls[..],
+        @recorded_bad_decomp[..],
+        @empty_scalar[..]
+    ) == |sv|::STATUS_CALL_DECOMPOSITION_MISMATCH);
+    assert_true(|sv|::validate_function_stack_envelope(envelope, 24u64, 16u16, false, |sv|::ARCH_X86_64, 0u32, @calls[..], @recorded_ok[..], @empty_scalar[..]) == |sv|::STATUS_CALL_PREFIX_MISMATCH);
+}
+
+public machine test_scalar_stack_envelope_aarch64_and_overflow_refusal()
+    satisfies StructuralValidationTests::run
+    crashes? Trap
+{
+    let calls: [|sv|::CallStackEdgeRow; 1] = [|sv|::CallStackEdgeRow { owner_id: 20u32, callee_id: 4u32, section_offset: 128u64, tail_call: false }];
+    let recorded_scalar: [|sv|::RecordedCallStackRow; 1] = [|sv|::RecordedCallStackRow { owner_id: 20u32, target_id: 4u32, text_offset: 128u64, caller_live_bytes: 32u32, has_decomposition: false, active_frame_bytes: 0u32, transient_bytes: 0u32 }];
+    let empty_unit: [|sv|::RecordedCallStackRow; 0] = [];
+    let envelope: |sv|::StackEnvelopeRow = |sv|::StackEnvelopeRow {
+        is_unit: false,
+        has_unit_stack: false,
+        unit_frame_bytes: 0u32,
+        unit_local_peak_bytes: 0u32,
+        unit_stack_alignment: 0u32,
+        has_scalar_stack: true,
+        scalar_local_peak_bytes: 48u32,
+        scalar_stack_alignment: 16u32
+    };
+    assert_true(|sv|::validate_function_stack_envelope(
+        envelope,
+        32u64,
+        16u16,
+        true,
+        |sv|::ARCH_AARCH64,
+        16u32,
+        @calls[..],
+        @empty_unit[..],
+        @recorded_scalar[..]
+    ) == |sv|::STATUS_OK);
+    assert_true(|sv|::validate_function_stack_envelope(
+        envelope,
+        18446744073709551610u64,
+        16u16,
+        true,
+        |sv|::ARCH_AARCH64,
+        16u32,
+        @calls[..],
+        @empty_unit[..],
+        @recorded_scalar[..]
+    ) == |sv|::STATUS_OVERFLOW);
+}

@@ -14,30 +14,66 @@ mod stack_calls;
 
 #[cfg(test)]
 pub(super) use abstract_operations::requires_graph_storage_replay;
-pub(super) use stack_calls::{CallStackEdge, stack_calls};
+pub(super) use stack_calls::{CallStackEdge, InternalCallIndex, stack_calls_indexed};
 
 pub(super) fn fragments(source: &ObjectEmissionInput) -> &FunctionFragmentEmissionPlan {
     source.fragments()
 }
 
-/// The optimized program's function for `machine`, which must be unique.
-pub(super) fn function_facts(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
-) -> Result<&target_vocabulary::publication::EmissionFunctionFacts, Error> {
-    let mut functions = source
-        .emission_facts()
-        .semantic
-        .program
-        .functions
-        .iter()
-        .filter(|function| function.machine == machine);
-    match (functions.next(), functions.next()) {
-        (Some(function), None) => Ok(function),
-        _ => Err(Error::Mismatch(
-            "shared function has no unique current source",
-        )),
+pub(super) struct MachineRowIndex<'input, T> {
+    rows: &'input [T],
+    order: Vec<(MachineId, usize)>,
+}
+
+impl<'input, T> MachineRowIndex<'input, T> {
+    fn build(rows: &'input [T], machine_of: impl Fn(&T) -> MachineId) -> Self {
+        let mut order: Vec<(MachineId, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (machine_of(row), row_index))
+            .collect();
+        if !order.is_sorted() {
+            order.sort_unstable();
+        }
+        Self { rows, order }
     }
+
+    pub(super) fn unique(
+        &self,
+        machine: MachineId,
+        mismatch: &'static str,
+    ) -> Result<&'input T, Error> {
+        let pos = self
+            .order
+            .partition_point(|&(candidate, _)| candidate < machine);
+        match self.order.get(pos) {
+            Some(&(candidate, row_index)) if candidate == machine => {
+                if self
+                    .order
+                    .get(pos + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == machine)
+                {
+                    return Err(Error::Mismatch(mismatch));
+                }
+                Ok(&self.rows[row_index])
+            }
+            _ => Err(Error::Mismatch(mismatch)),
+        }
+    }
+}
+
+pub(super) fn function_facts_index(
+    source: &ObjectEmissionInput,
+) -> MachineRowIndex<'_, target_vocabulary::publication::EmissionFunctionFacts> {
+    MachineRowIndex::build(&source.emission_facts().semantic.program.functions, |row| {
+        row.machine
+    })
+}
+
+pub(super) fn frame_index(
+    source: &ObjectEmissionInput,
+) -> MachineRowIndex<'_, FunctionTargetFrameLayout> {
+    MachineRowIndex::build(&source.frame_layout().functions, |row| row.machine)
 }
 
 /// Callable reach was evaluated during preparation against the exact optimized
@@ -98,23 +134,6 @@ pub(super) fn frame(
     }
 }
 
-pub(super) fn fragment_metadata(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
-) -> Result<
-    (
-        Option<semantic_vocabulary::StructuralTypeId>,
-        &target_vocabulary::TerminalPsiProvenance,
-    ),
-    Error,
-> {
-    let plan = fragments(source);
-    if let Some(function) = plan.function(machine) {
-        return Ok((function.attachment, &function.provenance));
-    }
-    Err(Error::Mismatch("missing placed fragment"))
-}
-
 pub(super) fn temporary_stack_index(
     rows: &[FunctionTemporaryStack],
     machine: MachineId,
@@ -127,7 +146,9 @@ fn ordered_temporary_stack_rows(
     mut rows: Vec<FunctionTemporaryStack>,
     duplicate: &'static str,
 ) -> Result<Vec<FunctionTemporaryStack>, Error> {
-    rows.sort_unstable_by_key(|row| row.machine);
+    if !rows.is_sorted_by_key(|row| row.machine) {
+        rows.sort_unstable_by_key(|row| row.machine);
+    }
     if rows
         .windows(2)
         .any(|pair| pair[0].machine == pair[1].machine)
@@ -144,6 +165,90 @@ pub(super) fn temporary_stack_bytes_by_function(
         source.emission_facts().physical.temporary_stack.clone(),
         "temporary stack plan repeats a function",
     )
+}
+
+fn mix_u64(raw: u64) -> usize {
+    let mut mixed = raw.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+struct FlatUniqueSet<K> {
+    entries: Vec<K>,
+    buckets: Vec<usize>,
+    sorted: bool,
+}
+
+impl<K: Copy + Ord> FlatUniqueSet<K> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+            sorted: true,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.buckets.clear();
+        self.sorted = true;
+    }
+
+    fn insert(&mut self, key: K, hash_of: impl Fn(K) -> usize) -> bool {
+        if self.sorted {
+            match self.entries.last() {
+                None => {
+                    self.entries.push(key);
+                    return true;
+                }
+                Some(&last) if last < key => {
+                    self.entries.push(key);
+                    return true;
+                }
+                Some(&last) if last == key => return false,
+                Some(_) => {
+                    if self.entries.binary_search(&key).is_ok() {
+                        return false;
+                    }
+                    self.sorted = false;
+                    let bucket_count = ((self.entries.len() + 1) * 2).next_power_of_two().max(16);
+                    self.rehash(bucket_count, &hash_of);
+                }
+            }
+        }
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let next_count = (self.buckets.len() * 2).max(16);
+            self.rehash(next_count, &hash_of);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = hash_of(key) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push(key);
+                self.buckets[slot] = self.entries.len();
+                return true;
+            }
+            if self.entries[entry - 1] == key {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn rehash(&mut self, bucket_count: usize, hash_of: &impl Fn(K) -> usize) {
+        let mask = bucket_count - 1;
+        let mut buckets = vec![0usize; bucket_count];
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot = hash_of(entry_key) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = entry_index + 1;
+        }
+        self.buckets = buckets;
+    }
 }
 
 pub(super) fn decoded_temporary_stack_bytes_by_function(
@@ -165,23 +270,34 @@ pub(super) fn decoded_temporary_stack_bytes_by_function(
     )?;
     let mut rows = source.readback().instruction_effects.iter();
     let roster = &source.emission_facts().physical.cpu.instruction_roster;
-    let mut seen = Vec::with_capacity(roster.len());
+    let mut seen: FlatUniqueSet<(MachineId, selected_instructions::SelectedInstructionId)> =
+        FlatUniqueSet::new();
+    let mut last_peak: Option<(MachineId, usize)> = None;
     for &(machine, instruction) in roster {
         let row = rows.next().ok_or(Error::Mismatch(
             "missing encoding row for temporary stack replay",
         ))?;
         if row.machine != machine
             || row.instruction != instruction
-            || !insert_unique_sorted(&mut seen, (machine, instruction))
+            || !seen.insert((machine, instruction), |(machine_id, instruction_id)| {
+                mix_u64(machine_id.get().rotate_left(32) ^ u64::from(instruction_id.0))
+            })
         {
             return Err(Error::Mismatch(
                 "encoding instruction roster changed for temporary stack replay",
             ));
         }
-        let index = temporary_stack_index(&peaks, machine)?;
+        let peak_index = match last_peak {
+            Some((cached_machine, cached_index)) if cached_machine == machine => cached_index,
+            _ => {
+                let resolved = temporary_stack_index(&peaks, machine)?;
+                last_peak = Some((machine, resolved));
+                resolved
+            }
+        };
         if let Some(effects) = row.effects() {
-            let peak = &mut peaks[index].byte_count;
-            *peak = (*peak).max(temporary_stack_peak(std::iter::once(effects)));
+            let peak = &mut peaks[peak_index].byte_count;
+            *peak = (*peak).max(stack_temporary_bytes(effects));
         }
     }
     if rows.next().is_some() {
@@ -190,20 +306,6 @@ pub(super) fn decoded_temporary_stack_bytes_by_function(
         ));
     }
     Ok(peaks)
-}
-
-fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_none_or(|last| *last < value) {
-        values.push(value);
-        return true;
-    }
-    match values.binary_search(&value) {
-        Ok(_) => false,
-        Err(index) => {
-            values.insert(index, value);
-            true
-        }
-    }
 }
 
 pub(super) fn replayed_temporary_stack_bytes_by_function(
@@ -241,11 +343,11 @@ fn temporary_stack_bytes_for_selected_functions<'function>(
 ) -> Result<Vec<FunctionTemporaryStack>, Error> {
     let mut encoded_rows = rows.iter();
     let mut peaks = Vec::new();
-    let mut identities = Vec::new();
-    let mut effects = Vec::new();
+    let mut identities: FlatUniqueSet<selected_instructions::SelectedInstructionId> =
+        FlatUniqueSet::new();
     for function in selected {
         identities.clear();
-        effects.clear();
+        let mut function_peak = 0u32;
         for block in &function.blocks {
             for instruction in block.instructions.iter().chain(std::iter::once(
                 selected_instructions::terminator_instruction(&block.terminator),
@@ -254,20 +356,22 @@ fn temporary_stack_bytes_for_selected_functions<'function>(
                     "missing encoding row for temporary stack replay",
                 ))?;
                 if row.instruction != instruction.id
-                    || !insert_unique_sorted(&mut identities, row.instruction)
+                    || !identities.insert(row.instruction, |instruction_id| {
+                        mix_u64(u64::from(instruction_id.0))
+                    })
                 {
                     return Err(Error::Mismatch(
                         "encoding instruction roster changed for temporary stack replay",
                     ));
                 }
                 if let Some(footprint) = encoded.footprint(row.footprint) {
-                    effects.push(&footprint.encoded);
+                    function_peak = function_peak.max(stack_temporary_bytes(&footprint.encoded));
                 }
             }
         }
         peaks.push(FunctionTemporaryStack {
             machine: function.machine,
-            byte_count: temporary_stack_peak(effects.iter().copied()),
+            byte_count: function_peak,
         });
     }
     if encoded_rows.next().is_some() {
@@ -281,19 +385,13 @@ fn temporary_stack_bytes_for_selected_functions<'function>(
     )
 }
 
-fn temporary_stack_peak<'effects>(
-    effects: impl Iterator<Item = &'effects selected_instructions::MachineEncodedEffects>,
-) -> u32 {
-    effects
-        .filter_map(|effects| match effects.stack {
-            selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
-                byte_count,
-                ..
-            } => Some(u32::from(byte_count)),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0)
+fn stack_temporary_bytes(effects: &selected_instructions::MachineEncodedEffects) -> u32 {
+    match effects.stack {
+        selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
+            byte_count, ..
+        } => u32::from(byte_count),
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
