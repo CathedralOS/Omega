@@ -611,8 +611,7 @@ public machine mark_param_written(
                     cs.param_write_mask = |cint|::U64_MAX;
                 }
             },
-        _ -> {
-        }
+        _ -> {}
     };
     let eff_lid: u64 = match lid > 0 && lid < 32 {
         true -> lid,
@@ -632,12 +631,10 @@ public machine mark_param_written(
                         true -> {
                             cs.param_write_mask = |cint|::U64_MAX;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             }
     };
     machine mark_loan(
@@ -658,8 +655,7 @@ public machine mark_param_written(
                         cs.param_write_mask = |cint|::U64_MAX;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         let orig: u64 = cs.loan_origin_param[l] as u64;
         match {
@@ -670,8 +666,7 @@ public machine mark_param_written(
             orig >= 63 -> {
                 cs.param_write_mask = |cint|::U64_MAX;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine mark_aliases(
@@ -701,8 +696,7 @@ public machine mark_param_written(
                                         cs.param_write_mask = |cint|::U64_MAX;
                                     }
                                 },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let aorig: u64 = cs.loan_origin_param[alid] as u64;
                         match {
@@ -712,17 +706,14 @@ public machine mark_param_written(
                             aorig >= 63 -> {
                                 cs.param_write_mask = |cint|::U64_MAX;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 mark_aliases(ir, amask, alid + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1138,8 +1129,7 @@ public machine alloc_loan(
             true -> {
                 cs.has_nonparam_loan = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.loan_byte_lo[lid] = 0;
         cs.loan_byte_hi[lid] = 0;
@@ -1195,8 +1185,7 @@ public machine invalidate_place_keys(
 ) {
     transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
         true -> do_inv_k(ir, pid, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_inv_k(
         ir: @|psi|::TerminalMachine,
@@ -1210,8 +1199,7 @@ public machine invalidate_place_keys(
             true -> {
                 cs.place_ver[pid] = cs.place_ver[pid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
@@ -1236,8 +1224,7 @@ public machine invalidate_place_keys(
                 cs.place_key[base + j] = fresh_val_key(cs);
                 bump_k(base, fc, j + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1520,8 +1507,7 @@ public machine record_math_app_fact(
 ) {
     transition decl_id > 0 && decl_id < |arena|::MAX_DECLS && argc <= 8 && (argc == 0 || (first_arg > 0 && first_arg < |psi|::MAX_CALL_ARGS && first_arg + argc <= |psi|::MAX_CALL_ARGS)) {
         true -> find_or_add(ir, decl_id, first_arg, argc, 0, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine find_or_add(
         ir: @|psi|::TerminalMachine,
@@ -1544,8 +1530,7 @@ public machine record_math_app_fact(
                     _ -> find_or_add(ir, decl_id, first_arg, argc, e + 1, cs)
                 },
             cnt < 32 -> add_new(ir, decl_id, first_arg, argc, cnt, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine add_new(
@@ -1585,8 +1570,7 @@ public machine record_math_app_fact(
                 };
                 copy_args(ir, base, first_arg, argc, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1640,8 +1624,7 @@ public machine record_sub_link(
             cs.sub_parent_key[cnt] = parent_k;
             cs.sub_link_count = (cnt + 1) as u8;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1786,8 +1769,7 @@ machine record_bobs_fact(
     };
     transition key != 0 && (bit == 1 || bit == 2 || bit == 4 || bit == 8) && root != 255 {
         true -> find_or_add(key, bit as u8, bval, root, rver, 0, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine find_or_add(
         key: u16,
@@ -1811,8 +1793,7 @@ machine record_bobs_fact(
                     _ -> find_or_add(key, bit, bval, root, rver, e + 1, cs)
                 },
             cnt < 32 -> add_new(key, bit, bval, root, rver, cnt, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine add_new(
@@ -1934,8 +1915,7 @@ public machine record_bobs_from_val(
     };
     match key != 0 && fresh {
         true -> record_bobs_fact(key, bit, is_t, root, rver, cs),
-        _ -> {
-        }
+        _ -> {}
     };
     0
 }
@@ -1986,8 +1966,7 @@ public machine invalidate_call_root_facts(
 ) {
     transition pid > 0 && pid <= ir.place_count && pid < 128 {
         true -> do_inv(prog, ir, pid, keep_case, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_inv(
         prog: @|pops|::ProgramArena,
@@ -2005,8 +1984,7 @@ public machine invalidate_call_root_facts(
             true -> {
                 cs.place_ver[pid] = cs.place_ver[pid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
@@ -2063,8 +2041,7 @@ public machine invalidate_call_root_facts(
                 cs.place_key[slot] = fresh_val_key(cs);
                 clear_slots(prog, ir, pid, base, fc, eff_ty, eb, j + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2077,8 +2054,7 @@ machine invalidate_root_field_facts(
 ) {
     transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
         true -> do_inv_f(ir, pid, f_idx, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_inv_f(
         ir: @|psi|::TerminalMachine,
@@ -2094,8 +2070,7 @@ machine invalidate_root_field_facts(
             true -> {
                 cs.place_ver[pid] = cs.place_ver[pid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
@@ -2110,8 +2085,7 @@ machine invalidate_root_field_facts(
         };
         match base > 0 && base < 128 && f_idx < fc && f_idx < 64 && base + f_idx < 128 {
             true -> zero_one(base + f_idx, wide_hi, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine zero_one(
@@ -2139,8 +2113,7 @@ public machine invalidate_root_field_facts_p(
 ) {
     transition pid > 0 && pid <= ir.place_count && pid < 128 {
         true -> do_inv_f(prog, ir, pid, f_idx, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_inv_f(
         prog: @|pops|::ProgramArena,
@@ -2157,8 +2130,7 @@ public machine invalidate_root_field_facts_p(
             true -> {
                 cs.place_ver[pid] = cs.place_ver[pid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
@@ -2187,8 +2159,7 @@ public machine invalidate_root_field_facts_p(
         };
         match base > 0 && base < 128 && eff_idx < fc && eff_idx < 64 && base + eff_idx < 128 {
             true -> zero_one(base + eff_idx, wlo, whi, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine zero_one(
@@ -2719,8 +2690,7 @@ public machine mark_param_field_written(
 ) {
     transition root > 0 && root < 32 && ir.places[root].kind == |psi|::PLACE_PARAM && root_has_data_inv(prog, ir, root) {
         true -> do_mark(ir, root, fidx, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_mark(
         ir: @|psi|::TerminalMachine,
@@ -2754,8 +2724,7 @@ machine propagate_loan_field_bounds(
     let rty: u16 = cs.loan_root_fty[lid];
     transition root > 0 && root <= ir.place_count && root < 128 && fidx < 65535 {
         true -> apply_rf(ir, lid, root, fidx, rty, src_ty, slo, shi, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine apply_rf(
         ir: @|psi|::TerminalMachine,
@@ -2793,12 +2762,10 @@ machine propagate_loan_field_bounds(
                         cs.param_field_written[root] = cs.param_field_written[root] | (1u64 << fidx);
                         cs.has_param_data_write = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2819,8 +2786,7 @@ public machine propagate_loan_field_bounds_p(
     let rty: u16 = cs.loan_root_fty[lid];
     transition root > 0 && root <= ir.place_count && root < 128 && fidx < 65535 {
         true -> apply_rf(prog, ir, lid, root, fidx, rty, src_ty, slo, shi, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine apply_rf(
         prog: @|pops|::ProgramArena,
@@ -2855,24 +2821,21 @@ public machine propagate_loan_field_bounds_p(
                 cs.place_hi_neg[rsl] = bp.hi.neg;
                 cs.loan_field_written[lid] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match root > 0 && root < 32 && ir.places[root].kind == |psi|::PLACE_PARAM && fidx < 64 {
             true -> {
                 cs.param_field_written[root] = cs.param_field_written[root] | (1u64 << fidx);
                 cs.has_param_data_write = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match (cs.loan_root_is_recast[lid] != 0 || root_has_data_inv(prog, ir, root)) && root_has_data_inv(prog, ir, root) {
             true -> {
                 cs.place_inv_open[root] = 1;
                 mark_param_field_written(prog, ir, root, fidx, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2884,8 +2847,7 @@ machine bump_place_use(
 ) {
     transition pid > 0 && pid < |psi|::MAX_PLACES && idx < |psi|::MAX_INSTS {
         true -> do_b(uses, pid, idx as u16),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_b(
         uses: @mutable |cst|::NllUses,
@@ -2908,8 +2870,7 @@ machine bump_val_use(
 ) {
     transition vid > 0 && vid < |psi|::MAX_VALS && idx < |psi|::MAX_INSTS {
         true -> do_b(uses, vid, idx as u16),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_b(
         uses: @mutable |cst|::NllUses,
@@ -2949,8 +2910,7 @@ machine bump_call_arg_uses(
                 bump_val_use(uses, ir.call_args[first_a + k], idx);
                 walk(ir, first_a, k + 1, argc, idx, uses)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2979,8 +2939,7 @@ public machine compute_nll_uses(
                 uses.place_last_use[i] = 0;
                 clr_p(uses, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clr_v(
@@ -2996,8 +2955,7 @@ public machine compute_nll_uses(
                 uses.val_last_use[i] = 0;
                 clr_v(uses, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -3014,8 +2972,7 @@ public machine compute_nll_uses(
                 record_inst_uses(ir, ir.insts[idx], idx, uses);
                 fwd_walk(ir, idx + 1, uses)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine record_inst_uses(
@@ -3220,8 +3177,7 @@ public machine compute_nll_uses(
                 bump_val_use(uses, ins.arg0, idx);
                 bump_val_use(uses, ins.arg1, idx);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -3238,8 +3194,7 @@ public machine compute_nll_uses(
                 propagate_rev(program, ir, idx, uses);
                 rev_walk(program, ir, idx - 1, uses)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine propagate_rev(
@@ -3272,8 +3227,7 @@ public machine compute_nll_uses(
             is_sl_src && ins.arg0 < |psi|::MAX_PLACES && ins.dst < |psi|::MAX_VALS -> prop_src(ins.arg0, ins.dst, uses),
             (op == |psi|::OP_RECAST || (op == |psi|::OP_CAST && |psi|::is_borrow_type(ins.type_id))) && ins.arg0 < |psi|::MAX_VALS && ins.dst < |psi|::MAX_VALS ->
                 prop_val(ins.arg0, ins.dst, uses),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     // Uses of an owned scalar record taken through a view cannot use the
@@ -3325,8 +3279,7 @@ public machine compute_nll_uses(
     ) {
         transition dst_u > 0 {
             true -> bump_call_arg_uses(ir, first_a, argc, dst_u, uses),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine prop_store(
@@ -3674,15 +3627,13 @@ public machine expire_nll_loans(
                         cs.place_inv_open[root] = 1;
                         mark_param_field_written(prog, ir, root, rfidx, cs);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             _ ->
                 match kind != (|psi|::ACCESS_SHARED as u8) {
                     true -> invalidate_place_keys(ir, root, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         restore_parent(plid, cs);
@@ -3694,8 +3645,7 @@ public machine expire_nll_loans(
     ) {
         transition plid > 0 && plid < 32 {
             true -> dec_p(plid, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine dec_p(
@@ -3714,8 +3664,7 @@ public machine expire_nll_loans(
             true -> {
                 cs.loan_active[plid] = |cst|::LOAN_ACTIVE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -4445,8 +4394,7 @@ public machine bind_read_place(
             check_def(ir, vid, cs);
             sync_holding_slots(ir, vid, 1, |cint|::ir_max_p(ir), cs);
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine sync_holding_slots(
         ir: @|psi|::TerminalMachine,
@@ -4462,13 +4410,11 @@ public machine bind_read_place(
             true -> {
                 match cs.place_live[sl] == 1 && cs.place_val[sl] == vid {
                     true -> update_pv(ir, vid, sl, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 sync_holding_slots(ir, vid, sl + 1, max_p, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_def(
@@ -4481,8 +4427,7 @@ public machine bind_read_place(
         let di: u64 = ir.vals[vid].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
             true -> check_read(ir, vid, di, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_read(
@@ -4504,8 +4449,7 @@ public machine bind_read_place(
                 resolve_slot(ir, vid, pid, f_idx, cs),
             op == |psi|::OP_SLICE_LEN && pid > 0 && pid < |psi|::MAX_PLACES -> sync_slice_len(ir, vid, pid, cs),
             (op == |psi|::OP_CAST || op == |psi|::OP_EMBED) && pid > 0 && pid < 1024 -> unwrap_cast(ir, vid, pid, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine resolve_deref_read_slot(
@@ -4532,8 +4476,7 @@ public machine bind_read_place(
                     |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] },
                     cs
                 ),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine sync_slice_len(
@@ -4560,8 +4503,7 @@ public machine bind_read_place(
         };
         transition pv > 0 && pv < 1024 && ir.vals[pv].type_id == |psi|::TY_SLICE {
             true -> prop_slice_val_len(ir, vid, pv, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine prop_slice_val_len(
@@ -4577,8 +4519,7 @@ public machine bind_read_place(
         let pdi: u64 = ir.vals[pv].def_inst;
         transition pdi > 0 && pdi < |psi|::MAX_INSTS {
             true -> prop_slice_src(ir, pv, pdi, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine prop_slice_src(
@@ -4597,8 +4538,7 @@ public machine bind_read_place(
             op == |psi|::OP_FIELD_READ && sp > 0 && sp < |psi|::MAX_PLACES && sf < 128 -> resolve_slot(ir, pv, sp, sf, cs),
             op == |psi|::OP_DEREF_FIELD_READ && sp > 0 && sp < |psi|::MAX_PLACES && sf < ir.places[sp].field_count && sf < 128 ->
                 resolve_slot(ir, pv, sp, sf, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_sl(
@@ -4610,8 +4550,7 @@ public machine bind_read_place(
     {
         transition prev != vid && cs.val_known[prev] == 1 {
             true -> merge_sl(vid, prev, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine merge_sl(
@@ -4682,8 +4621,7 @@ public machine bind_read_place(
         let sdi: u64 = ir.vals[src_v].def_inst;
         transition sdi > 0 && sdi < 1024 {
             true -> check_cast_src(ir, src_v, sdi, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_cast_src(
@@ -4702,8 +4640,7 @@ public machine bind_read_place(
             op == |psi|::OP_FIELD_READ && pid > 0 && pid < |psi|::MAX_PLACES && f_idx < 128 -> resolve_slot(ir, src_v, pid, f_idx, cs),
             op == |psi|::OP_DEREF_FIELD_READ && pid > 0 && pid < |psi|::MAX_PLACES && f_idx < ir.places[pid].field_count && f_idx < 128 ->
                 resolve_slot(ir, src_v, pid, f_idx, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine resolve_slot(
@@ -4724,8 +4661,7 @@ public machine bind_read_place(
         };
         transition base > 0 && base < 128 && f_idx < max_f && base + f_idx < 128 {
             true -> do_resolve_slot(ir, vid, pid, f_idx, base + f_idx, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_resolve_slot(
@@ -4743,15 +4679,13 @@ public machine bind_read_place(
         let stale_mut: bool = p.mutable_flag != 0 && prev_pv > 0 && prev_pv < 1024 && prev_pv != vid && ir.vals[prev_pv].def_inst > ir.vals[vid].def_inst;
         match !stale_mut {
             true -> update_pv(ir, vid, slot, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         // If tightening an immutable local initialized from a shared-borrow field read (`let cl = ts.ctx_len`),
         // propagate the tightened bounds back to `ts.ctx_len` as well.
         match !stale_mut && f_idx == 0 && p.kind == |psi|::PLACE_LOCAL && p.mutable_flag == 0 && prev_pv > 0 && prev_pv < 1024 {
             true -> prop_local_src(ir, vid, prev_pv, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine prop_local_src(
@@ -4765,8 +4699,7 @@ public machine bind_read_place(
         let pdi: u64 = ir.vals[pv].def_inst;
         transition pdi > 0 && pdi < 1024 {
             true -> chk_ls(ir, vid, pv, pdi, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_ls(
@@ -4788,8 +4721,7 @@ public machine bind_read_place(
                 tighten_val_pair(ir, vid, pv, cs);
                 upd_df_slot(ir, vid, bpid, bf, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine tighten_val_pair(
@@ -4843,12 +4775,10 @@ public machine bind_read_place(
                                     true -> {
                                         cs.blk_dead = 1;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     _ -> {
@@ -4869,8 +4799,7 @@ public machine bind_read_place(
                         };
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine upd_df_slot(
@@ -4890,8 +4819,7 @@ public machine bind_read_place(
         };
         transition base > 0 && base < 128 && f_idx < max_f && base + f_idx < 128 {
             true -> update_pv(ir, vid, base + f_idx, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine update_pv(
@@ -4948,8 +4876,7 @@ public machine bind_read_place(
             true -> {
                 cs.place_val[slot] = vid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.place_lo_neg[slot] = n_ln;
         cs.place_lo[slot] = n_lo;
@@ -4966,24 +4893,20 @@ public machine bind_read_place(
                     true -> {
                         cs.val_flt_flags[vid] = cs.val_flt_flags[vid] | |cst|::FLT_KNOWN_FINITE;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match n_ln == 1 && n_hn == 1 && |cint|::flt_bits_lt(n_hi, n_lo, is_f64) {
             true -> {
                 cs.blk_dead = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match old_pv > 0 && old_pv < 1024 && old_pv != vid {
             true -> tighten_val_pair(ir, vid, old_pv, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine update_pv_int(
@@ -5006,8 +4929,7 @@ public machine bind_read_place(
             true -> {
                 cs.place_val[slot] = vid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.place_lo_neg[slot] = n_lo.neg;
         cs.place_lo[slot] = n_lo.mag;
@@ -5023,8 +4945,7 @@ public machine bind_read_place(
         };
         match old_pv > 0 && old_pv < 1024 && old_pv != vid {
             true -> sync_old_pv(old_pv, n_lo, n_hi, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine sync_old_pv(
@@ -5051,8 +4972,7 @@ public machine bind_read_place(
                     _ -> cs.blk_dead
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
