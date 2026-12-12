@@ -106,23 +106,20 @@ pub(crate) fn reference_call_argument(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let (root_type, source) = if let Some(home) = live.structural_homes.get(&argument.place) {
-        // The argument borrows the referent. Loading its pointer from this home
-        // does not move the owner or transfer any of its qualifications.
-        let source = home.argument_source();
-        (home.structural_type(), source)
-    } else {
-        let parameter = prepared
-            .parameter(argument.place)
-            .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-        if parameter.access == StructuralAccess::WriteOnlyBorrow {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
-        (
-            parameter.structural_type,
-            parameter.placement.clone().into(),
-        )
-    };
+    // The descriptor may arrive through a block's borrowed address as well
+    // as a function parameter or a local home. Project from the live backing
+    // without moving the owner or transferring its qualifications.
+    let root = crate::target_lowering::unit::argument_roots::resolve(
+        argument.place,
+        function,
+        prepared.parameters.iter(),
+        live,
+        types,
+    )?;
+    if root.declaration.access == StructuralAccess::WriteOnlyBorrow {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
+    let root_type = root.declaration.structural_type;
     let (selected, shape, offset, runs) =
         crate::target_lowering::structural_layout::reference_referent_projection(
             root_type,
@@ -162,7 +159,7 @@ pub(crate) fn reference_call_argument(
         fixed_array_length: None,
         element_stride: None,
         indices,
-        source,
+        source: root.source,
         destination: destination.placement.clone(),
     })
 }
