@@ -118,6 +118,50 @@ requires slot < 2u64
 }
 
 #[test]
+fn joined_byte_view_keeps_the_index_captured_at_a_call_terminator() {
+    let source = r#"
+data Row { bytes: [u8; 2]; length: u64; }
+machine prefix(row: @Row, flag: bool) -> @[u8] {
+    transition flag && row.length <= 2 {
+        true -> (@row.bytes[0..row.length]),
+        false -> "inner"
+    }
+}
+machine measure(bytes: @[u8]) -> u64 {
+    bytes.length
+}
+machine entry(rows: @mutable [Row], index: u64, flag: bool) -> u64 {
+    let selected: @[u8] = match index < rows.length {
+        true -> prefix(@rows[index], flag),
+        false -> "outer"
+    };
+    measure(selected)
+}
+"#;
+    let shared = source.replace("@mutable [Row]", "@[Row]");
+    for readable in [source, shared.as_str()] {
+        let verdict = judge_entry(readable);
+        assert!(
+            matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+            "both levels of selection preserve the original row and image bytes: {verdict:?}"
+        );
+    }
+
+    let conflicting = source.replace(
+        "    measure(selected)",
+        "    match index < rows.length { true -> { rows[index].bytes[0] = 9u8; }, false -> {} };\n    measure(selected)",
+    );
+    let verdict = judge_entry(&conflicting);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "the selected row must still exclude writes until the last use: {verdict:?}"
+    );
+}
+
+#[test]
 fn joined_byte_literal_views_can_be_reborrowed() {
     let positive = r#"
 machine first_byte(bytes: @[u8]) -> u8
