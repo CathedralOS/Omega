@@ -529,3 +529,14 @@ public machine test_const_argument_slot_matching()
     assert_equal_u32(matches[1u64].selection_index, 3u32);
     assert_equal_u32(matches[1u64].ordinal, 2u32);
 }
+
+// 11. Trait named-slot binding gate skips empty argument lists and non-trait generic targets.
+public machine test_trait_slot_binding_gate_skips_empty_and_non_trait_targets()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(0u64, 10u32, |vesb|::SYM_KIND_TRAIT), false);
+    assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, |vesb|::SYM_INVALID, |vesb|::SYM_KIND_TRAIT), false);
+    assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, 10u32, |vesb|::SYM_KIND_DATA), false);
+    assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, 10u32, |vesb|::SYM_KIND_TRAIT), true);
+}
