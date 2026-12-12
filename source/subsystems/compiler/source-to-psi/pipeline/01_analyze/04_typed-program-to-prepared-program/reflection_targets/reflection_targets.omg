@@ -264,3 +264,48 @@ public machine find_reflection_site_from(
         true -> find_reflection_site_loop(statements, scan_start, entries, envelope)
     }
 }
+
+public const REPLACE_REBUILD_BODY_SPAN: u8 = 0u8;
+public const REPLACE_IN_PLACE_SHARED_CALL: u8 = 1u8;
+
+public const CASE_INFO_SCHEMA_OK: u8 = 0u8;
+public const CASE_INFO_SCHEMA_NOT_RECORD: u8 = 1u8;
+public const CASE_INFO_SCHEMA_WRONG_ROSTER: u8 = 2u8;
+public const CASE_INFO_SCHEMA_MISSING_OR_DUP_FIELD: u8 = 3u8;
+
+// Mirrors `reflected_fields::replace`: a single replacement `Call` sharing the
+// original call's `arguments` span (e.g. `ActiveCases` dispatcher) overwrites
+// the statement slot in place in O(1) without rebuilding the surrounding body.
+public machine classify_statement_replacement_strategy(
+    replacement_len: u64,
+    is_call_statement: bool,
+    shares_original_arguments: bool
+) -> u8 {
+    match replacement_len == 1u64 && is_call_statement && shares_original_arguments {
+        true -> REPLACE_IN_PLACE_SHARED_CALL,
+        false -> REPLACE_REBUILD_BODY_SPAN
+    }
+}
+
+// Mirrors `active_cases::CaseInfoSchema::resolve`: verifies all members are
+// fields, exactly 7 fields exist, and each of the 7 required CaseInfo keys
+// appears once (bitmask `0x7F`).
+public machine validate_case_info_schema_fields(
+    member_count: u64,
+    all_members_are_fields: bool,
+    matched_key_mask: u8,
+    has_unknown_or_duplicate: bool
+) -> u8 {
+    match !all_members_are_fields {
+        true -> CASE_INFO_SCHEMA_NOT_RECORD,
+        false ->
+            match member_count != 7u64 {
+                true -> CASE_INFO_SCHEMA_WRONG_ROSTER,
+                false ->
+                    match !has_unknown_or_duplicate && matched_key_mask == 127u8 {
+                        true -> CASE_INFO_SCHEMA_OK,
+                        false -> CASE_INFO_SCHEMA_MISSING_OR_DUP_FIELD
+                    }
+            }
+    }
+}

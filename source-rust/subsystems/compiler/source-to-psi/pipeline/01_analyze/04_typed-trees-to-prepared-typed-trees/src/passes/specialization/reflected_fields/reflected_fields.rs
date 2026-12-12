@@ -126,8 +126,7 @@ pub(super) fn elaborate(
                     close(program, holder_symbol, &state, site, &call, operation)
                 }
                 ReflectionOperation::ActiveCases(access) => {
-                    let machine = program.machines()[position].clone();
-                    active_cases::expand(program, &machine, &state, site, &call, access)
+                    active_cases::expand(program, holder_symbol, &state, site, &call, access)
                 }
             };
             match replacement {
@@ -286,10 +285,13 @@ fn close(
         .filter(included)
         .map(|field| field.type_reference)
         .collect::<Vec<_>>();
+    let visitor_machine = program
+        .machine_by_symbol(visitor.symbol)
+        .ok_or(unserved("a field inspection callback lost its machine"))?;
     satisfies_binder(
         program,
         binder,
-        &visitor.machine,
+        visitor_machine,
         &format!("reflect::{}", program.symbols.name(query_symbol)),
         &[
             (subject_binder.symbol, Bound::Type(record.type_reference)),
@@ -689,7 +691,7 @@ fn context_type(
 
 /// The selected callback: a machine named without arguments of its own.
 struct Callback {
-    machine: Machine,
+    symbol: SymbolHandle,
     entry: SymbolHandle,
     name: Identifier,
 }
@@ -704,10 +706,9 @@ fn callback(program: &TypedTrees, argument: &StaticMachineArgument) -> Served<Ca
         ));
     }
     let machine = declaration(program, argument.symbol)
-        .cloned()
         .ok_or(unserved("a field inspection callback must name a machine"))?;
     let entry = program
-        .machine_states(&machine)
+        .machine_states(machine)
         .first()
         .map(|state| state.symbol)
         .ok_or(unserved("a field inspection callback has no entry"))?;
@@ -717,7 +718,7 @@ fn callback(program: &TypedTrees, argument: &StaticMachineArgument) -> Served<Ca
         .cloned()
         .unwrap_or_else(|| machine.name.clone());
     Ok(Callback {
-        machine,
+        symbol: machine.symbol,
         entry,
         name,
     })
@@ -796,33 +797,6 @@ fn field_query_entry(program: &TypedTrees, inspection: SymbolHandle) -> Served<F
 }
 
 /// A name expression resolved to `symbols`' last entry.
-fn name(
-    program: &mut TypedTrees,
-    members: Vec<Identifier>,
-    symbols: Vec<SymbolHandle>,
-    span: source_text::SourceSpan,
-) -> ExpressionHandle {
-    let head = symbols[0];
-    let symbol = *symbols.last().expect("a name has a member");
-    let mut member_span = arena::HandleSpan::empty();
-    for member in members {
-        program
-            .expression_table
-            .push_name_path_member(&mut member_span, member);
-    }
-    let mut symbol_span = arena::HandleSpan::empty();
-    for member_symbol in symbols {
-        program
-            .expression_table
-            .push_name_path_member_symbol(&mut symbol_span, member_symbol);
-    }
-    expression(
-        program,
-        ExpressionNode::Name(TableNamePath::new(member_span, symbol_span, head, symbol)),
-        span,
-    )
-}
-
 fn name_array<const N: usize>(
     program: &mut TypedTrees,
     members: [Identifier; N],
@@ -889,8 +863,23 @@ fn replace(
     state_handle: arena::Handle<State>,
     state: &State,
     site: StatementHandle,
-    replacement: Vec<StatementNode>,
+    mut replacement: Vec<StatementNode>,
 ) {
+    if replacement.len() == 1 {
+        let original_arguments = match program.statement_table.statement(site) {
+            StatementNode::Call(call) => call.arguments,
+            _ => unreachable!("a reflection visitor was selected as a call"),
+        };
+        let shares_operands = matches!(
+            &replacement[0],
+            StatementNode::Call(call) if call.arguments == original_arguments
+        );
+        if shares_operands {
+            let generated = replacement.pop().expect("single replacement statement");
+            *program.statement_table.statement_mut(site) = generated;
+            return;
+        }
+    }
     let mut replacement = Some(replacement);
     let mut body = arena::HandleSpan::empty();
     for original in state.statement_nodes.handles() {
