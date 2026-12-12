@@ -184,9 +184,27 @@ impl Search<'_> {
     }
 }
 
+fn live_actions(actions: &[Action]) -> u64 {
+    let mut live = 0u64;
+    for (index, action) in actions.iter().enumerate() {
+        if action.destination.is_some() {
+            live |= 1 << index;
+        }
+    }
+    let mut work = live;
+    while work != 0 {
+        let index = work.trailing_zeros() as usize;
+        let found = actions[index].dependencies & !live;
+        work = (work & (work - 1)) | found;
+        live |= found;
+    }
+    live
+}
+
 /// The caller makes all external inputs available before issuing any action.
 /// Unrooted inputs appear first and emit a copy only when preserved.
 /// Use one machine word per predecessor set. Larger regions keep the fallback.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn schedule(
     graph: &AeGraph,
     dp: &DpExtraction,
@@ -194,7 +212,8 @@ pub(super) fn schedule(
     outputs: &[(VirtualRegisterId, usize)],
     roots: &[EClassId],
     architecture: Architecture,
-    input: impl Fn(VirtualRegisterId) -> Option<(usize, Option<u64>)>,
+    price: impl Fn(ENode) -> Option<u32>,
+    input: impl Fn(EClassId, VirtualRegisterId) -> Option<(usize, Option<u64>)>,
 ) -> Option<Placement> {
     if order.len() > u64::BITS as usize || outputs.len() != roots.len() {
         return None;
@@ -213,7 +232,7 @@ pub(super) fn schedule(
             vectors |= 1 << index;
         }
         if let ENode::External(source) | ENode::ExternalVec(source) = node {
-            let (mut last_use, literal) = input(source)?;
+            let (mut last_use, literal) = input(class, source)?;
             let mut home = source;
             if matches!(node, ENode::External(_)) {
                 actions[index].literal = literal;
@@ -225,7 +244,7 @@ pub(super) fn schedule(
                     for &alternative in graph.class_nodes(class) {
                         if let ENode::External(candidate) = graph.node(alternative)
                             && candidate != source
-                            && let Some((cutoff, Some(known))) = input(candidate)
+                            && let Some((cutoff, Some(known))) = input(class, candidate)
                             && known == value
                             && cutoff > last_use
                         {
@@ -281,25 +300,92 @@ pub(super) fn schedule(
         }
     }
 
-    let mut search = Search {
-        architecture,
-        actions: &actions,
-        rematerializable,
-        vectors,
-        remaining: 256,
-        best: None,
+    // Spend one shared budget across the original and any cheaper ways
+    // to materialize a computed result. A partial order never wins.
+    let mut remaining = 256;
+    let mut place = |actions: &[Action], pending: u64| {
+        let mut search = Search {
+            architecture,
+            actions,
+            rematerializable,
+            vectors,
+            remaining,
+            best: None,
+        };
+        search.visit(Plan {
+            pending,
+            deferred: 0,
+            literals: 0,
+            order: [0; 64],
+        });
+        remaining = search.remaining;
+        search.best
     };
-    search.visit(Plan {
-        pending,
-        deferred: 0,
-        literals: 0,
-        order: [0; 64],
-    });
-    let best = search.best?;
+    let mut best = place(&actions, pending)?;
+    let mut replaced = 0;
+    // A cheap operation can cost more than the equivalent constant once
+    // its operands need protection. Removing the operation also removes
+    // private producers. Shared producers and all live outputs stay.
+    for index in indices(pending) {
+        if best.deferred == 0 && best.literals == 0 {
+            break;
+        }
+        let class = order[index];
+        if pending & (1 << index) == 0 || actions[index].input_last_use.is_some() {
+            continue;
+        }
+        let Some(value) = graph.const_val(class) else {
+            continue;
+        };
+        let selected = graph.node(dp.class_cost(graph, class)?.best_node);
+        if !matches!(selected.reg_class(), super::RegFileClass::Gpr)
+            || matches!(selected, ENode::Const(_))
+        {
+            continue;
+        }
+        let Some(literal_bytes) = price(ENode::Const(value)) else {
+            continue;
+        };
+        let operation = actions[index];
+        actions[index] = Action {
+            dependencies: 0,
+            rooted_inputs: 0,
+            raw_inputs: 0,
+            ..operation
+        };
+        let required = live_actions(&actions);
+        let removed = (pending & !required) | (1 << index);
+        // Only changed computations and placement premiums differ.
+        // Missing encoder prices leave the previous schedule intact.
+        let old_bytes =
+            indices(removed).try_fold(best.cost(architecture, vectors).0, |sum, slot| {
+                let previous = if replaced & (1 << slot) != 0 {
+                    ENode::Const(graph.const_val(order[slot])?)
+                } else {
+                    graph.node(dp.class_cost(graph, order[slot])?.best_node)
+                };
+                sum.checked_add(price(previous)?)
+            });
+        if let Some(old_bytes) = old_bytes
+            && literal_bytes < old_bytes
+            && let Some(next) = place(&actions, required)
+            && literal_bytes + next.cost(architecture, vectors).0 < old_bytes
+        {
+            best = next;
+            pending = required;
+            replaced = (replaced | (1 << index)) & required;
+        } else {
+            actions[index] = operation;
+        }
+    }
     let mut deferred = vec![false; graph.class_count()];
     let mut literals = vec![None; graph.class_count()];
     for index in indices(best.deferred) {
         deferred[graph.find_const(order[index]).0 as usize] = true;
+    }
+    for index in indices(replaced) {
+        let class = graph.find_const(order[index]);
+        literals[class.0 as usize] = Some(graph.const_val(class)?);
     }
     for index in indices(best.literals) {
         literals[graph.find_const(order[index]).0 as usize] = actions[index].literal;
@@ -336,9 +422,16 @@ mod tests {
         let model = TargetCostModel::for_architecture(Architecture::X86_64);
         let dp = DpExtraction::solve_roots(graph, &model, roots);
         let order = dp.schedule_roots(graph, roots);
-        schedule(graph, &dp, &order, &outputs, roots, model.arch, |source| {
-            Some((last_use[source.0 as usize]?, None))
-        })
+        schedule(
+            graph,
+            &dp,
+            &order,
+            &outputs,
+            roots,
+            model.arch,
+            |_| None,
+            |_, source| Some((last_use[source.0 as usize]?, None)),
+        )
         .filter(|plan| !plan.deferred.contains(&true))
         .map(|plan| plan.order)
     }
@@ -387,9 +480,16 @@ mod tests {
         let model = TargetCostModel::for_architecture(Architecture::X86_64);
         let dp = DpExtraction::solve_roots(&graph, &model, &roots);
         let outputs = [(VirtualRegisterId(2), 0), (VirtualRegisterId(3), 1)];
-        let plan = schedule(&graph, &dp, &roots, &outputs, &roots, model.arch, |_| {
-            Some((0, None))
-        })
+        let plan = schedule(
+            &graph,
+            &dp,
+            &roots,
+            &outputs,
+            &roots,
+            model.arch,
+            |_| None,
+            |_, _| Some((0, None)),
+        )
         .unwrap();
         assert_eq!(
             plan.deferred.iter().filter(|&&deferred| deferred).count(),
@@ -418,7 +518,8 @@ mod tests {
                 &outputs,
                 &roots,
                 architecture,
-                |source| Some(([0, 0, 1][source.0 as usize], None)),
+                |_| None,
+                |_, source| Some(([0, 0, 1][source.0 as usize], None)),
             )
             .unwrap();
             assert_eq!(plan.order, [roots[1], roots[0], roots[2]]);
@@ -460,7 +561,8 @@ mod tests {
                 &outputs,
                 &roots,
                 model.arch,
-                |source| Some((cutoffs[source.0 as usize], None)),
+                |_| None,
+                |_, source| Some((cutoffs[source.0 as usize], None)),
             )
             .unwrap();
             let saves = plan.deferred.iter().filter(|&&saved| saved).count();
@@ -499,7 +601,8 @@ mod tests {
                 &outputs,
                 &roots,
                 architecture,
-                |source| Some((0, (source.0 == 0).then_some(1))),
+                |_| None,
+                |_, source| Some((0, (source.0 == 0).then_some(1))),
             )
             .unwrap();
             assert_eq!(plan.order, [other, sum, input]);
@@ -529,7 +632,8 @@ mod tests {
             &outputs,
             &roots,
             model.arch,
-            |source| Some((source.0 as usize, None)),
+            |_| None,
+            |_, source| Some((source.0 as usize, None)),
         )
         .unwrap();
         assert!(plan.deferred[shared.0 as usize]);
@@ -554,7 +658,8 @@ mod tests {
             &outputs,
             &roots,
             model.arch,
-            |source| Some(([1, 2, 0][source.0 as usize], (source.0 == 0).then_some(0))),
+            |_| None,
+            |_, source| Some(([1, 2, 0][source.0 as usize], (source.0 == 0).then_some(0))),
         )
         .unwrap();
         assert!(!plan.literals.iter().any(Option::is_some));
@@ -578,7 +683,8 @@ mod tests {
             &outputs,
             &roots,
             model.arch,
-            |_| Some((0, None)),
+            |_| None,
+            |_, _| Some((0, None)),
         )
         .unwrap();
         assert_eq!(plan.deferred, [true, false]);
@@ -636,7 +742,8 @@ mod tests {
                 &outputs,
                 &roots,
                 model.arch,
-                |source| {
+                |_| None,
+                |_, source| {
                     if source == early {
                         Some((0, Some(7)))
                     } else if source == late {
@@ -677,7 +784,8 @@ mod tests {
             &outputs,
             &roots,
             model.arch,
-            |source| Some((0, (source.0 == 0).then_some(7))),
+            |_| None,
+            |_, source| Some((0, (source.0 == 0).then_some(7))),
         )
         .unwrap();
         assert_eq!(plan.order, [other, sum, input, difference]);
@@ -823,52 +931,197 @@ mod tests {
                 )
                 .unwrap(),
             ];
-            let mut capture = byte_capture::Capture::default();
-            let (output, _) = optimize_pure_region(
-                &region,
-                None,
-                5,
-                &[1, 1, 1, 2, 1],
-                &[Some(65536), None, None, None, None],
-                &[None; 5],
-                &[false; 5],
-                &rows,
-                &TargetCostModel::for_architecture(target.architecture),
-                register_class,
-                &mut 3,
-                &mut 5,
-                &mut Vec::new(),
-                &mut RegionScratch::new(5),
-                #[cfg(feature = "dag-profile")]
-                None,
-                Some(&mut capture),
+            for from_range in [false, true] {
+                let mut capture = byte_capture::Capture::default();
+                let (output, _) = optimize_pure_region(
+                    &region,
+                    None,
+                    5,
+                    &[1, 1, 1, 2, 1],
+                    &[(!from_range).then_some(65536), None, None, None, None],
+                    &[
+                        if from_range {
+                            operation_evidence::value_ranges::ValueRange::new(65536, 65536)
+                        } else {
+                            None
+                        },
+                        None,
+                        None,
+                        None,
+                        None,
+                    ],
+                    &[false; 5],
+                    &rows,
+                    &TargetCostModel::for_architecture(target.architecture),
+                    register_class,
+                    &mut 3,
+                    &mut 5,
+                    &mut Vec::new(),
+                    &mut RegionScratch::new(5),
+                    #[cfg(feature = "dag-profile")]
+                    None,
+                    Some(&mut capture),
+                )
+                .unwrap();
+                assert_eq!(output.len(), 2);
+                assert!(matches!(
+                    output[0].kind,
+                    SelectedInstructionKind::SelectI64 { .. }
+                ));
+                assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
+                assert_eq!(output[0].operands[1].virtual_register, VirtualRegisterId(1));
+                assert_eq!(output[0].operands[2].virtual_register, VirtualRegisterId(4));
+                assert_eq!(
+                    output[1].kind,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(65536)
+                    }
+                );
+                assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(3));
+                let trace = capture.row(target.architecture, &region, Some(&output));
+                let expected = if target.architecture == Architecture::X86_64 {
+                    "rewrite 13 12 1,0,0/"
+                } else {
+                    "rewrite 12 8 1,0,0/"
+                };
+                assert!(trace.starts_with(expected), "{trace}");
+                assert!(
+                    trace.contains("Const(65536)") && trace.contains(";input~0@0|Select"),
+                    "{trace}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_proved_extension_or_shift_beats_the_cost_of_protecting_the_raw_input() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let copy = |source, destination| {
+                rows.build_copy(
+                    VirtualRegisterId(source),
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                )
+            };
+            for (operation, expected) in [
+                (ENode::Zext(EClassId(2), 8), 0),
+                (ENode::ShrUImm(EClassId(2), 16), 2),
+            ] {
+                let region = [
+                    copy(1, 2),
+                    copy(0, 3),
+                    rows.build_instruction(
+                        operation,
+                        VirtualRegisterId(4),
+                        SelectedInstructionId(2),
+                        SelectedInstructionProvenance::default(),
+                        |child| Some(VirtualRegisterId(child.0)),
+                    )
+                    .unwrap(),
+                ];
+                let optimize = |known| {
+                    optimize_pure_region(
+                        &region,
+                        None,
+                        5,
+                        &[1; 5],
+                        &[None, known, None, None, None],
+                        &[None; 5],
+                        &[false; 5],
+                        &rows,
+                        &TargetCostModel::for_architecture(target.architecture),
+                        register_class,
+                        &mut 3,
+                        &mut 5,
+                        &mut Vec::new(),
+                        &mut RegionScratch::new(5),
+                        #[cfg(feature = "dag-profile")]
+                        None,
+                        #[cfg(feature = "dag-bytes")]
+                        None,
+                    )
+                };
+                assert!(optimize(None).is_none());
+                let (output, _) = optimize(Some(132096)).unwrap();
+                assert_eq!(output.len(), 2);
+                let literal = output
+                    .iter()
+                    .find(|row| {
+                        row.operands.last().unwrap().virtual_register == VirtualRegisterId(4)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    literal.kind,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(expected)
+                    }
+                );
+                assert_eq!(
+                    byte_cost::sequence_bytes(target.architecture, &output),
+                    Some(8)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_replaced_add_can_discard_a_private_producer_but_not_a_live_output() {
+        let mut graph = AeGraph::with_capacity(4);
+        let first = graph.add(ENode::External(VirtualRegisterId(0)));
+        let high = graph.add(ENode::External(VirtualRegisterId(1)));
+        let low = graph.add(ENode::Const(16384));
+        let sum = graph.add(ENode::Add(low, high));
+        graph.add_equivalent(high, ENode::Const(4294967296));
+        graph.add_equivalent(sum, ENode::Const(4294983680));
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        let target = target::NativeTarget::linux_arm64();
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let rows = super::super::EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let prices = |node| super::super::byte_cost::node_bytes(&graph, &rows, node);
+        for shared in [false, true] {
+            let roots = [first, sum, low];
+            let roots = &roots[..if shared { 3 } else { 2 }];
+            let outputs = [0, 1, 2].map(|index| (VirtualRegisterId(2 + index), index as usize));
+            let extraction =
+                DpExtraction::solve_legal_roots(&graph, &model, roots, |_| true, prices).unwrap();
+            let order = extraction.schedule_roots(&graph, roots);
+            assert!(matches!(
+                graph.node(extraction.class_cost(&graph, sum).unwrap().best_node),
+                ENode::Add(..)
+            ));
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &order,
+                &outputs[..roots.len()],
+                roots,
+                model.arch,
+                prices,
+                |_, _| Some((0, None)),
             )
             .unwrap();
-            assert_eq!(output.len(), 2);
-            assert!(matches!(
-                output[0].kind,
-                SelectedInstructionKind::SelectI64 { .. }
-            ));
-            assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
-            assert_eq!(output[0].operands[1].virtual_register, VirtualRegisterId(1));
-            assert_eq!(output[0].operands[2].virtual_register, VirtualRegisterId(4));
+            assert_eq!(plan.order.contains(&low), shared);
             assert_eq!(
-                output[1].kind,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(65536)
-                }
-            );
-            assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(3));
-            let trace = capture.row(target.architecture, &region, Some(&output));
-            let expected = if target.architecture == Architecture::X86_64 {
-                "rewrite 13 12 1,0,0/"
-            } else {
-                "rewrite 12 8 1,0,0/"
-            };
-            assert!(trace.starts_with(expected), "{trace}");
-            assert!(
-                trace.contains("Const(65536)") && trace.contains(";input~0@0|Select"),
-                "{trace}"
+                plan.literals[sum.0 as usize],
+                (!shared).then_some(4294983680)
             );
         }
     }
