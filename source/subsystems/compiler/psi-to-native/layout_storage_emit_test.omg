@@ -259,6 +259,8 @@ machine product_combine_arm64_emit(
     check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_I64, |psi|::ARITH_WRAP, |psi|::OP_SUB_TRAP, true, true);
     check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_WRAP, |psi|::OP_SUB_TRAP, false, false);
     check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_SAT, |psi|::OP_ADD_TRAP, false, false);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_I64, |psi|::ARITH_SAT, |psi|::OP_ADD_TRAP, false, false);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U32, |psi|::ARITH_SAT, |psi|::OP_ADD_TRAP, false, false);
     check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_TRAP, |psi|::OP_ADD_TRAP, false, false);
     check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U32, |psi|::ARITH_WRAP, |psi|::OP_ADD_TRAP, false, false);
 }
@@ -337,6 +339,42 @@ machine check_pair(
     let subtract: bool = combine == |psi|::OP_SUB_TRAP;
     require_true(has_product(out, 0, subtract, true) == fused);
     require_true(has_product(out, 0, false, false) != fused);
+    let saturating_word: bool = policy == |psi|::ARITH_SAT && carrier != |psi|::TY_U32;
+    require_true(has_product_clamp(out, 0, carrier == |psi|::TY_I64) == saturating_word);
+}
+
+// Decode the multiply, overflow predicate and final conditional selection
+// without relying on the emitter's encoding helpers.
+machine has_product_clamp(
+    out: @|obuf|::OutputBuffer,
+    offset: u64,
+    signed: bool
+) -> bool
+    requires offset <= 65536u64
+    terminates by 65536u64 - offset
+{
+    transition offset <= 65508 && offset + 20 <= out.len {
+        true -> {
+            let product: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            let low: u32 = product & 31u32;
+            let high: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 4);
+            let compare: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 8);
+            let limit: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 12);
+            let selection: u32 = 0x9A900000u32 | (low << 5u32) | low;
+            transition {
+                (product & 0xFFFFFFE0u32) != 0x9B117E00u32 -> has_product_clamp(out, offset + 4, signed),
+                signed && offset + 28 <= out.len ->
+                    (high == 0x9B517E10u32 && compare == (0xEB80FE1Fu32 | (low << 16u32)) && limit == 0x937FFE10u32 && |lp|::read_u32_le(
+                        @out.bytes[..],
+                        offset + 16
+                    ) == 0x92F00011u32 && |lp|::read_u32_le(@out.bytes[..], offset + 20) == 0xCA110210u32 && |lp|::read_u32_le(@out.bytes[..], offset + 24) == selection),
+                !signed ->
+                    (high == 0x9BD17E10u32 && compare == 0xF100021Fu32 && limit == 0x92800010u32 && |lp|::read_u32_le(@out.bytes[..], offset + 16) == selection),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
 }
 
 machine has_product(
