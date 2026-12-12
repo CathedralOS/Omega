@@ -172,27 +172,61 @@ machine fixpoint_sweep_blocks_loop(
     }
 }
 
+machine unset_bits_u64(
+    mask: u64
+) -> u64 {
+    let inverted: u64 = ~mask;
+    let x1: u64 = inverted -% ((inverted >> 1u64) & 6148914691236517205u64);
+    let x2: u64 = (x1 & 3689348814741910323u64) +% ((x1 >> 2u64) & 3689348814741910323u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 1085102592571150095u64;
+    let x4: u64 = (x3 *% 72340172838076673u64) >> 56u64;
+    transition x4 <= 64u64 {
+        true -> x4,
+        false -> 64u64
+    }
+}
+
+machine total_unset_bits_loop(
+    states: @[BlockLiveState],
+    block_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires block_count <= states.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx >= block_count) {
+        true -> acc,
+        false -> {
+            let st: BlockLiveState = states[idx];
+            let block_unset: u64 = unset_bits_u64(st.virtual_entry) +% unset_bits_u64(st.virtual_exit) +% unset_bits_u64(st.unit_entry) +% unset_bits_u64(st.unit_exit);
+            total_unset_bits_loop(states, block_count, idx + 1u64, acc +% block_unset)
+        }
+    }
+}
+
 machine run_fixpoint_loop(
     transfers: @[BlockTransferSummary],
     block_count: u64,
     edges: @[LivenessEdge],
     edge_count: u64,
     subs: @[EdgeSubPair],
-    fuel: u64,
+    rem_unset_bits: u64,
     states: @mutable [BlockLiveState]
 )
     requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length
-    terminates by fuel
+    terminates by rem_unset_bits
 {
-    transition (fuel == 0u64) {
+    let changed: bool = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, states);
+    transition (!changed) {
         true -> {
         },
         false -> {
-            let changed: bool = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, states);
-            transition (!changed) {
-                true -> {
-                },
-                false -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, fuel - 1u64, states)
+            let next_unset: u64 = total_unset_bits_loop(@states[..], block_count, 0u64, 0u64);
+            transition (next_unset < rem_unset_bits) {
+                true -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, next_unset, states),
+                false -> {
+                }
             }
         }
     }
@@ -277,11 +311,8 @@ public machine compute_liveness_flow(
     requires block_count <= transfers.length && block_count <= out_states.length && edge_count <= edges.length
 {
     init_live_states_loop(out_states, block_count, 0u64);
-    let max_iters: u64 = match block_count <= 16u64 {
-        true -> block_count + 4u64,
-        false -> 32u64
-    };
-    run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, max_iters, out_states);
+    let init_unset: u64 = total_unset_bits_loop(@out_states[..], block_count, 0u64, 0u64);
+    run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, init_unset, out_states);
     transition (edge_count == 0u64) {
         true -> LIVE_OK,
         false -> validate_live_in_registers_loop(out_states, block_count, edges, edge_count, valid_register_mask, 0u64)
