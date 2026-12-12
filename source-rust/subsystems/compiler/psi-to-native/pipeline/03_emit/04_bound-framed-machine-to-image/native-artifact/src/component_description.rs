@@ -55,7 +55,8 @@ impl StackDemandFacts {
         let detail = if self.hosted_foreign_frames == 0 {
             "provision the exact selected-entry stack closure under a fresh profile"
         } else {
-            identity.push_str(&format!(":hosted-{}", self.hosted_foreign_frames));
+            use std::fmt::Write;
+            let _ = write!(&mut identity, ":hosted-{}", self.hosted_foreign_frames);
             "provision the exact selected-entry stack closure and run it on a hosted stack \
              with headroom for its hosted foreign frames"
         };
@@ -65,21 +66,6 @@ impl StackDemandFacts {
             detail: detail.to_string(),
         }
     }
-}
-
-fn component_references_plan(
-    module: &TerminalModule,
-    inventory: &DerivedInventory,
-    plan: &build_providers::plans::ProviderPlan,
-) -> bool {
-    plan.rows.iter().any(|row| {
-        component_references_requirement(
-            module,
-            inventory,
-            plan,
-            plan.identities.text(row.requirement_identity),
-        )
-    })
 }
 
 fn component_references_requirement(
@@ -125,8 +111,7 @@ fn describe_decoded_component_facts(
     let providers: Vec<RetainedProvider> = selected
         .plans()
         .iter()
-        .filter(|plan| component_references_plan(module, &inventory, plan))
-        .map(|plan| {
+        .filter_map(|plan| {
             let mut requirement_identities: Vec<String> = plan
                 .rows
                 .iter()
@@ -136,14 +121,17 @@ fn describe_decoded_component_facts(
                 })
                 .map(str::to_owned)
                 .collect();
+            if requirement_identities.is_empty() {
+                return None;
+            }
             requirement_identities.sort_unstable();
             requirement_identities.dedup();
-            RetainedProvider {
+            Some(RetainedProvider {
                 report_identity: plan.report_fingerprint(),
                 plan_digest: *plan.identity_digest().as_bytes(),
                 plan_input: plan.identity_preimage(),
                 requirement_identities,
-            }
+            })
         })
         .collect();
 
@@ -169,9 +157,6 @@ fn describe_decoded_component_facts(
     );
     let mut assumptions =
         Vec::with_capacity(inventory.port_writes.len() + inventory.register_accesses.len());
-    let mut obligations = Vec::with_capacity(
-        usize::from(facts.stack_demand.is_some()) + providers.len() + inventory.custody.len(),
-    );
 
     for requirement_identity in &inventory.called_requirement_identities {
         let sealed_digest = sealed
@@ -231,6 +216,12 @@ fn describe_decoded_component_facts(
         });
     }
 
+    let mut obligations = Vec::with_capacity(
+        usize::from(facts.stack_demand.is_some())
+            + imports.len()
+            + providers.len()
+            + inventory.custody.len(),
+    );
     if let Some(stack) = facts.stack_demand {
         obligations.push(stack.obligation());
     }
