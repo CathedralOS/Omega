@@ -1991,23 +1991,15 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         .is_err()
     );
 
-    // BitwiseAndI64Mask: width 1..=7 uses 0x83 imm8; width 8..=31 uses 0x81 imm32.
+    // Low-width masks prefer sign-extended imm8, then the accumulator encoding.
     let mask_key = Key {
         family: Family::BitwiseAndI64Mask,
         variant: 0,
     };
     for (width, ops_names, expected) in [
-        (7u8, &["rax", "rax"][..], &[0x48, 0x83, 0xe0, 0x7f][..]),
-        (
-            7,
-            &["rcx", "rax"],
-            &[0x48, 0x89, 0xc8, 0x48, 0x83, 0xe0, 0x7f],
-        ),
-        (
-            8,
-            &["rax", "rax"],
-            &[0x48, 0x81, 0xe0, 0xff, 0x00, 0x00, 0x00],
-        ),
+        (7u8, &["rax", "rax"][..], &[0x83, 0xe0, 0x7f][..]),
+        (7, &["rcx", "rax"], &[0x89, 0xc8, 0x83, 0xe0, 0x7f]),
+        (8, &["rax", "rax"], &[0x25, 0xff, 0x00, 0x00, 0x00]),
     ] {
         let kind = Kind::BitwiseAndI64Mask { width };
         let ops = views(p, ops_names);
@@ -2450,13 +2442,150 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     );
 }
 
+const GENERAL_REGISTERS: [&str; 16] = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+    "r14", "r15",
+];
+
+#[test]
+fn bitwise_immediate_widths_match_assembler_and_preserve_flags() {
+    let physical = phys();
+    let mut actual = Vec::new();
+    for immediate in [
+        i32::MIN,
+        -129,
+        -128,
+        -1,
+        0,
+        1,
+        7,
+        63,
+        127,
+        128,
+        255,
+        4095,
+        i32::MAX,
+    ] {
+        let mask = i64::from(immediate) as u64;
+        for (kind, family) in [
+            (
+                Kind::BitwiseAndI64Immediate { mask },
+                Family::BitwiseAndI64Immediate,
+            ),
+            (
+                Kind::BitwiseOrI64Immediate { mask },
+                Family::BitwiseOrI64Immediate,
+            ),
+            (
+                Kind::BitwiseXorI64Immediate { mask },
+                Family::BitwiseXorI64Immediate,
+            ),
+        ] {
+            let key = Key { family, variant: 0 };
+            for source in GENERAL_REGISTERS {
+                for destination in GENERAL_REGISTERS {
+                    let operands = views(physical, &[source, destination]);
+                    let encoded = encode_x86_64_selected_form(physical, kind, key, &operands);
+                    if source == "rsp" || destination == "rsp" {
+                        assert!(encoded.is_err(), "stack pointer must stay reserved");
+                        continue;
+                    }
+                    let encoded = encoded.unwrap();
+                    let bytes = encoded.bytes();
+                    actual.extend_from_slice(bytes);
+                    assert!(encoded.footprint().writes_rflags);
+                    let validate = |candidate: &[u8]| {
+                        validate_x86_64_selected_form_encoding(
+                            physical, kind, key, &operands, candidate,
+                        )
+                    };
+                    assert_eq!(validate(bytes).unwrap(), encoded);
+                    let mut wrong_mask = bytes.to_vec();
+                    *wrong_mask.last_mut().unwrap() ^= 1;
+                    assert!(validate(&wrong_mask).is_err());
+                }
+            }
+        }
+    }
+    // MASM ml64 14.44.35207, each signed immediate above, AND/OR/XOR in
+    // register order. Prepend clang's MOVL or MOVQ for each untied input.
+    // Only AND with a nonnegative immediate uses 32-bit operands.
+    assert_assembler_bytes(
+        "OMEGA_X86_BITWISE_REFERENCE",
+        &actual,
+        70_227,
+        0x6f45_c1fb_b1da_6f88,
+    );
+}
+
+#[test]
+fn low_masks_share_the_immediate_encoder_and_reject_invalid_widths() {
+    let physical = phys();
+    let mask_key = Key {
+        family: Family::BitwiseAndI64Mask,
+        variant: 0,
+    };
+    let immediate_key = Key {
+        family: Family::BitwiseAndI64Immediate,
+        variant: 0,
+    };
+    for (source, destination) in [
+        ("rax", "rax"),
+        ("r15", "rax"),
+        ("rdi", "rdx"),
+        ("rcx", "r8"),
+        ("r13", "r15"),
+    ] {
+        let operands = views(physical, &[source, destination]);
+        for width in 1..=31 {
+            let mask = (1u64 << width) - 1;
+            let low = encode_x86_64_selected_form(
+                physical,
+                Kind::BitwiseAndI64Mask { width },
+                mask_key,
+                &operands,
+            )
+            .unwrap();
+            let immediate = encode_x86_64_selected_form(
+                physical,
+                Kind::BitwiseAndI64Immediate { mask },
+                immediate_key,
+                &operands,
+            )
+            .unwrap();
+            assert_eq!(low.bytes(), immediate.bytes());
+            assert_eq!(low.footprint(), immediate.footprint());
+        }
+        for width in [0, 32, 63, 64] {
+            assert!(
+                encode_x86_64_selected_form(
+                    physical,
+                    Kind::BitwiseAndI64Mask { width },
+                    mask_key,
+                    &operands
+                )
+                .is_err()
+            );
+        }
+        // Not the sign extension of a signed imm32.
+        for mask in [0x8000_0000, 0xffff_ffff, 1u64 << 32] {
+            assert!(
+                encode_x86_64_selected_form(
+                    physical,
+                    Kind::BitwiseAndI64Immediate { mask },
+                    immediate_key,
+                    &operands
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
 #[test]
 fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() {
     let physical = phys();
-    let registers = [
-        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
-        "r13", "r14", "r15",
-    ];
+    let registers = GENERAL_REGISTERS;
     let mut actual = Vec::new();
     for shift in [1, 2] {
         for (kind, family) in [
@@ -2516,8 +2645,17 @@ fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() 
     }
     // clang -cc1as -triple x86_64-apple-macos -show-encoding, AT&T syntax.
     // 2 counts x 5 operations x 15 x 15 allocatable pairs, MOV only for distinct operands.
-    assert_eq!(actual.len(), 13_881);
-    if let Some(path) = std::env::var_os("OMEGA_X86_SHIFT_REFERENCE") {
+    assert_assembler_bytes(
+        "OMEGA_X86_SHIFT_REFERENCE",
+        &actual,
+        13_881,
+        0x5f30_9508_3784_b081,
+    );
+}
+
+fn assert_assembler_bytes(variable: &str, actual: &[u8], length: usize, digest: u64) {
+    assert_eq!(actual.len(), length);
+    if let Some(path) = std::env::var_os(variable) {
         let reference = std::fs::read(path).unwrap();
         assert_eq!(actual.len(), reference.len());
         for (offset, (encoded, assembled)) in actual.iter().zip(reference).enumerate() {
@@ -2527,7 +2665,7 @@ fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() 
     let checksum = actual.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
     });
-    assert_eq!(checksum, 0x5f30_9508_3784_b081);
+    assert_eq!(checksum, digest);
 }
 
 #[test]
