@@ -1,4 +1,4 @@
-﻿//! Zero-external-dep WebAssembly Component Model binary IR and encoder (`\0asm\x0d\x00\x01\x00`).
+//! Zero-external-dep WebAssembly Component Model binary IR and encoder (`\0asm\x0d\x00\x01\x00`).
 
 use crate::wasm::codec::ExportKind;
 use crate::wasm::codec::leb128::{encode_i64, encode_name, encode_section, encode_u32};
@@ -847,87 +847,237 @@ impl ComponentBuilder {
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(4096);
+        let estimated_payload: usize = self
+            .sections
+            .iter()
+            .map(|section| match section {
+                ComponentSection::CoreModule(bytes) => bytes.len() + 8,
+                ComponentSection::Custom { name, payload } => name.len() + payload.len() + 16,
+                _ => 64,
+            })
+            .sum();
+        let mut out = Vec::with_capacity(estimated_payload.max(4096));
         out.extend_from_slice(&COMPONENT_MAGIC);
         out.extend_from_slice(&COMPONENT_VERSION);
+
+        let mut section_scratch = Vec::new();
 
         for sec in &self.sections {
             match sec {
                 ComponentSection::Custom { name, payload } => {
-                    let mut buf = Vec::new();
-                    encode_name(&mut buf, name);
-                    buf.extend_from_slice(payload);
-                    encode_section(&mut out, ComponentSectionId::Custom as u8, &buf);
+                    let name_len = name.len() as u32;
+                    let section_payload_len =
+                        uleb128_u32_len(name_len) + name.len() + payload.len();
+                    out.push(ComponentSectionId::Custom as u8);
+                    encode_u32(&mut out, section_payload_len as u32);
+                    encode_name(&mut out, name);
+                    out.extend_from_slice(payload);
                 }
                 ComponentSection::CoreModule(bytes) => {
                     encode_section(&mut out, ComponentSectionId::CoreModule as u8, bytes);
                 }
                 ComponentSection::CoreInstance(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::CoreInstance as u8, &buf);
+                    encode_section(
+                        &mut out,
+                        ComponentSectionId::CoreInstance as u8,
+                        &section_scratch,
+                    );
                 }
                 ComponentSection::CoreType(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        buf.extend_from_slice(item);
+                        section_scratch.extend_from_slice(item);
                     }
-                    encode_section(&mut out, ComponentSectionId::CoreType as u8, &buf);
+                    encode_section(
+                        &mut out,
+                        ComponentSectionId::CoreType as u8,
+                        &section_scratch,
+                    );
                 }
                 ComponentSection::ComponentInstance(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::ComponentInstance as u8, &buf);
+                    encode_section(
+                        &mut out,
+                        ComponentSectionId::ComponentInstance as u8,
+                        &section_scratch,
+                    );
                 }
                 ComponentSection::Alias(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::Alias as u8, &buf);
+                    encode_section(&mut out, ComponentSectionId::Alias as u8, &section_scratch);
                 }
                 ComponentSection::ComponentType(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::ComponentType as u8, &buf);
+                    encode_section(
+                        &mut out,
+                        ComponentSectionId::ComponentType as u8,
+                        &section_scratch,
+                    );
                 }
                 ComponentSection::Canonical(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::Canonical as u8, &buf);
+                    encode_section(
+                        &mut out,
+                        ComponentSectionId::Canonical as u8,
+                        &section_scratch,
+                    );
                 }
                 ComponentSection::Import(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::Import as u8, &buf);
+                    encode_section(&mut out, ComponentSectionId::Import as u8, &section_scratch);
                 }
                 ComponentSection::Export(list) => {
-                    let mut buf = Vec::new();
-                    encode_u32(&mut buf, list.len() as u32);
+                    section_scratch.clear();
+                    encode_u32(&mut section_scratch, list.len() as u32);
                     for item in list {
-                        item.encode(&mut buf);
+                        item.encode(&mut section_scratch);
                     }
-                    encode_section(&mut out, ComponentSectionId::Export as u8, &buf);
+                    encode_section(&mut out, ComponentSectionId::Export as u8, &section_scratch);
                 }
             }
         }
         out
+    }
+}
+
+#[inline]
+fn uleb128_u32_len(mut value: u32) -> usize {
+    let mut byte_count = 1usize;
+    while value >= 0x80 {
+        value >>= 7;
+        byte_count += 1;
+    }
+    byte_count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::codec::{
+        DefinedFunction, Export, FuncType, Instruction, Limits, MemoryType, ValType, WasmModule,
+    };
+    use crate::wasm::validate::component_validator::{
+        ComponentValidationContract, validate_wasm_component_binary,
+    };
+
+    #[test]
+    fn component_builder_encode_validates_with_core_module_lift_export_and_custom_section() {
+        let mut core = WasmModule::default();
+        let sig = core.intern_type(FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        });
+        core.memories.push(MemoryType {
+            limits: Limits {
+                min: 1,
+                max: None,
+                is_memory64: false,
+                is_shared: false,
+            },
+        });
+        core.functions.push(DefinedFunction {
+            type_idx: sig,
+            name: None,
+            locals: Vec::new(),
+            body: vec![Instruction::LocalGet(0)],
+        });
+        core.exports.push(Export {
+            name: "memory".to_string(),
+            kind: ExportKind::Memory,
+            index: 0,
+        });
+        core.exports.push(Export {
+            name: "echo".to_string(),
+            kind: ExportKind::Func,
+            index: 0,
+        });
+
+        let mut comp = ComponentBuilder::new();
+        let mod_idx = comp.push_core_module(core.encode());
+        assert_eq!(mod_idx, 0);
+        let inst_idx = comp.push_core_instance(CoreInstanceDef::Instantiate {
+            module_idx: mod_idx,
+            args: Vec::new(),
+        });
+        assert_eq!(inst_idx, 0);
+        let mem_idx = comp.push_alias(ComponentAlias {
+            sort: ComponentSort::Core(CoreSort::Memory),
+            target: AliasTarget::CoreExport {
+                instance: inst_idx,
+                name: "memory".to_string(),
+            },
+        });
+        let core_fn_idx = comp.push_alias(ComponentAlias {
+            sort: ComponentSort::Core(CoreSort::Func),
+            target: AliasTarget::CoreExport {
+                instance: inst_idx,
+                name: "echo".to_string(),
+            },
+        });
+        let comp_fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
+            params: vec![(
+                "x".to_string(),
+                ComponentValType::Primitive(ComponentPrimType::U32),
+            )],
+            result: Some(ComponentValType::Primitive(ComponentPrimType::U32)),
+        }));
+        let lifted_fn_idx = comp.push_canonical(CanonicalDef::Lift {
+            core_func_idx: core_fn_idx,
+            opts: vec![CanonOpt::Memory(mem_idx)],
+            type_idx: comp_fn_ty,
+        });
+        let exported_fn_idx = comp.push_export(ComponentExportDef {
+            name: ExternName::kebab("echo"),
+            sort: ComponentSort::Func,
+            idx: lifted_fn_idx,
+            ty: None,
+        });
+        assert_eq!(exported_fn_idx, 1);
+        comp.push_custom("meta", vec![0xCA, 0xFE]);
+
+        let bytes = comp.encode();
+        assert_eq!(&bytes[0..4], &COMPONENT_MAGIC);
+        assert_eq!(&bytes[4..8], &COMPONENT_VERSION);
+        validate_wasm_component_binary(&bytes, &ComponentValidationContract::default())
+            .expect("encoded component binary must validate");
+
+        let expected_tail: &[u8] = &[
+            ComponentSectionId::Custom as u8,
+            1 + 4 + 2,
+            4,
+            b'm',
+            b'e',
+            b't',
+            b'a',
+            0xCA,
+            0xFE,
+        ];
+        assert!(bytes.ends_with(expected_tail));
     }
 }
