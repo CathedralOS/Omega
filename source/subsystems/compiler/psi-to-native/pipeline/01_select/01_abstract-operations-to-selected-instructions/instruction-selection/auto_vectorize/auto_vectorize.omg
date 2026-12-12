@@ -1,0 +1,655 @@
+/*
+auto_vectorize.omg:
+1:1 Omega port of the core proof-driven auto-vectorizer analysis in
+`instruction-selection/src/instruction_selection/selection/transport/auto_vectorize.rs`:
+- `ElementDomain` (lanes = 16 / elem_size, index shift = log2(elem_size))
+- `VectorBinaryOp` classification across all 17 u8/i16/u32/i32/f32 SIMD ops
+- `match_header_branch` (CompareI64 + U64LessThan / U64GreaterOrEqual / U64GreaterThan)
+- `proves_stage03_disjointness` (exclusive/owned or mutable-view written place
+  strictly distinct from every declared structural parameter or local read place)
+- O(1) `build_unique_predecessors` + `trace_linear_loop_chain` (branch-free single-pred
+  Jump chain up to `MAX_CHAIN_BLOCKS = 8`)
+- `analyze_vectorizable_body_summary`: domain consistency (int vs float32, uniform
+  element width), unit-stride IV update (`+1` in-place or via backedge binding),
+  single store, non-aliasing distinct base register + Stage-03 disjointness check.
+
+Zero `terminates?`: every loop carries a proved `terminates by` bound.
+*/
+
+public const DOMAIN_INT: u8 = 0u8;
+public const DOMAIN_FLOAT32: u8 = 1u8;
+
+// VectorBinaryOp tags (17 supported 128-bit elementwise operations).
+public const VEC_OP_NONE: u8 = 0u8;
+public const VEC_OP_ADD_U8X16: u8 = 1u8;
+public const VEC_OP_SUB_U8X16: u8 = 2u8;
+public const VEC_OP_BIT_AND_U8X16: u8 = 3u8;
+public const VEC_OP_BIT_OR_U8X16: u8 = 4u8;
+public const VEC_OP_BIT_XOR_U8X16: u8 = 5u8;
+public const VEC_OP_ADD_I16X8: u8 = 6u8;
+public const VEC_OP_SUB_I16X8: u8 = 7u8;
+public const VEC_OP_MUL_I16X8: u8 = 8u8;
+public const VEC_OP_ADD_U32X4: u8 = 9u8;
+public const VEC_OP_SUB_I32X4: u8 = 10u8;
+public const VEC_OP_MUL_I32X4: u8 = 11u8;
+public const VEC_OP_BIT_AND_U32X4: u8 = 12u8;
+public const VEC_OP_BIT_OR_U32X4: u8 = 13u8;
+public const VEC_OP_BIT_XOR_U32X4: u8 = 14u8;
+public const VEC_OP_ADD_F32X4: u8 = 15u8;
+public const VEC_OP_SUB_F32X4: u8 = 16u8;
+public const VEC_OP_MUL_F32X4: u8 = 17u8;
+
+// Scalar op input tags for elementwise classification.
+public const SCALAR_OP_ADD: u8 = 1u8;
+public const SCALAR_OP_SUB: u8 = 2u8;
+public const SCALAR_OP_MUL: u8 = 3u8;
+public const SCALAR_OP_BIT_AND: u8 = 4u8;
+public const SCALAR_OP_BIT_OR: u8 = 5u8;
+public const SCALAR_OP_BIT_XOR: u8 = 6u8;
+public const SCALAR_OP_F32_ADD: u8 = 7u8;
+public const SCALAR_OP_F32_SUB: u8 = 8u8;
+public const SCALAR_OP_F32_MUL: u8 = 9u8;
+
+// Header terminator kinds.
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_BRANCH_U64_LT: u8 = 2u8;
+public const TERM_BRANCH_U64_GE: u8 = 3u8;
+public const TERM_BRANCH_U64_GT: u8 = 4u8;
+
+// Structural parameter access & view-shape tags for Stage-03 disjointness proof.
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 2u8;
+public const ACCESS_OWNED: u8 = 3u8;
+
+public const VIEW_NONE: u8 = 0u8;
+public const VIEW_MUTABLE_OR_WRITE_ONLY: u8 = 1u8;
+
+// Block predecessor lattice (`BlockPredecessor`).
+public const PRED_NONE: u8 = 0u8;
+public const PRED_SINGLE: u8 = 1u8;
+public const PRED_MULTIPLE: u8 = 2u8;
+
+public const MAX_CHAIN_BLOCKS: u64 = 8u64;
+
+public data ElementDomainInfo [copy] {
+    valid: bool;
+    domain_kind: u8;
+    elem_size: u8;
+    vector_lanes: u64;
+    index_shift: u8;
+}
+
+public data HeaderBranchMatch [copy] {
+    matched: bool;
+    iv_register: u32;
+    limit_register: u32;
+    body_block: u64;
+    exit_block: u64;
+}
+
+public data StructuralParamDesc [copy] {
+    place_id: u32;
+    access: u8;
+    view_access_kind: u8;
+}
+
+public data BlockPredEntry [copy] {
+    state: u8;
+    pred_block: u64;
+}
+
+public data CfgBlockSummary [copy] {
+    term_kind: u8;
+    succ0: u64;
+    succ1: u64;
+}
+
+public data LoopChainResult [copy] {
+    ok: bool;
+    block_count: u64;
+}
+
+public data AutoVecPolicyInput [copy] {
+    elem_size: u8;
+    saw_int_op: bool;
+    saw_float_op: bool;
+    has_binary_op: bool;
+    iv_updated_in_place: bool;
+    has_single_store: bool;
+    dst_base_register: u32;
+    dst_place_id: u32;
+}
+
+public data AutoVecPolicyResult [copy] {
+    admitted: bool;
+    domain: ElementDomainInfo;
+}
+
+public machine element_domain_info(
+    domain_kind: u8,
+    elem_size: u8
+) -> ElementDomainInfo {
+    let invalid: ElementDomainInfo = ElementDomainInfo {
+        valid: false,
+        domain_kind: DOMAIN_INT,
+        elem_size: 0u8,
+        vector_lanes: 0u64,
+        index_shift: 0u8
+    };
+    match domain_kind == DOMAIN_FLOAT32 {
+        true ->
+            match elem_size == 4u8 {
+                true -> ElementDomainInfo {
+                        valid: true,
+                        domain_kind: DOMAIN_FLOAT32,
+                        elem_size: 4u8,
+                        vector_lanes: 4u64,
+                        index_shift: 2u8
+                    },
+                false -> invalid
+            },
+        false ->
+            match elem_size == 1u8 {
+                true -> ElementDomainInfo {
+                        valid: true,
+                        domain_kind: DOMAIN_INT,
+                        elem_size: 1u8,
+                        vector_lanes: 16u64,
+                        index_shift: 0u8
+                    },
+                false ->
+                    match elem_size == 2u8 {
+                        true -> ElementDomainInfo {
+                                valid: true,
+                                domain_kind: DOMAIN_INT,
+                                elem_size: 2u8,
+                                vector_lanes: 8u64,
+                                index_shift: 1u8
+                            },
+                        false ->
+                            match elem_size == 4u8 {
+                                true -> ElementDomainInfo {
+                                        valid: true,
+                                        domain_kind: DOMAIN_INT,
+                                        elem_size: 4u8,
+                                        vector_lanes: 4u64,
+                                        index_shift: 2u8
+                                    },
+                                false -> invalid
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_vector_binary_op(
+    scalar_op: u8,
+    elem_size: u8
+) -> u8 {
+    match scalar_op == SCALAR_OP_ADD {
+        true ->
+            match elem_size == 1u8 {
+                true -> VEC_OP_ADD_U8X16,
+                _ ->
+                    match elem_size == 2u8 {
+                        true -> VEC_OP_ADD_I16X8,
+                        _ ->
+                            match elem_size == 4u8 {
+                                true -> VEC_OP_ADD_U32X4,
+                                _ -> VEC_OP_NONE
+                            }
+                    }
+            },
+        _ ->
+            match scalar_op == SCALAR_OP_SUB {
+                true ->
+                    match elem_size == 1u8 {
+                        true -> VEC_OP_SUB_U8X16,
+                        _ ->
+                            match elem_size == 2u8 {
+                                true -> VEC_OP_SUB_I16X8,
+                                _ ->
+                                    match elem_size == 4u8 {
+                                        true -> VEC_OP_SUB_I32X4,
+                                        _ -> VEC_OP_NONE
+                                    }
+                            }
+                    },
+                _ ->
+                    match scalar_op == SCALAR_OP_MUL {
+                        true ->
+                            match elem_size == 2u8 {
+                                true -> VEC_OP_MUL_I16X8,
+                                _ ->
+                                    match elem_size == 4u8 {
+                                        true -> VEC_OP_MUL_I32X4,
+                                        _ -> VEC_OP_NONE
+                                    }
+                            },
+                        _ ->
+                            match scalar_op == SCALAR_OP_BIT_AND {
+                                true ->
+                                    match elem_size == 1u8 || elem_size == 2u8 {
+                                        true -> VEC_OP_BIT_AND_U8X16,
+                                        _ ->
+                                            match elem_size == 4u8 {
+                                                true -> VEC_OP_BIT_AND_U32X4,
+                                                _ -> VEC_OP_NONE
+                                            }
+                                    },
+                                _ ->
+                                    match scalar_op == SCALAR_OP_BIT_OR {
+                                        true ->
+                                            match elem_size == 1u8 || elem_size == 2u8 {
+                                                true -> VEC_OP_BIT_OR_U8X16,
+                                                _ ->
+                                                    match elem_size == 4u8 {
+                                                        true -> VEC_OP_BIT_OR_U32X4,
+                                                        _ -> VEC_OP_NONE
+                                                    }
+                                            },
+                                        _ ->
+                                            match scalar_op == SCALAR_OP_BIT_XOR {
+                                                true ->
+                                                    match elem_size == 1u8 || elem_size == 2u8 {
+                                                        true -> VEC_OP_BIT_XOR_U8X16,
+                                                        _ ->
+                                                            match elem_size == 4u8 {
+                                                                true -> VEC_OP_BIT_XOR_U32X4,
+                                                                _ -> VEC_OP_NONE
+                                                            }
+                                                    },
+                                                _ ->
+                                                    match elem_size == 4u8 && scalar_op == SCALAR_OP_F32_ADD {
+                                                        true -> VEC_OP_ADD_F32X4,
+                                                        _ ->
+                                                            match elem_size == 4u8 && scalar_op == SCALAR_OP_F32_SUB {
+                                                                true -> VEC_OP_SUB_F32X4,
+                                                                _ ->
+                                                                    match elem_size == 4u8 && scalar_op == SCALAR_OP_F32_MUL {
+                                                                        true -> VEC_OP_MUL_F32X4,
+                                                                        _ -> VEC_OP_NONE
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `match_header_branch`.
+public machine match_header_branch(
+    last_is_compare_i64: bool,
+    cmp_lhs: u32,
+    cmp_rhs: u32,
+    term_kind: u8,
+    taken_block: u64,
+    fallthrough_block: u64
+) -> HeaderBranchMatch {
+    let none: HeaderBranchMatch = HeaderBranchMatch {
+        matched: false,
+        iv_register: 0u32,
+        limit_register: 0u32,
+        body_block: 0u64,
+        exit_block: 0u64
+    };
+    match last_is_compare_i64 && cmp_lhs != cmp_rhs {
+        false -> none,
+        true ->
+            match term_kind == TERM_BRANCH_U64_LT {
+                true ->
+                    HeaderBranchMatch {
+                        matched: true,
+                        iv_register: cmp_lhs,
+                        limit_register: cmp_rhs,
+                        body_block: taken_block,
+                        exit_block: fallthrough_block
+                    },
+                false ->
+                    match term_kind == TERM_BRANCH_U64_GE {
+                        true ->
+                            HeaderBranchMatch {
+                                matched: true,
+                                iv_register: cmp_lhs,
+                                limit_register: cmp_rhs,
+                                body_block: fallthrough_block,
+                                exit_block: taken_block
+                            },
+                        false ->
+                            match term_kind == TERM_BRANCH_U64_GT {
+                                true ->
+                                    HeaderBranchMatch {
+                                        matched: true,
+                                        iv_register: cmp_rhs,
+                                        limit_register: cmp_lhs,
+                                        body_block: taken_block,
+                                        exit_block: fallthrough_block
+                                    },
+                                false -> none
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `proves_stage03_disjointness`.
+public machine proves_stage03_disjointness(
+    has_structural_contract: bool,
+    parameters: @[StructuralParamDesc],
+    local_places: @[u32],
+    dst_place: u32,
+    src_places: @[u32]
+) -> bool {
+    match has_structural_contract && src_places.length > 0u64 {
+        false -> false,
+        true ->
+            match contains_u32(src_places, dst_place, 0u64) {
+                true -> false,
+                false ->
+                    match dst_param_is_exclusive(parameters, dst_place, 0u64) {
+                        false -> false,
+                        true -> all_sources_declared(parameters, local_places, src_places, 0u64)
+                    }
+            }
+    }
+
+    machine contains_u32(
+        items: @[u32],
+        target: u32,
+        item_index: u64
+    ) -> bool
+        requires item_index <= items.length
+        terminates by items.length - item_index
+    {
+        transition item_index < items.length {
+            false -> false,
+            true ->
+                match items[item_index] == target {
+                    true -> true,
+                    false -> contains_u32(items, target, item_index + 1u64)
+                }
+        }
+    }
+
+    machine dst_param_is_exclusive(
+        params: @[StructuralParamDesc],
+        target_place: u32,
+        param_index: u64
+    ) -> bool
+        requires param_index <= params.length
+        terminates by params.length - param_index
+    {
+        transition param_index < params.length {
+            false -> false,
+            true -> {
+                let param: StructuralParamDesc = params[param_index];
+                match param.place_id == target_place {
+                    false -> dst_param_is_exclusive(params, target_place, param_index + 1u64),
+                    true ->
+                        param.access == ACCESS_MUTABLE_BORROW || param.access == ACCESS_WRITE_ONLY_BORROW || param.access == ACCESS_OWNED || param.view_access_kind == VIEW_MUTABLE_OR_WRITE_ONLY
+                }
+            }
+        }
+    }
+
+    machine is_declared_param(
+        params: @[StructuralParamDesc],
+        target_place: u32,
+        param_index: u64
+    ) -> bool
+        requires param_index <= params.length
+        terminates by params.length - param_index
+    {
+        transition param_index < params.length {
+            false -> false,
+            true ->
+                match params[param_index].place_id == target_place {
+                    true -> true,
+                    false -> is_declared_param(params, target_place, param_index + 1u64)
+                }
+        }
+    }
+
+    machine all_sources_declared(
+        params: @[StructuralParamDesc],
+        locals: @[u32],
+        sources: @[u32],
+        src_index: u64
+    ) -> bool
+        requires src_index <= sources.length
+        terminates by sources.length - src_index
+    {
+        transition src_index < sources.length {
+            false -> true,
+            true -> {
+                let src_place: u32 = sources[src_index];
+                match is_declared_param(params, src_place, 0u64) || contains_u32(locals, src_place, 0u64) {
+                    false -> false,
+                    true -> all_sources_declared(params, locals, sources, src_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine record_predecessor_edge(
+    preds: @mutable [BlockPredEntry],
+    source_block: u64,
+    target_block: u64
+) {
+    transition target_block < preds.length {
+        false -> {
+        },
+        true -> {
+            let entry: BlockPredEntry = preds[target_block];
+            match entry.state == PRED_NONE {
+                true -> {
+                    preds[target_block] = BlockPredEntry { state: PRED_SINGLE, pred_block: source_block };
+                },
+                false ->
+                    match entry.state == PRED_SINGLE && entry.pred_block == source_block {
+                        true -> {
+                        },
+                        false -> {
+                            preds[target_block] = BlockPredEntry { state: PRED_MULTIPLE, pred_block: 0u64 };
+                        }
+                    }
+            };
+        }
+    }
+}
+
+// Mirrors `build_unique_predecessors`: O(B) single-pass predecessor summary.
+public machine build_unique_predecessors(
+    blocks: @[CfgBlockSummary],
+    out_preds: @mutable [BlockPredEntry]
+)
+    requires
+    blocks.length <= out_preds.length
+{
+    clear_preds(out_preds, blocks.length, 0u64);
+    fill_preds(blocks, out_preds, 0u64);
+
+    machine clear_preds(
+        preds: @mutable [BlockPredEntry],
+        limit: u64,
+        block_index: u64
+    )
+        requires limit <= preds.length && block_index <= limit
+        terminates by limit - block_index
+    {
+        transition block_index < limit {
+            false -> {
+            },
+            true -> {
+                preds[block_index] = BlockPredEntry { state: PRED_NONE, pred_block: 0u64 };
+                clear_preds(preds, limit, block_index + 1u64)
+            }
+        }
+    }
+
+    machine fill_preds(
+        blocks: @[CfgBlockSummary],
+        preds: @mutable [BlockPredEntry],
+        block_index: u64
+    )
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition block_index < blocks.length {
+            false -> {
+            },
+            true -> {
+                let blk: CfgBlockSummary = blocks[block_index];
+                match blk.term_kind == TERM_JUMP {
+                    true -> {
+                        record_predecessor_edge(preds, block_index, blk.succ0);
+                    },
+                    false ->
+                        match blk.term_kind == TERM_BRANCH_U64_LT || blk.term_kind == TERM_BRANCH_U64_GE || blk.term_kind == TERM_BRANCH_U64_GT {
+                            true -> {
+                                record_predecessor_edge(preds, block_index, blk.succ0);
+                                record_predecessor_edge(preds, block_index, blk.succ1);
+                            },
+                            false -> {
+                            }
+                        }
+                };
+                fill_preds(blocks, preds, block_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the linear single-predecessor Jump chain walk in `analyze_loop_at_header`.
+public machine trace_linear_loop_chain(
+    blocks: @[CfgBlockSummary],
+    preds: @[BlockPredEntry],
+    header_block: u64,
+    first_body_block: u64,
+    out_chain: @mutable [u64]
+) -> LoopChainResult
+    requires out_chain.length >= MAX_CHAIN_BLOCKS
+{
+    walk(blocks, preds, header_block, first_body_block, header_block, out_chain, 0u64)
+
+    machine chain_contains(
+        chain: @[u64],
+        count: u64,
+        target: u64,
+        slot_index: u64
+    ) -> bool
+        requires count <= chain.length && slot_index <= count
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> false,
+            true ->
+                match chain[slot_index] == target {
+                    true -> true,
+                    false -> chain_contains(chain, count, target, slot_index + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        blocks: @[CfgBlockSummary],
+        preds: @[BlockPredEntry],
+        header: u64,
+        cur_block: u64,
+        prev_block: u64,
+        chain: @mutable [u64],
+        count: u64
+    ) -> LoopChainResult
+        requires chain.length >= MAX_CHAIN_BLOCKS && count <= MAX_CHAIN_BLOCKS
+        terminates by MAX_CHAIN_BLOCKS - count
+    {
+        match cur_block == header {
+            true -> LoopChainResult { ok: count > 0u64, block_count: count },
+            false -> {
+                transition count < MAX_CHAIN_BLOCKS && cur_block < blocks.length && cur_block < preds.length {
+                    false -> LoopChainResult { ok: false, block_count: 0u64 },
+                    true -> {
+                        let pred: BlockPredEntry = preds[cur_block];
+                        let blk: CfgBlockSummary = blocks[cur_block];
+                        let valid_step: bool = !chain_contains(@chain[..], count, cur_block, 0u64) && pred.state == PRED_SINGLE && pred.pred_block == prev_block
+                            && blk.term_kind == TERM_JUMP;
+                        match valid_step {
+                            false -> LoopChainResult { ok: false, block_count: 0u64 },
+                            true -> {
+                                chain[count] = cur_block;
+                                walk(blocks, preds, header, blk.succ0, cur_block, chain, count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the final admission decision in `analyze_loop_at_header`.
+public machine admit_vectorizable_loop_policy(
+    policy: AutoVecPolicyInput,
+    has_structural_contract: bool,
+    parameters: @[StructuralParamDesc],
+    local_places: @[u32],
+    load_base_registers: @[u32],
+    load_places: @[u32]
+) -> AutoVecPolicyResult {
+    let reject_domain: ElementDomainInfo = ElementDomainInfo {
+        valid: false,
+        domain_kind: DOMAIN_INT,
+        elem_size: 0u8,
+        vector_lanes: 0u64,
+        index_shift: 0u8
+    };
+    let reject: AutoVecPolicyResult = AutoVecPolicyResult { admitted: false, domain: reject_domain };
+    let basic_ok: bool = policy.iv_updated_in_place && policy.has_single_store && policy.has_binary_op && !(policy.saw_float_op && policy.saw_int_op);
+    match basic_ok {
+        false -> reject,
+        true -> {
+            let domain_kind: u8 = match policy.saw_float_op {
+                true -> DOMAIN_FLOAT32,
+                false -> DOMAIN_INT
+            };
+            let domain: ElementDomainInfo = element_domain_info(domain_kind, policy.elem_size);
+            match domain.valid {
+                false -> reject,
+                true -> {
+                    let bases_distinct: bool = !contains_reg(load_base_registers, policy.dst_base_register, 0u64);
+                    let disjoint: bool = proves_stage03_disjointness(has_structural_contract, parameters, local_places, policy.dst_place_id, load_places);
+                    match bases_distinct && disjoint {
+                        true -> AutoVecPolicyResult { admitted: true, domain: domain },
+                        false -> reject
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_reg(
+        regs: @[u32],
+        target: u32,
+        reg_index: u64
+    ) -> bool
+        requires reg_index <= regs.length
+        terminates by regs.length - reg_index
+    {
+        transition reg_index < regs.length {
+            false -> false,
+            true ->
+                match regs[reg_index] == target {
+                    true -> true,
+                    false -> contains_reg(regs, target, reg_index + 1u64)
+                }
+        }
+    }
+}

@@ -302,6 +302,39 @@ pub(crate) fn vectorize_scalar_loops(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockPredecessor {
+    None,
+    Single(SelectedBlockId),
+    Multiple,
+}
+
+fn build_unique_predecessors(function: &SelectedFunction) -> Vec<BlockPredecessor> {
+    let table_len = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut predecessors = vec![BlockPredecessor::None; table_len];
+    for block in &function.blocks {
+        for successor in terminator_successors(&block.terminator) {
+            if let Some(slot) = predecessors.get_mut(successor.block.0 as usize) {
+                *slot = match *slot {
+                    BlockPredecessor::None => BlockPredecessor::Single(block.id),
+                    BlockPredecessor::Single(existing) if existing == block.id => {
+                        BlockPredecessor::Single(existing)
+                    }
+                    BlockPredecessor::Single(_) | BlockPredecessor::Multiple => {
+                        BlockPredecessor::Multiple
+                    }
+                };
+            }
+        }
+    }
+    predecessors
+}
+
 fn vectorize_scalar_loops_with_policy(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
@@ -309,7 +342,7 @@ fn vectorize_scalar_loops_with_policy(
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    if !allow_opportunistic_vector_registers {
+    if !allow_opportunistic_vector_registers || structural.is_none() {
         return Ok(());
     }
     let Some(load128_key) = constraints.keys.packed_load_128 else {
@@ -327,10 +360,16 @@ fn vectorize_scalar_loops_with_policy(
     let vec128_class = load128_row.operands[1].class;
 
     let initial_block_count = function.blocks.len();
+    let mut unique_predecessors: Option<Vec<BlockPredecessor>> = None;
     let mut candidates = Vec::new();
     for block_idx in 0..initial_block_count {
-        if let Ok(candidate) = analyze_loop_at_header(function, structural, block_idx, constraints)
-        {
+        if let Ok(candidate) = analyze_loop_at_header(
+            function,
+            structural,
+            block_idx,
+            constraints,
+            &mut unique_predecessors,
+        ) {
             candidates.push(candidate);
         }
     }
@@ -537,6 +576,7 @@ fn analyze_loop_at_header(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     header_idx: usize,
     constraints: &SelectedSelectionConstraints,
+    unique_predecessors: &mut Option<Vec<BlockPredecessor>>,
 ) -> Result<VectorizableLoop, &'static str> {
     let header = &function.blocks[header_idx];
     let SelectedBlockOrigin::Source(header_src_block) = header.origin else {
@@ -555,43 +595,81 @@ fn analyze_loop_at_header(
         }
     }
 
+    let predecessors =
+        unique_predecessors.get_or_insert_with(|| build_unique_predecessors(function));
+
     // Walk a linear, branch-free chain of loop body blocks from `body_edge.block`
     // back to `header.id` (handles both single-block loops and element-view
     // `body1 -> EdgeTransfer -> body2 -> EdgeTransfer -> header` chains).
-    let mut loop_blocks: Vec<SelectedBlockId> = Vec::new();
+    const MAX_CHAIN_BLOCKS: usize = 8;
+    let mut loop_blocks = [SelectedBlockId(0); MAX_CHAIN_BLOCKS];
+    let mut loop_block_count = 0usize;
     let mut cur_id = body_edge.block;
     let mut prev_id = header.id;
-    const MAX_CHAIN_BLOCKS: usize = 8;
     loop {
         if cur_id == header.id {
             break;
         }
-        if loop_blocks.len() >= MAX_CHAIN_BLOCKS || loop_blocks.contains(&cur_id) {
+        if loop_block_count >= MAX_CHAIN_BLOCKS || loop_blocks[..loop_block_count].contains(&cur_id)
+        {
             return Err("chain_too_long_or_cycle");
         }
-        // Verify `cur_id` has a single predecessor (`prev_id`).
-        for block in function.blocks.iter() {
-            for succ in terminator_successors(&block.terminator) {
-                if succ.block == cur_id && block.id != prev_id {
-                    return Err("chain_multi_pred");
-                }
-            }
+        // Verify `cur_id` has a single predecessor (`prev_id`) in O(1).
+        if predecessors.get(cur_id.0 as usize).copied() != Some(BlockPredecessor::Single(prev_id)) {
+            return Err("chain_multi_pred");
         }
         let blk = function.block(cur_id).ok_or("missing_block")?;
         let next_id = match &blk.terminator {
             SelectedTerminator::Jump { successor, .. } => successor.block,
             _ => return Err("chain_non_jump"),
         };
-        loop_blocks.push(cur_id);
+        loop_blocks[loop_block_count] = cur_id;
+        loop_block_count += 1;
         prev_id = cur_id;
         cur_id = next_id;
     }
-    if loop_blocks.is_empty() {
+    if loop_block_count == 0 {
         return Err("empty_chain");
+    }
+    let loop_blocks = &loop_blocks[..loop_block_count];
+
+    // Collect instructions across the linear loop body chain first and require at
+    // least one unit-stride 1/2/4-byte store before allocating full vreg tables.
+    let total_body_insts: usize = loop_blocks
+        .iter()
+        .filter_map(|&block_id| {
+            function
+                .block(block_id)
+                .map(|block| block.instructions.len())
+        })
+        .sum();
+    let mut body_insts: Vec<&SelectedInstruction> = Vec::with_capacity(total_body_insts);
+    let mut has_unit_stride_store = false;
+    for &bid in loop_blocks {
+        let block = function.block(bid).ok_or("missing_body_blk")?;
+        for inst in &block.instructions {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 1 | 2 | 4,
+                } | SelectedInstructionKind::StoreIndexed {
+                    byte_offset: 0,
+                    byte_size: 1 | 2 | 4,
+                    ..
+                }
+            ) {
+                has_unit_stride_store = true;
+            }
+            body_insts.push(inst);
+        }
+    }
+    if !has_unit_stride_store {
+        return Err("no_store");
     }
 
     let mut loop_block_set = BlockSet::new(function.blocks.len());
-    for &bid in &loop_blocks {
+    for &bid in loop_blocks {
         loop_block_set.insert(bid);
     }
 
@@ -601,7 +679,7 @@ fn analyze_loop_at_header(
     // - NO register defined inside the loop (other than `iv`) is used outside the loop.
     let vreg_len = function.virtual_registers.len();
     let mut loop_defs = VregSet::new(vreg_len);
-    for &bid in &loop_blocks {
+    for &bid in loop_blocks {
         let blk = function.block(bid).ok_or("missing_loop_block")?;
         for inst in &blk.instructions {
             for def in inst.vreg_defs() {
@@ -616,6 +694,10 @@ fn analyze_loop_at_header(
             return Err("term_defs");
         }
     }
+
+    // Single pass over non-loop blocks: verify no loop-defined register escapes
+    // and record local stack slots referenced outside the loop.
+    let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
     for block in function.blocks.iter() {
         if loop_block_set.contains(&block.id) {
             continue;
@@ -626,23 +708,6 @@ fn analyze_loop_at_header(
                     return Err("loop_def_live_out");
                 }
             }
-        }
-        let term = terminator_instruction(&block.terminator);
-        for used in term.vreg_uses() {
-            if used != iv && loop_defs.contains(&used) {
-                return Err("loop_def_live_out_term");
-            }
-        }
-    }
-
-    // Identify loop-local dead stack slots (referenced ONLY inside `loop_block_set`,
-    // never referenced in any block outside the loop).
-    let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
-    for block in function.blocks.iter() {
-        if loop_block_set.contains(&block.id) {
-            continue;
-        }
-        for inst in &block.instructions {
             if let Some(slot_ref) = inst.kind.slot_ref() {
                 match slot_ref {
                     selected_instructions::InstructionSlotRef::Frame(access) => {
@@ -660,20 +725,14 @@ fn analyze_loop_at_header(
                 }
             }
         }
+        let term = terminator_instruction(&block.terminator);
+        for used in term.vreg_uses() {
+            if used != iv && loop_defs.contains(&used) {
+                return Err("loop_def_live_out_term");
+            }
+        }
     }
 
-    // Collect instructions across the entire linear loop body chain in execution order,
-    // and inspect the backedge `Jump` bindings into `header`.
-    let mut body_insts: Vec<&SelectedInstruction> = Vec::new();
-    for &bid in &loop_blocks {
-        body_insts.extend(
-            function
-                .block(bid)
-                .ok_or("missing_body_blk")?
-                .instructions
-                .iter(),
-        );
-    }
     let backedge_bindings = match &function
         .block(*loop_blocks.last().ok_or("empty_chain")?)
         .ok_or("missing_backedge_blk")?
