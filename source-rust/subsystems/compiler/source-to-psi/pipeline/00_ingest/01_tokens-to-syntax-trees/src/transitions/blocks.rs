@@ -28,15 +28,28 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         (expressions, rest)
     };
 
+    const INLINE_CAPTURE_CAPACITY: usize = 4;
+    type SubjectCapture = arena::Handle<syntax_trees::expression::MatchSubjectCapture>;
     let subjects_span = (!subjects.is_empty()).then(|| input.source_span_until(after_subjects));
-    let captures = subjects
-        .iter()
-        .map(|&subject| syntax_trees.expressions.insert_transition_subject(subject))
-        .collect::<Vec<_>>();
+    let mut inline_captures = [SubjectCapture::invalid(); INLINE_CAPTURE_CAPACITY];
+    let mut overflow_captures: Vec<SubjectCapture> = Vec::new();
+    let captures: &[SubjectCapture] = if subjects.len() <= INLINE_CAPTURE_CAPACITY {
+        for (slot_index, &subject) in subjects.iter().enumerate() {
+            inline_captures[slot_index] =
+                syntax_trees.expressions.insert_transition_subject(subject);
+        }
+        &inline_captures[..subjects.len()]
+    } else {
+        overflow_captures.reserve(subjects.len());
+        for &subject in &subjects {
+            overflow_captures.push(syntax_trees.expressions.insert_transition_subject(subject));
+        }
+        &overflow_captures
+    };
     let mut input = after_subjects.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut arms = Vec::new();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, &captures)?;
+        let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, captures)?;
         let source_span = rest
             .first_source_span()
             .expect("recognized transition arrow has a source token");
@@ -103,7 +116,11 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         ));
     }
     let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    let subjects = syntax_trees.statements.insert_expression_handles(subjects);
+    let subjects = if subjects.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees.statements.insert_expression_handles(subjects)
+    };
     let dispatch = syntax_trees.statements.insert_dispatch(TableDispatch {
         subjects,
         subjects_span,
