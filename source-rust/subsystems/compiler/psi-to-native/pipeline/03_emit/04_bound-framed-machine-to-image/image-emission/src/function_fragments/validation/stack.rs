@@ -25,66 +25,74 @@ pub(super) fn validate(
         Architecture::X86_64 => 8u64,
         Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => 0,
     };
+    let alignment_u64 = u64::from(alignment);
+    let non_tail_live = frame_bytes.checked_add(return_bytes);
+    let non_tail_aligned = non_tail_live.is_some_and(|live| {
+        if alignment_u64.is_power_of_two() {
+            (live & (alignment_u64 - 1)) == 0
+        } else {
+            live.is_multiple_of(alignment_u64)
+        }
+    });
     let mut peak = frame_bytes
         .checked_add(u64::from(temporary_bytes))
         .ok_or(Error::Overflow)?;
     let mut decomposition_ok = true;
-    let edges = unit_call_stacks
-        .iter()
-        .map(|row| {
-            (
-                row.owner,
-                row.target,
-                row.text_offset,
-                row.caller_live_bytes,
-                Some((row.active_frame_bytes, row.transient_bytes)),
-            )
-        })
-        .chain(scalar_call_stacks.iter().map(|row| {
-            (
-                row.owner,
-                row.target,
-                row.text_offset,
-                row.caller_live_bytes,
-                None,
-            )
-        }));
-    for ((owner, target, text_offset, caller_live_bytes, decomposition), call) in edges.zip(calls) {
-        let expected_live = if call.tail_call {
-            0
+    let check_edge = |owner, target, text_offset, caller_live_bytes: u32, call: &CallStackEdge| {
+        let (expected_live, aligned) = if call.tail_call {
+            (0u64, true)
         } else {
             if !contains_call {
                 return Err(Error::Mismatch(
                     "shared call prefix differs from its validated frame and call",
                 ));
             }
-            frame_bytes
-                .checked_add(return_bytes)
-                .ok_or(Error::Overflow)?
+            (non_tail_live.ok_or(Error::Overflow)?, non_tail_aligned)
         };
         if owner != call.owner
             || target != call.callee
             || text_offset != host(call.section_offset)?
             || u64::from(caller_live_bytes) != expected_live
-            || !caller_live_bytes.is_multiple_of(u32::from(alignment))
+            || !aligned
         {
             return Err(Error::Mismatch(
                 "shared call prefix differs from its validated frame and call",
             ));
         }
-        if let Some((active_frame_bytes, transient_bytes)) = decomposition {
+        Ok(u64::from(caller_live_bytes))
+    };
+    if unit {
+        for (row, call) in unit_call_stacks.iter().zip(calls) {
+            let live = check_edge(
+                row.owner,
+                row.target,
+                row.text_offset,
+                row.caller_live_bytes,
+                call,
+            )?;
             let (expected_frame, expected_transient) = if call.tail_call {
                 (0, 0)
             } else {
                 (frame_bytes, return_bytes)
             };
-            if u64::from(active_frame_bytes) != expected_frame
-                || u64::from(transient_bytes) != expected_transient
+            if u64::from(row.active_frame_bytes) != expected_frame
+                || u64::from(row.transient_bytes) != expected_transient
             {
                 decomposition_ok = false;
             }
+            peak = peak.max(live);
         }
-        peak = peak.max(u64::from(caller_live_bytes));
+    } else {
+        for (row, call) in scalar_call_stacks.iter().zip(calls) {
+            let live = check_edge(
+                row.owner,
+                row.target,
+                row.text_offset,
+                row.caller_live_bytes,
+                call,
+            )?;
+            peak = peak.max(live);
+        }
     }
     if !decomposition_ok {
         return Err(Error::Mismatch("shared call frame decomposition changed"));
