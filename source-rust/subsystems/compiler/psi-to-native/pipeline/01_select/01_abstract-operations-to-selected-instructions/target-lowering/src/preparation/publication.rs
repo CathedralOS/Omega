@@ -25,7 +25,6 @@ pub fn capture_source_publication(
     let escape_facts = analyze_shared_borrow_escapes(plan);
     let mut functions = Vec::with_capacity(plan.functions.len());
     for function in &plan.functions {
-        let constants = scalar_constant_definitions(function);
         let count = function
             .blocks
             .iter()
@@ -36,13 +35,18 @@ pub fn capture_source_publication(
         let operation_count = u32::try_from(count)
             .map_err(|_| "publication operation count exceeds its wire range")?;
         let mut sites = Vec::with_capacity(count);
-        let constant_aggregates = constant_aggregate_literals(
-            plan,
-            function,
-            layouts.as_ref(),
-            constants.as_ref(),
-            &escape_facts,
-        );
+        let constant_aggregates = if has_poolable_aggregate_candidates(function) {
+            let constants = scalar_constant_definitions(function);
+            constant_aggregate_literals(
+                plan,
+                function,
+                layouts.as_ref(),
+                constants.as_ref(),
+                &escape_facts,
+            )
+        } else {
+            DenseIdMap::new()
+        };
         let mut byte_literals = Vec::new();
         let mut call_targets = Vec::new();
         for (ordinal, operation) in function.operations().enumerate() {
@@ -80,7 +84,8 @@ pub fn capture_source_publication(
                     alignment: 1,
                     bytes: Arc::from(bytes.as_slice()),
                 });
-            } else if let Some(psi_operation) = operation.psi_operation()
+            } else if !constant_aggregates.is_empty()
+                && let Some(psi_operation) = operation.psi_operation()
                 && let Some(literal) = constant_aggregates.get(&psi_operation)
             {
                 byte_literals.push(literal.clone());
@@ -94,12 +99,18 @@ pub fn capture_source_publication(
                 call_targets.push((*psi_operation, *callee));
             }
         }
-        sites.sort_unstable_by_key(|row| row.0);
-        // A conditional or case dispatch may repeat one edge within that same
-        // source operation. Reusing it at another ordinal remains an error.
-        sites.dedup();
-        byte_literals.sort_unstable_by_key(|row| row.operation);
-        call_targets.sort_unstable_by_key(|row| row.0);
+        if sites.len() > 1 {
+            sites.sort_unstable_by_key(|row| row.0);
+            // A conditional or case dispatch may repeat one edge within that same
+            // source operation. Reusing it at another ordinal remains an error.
+            sites.dedup();
+        }
+        if byte_literals.len() > 1 {
+            byte_literals.sort_unstable_by_key(|row| row.operation);
+        }
+        if call_targets.len() > 1 {
+            call_targets.sort_unstable_by_key(|row| row.0);
+        }
         functions.push(NativeFunctionPublication {
             machine: function.machine,
             operation_count,
@@ -126,25 +137,35 @@ pub(crate) fn verify_source_publication(
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
     let escape_facts = analyze_shared_borrow_escapes(plan);
     for (source, current) in plan.functions.iter().zip(facts.functions()) {
-        let constants = scalar_constant_definitions(source);
-        let constant_aggregates = constant_aggregate_literals(
-            plan,
-            source,
-            layouts.as_ref(),
-            constants.as_ref(),
-            &escape_facts,
-        );
-        let operations = source.operations().collect::<Vec<_>>();
+        let operation_count = source
+            .blocks
+            .iter()
+            .try_fold(0usize, |count, block| {
+                count.checked_add(block.operations.len())
+            })
+            .ok_or("publication function or operation count differs from its source")?;
         if source.machine != current.machine
-            || usize::try_from(current.operation_count).ok() != Some(operations.len())
+            || usize::try_from(current.operation_count).ok() != Some(operation_count)
         {
             return Err("publication function or operation count differs from its source");
         }
+        let constant_aggregates = if has_poolable_aggregate_candidates(source) {
+            let constants = scalar_constant_definitions(source);
+            constant_aggregate_literals(
+                plan,
+                source,
+                layouts.as_ref(),
+                constants.as_ref(),
+                &escape_facts,
+            )
+        } else {
+            DenseIdMap::new()
+        };
         let mut expected_site_count = 0usize;
         let mut expected_literal_count = 0usize;
         let mut expected_call_count = 0usize;
         let mut edges = Vec::new();
-        for (ordinal, &operation) in operations.iter().enumerate() {
+        for (ordinal, operation) in source.operations().enumerate() {
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| "publication source ordinal exceeds its wire range")?;
             edges.clear();
@@ -186,8 +207,10 @@ pub(crate) fn verify_source_publication(
                     }
                     _ => return Err("source operation has no publication occurrence"),
                 }
-                edges.sort_unstable();
-                edges.dedup();
+                if edges.len() > 1 {
+                    edges.sort_unstable();
+                    edges.dedup();
+                }
                 for edge in &edges {
                     if current.ordinal(PsiProvenance::Edge(*edge)) != Some(ordinal) {
                         return Err("publication edge site differs from its source ordinal");
@@ -212,7 +235,8 @@ pub(crate) fn verify_source_publication(
                     return Err("publication literal differs from its source place or bytes");
                 }
                 expected_literal_count += 1;
-            } else if let Some(psi_operation) = operation.psi_operation()
+            } else if !constant_aggregates.is_empty()
+                && let Some(psi_operation) = operation.psi_operation()
                 && let Some(expected) = constant_aggregates.get(&psi_operation)
             {
                 let row = current
@@ -234,6 +258,17 @@ pub(crate) fn verify_source_publication(
         }
     }
     Ok(())
+}
+
+fn has_poolable_aggregate_candidates(function: &AbstractFunction) -> bool {
+    function.operations().any(|operation| {
+        matches!(
+            operation,
+            Operation::EstablishScalarArray { .. }
+                | Operation::EstablishRecord { .. }
+                | Operation::EstablishStructuralArray { .. }
+        )
+    })
 }
 
 fn scalar_constant_definitions(
@@ -264,65 +299,116 @@ struct SharedBorrowEscapeFacts {
 }
 
 fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEscapeFacts {
+    let function_count = plan.functions.len();
     let mut escaping_machines = DenseIdSet::new();
+    if function_count == 0 {
+        return SharedBorrowEscapeFacts {
+            escaping_machines,
+            returned_borrow_escapes: DenseIdSet::new(),
+        };
+    }
+    let mut machine_to_index: DenseIdMap<MachineId, usize> = DenseIdMap::new();
+    for (function_index, function) in plan.functions.iter().enumerate() {
+        machine_to_index.insert(function.machine, function_index);
+    }
+    // Single pass over all operations in the plan to seed directly-escaping
+    // machines and extract compact inter-procedural call edges.
+    let mut escape_worklist: Vec<MachineId> = Vec::new();
+    let mut reverse_edges: Vec<(usize, MachineId)> = Vec::new();
+    let mut forward_offsets = Vec::with_capacity(function_count + 1);
+    let mut forward_targets: Vec<MachineId> = Vec::new();
+    forward_offsets.push(0);
     for function in &plan.functions {
-        let directly_escapes = function.operations().any(|operation| match operation {
-            Operation::ObserveStorageLocation { .. }
-            | Operation::UpgradeMutability { .. }
-            | Operation::BoundaryCall { .. }
-            | Operation::ExternalCompletion { .. } => true,
-            Operation::CallStructural { callee, .. } => {
-                !matches!(callee, target_vocabulary::NativeCallTarget::Machine(_))
+        let mut directly_escapes = false;
+        for operation in function.operations() {
+            match operation {
+                Operation::ObserveStorageLocation { .. }
+                | Operation::UpgradeMutability { .. }
+                | Operation::BoundaryCall { .. }
+                | Operation::ExternalCompletion { .. } => {
+                    directly_escapes = true;
+                }
+                Operation::CallStructural { callee, .. } => match callee {
+                    target_vocabulary::NativeCallTarget::Machine(target) => {
+                        forward_targets.push(*target);
+                        if let Some(&callee_index) = machine_to_index.get(target) {
+                            reverse_edges.push((callee_index, function.machine));
+                        }
+                    }
+                    _ => {
+                        directly_escapes = true;
+                    }
+                },
+                Operation::InvokeNoNormal { callee, .. } => {
+                    if let Some(&callee_index) = machine_to_index.get(callee) {
+                        reverse_edges.push((callee_index, function.machine));
+                    }
+                }
+                _ => {}
             }
-            _ => false,
-        });
-        if directly_escapes {
-            escaping_machines.insert(function.machine);
+        }
+        forward_offsets.push(forward_targets.len());
+        if directly_escapes && escaping_machines.insert(function.machine) {
+            escape_worklist.push(function.machine);
         }
     }
-    loop {
-        let mut changed = false;
-        for function in &plan.functions {
-            if escaping_machines.contains(&function.machine) {
-                continue;
+    if escape_worklist.is_empty() {
+        return SharedBorrowEscapeFacts {
+            escaping_machines,
+            returned_borrow_escapes: DenseIdSet::new(),
+        };
+    }
+
+    // Build flat CSR over reverse edges for O(V + E) backward propagation.
+    let mut rev_counts = vec![0usize; function_count];
+    for &(callee_index, _) in &reverse_edges {
+        rev_counts[callee_index] += 1;
+    }
+    let mut rev_offsets = Vec::with_capacity(function_count + 1);
+    let mut rev_cursor = Vec::with_capacity(function_count);
+    let mut running = 0usize;
+    rev_offsets.push(0);
+    for &count in &rev_counts {
+        rev_cursor.push(running);
+        running += count;
+        rev_offsets.push(running);
+    }
+    let mut rev_callers = vec![plan.functions[0].machine; reverse_edges.len()];
+    for &(callee_index, caller_machine) in &reverse_edges {
+        let slot = rev_cursor[callee_index];
+        rev_callers[slot] = caller_machine;
+        rev_cursor[callee_index] = slot + 1;
+    }
+    while let Some(machine) = escape_worklist.pop() {
+        let Some(&callee_index) = machine_to_index.get(&machine) else {
+            continue;
+        };
+        for &caller_machine in
+            &rev_callers[rev_offsets[callee_index]..rev_offsets[callee_index + 1]]
+        {
+            if escaping_machines.insert(caller_machine) {
+                escape_worklist.push(caller_machine);
             }
-            let calls_escaping = function.operations().any(|operation| match operation {
-                Operation::CallStructural {
-                    callee: target_vocabulary::NativeCallTarget::Machine(target),
-                    ..
-                }
-                | Operation::InvokeNoNormal { callee: target, .. } => {
-                    escaping_machines.contains(target)
-                }
-                _ => false,
-            });
-            if calls_escaping {
-                changed |= escaping_machines.insert(function.machine);
-            }
-        }
-        if !changed {
-            break;
         }
     }
+
+    // O(V + E) forward propagation over `CallStructural` edges.
     let mut returned_borrow_escapes = escaping_machines.clone();
-    loop {
-        let mut changed = false;
-        for function in &plan.functions {
-            if !returned_borrow_escapes.contains(&function.machine) {
-                continue;
-            }
-            for operation in function.operations() {
-                if let Operation::CallStructural {
-                    callee: target_vocabulary::NativeCallTarget::Machine(target),
-                    ..
-                } = operation
-                {
-                    changed |= returned_borrow_escapes.insert(*target);
-                }
-            }
+    let mut forward_worklist: Vec<usize> = Vec::new();
+    for (function_index, function) in plan.functions.iter().enumerate() {
+        if returned_borrow_escapes.contains(&function.machine) {
+            forward_worklist.push(function_index);
         }
-        if !changed {
-            break;
+    }
+    while let Some(caller_index) = forward_worklist.pop() {
+        for &target in
+            &forward_targets[forward_offsets[caller_index]..forward_offsets[caller_index + 1]]
+        {
+            if returned_borrow_escapes.insert(target)
+                && let Some(&target_index) = machine_to_index.get(&target)
+            {
+                forward_worklist.push(target_index);
+            }
         }
     }
     SharedBorrowEscapeFacts {
@@ -373,13 +459,26 @@ fn constant_aggregate_literals(
     let (Some(layouts), Some(constants)) = (layouts, constants) else {
         return literals;
     };
+    let candidates: Vec<(OperationId, &Operation)> = function
+        .operations()
+        .filter_map(|operation| {
+            let psi_operation = operation.psi_operation()?;
+            matches!(
+                operation,
+                Operation::EstablishScalarArray { .. }
+                    | Operation::EstablishRecord { .. }
+                    | Operation::EstablishStructuralArray { .. }
+            )
+            .then_some((psi_operation, operation))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return literals;
+    }
     let mut constant_places: DenseIdMap<PlaceId, Arc<[u8]>> = DenseIdMap::new();
     for _ in 0..8 {
         let mut changed = false;
-        for operation in function.operations() {
-            let Some(psi_operation) = operation.psi_operation() else {
-                continue;
-            };
+        for &(psi_operation, operation) in &candidates {
             if literals.contains_key(&psi_operation) {
                 continue;
             }
@@ -525,17 +624,15 @@ fn encode_constant_record<'a>(
     if shape.byte_size == 0 || !shape.alignment.is_power_of_two() || shape.alignment > 16 {
         return None;
     }
-    let live_expected: Vec<_> = expected
-        .iter()
-        .filter(|field| {
-            !field.relevance.is_erased()
-                && !matches!(
-                    field.field_type,
-                    terminal_psi::StructuralFieldType::Erased { .. }
-                )
-        })
-        .collect();
-    if fields.len() != live_expected.len() {
+    let is_live_record_field = |field: &&terminal_psi::StructuralFieldDeclaration| {
+        !field.relevance.is_erased()
+            && !matches!(
+                field.field_type,
+                terminal_psi::StructuralFieldType::Erased { .. }
+            )
+    };
+    let live_expected_count = expected.iter().filter(is_live_record_field).count();
+    if fields.len() != live_expected_count {
         return None;
     }
     let alignment = u8::try_from(shape.alignment).ok()?;
@@ -543,7 +640,10 @@ fn encode_constant_record<'a>(
     let mut bytes = vec![0u8; byte_size];
     let mut offset = 0u32;
     let mut max_align = 1u16;
-    for (field, expected) in fields.iter().zip(live_expected.iter()) {
+    for (field, expected) in fields
+        .iter()
+        .zip(expected.iter().filter(is_live_record_field))
+    {
         if field.field != expected.id {
             return None;
         }
