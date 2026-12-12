@@ -155,16 +155,34 @@ pub(crate) fn compute_reusing(
         .map(|early| early.def_virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
-    let early_by_register: Vec<Vec<&selected_instructions::EarlyClobberConstraint>> =
-        if function.early_clobbers.is_empty() {
-            Vec::new()
-        } else {
-            let mut grouped = vec![Vec::new(); max_early_reg + 1];
-            for early in &function.early_clobbers {
-                grouped[early.def_virtual_register.0 as usize].push(early);
-            }
-            grouped
-        };
+    let (early_offsets, early_items): (
+        Vec<usize>,
+        Vec<&selected_instructions::EarlyClobberConstraint>,
+    ) = if function.early_clobbers.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        let reg_slots = max_early_reg + 1;
+        let mut early_counts = vec![0usize; reg_slots];
+        for early in &function.early_clobbers {
+            early_counts[early.def_virtual_register.0 as usize] += 1;
+        }
+        let mut offsets = Vec::with_capacity(reg_slots + 1);
+        let mut total = 0usize;
+        offsets.push(0);
+        for &count in &early_counts {
+            total += count;
+            offsets.push(total);
+        }
+        let mut items = vec![&function.early_clobbers[0]; total];
+        early_counts.copy_from_slice(&offsets[..reg_slots]);
+        for early in &function.early_clobbers {
+            let reg_slot = early.def_virtual_register.0 as usize;
+            let cursor = early_counts[reg_slot];
+            items[cursor] = early;
+            early_counts[reg_slot] = cursor + 1;
+        }
+        (offsets, items)
+    };
     let virtual_registers = function
         .virtual_registers
         .iter()
@@ -215,9 +233,12 @@ pub(crate) fn compute_reusing(
                 entry_point,
                 candidates,
             )?;
-            let early_slice = early_by_register
-                .get(register.virtual_register.0 as usize)
-                .map_or(&[][..], Vec::as_slice);
+            let early_reg_slot = register.virtual_register.0 as usize;
+            let early_slice = if early_reg_slot + 1 < early_offsets.len() {
+                &early_items[early_offsets[early_reg_slot]..early_offsets[early_reg_slot + 1]]
+            } else {
+                &[][..]
+            };
             let early_clobber_points = early_clobbers::compute(
                 function_index,
                 early_slice,

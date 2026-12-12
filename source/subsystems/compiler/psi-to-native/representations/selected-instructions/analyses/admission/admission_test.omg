@@ -469,3 +469,42 @@ public machine test_legality_policies_caller_saved_and_custody(
     require_true(|pol|::for_availability_reusable(30u64, 30u64));
     require_true(!|pol|::for_availability_reusable(30u64, 31u64));
 }
+
+public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
+    bufs: @mutable AdmissionTestBufs
+)
+    satisfies AdmissionTests::run
+    crashes? Trap
+{
+    let _touch: u16 = bufs.all_units[0u64];
+    // 1. Flat CSR grouping of early-clobbers by def_virtual_register:
+    // 4 virtual regs; early-clobbers at indices 0..4 for regs [2, 0, 2, 3].
+    let early_regs: [u32; 4] = [2u32, 0u32, 2u32, 3u32];
+    mutable early_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable flat_early_indices: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let total: u64 = |leg|::build_early_clobbers_csr(
+        4u64,
+        @early_regs[..],
+        4u64,
+        @mutable early_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_early_indices[..]
+    );
+    require_true(total == 4u64);
+    require_true(early_offsets[0u64] == 0u64 && early_offsets[1u64] == 1u64 && early_offsets[2u64] == 1u64);
+    require_true(early_offsets[3u64] == 3u64 && early_offsets[4u64] == 4u64);
+    require_true(flat_early_indices[0u64] == 1u64);
+    require_true(flat_early_indices[1u64] == 0u64 && flat_early_indices[2u64] == 2u64);
+    require_true(flat_early_indices[3u64] == 3u64);
+
+    // 2. Flat per-class boundary slab cell lookup:
+    // Class 0 boundaries [2, 6] at [0..2] (cell_start=0), class 1 boundaries [4, 10, 12] at [2..5] (cell_start=3).
+    let boundaries: [u32; 5] = [2u32, 6u32, 4u32, 10u32, 12u32];
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 0u64, 2u64, 0u64, 1u32) == 0u64);
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 0u64, 2u64, 0u64, 2u32) == 1u64);
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 0u64, 2u64, 0u64, 8u32) == 2u64);
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 3u32) == 3u64);
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 10u32) == 5u64);
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 20u32) == 6u64);
+}
