@@ -1277,3 +1277,111 @@ public machine validate_semantic_scope(
         }
     }
 }
+
+// Mirrors 1-based flat intrusive singly-linked reverse-child adjacency (`child_head`,
+// `child_node`, `child_next`) in `closure.rs::service_reaches_excluded`.
+public machine push_reverse_child_intrusive(
+    parent_index: u64,
+    child_index: u64,
+    child_head: @mutable [u32],
+    child_node: @mutable [u32],
+    child_next: @mutable [u32],
+    edge_count: u64
+) -> u64
+    requires parent_index < child_head.length && edge_count < child_node.length && edge_count < child_next.length
+    ensures result <= edge_count + 1u64
+{
+    match edge_count < 1000000u64 && child_index < 1000000u64 {
+        false -> edge_count,
+        true -> {
+            let edge_id: u32 = (edge_count + 1u64) as u32;
+            child_node[edge_count] = child_index as u32;
+            child_next[edge_count] = child_head[parent_index];
+            child_head[parent_index] = edge_id;
+            edge_count + 1u64
+        }
+    }
+}
+
+machine walk_reverse_children_loop(
+    cursor: u32,
+    child_node: @[u32],
+    child_next: @[u32],
+    reached: @mutable [bool],
+    worklist: @mutable [u64],
+    work_len: u64,
+    remaining_edges: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+    terminates by remaining_edges
+{
+    transition remaining_edges == 0u64 || cursor == 0u32 {
+        true -> work_len,
+        false -> {
+            let edge_slot: u64 = (cursor - 1u32) as u64;
+            match edge_slot < child_node.length && edge_slot < child_next.length {
+                false -> work_len,
+                true -> {
+                    let next_child: u64 = child_node[edge_slot] as u64;
+                    let next_cursor: u32 = child_next[edge_slot];
+                    match next_child < reached.length {
+                        true ->
+                            match !reached[next_child] && work_len < worklist.length {
+                                true -> {
+                                    reached[next_child] = true;
+                                    worklist[work_len] = next_child;
+                                    walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_len + 1u64, remaining_edges - 1u64)
+                                },
+                                false -> walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_len, remaining_edges - 1u64)
+                            },
+                        false -> walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_len, remaining_edges - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_service_reach_loop(
+    child_head: @[u32],
+    child_node: @[u32],
+    child_next: @[u32],
+    edge_count: u64,
+    reached: @mutable [bool],
+    worklist: @mutable [u64],
+    work_len: u64,
+    remaining_pops: u64
+)
+    requires work_len <= worklist.length
+    terminates by remaining_pops
+{
+    transition remaining_pops == 0u64 || work_len == 0u64 {
+        true -> {
+        },
+        false -> {
+            let popped_len: u64 = work_len - 1u64;
+            let parent_idx: u64 = worklist[popped_len];
+            let next_len: u64 = match parent_idx < child_head.length {
+                true -> walk_reverse_children_loop(child_head[parent_idx], child_node, child_next, reached, worklist, popped_len, edge_count),
+                false -> popped_len
+            };
+            propagate_service_reach_loop(child_head, child_node, child_next, edge_count, reached, worklist, next_len, remaining_pops - 1u64)
+        }
+    }
+}
+
+public machine propagate_excluded_services_intrusive(
+    child_head: @[u32],
+    child_node: @[u32],
+    child_next: @[u32],
+    edge_count: u64,
+    reached: @mutable [bool],
+    worklist: @mutable [u64],
+    initial_work_len: u64
+)
+    requires initial_work_len <= worklist.length
+{
+    let pop_budget: u64 = reached.length;
+    propagate_service_reach_loop(child_head, child_node, child_next, edge_count, reached, worklist, initial_work_len, pop_budget);
+}
