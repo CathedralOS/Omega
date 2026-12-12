@@ -388,8 +388,10 @@ struct CallerLink {
     previous: usize,
 }
 
+/// Reverse calls over dense machine positions. Record the edges that carry
+/// service requirements, then propagate the initial rows to their callers.
 #[derive(Default)]
-struct ServiceCallers {
+pub struct ServiceCallers {
     machine_count: usize,
     slots: Box<[CallerSlot]>,
     links: Vec<CallerLink>,
@@ -398,14 +400,16 @@ struct ServiceCallers {
 }
 
 impl ServiceCallers {
-    fn new(machine_count: usize) -> Self {
+    pub fn new(machine_count: usize) -> Self {
         Self {
             machine_count,
             ..Self::default()
         }
     }
 
-    fn record(&mut self, caller: usize, callee: usize) {
+    /// Both positions must be below the machine count. Grouping edges by
+    /// caller coalesces repeated calls to the same callee.
+    pub fn record(&mut self, caller: usize, callee: usize) {
         if caller == callee {
             return;
         }
@@ -447,7 +451,8 @@ impl ServiceCallers {
         Some(slot)
     }
 
-    fn propagate(mut self, rows: &mut [Vec<ServiceId>]) {
+    /// Rows must be sorted, duplicate-free and indexed by the same positions.
+    pub fn propagate(mut self, rows: &mut [Vec<ServiceId>]) {
         while let Some(callee) = self.pop() {
             if rows[callee].is_empty() {
                 continue;
@@ -668,6 +673,19 @@ mod tests {
             ServiceParents::new(&services).err(),
             Some("body service inheritance has a cycle")
         );
+    }
+
+    #[test]
+    fn service_reach_crosses_sixty_five_calls() {
+        let mut rows = vec![Vec::new(); 66];
+        let mut callers = ServiceCallers::new(rows.len());
+        for caller in 0..65 {
+            callers.record(caller, caller + 1);
+        }
+        let service = ServiceId::new(37).unwrap();
+        rows[65].push(service);
+        callers.propagate(&mut rows);
+        assert!(rows.iter().all(|row| row.as_slice() == [service]));
     }
 
     #[test]

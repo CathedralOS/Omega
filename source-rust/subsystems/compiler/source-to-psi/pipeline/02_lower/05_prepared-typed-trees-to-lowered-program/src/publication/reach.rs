@@ -13,6 +13,7 @@ use terminal_check_tables::{Checked, contracts::StaticCallableEnvelope};
 use terminal_psi::{
     ServiceDeclaration, TerminalCallableEnvelope, TerminalCallableTermination, TerminalModule,
 };
+use terminal_semantics::body_services::ServiceCallers;
 
 use crate::Elaboration;
 
@@ -506,137 +507,123 @@ pub(crate) fn publish(
             terminal_semantics::callable_values::terminal_callable_values(&elaboration.module).ok()
         })
         .flatten();
-    let mut contributed = Vec::new();
-    loop {
-        let mut changed = false;
-        for machine in &elaboration.module.machines {
-            let caller = position(machine.id)?;
-            if ceilings
-                .get(caller)
-                .ok_or_else(|| identity(machine.id, "machine has no authored reach metadata"))?
-                .is_some()
-            {
-                continue;
+    // Resolve fixed contributions once. Only dependencies on other machine
+    // rows need to be revisited when a callee gains a service.
+    let mut callers = ServiceCallers::new(published.len());
+    let machine_count = published.len();
+    for machine in &elaboration.module.machines {
+        let caller = position(machine.id)?;
+        if ceilings
+            .get(caller)
+            .ok_or_else(|| identity(machine.id, "machine has no authored reach metadata"))?
+            .is_some()
+        {
+            continue;
+        }
+        let row = published
+            .get_mut(caller)
+            .ok_or_else(|| identity(machine.id, "caller lost its published reach row"))?;
+        for call in machine.module_invocations() {
+            let callee = position(call.inputs.callee)?;
+            if callee >= machine_count {
+                return Err(identity(
+                    machine.id,
+                    "reach call names a machine outside the module",
+                ));
             }
-            contributed.clear();
-            for call in machine.module_invocations() {
-                let row = published
-                    .get(position(call.inputs.callee)?)
-                    .ok_or_else(|| {
-                        identity(machine.id, "reach call names a machine outside the module")
-                    })?;
-                union(&mut contributed, row);
-            }
-            for call in machine.callable_invocations() {
-                let narrowed = callable_values.as_ref().and_then(|values| {
-                    let possibilities =
-                        terminal_semantics::callable_values::resolve_callable_value(
-                            values,
-                            terminal_semantics::callable_values::CallableValueQuery::Scalar {
-                                machine: machine.id,
-                                value: call.inputs.callee,
-                                contract: call.inputs.contract,
-                            },
-                        )
-                        .ok()?;
-                    (!possibilities.descriptors.is_empty()
-                        || !possibilities.inputs.is_empty()
-                        || !possibilities.unresolved_ceilings.is_empty())
-                    .then_some(possibilities)
-                });
-                if let Some(possibilities) = narrowed {
-                    for descriptor_id in &possibilities.descriptors {
-                        let descriptor = elaboration
-                            .module
-                            .execution
-                            .callables
-                            .descriptor(*descriptor_id)
-                            .ok_or_else(|| {
-                                identity(
-                                    machine.id,
-                                    "reach call lost its retained callable descriptor",
-                                )
-                            })?;
-                        let row =
-                            published
-                                .get(position(descriptor.machine)?)
-                                .ok_or_else(|| {
-                                    identity(
-                                        machine.id,
-                                        "reach descriptor names a machine outside the module",
-                                    )
-                                })?;
-                        union(&mut contributed, row);
+            callers.record(caller, callee);
+        }
+        for call in machine.callable_invocations() {
+            let narrowed = callable_values.as_ref().and_then(|values| {
+                let possibilities = terminal_semantics::callable_values::resolve_callable_value(
+                    values,
+                    terminal_semantics::callable_values::CallableValueQuery::Scalar {
+                        machine: machine.id,
+                        value: call.inputs.callee,
+                        contract: call.inputs.contract,
+                    },
+                )
+                .ok()?;
+                (!possibilities.descriptors.is_empty()
+                    || !possibilities.inputs.is_empty()
+                    || !possibilities.unresolved_ceilings.is_empty())
+                .then_some(possibilities)
+            });
+            if let Some(possibilities) = narrowed {
+                for descriptor_id in &possibilities.descriptors {
+                    let descriptor = elaboration
+                        .module
+                        .execution
+                        .callables
+                        .descriptor(*descriptor_id)
+                        .ok_or_else(|| {
+                            identity(
+                                machine.id,
+                                "reach call lost its retained callable descriptor",
+                            )
+                        })?;
+                    let callee = position(descriptor.machine)?;
+                    if callee >= machine_count {
+                        return Err(identity(
+                            machine.id,
+                            "reach descriptor names a machine outside the module",
+                        ));
                     }
-                    for input in &possibilities.inputs {
-                        let contract = elaboration
-                            .module
-                            .execution
-                            .callables
-                            .contract(input.contract)
-                            .ok_or_else(|| {
-                                identity(
-                                    machine.id,
-                                    "reach call lost its retained callable contract",
-                                )
-                            })?;
-                        union(&mut contributed, &contract.envelope.service_reach);
-                    }
-                    for ceiling in &possibilities.unresolved_ceilings {
-                        let contract = elaboration
-                            .module
-                            .execution
-                            .callables
-                            .contract(*ceiling)
-                            .ok_or_else(|| {
-                                identity(
-                                    machine.id,
-                                    "reach call lost its retained callable contract",
-                                )
-                            })?;
-                        union(&mut contributed, &contract.envelope.service_reach);
-                    }
-                } else {
+                    callers.record(caller, callee);
+                }
+                for input in &possibilities.inputs {
                     let contract = elaboration
                         .module
                         .execution
                         .callables
-                        .contract(call.inputs.contract)
+                        .contract(input.contract)
                         .ok_or_else(|| {
                             identity(machine.id, "reach call lost its retained callable contract")
                         })?;
-                    union(&mut contributed, &contract.envelope.service_reach);
+                    union(row, &contract.envelope.service_reach);
                 }
-            }
-            for call in machine.boundary_invocations() {
-                let boundary = elaboration
+                for ceiling in &possibilities.unresolved_ceilings {
+                    let contract = elaboration
+                        .module
+                        .execution
+                        .callables
+                        .contract(*ceiling)
+                        .ok_or_else(|| {
+                            identity(machine.id, "reach call lost its retained callable contract")
+                        })?;
+                    union(row, &contract.envelope.service_reach);
+                }
+            } else {
+                let contract = elaboration
                     .module
-                    .boundary_machine(call.boundary)
+                    .execution
+                    .callables
+                    .contract(call.inputs.contract)
                     .ok_or_else(|| {
-                        identity(
-                            machine.id,
-                            "reach call lost its retained boundary declaration",
-                        )
+                        identity(machine.id, "reach call lost its retained callable contract")
                     })?;
-                union(&mut contributed, &boundary.published_service_ceiling);
-                if let Some(&(_, work_pos)) =
-                    install_work.iter().find(|(id, _)| *id == call.boundary)
-                    && let Some(work_row) = published.get(work_pos)
-                {
-                    union(&mut contributed, work_row);
-                }
+                union(row, &contract.envelope.service_reach);
             }
-            let row = published
-                .get_mut(caller)
-                .ok_or_else(|| identity(machine.id, "caller lost its published reach row"))?;
-            let before = row.len();
-            union(row, &contributed);
-            changed |= row.len() != before;
         }
-        if !changed {
-            break;
+        for call in machine.boundary_invocations() {
+            let boundary = elaboration
+                .module
+                .boundary_machine(call.boundary)
+                .ok_or_else(|| {
+                    identity(
+                        machine.id,
+                        "reach call lost its retained boundary declaration",
+                    )
+                })?;
+            union(row, &boundary.published_service_ceiling);
+            if let Some(&(_, work_pos)) = install_work.iter().find(|(id, _)| *id == call.boundary)
+                && work_pos < machine_count
+            {
+                callers.record(caller, work_pos);
+            }
         }
     }
+    callers.propagate(&mut published);
     for &(boundary_id, work_pos) in &install_work {
         if let Some(work_row) = published.get(work_pos) {
             if let Some(boundary) = elaboration

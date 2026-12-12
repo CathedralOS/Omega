@@ -45,17 +45,17 @@ public machine test_service_map_lookup_and_sorted_union()
     // Sorted union fast paths: empty, single insert, dedup, out-of-order merge.
     mutable row: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let empty_src: [u64; 1] = [0u64];
-    let c0: u64 = |rch|::sorted_union_u64(@mutable row[..], 0u64, @empty_src[..], 0u64, 0u64);
-    fail_if(c0 != 0u64);
+    let c0: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable row[..], 0u64, @empty_src[..], 0u64, 0u64);
+    fail_if(c0.status != |rch|::REACH_OK || c0.count != 0u64);
 
-    let c1: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c0, 5u64);
+    let c1: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c0.count, 5u64);
     let c2: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c1, 2u64);
     let c3: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c2, 5u64);
     fail_if(c3 != 2u64 || row[0u64] != 2u64 || row[1u64] != 5u64);
 
     let extra: [u64; 3] = [7u64, 2u64, 4u64];
-    let c4: u64 = |rch|::sorted_union_u64(@mutable row[..], c3, @extra[..], 0u64, 3u64);
-    fail_if(c4 != 4u64);
+    let c4: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable row[..], c3, @extra[..], 0u64, 3u64);
+    fail_if(c4.status != |rch|::REACH_OK || c4.count != 4u64);
     fail_if(row[0u64] != 2u64 || row[1u64] != 4u64 || row[2u64] != 5u64 || row[3u64] != 7u64);
 }
 
@@ -218,6 +218,176 @@ public machine test_source_closure_dag_and_cycle_detection()
     fail_if(unk_res.status != |rch|::CLOSURE_ERR_UNKNOWN);
 }
 
+machine init_call_chain(
+    machines: @mutable [|rch|::MachineReachInput],
+    direct: @mutable [u64],
+    rows: @mutable [u64],
+    counts: @mutable [u64],
+    index: u64
+)
+    requires machines.length == direct.length && machines.length == rows.length && machines.length == counts.length
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition index < machines.length {
+        false -> {
+        },
+        true -> {
+            let leaf: bool = index + 1u64 == machines.length;
+            let calls: u64 = match leaf {
+                true -> 0u64,
+                false -> 1u64
+            };
+            machines[index] = |rch|::MachineReachInput {
+                has_authored_ceiling: leaf,
+                direct_start: index,
+                direct_count: calls,
+                boundary_start: 0u64,
+                boundary_count: 0u64
+            };
+            direct[index] = index + 1u64;
+            rows[index] = match leaf {
+                true -> 37u64,
+                false -> 0u64
+            };
+            counts[index] = match leaf {
+                true -> 1u64,
+                false -> 0u64
+            };
+            init_call_chain(machines, direct, rows, counts, index + 1u64)
+        }
+    }
+}
+
+public machine test_service_reach_crosses_sixty_five_calls()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    mutable machines: [|rch|::MachineReachInput; 66];
+    mutable direct: [u64; 66];
+    mutable rows: [u64; 66];
+    mutable counts: [u64; 66];
+    mutable boundaries: [|rch|::BoundaryReachInput; 1];
+    init_call_chain(@mutable machines[..], @mutable direct[..], @mutable rows[..], @mutable counts[..], 0u64);
+    mutable slots: [|rch|::ReachSlot; 66];
+    mutable links: [|rch|::ReachLink; 65];
+    mutable scratch: [u64; 1];
+    let status: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        66u64,
+        @direct[..],
+        @direct[0u64..0u64],
+        @boundaries[..],
+        0u64,
+        @direct[0u64..0u64],
+        @mutable rows[..],
+        @mutable counts[..],
+        1u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |rch|::REACH_OK);
+    fail_if(counts[0] != 1u64 || rows[0] != 37u64);
+}
+
+public machine test_service_reach_cycle_reuses_links_and_reports_short_storage()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Two distinct edges. Self calls and repeated calls need no extra links.
+    let machines: [|rch|::MachineReachInput; 2] = [
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 0u64,
+            direct_count: 3u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 3u64,
+            direct_count: 1u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        }
+    ];
+    mutable direct: [u64; 4] = [1u64, 0u64, 1u64, 0u64];
+    mutable boundaries: [|rch|::BoundaryReachInput; 1];
+    mutable rows: [u64; 4] = [4u64, 7u64, 7u64, 0u64];
+    mutable counts: [u64; 2] = [1u64, 1u64];
+    mutable slots: [|rch|::ReachSlot; 2];
+    mutable links: [|rch|::ReachLink; 2];
+    mutable scratch: [u64; 2];
+    let short_row: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        1u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(short_row != |rch|::REACH_CAPACITY || rows[0] != 4u64 || rows[1] != 7u64);
+    let short_links: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2u64,
+        @mutable slots[..],
+        @mutable links[0u64..1u64],
+        @mutable scratch[..]
+    );
+    fail_if(short_links != |rch|::REACH_CAPACITY);
+    direct[3] = 2u64;
+    let invalid: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(invalid != |rch|::REACH_INVALID);
+    direct[3] = 0u64;
+    let status: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |rch|::REACH_OK || counts[0] != 2u64 || counts[1] != 2u64);
+    fail_if(rows[0] != 4u64 || rows[1] != 7u64 || rows[2] != 4u64 || rows[3] != 7u64);
+}
+
 public machine test_service_reach_fixed_point_propagation()
     satisfies Stage05PublicationTests::run
     crashes? Trap
@@ -281,7 +451,10 @@ public machine test_service_reach_fixed_point_propagation()
     ];
     mutable row_counts: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
 
-    let rounds: u64 = |rch|::propagate_service_reach(
+    mutable slots: [|rch|::ReachSlot; 4];
+    mutable links: [|rch|::ReachLink; 3];
+    mutable scratch: [u64; 4];
+    let status: u64 = |rch|::propagate_service_reach(
         @machines[..],
         4u64,
         @direct_callees[..],
@@ -291,9 +464,12 @@ public machine test_service_reach_fixed_point_propagation()
         @boundary_pool[..],
         @mutable rows[..],
         @mutable row_counts[..],
-        4u64
+        4u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
     );
-    fail_if(rounds == 0u64);
+    fail_if(status != |rch|::REACH_OK);
     // m2 stays frozen at {3}.
     fail_if(row_counts[2u64] != 1u64 || rows[8u64] != 3u64);
     // m1 propagates {3} from m2.
