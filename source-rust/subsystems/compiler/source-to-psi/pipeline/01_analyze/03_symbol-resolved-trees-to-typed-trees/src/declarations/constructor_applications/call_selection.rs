@@ -104,17 +104,21 @@ impl<'a> CallResultSelections<'a> {
         expression: ExpressionHandle,
     ) -> Option<(SymbolHandle, TypeReferenceHandle)> {
         let owner = expression_owner(program, self.owners, expression)?;
-        let input = CallInput::expression(program, expression, None)?;
-        if input.target.is_valid() {
+        let call = program.expression_table.call_node(expression)?;
+        if call.target_symbol.is_valid() {
             let declared =
                 crate::types::typing_queries::declared_expression_type(program, owner, expression)?;
             return declared.is_valid().then_some((owner, declared));
         }
-        if !input.ordinary {
+        if !call.is_ordinary_positional_call() {
             return None;
         }
-        let candidates =
-            source_call_candidates(program, owner, input.name.as_str(), input.source_span)?;
+        let argument_count = program
+            .expression_table
+            .expression_handles(call.arguments)
+            .len();
+        let source_span = program.expression_table.source_span(expression);
+        let candidates = source_call_candidates(program, owner, call.target.as_str(), source_span)?;
         let mut selected = None;
         for candidate in candidates {
             let machine = program.machine_by_symbol(candidate)?;
@@ -125,7 +129,7 @@ impl<'a> CallResultSelections<'a> {
                 return None;
             }
             let state = program.machine_states(machine).first()?;
-            if program.state_parameters(state).len() != input.arguments.len()
+            if program.state_parameters(state).len() != argument_count
                 || !state.return_type.is_valid()
             {
                 continue;
@@ -181,11 +185,13 @@ impl<'a> CallResultSelections<'a> {
         };
         let target_symbol = call_node.target_symbol;
         let application = call_node.authored_machine_application;
+        let arguments_span = call_node.arguments;
+        let source_span = program.expression_table.source_span(expression);
         let argument_count = program
             .expression_table
-            .expression_handles(call_node.arguments)
+            .expression_handles(arguments_span)
             .len();
-        let (owner, parameters, formals, result) =
+        let (owner, parameters, formal_types, result) =
             if let Some((owner, signature)) = program.trait_machine_signature(target_symbol) {
                 if !owner.type_parameters.is_empty()
                     || !owner.lifetime_parameters.is_empty()
@@ -201,7 +207,10 @@ impl<'a> CallResultSelections<'a> {
                 (
                     signature.symbol,
                     program.state_signature_type_parameters(signature).to_vec(),
-                    formals.to_vec(),
+                    formals
+                        .iter()
+                        .map(|formal| formal.type_reference)
+                        .collect::<Vec<_>>(),
                     signature.return_type,
                 )
             } else {
@@ -238,30 +247,35 @@ impl<'a> CallResultSelections<'a> {
                 (
                     machine.symbol,
                     parameters,
-                    formals.to_vec(),
+                    formals
+                        .iter()
+                        .map(|formal| formal.type_reference)
+                        .collect::<Vec<_>>(),
                     state.return_type,
                 )
             };
-        let Some(call) = CallInput::expression(program, expression, expected) else {
-            return Ok(Vec::new());
-        };
-        let supplied = if call.application.is_valid() {
-            program
-                .expression_table
-                .static_machine_application_arguments(call.application)
-                .to_vec()
-        } else {
-            Vec::new()
-        };
         let mut substitutions = Vec::with_capacity(parameters.len());
-        for (parameter, argument) in parameters.iter().zip(&supplied) {
-            if let Ok(reference) = program.static_operand_type_reference(argument) {
-                substitutions.push((parameter.symbol, reference));
+        let supplied_len = if application.is_valid() {
+            let supplied_len = program
+                .expression_table
+                .static_machine_application_arguments(application)
+                .len();
+            for (index, parameter) in parameters.iter().enumerate().take(supplied_len) {
+                let argument = program
+                    .expression_table
+                    .static_machine_application_arguments(application)[index]
+                    .clone();
+                if let Ok(reference) = program.static_operand_type_reference(&argument) {
+                    substitutions.push((parameter.symbol, reference));
+                }
             }
-        }
-        if let Some(omitted) = parameters.get(supplied.len()..)
+            supplied_len
+        } else {
+            0
+        };
+        if let Some(omitted) = parameters.get(supplied_len..)
             && !omitted.is_empty()
-            && let Some(expected) = call.expected_result
+            && let Some(expected) = expected
             && program.type_reference_table.contains_type_reference(result)
             && program
                 .type_reference_table
@@ -269,7 +283,7 @@ impl<'a> CallResultSelections<'a> {
         {
             let mut inferred = vec![None; omitted.len()];
             unify(program, result, expected, omitted, &mut inferred)
-                .map_err(|error| error.with_source_span(call.source_span))?;
+                .map_err(|error| error.with_source_span(source_span))?;
             for (parameter, binding) in omitted.iter().zip(inferred) {
                 if let Some(reference) = binding {
                     substitutions.push((parameter.symbol, reference));
@@ -285,25 +299,29 @@ impl<'a> CallResultSelections<'a> {
             .filter(|symbol| !substitutions.iter().any(|(bound, _)| bound == symbol))
             .collect();
         let mut results = Vec::new();
-        for (argument, formal) in call.arguments.into_iter().zip(formals) {
+        for (index, formal_type) in formal_types.into_iter().enumerate() {
             if !program
                 .type_reference_table
-                .contains_type_reference(formal.type_reference)
+                .contains_type_reference(formal_type)
             {
                 continue;
             }
-            let dependencies = crate::source_state::references::collect_type_symbol_dependencies(
-                program,
-                formal.type_reference,
-            );
-            if dependencies.iter().any(|symbol| unbound.contains(symbol)) {
-                continue;
+            if !unbound.is_empty() {
+                let dependencies =
+                    crate::source_state::references::collect_type_symbol_dependencies(
+                        program,
+                        formal_type,
+                    );
+                if dependencies.iter().any(|symbol| unbound.contains(symbol)) {
+                    continue;
+                }
             }
+            let argument = program.expression_table.expression_handles(arguments_span)[index];
             let substituted = program
-                .apply_callable_type(formal.type_reference, &substitutions, &[], owner)
+                .apply_callable_type(formal_type, &substitutions, &[], owner)
                 .map_err(|reason| {
                     Diagnostic::error(reason)
-                        .with_source_span(call.source_span)
+                        .with_source_span(source_span)
                         .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                 })?;
             results.push((argument, substituted, owner));
@@ -485,18 +503,19 @@ pub(super) fn infer_call(
     Option<crate::source_state::static_applications::StaticMachineApplicationHandle>,
     Diagnostic,
 > {
-    let supplied = if call.application.is_valid() {
+    let supplied_len = if call.application.is_valid() {
         program
             .expression_table
             .static_machine_application_arguments(call.application)
+            .len()
     } else if call.explicit {
         // A different source context owns arguments that were not retained
         // as an ordinary application.
         return Ok(None);
     } else {
-        &[]
+        0
     };
-    let (parameters, formals, result) =
+    let (omitted, formal_types, result) =
         if let Some((owner, signature)) = program.trait_machine_signature(call.target) {
             if !owner.type_parameters.is_empty()
                 || !owner.lifetime_parameters.is_empty()
@@ -504,9 +523,28 @@ pub(super) fn infer_call(
             {
                 return Ok(None);
             }
+            let parameters = program.state_signature_type_parameters(signature);
+            let formals = program.state_signature_parameters(signature);
+            if formals.len() != call.arguments.len() || supplied_len >= parameters.len() {
+                return Ok(None);
+            }
+            let omitted = parameters.slice(supplied_len..parameters.len());
+            if omitted.iter().any(|parameter| {
+                !matches!(
+                    parameter.kind,
+                    TypeParameterKind::Type
+                        | TypeParameterKind::Const { .. }
+                        | TypeParameterKind::Value { .. }
+                )
+            }) {
+                return Ok(None);
+            }
             (
-                program.state_signature_type_parameters(signature).to_vec(),
-                program.state_signature_parameters(signature).to_vec(),
+                omitted.to_vec(),
+                formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .collect::<Vec<_>>(),
                 signature.return_type,
             )
         } else {
@@ -521,6 +559,9 @@ pub(super) fn infer_call(
             let Some(machine) = program.machine_by_symbol(application.binding_declaration) else {
                 return Ok(None);
             };
+            if machine.type_parameters.len() <= supplied_len {
+                return Ok(None);
+            }
             let state = if call.target == machine.symbol {
                 program.machine_states(machine).first()
             } else {
@@ -531,34 +572,38 @@ pub(super) fn infer_call(
             let Some(state) = state else {
                 return Ok(None);
             };
-            if machine.type_parameters.len() <= supplied.len() {
+            let formals = program.state_parameters(state);
+            if formals.len() != call.arguments.len() {
+                return Ok(None);
+            }
+            let parameters = program.machine_callable_parameters(machine);
+            let Some(omitted) = parameters.get(supplied_len..) else {
+                return Ok(None);
+            };
+            if omitted.is_empty()
+                || omitted.iter().any(|parameter| {
+                    !matches!(
+                        parameter.kind,
+                        TypeParameterKind::Type
+                            | TypeParameterKind::Const { .. }
+                            | TypeParameterKind::Value { .. }
+                    )
+                })
+            {
                 return Ok(None);
             }
             (
-                program.machine_callable_parameters(machine),
-                program.state_parameters(state).to_vec(),
+                omitted.to_vec(),
+                formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .collect::<Vec<_>>(),
                 state.return_type,
             )
         };
-    let Some(omitted) = parameters.get(supplied.len()..) else {
-        return Ok(None);
-    };
-    if omitted.is_empty()
-        || omitted.iter().any(|parameter| {
-            !matches!(
-                parameter.kind,
-                TypeParameterKind::Type
-                    | TypeParameterKind::Const { .. }
-                    | TypeParameterKind::Value { .. }
-            )
-        })
-        || formals.len() != call.arguments.len()
-    {
-        return Ok(None);
-    }
-    let mut arguments = supplied.to_vec();
     let mut inferred = vec![None; omitted.len()];
-    for (formal, argument) in formals.iter().zip(call.arguments.iter().copied()) {
+    let mut active = Vec::new();
+    for (formal_type, argument) in formal_types.into_iter().zip(call.arguments.iter().copied()) {
         // A declared bracket operator can return a different type from the
         // collection element. Read the result in this caller's scope.
         let indexed_type = if program.expression_table.indexed_node(argument).is_some() {
@@ -569,19 +614,20 @@ pub(super) fn infer_call(
         if let Some(actual) = indexed_type {
             super::inference::bind_inferred_operand(
                 program,
-                formal.type_reference,
+                formal_type,
                 actual,
-                omitted,
+                &omitted,
                 &mut inferred,
             )
         } else {
+            active.clear();
             infer_operand_bindings_recording(
                 program,
-                formal.type_reference,
+                formal_type,
                 argument,
-                omitted,
+                &omitted,
                 &mut inferred,
-                &mut Vec::new(),
+                &mut active,
                 Some(mutated),
             )
         }
@@ -596,11 +642,19 @@ pub(super) fn infer_call(
             .type_reference_table
             .contains_type_reference(expected)
     {
-        unify(program, result, expected, omitted, &mut inferred)
+        unify(program, result, expected, &omitted, &mut inferred)
             .map_err(|error| error.with_source_span(call.source_span))?;
     }
     let Some(inferred) = inferred.into_iter().collect::<Option<Vec<_>>>() else {
         return Ok(None);
+    };
+    let mut arguments = if call.application.is_valid() {
+        program
+            .expression_table
+            .static_machine_application_arguments(call.application)
+            .to_vec()
+    } else {
+        Vec::with_capacity(inferred.len())
     };
     arguments.extend(
         inferred
@@ -702,14 +756,12 @@ fn collect_visible_traits(
     let Some(definition) = program.trait_definition_by_symbol(trait_symbol) else {
         return;
     };
-    let parents: Vec<SymbolHandle> = program
+    for parent in program
         .trait_requirements(definition)
         .iter()
         .chain(definition.refines.iter())
-        .map(|parent| parent.symbol)
-        .collect();
-    for parent in parents {
-        collect_visible_traits(program, parent, visited);
+    {
+        collect_visible_traits(program, parent.symbol, visited);
     }
 }
 
@@ -927,7 +979,6 @@ fn select_overload(
         }) {
             return Ok(None);
         }
-        let parameters: Vec<_> = parameters.iter().map(|p| p.type_reference).collect();
         if let (Some(arity), Some(machine)) = (explicit_arity, machine_owner) {
             // Written type arguments select among the generic members of
             // their arity. A member whose operands name its own binders
@@ -936,20 +987,24 @@ fn select_overload(
             if !generic || binders.len() != arity {
                 continue;
             }
-            let binders: Vec<_> = binders.iter().map(|binder| binder.symbol).collect();
             if parameters.iter().any(|formal| {
-                crate::source_state::references::collect_type_symbol_dependencies(program, *formal)
-                    .iter()
-                    .any(|symbol| binders.contains(symbol))
+                crate::source_state::references::collect_type_symbol_dependencies(
+                    program,
+                    formal.type_reference,
+                )
+                .iter()
+                .any(|symbol| binders.iter().any(|binder| binder.symbol == *symbol))
             }) {
                 return Ok(None);
             }
+            let parameters: Vec<_> = parameters.iter().map(|p| p.type_reference).collect();
             headers.push((target_symbol, parameters));
             continue;
         }
         if explicit_arity.is_some() {
             return Ok(None);
         }
+        let parameters: Vec<_> = parameters.iter().map(|p| p.type_reference).collect();
         if generic {
             if excluded_by_operand(&parameters) {
                 continue;
@@ -974,6 +1029,7 @@ fn select_overload(
     }
     let mut selected = None;
     let mut landed_anonymous = false;
+    let mut active = Vec::new();
     for (candidate, parameters) in headers {
         let mut compatible = true;
         let mut anonymous = false;
@@ -991,11 +1047,12 @@ fn select_overload(
             }
             // An operator expression's type is its selected operator's
             // declared result, which constructor inference does not compute.
+            active.clear();
             let actual = match infer_at_destination(
                 program,
                 *argument,
                 *expected,
-                &mut Vec::new(),
+                &mut active,
                 Some(mutated),
             )? {
                 Some(actual) => Some(actual),
@@ -1160,16 +1217,19 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
             ordinal,
         ));
     }
-    grouped.sort_unstable();
+    if grouped.len() > 1 && !grouped.is_sorted() {
+        grouped.sort_unstable();
+    }
     let mut earliest_duplicate: Option<(
         usize,
         crate::source_state::type_identity::CallableIdentityId,
     )> = None;
+    let mut seen = Vec::new();
     for bucket in grouped.chunk_by(|a, b| a.0 == b.0) {
         if bucket.len() < 2 {
             continue;
         }
-        let mut seen = Vec::with_capacity(bucket.len());
+        seen.clear();
         for &(_, ordinal) in bucket {
             if earliest_duplicate.is_some_and(|(first, _)| ordinal >= first) {
                 break;
@@ -1202,6 +1262,7 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
         });
     }
 
+    let mut by_name: Vec<(&str, usize)> = Vec::new();
     for trait_definition in program.traits().iter() {
         if !program
             .symbols
@@ -1213,13 +1274,20 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
         if requirements.len() < 2 {
             continue;
         }
-        let mut by_name: Vec<(&str, usize)> = requirements
-            .iter()
-            .enumerate()
-            .filter(|(_, requirement)| requirement.spelling.is_none())
-            .map(|(ordinal, requirement)| (requirement.name.as_str(), ordinal))
-            .collect();
-        by_name.sort_unstable();
+        by_name.clear();
+        by_name.extend(
+            requirements
+                .iter()
+                .enumerate()
+                .filter(|(_, requirement)| requirement.spelling.is_none())
+                .map(|(ordinal, requirement)| (requirement.name.as_str(), ordinal)),
+        );
+        if by_name.len() < 2 {
+            continue;
+        }
+        if !by_name.is_sorted() {
+            by_name.sort_unstable();
+        }
         let mut earliest_req: Option<(
             usize,
             crate::source_state::type_identity::CallableIdentityId,
@@ -1228,7 +1296,7 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
             if bucket.len() < 2 {
                 continue;
             }
-            let mut seen = Vec::with_capacity(bucket.len());
+            seen.clear();
             for &(_, ordinal) in bucket {
                 if earliest_req.is_some_and(|(first, _)| ordinal >= first) {
                     break;
