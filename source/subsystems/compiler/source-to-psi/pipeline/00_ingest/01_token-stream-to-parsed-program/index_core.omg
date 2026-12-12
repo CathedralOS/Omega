@@ -1,5 +1,6 @@
 // Stage 01 token/span helpers, trivia scanning, and base AST/contract records.
 use {omega_source}/lexer.omg as lex;
+use {omega_source}/keywords.omg as kw;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -131,51 +132,6 @@ public machine fail_zero_kind(
     0
 }
 
-machine is_legal_alias_ident(
-    src: @[u8],
-    start: u64,
-    len: u64
-) -> bool {
-    transition len > 0 && start < 1000000000 && len < 1000000000 && start <= src.length && len <= src.length - start {
-        true -> check_first(src, start, start + len),
-        _ -> false
-    }
-    machine check_first(
-        src: @[u8],
-        s: u64,
-        end: u64
-    ) -> bool
-        requires s < end, end < 2000000000, end <= src.length
-    {
-        let b: u8 = src[s];
-        let ok0: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
-        transition ok0 {
-            true -> walk(src, s + 1, end),
-            _ -> false
-        }
-    }
-    machine walk(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> bool
-        requires i <= end, end < 2000000000, end <= src.length
-        terminates by end - i
-    {
-        transition i < end {
-            true -> {
-                let b: u8 = src[i];
-                let ok: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
-                transition ok {
-                    true -> walk(src, i + 1, end),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
 // Find the filename stem start within a valid logical filename ending in `.omg`.
 machine filename_stem_start(
     src: @[u8],
@@ -232,13 +188,16 @@ public machine scan_use(
     ) -> u64
         requires lb_i < 4092
     {
-        let ok_r: bool = tok_kind(ts, lb_i + 1) == |lex|::TOK_IDENT && tok_kind(ts, lb_i + 2) == |lex|::TOK_RBRACE && tok_kind(ts, lb_i + 3) == |lex|::TOK_SLASH;
+        let ok_r: bool = tok_kind(ts, lb_i + 2) == |lex|::TOK_RBRACE && tok_kind(ts, lb_i + 3) == |lex|::TOK_SLASH;
         let rel_i: u64 = lb_i + 4;
         let p_s: u64 = tok_start(ts, lb_i);
         let r_s: u64 = tok_start(ts, lb_i + 1);
         let r_l: u64 = ts.tokens[lb_i + 1].len;
         let rel_s: u64 = tok_start(ts, rel_i);
-        transition ok_r && rel_i <= |lex|::TOK_CAP && tok_kind(ts, rel_i) != |lex|::TOK_EOF && tok_kind(ts, rel_i) != |lex|::TOK_SEMI && tok_kind(ts, rel_i) != |lex|::TOK_AS {
+        transition ok_r && |kw|::is_word(src, r_s, r_l) && |kw|::classify_keyword(src, r_s, r_l) != |kw|::KW_SELF && rel_i <= |lex|::TOK_CAP && tok_kind(
+                ts,
+                rel_i
+            ) != |lex|::TOK_EOF && tok_kind(ts, rel_i) != |lex|::TOK_SEMI && tok_kind(ts, rel_i) != |lex|::TOK_AS {
             true -> walk(src, ts, rel_i, p_s, rel_i, r_s, r_l, rel_s, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_s)
         }
@@ -283,7 +242,7 @@ public machine scan_use(
         rel_s: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64 {
-        transition a_idx < 4094 && tok_kind(ts, a_idx) == |lex|::TOK_IDENT && tok_kind(ts, a_idx + 1) == |lex|::TOK_SEMI {
+        transition a_idx < 4094 && tok_kind(ts, a_idx + 1) == |lex|::TOK_SEMI {
             true -> alias_span(src, ts, a_idx, p_start, p_end, r_s, r_l, rel_s, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, tok_start(ts, a_idx))
         }
@@ -304,7 +263,7 @@ public machine scan_use(
     {
         let a_s: u64 = tok_start(ts, a_idx);
         let a_e: u64 = tok_end(ts, a_idx);
-        transition a_e >= a_s {
+        transition a_e > a_s {
             true -> emit_imp(src, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, a_s, a_e - a_s, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, a_s)
         }
@@ -363,10 +322,18 @@ public machine scan_use(
             true -> a_l,
             _ -> stem_l
         };
-        let alias_legal: bool = a_l > 0 || is_legal_alias_ident(src, stem_s, stem_l);
+        let alias_legal: bool = |kw|::is_identifier(src, eff_s, eff_l);
         let is_builtin: bool = alias_legal && |arena|::is_builtin_type_name(src, eff_s, eff_l);
         transition {
-            !alias_legal -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_s),
+            !alias_legal ->
+                fail_zero_kind(
+                    prog,
+                    |arena|::CHK_IMPORT_INVALID_PATH,
+                    match a_l > 0 {
+                        true -> a_s,
+                        _ -> p_s
+                    }
+                ),
             is_builtin -> fail_zero_kind(prog, |arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
             _ -> {
                 let binding: ImportBinding = ImportBinding {

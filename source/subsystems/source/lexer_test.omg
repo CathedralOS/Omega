@@ -242,6 +242,21 @@ machine lex_lifecycle_example(
     require_true(|lex|::lifecycle_example(ts));
 }
 
+machine lex_file_qualifier(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    let src: @[u8] = "blocks | /* file */ blocks | ::read |blocks| + |match|::read";
+    mutable small: |lex|::SmallTokenStream = |lex|::SmallTokenStream { .. };
+    require_true(|lex|::lex_slice(src, ts) && |lex|::lex_slice_small(src, @mutable small));
+    require_true(ts.tokens[1].kind == |lex|::TOK_BLOCKS && ts.tokens[3].kind == |lex|::TOK_IDENT && ts.tokens[3].len == 6 && ts.tokens[8].kind == |lex|::TOK_BLOCKS
+        && ts.tokens[12].kind == |lex|::TOK_MATCH);
+    require_true(small.tokens[1].kind == |lex|::TOK_BLOCKS && small.tokens[3].kind == |lex|::TOK_IDENT && small.tokens[3].start == ts.tokens[3].start
+        && small.tokens[8].kind == |lex|::TOK_BLOCKS && small.tokens[12].kind == |lex|::TOK_MATCH);
+}
+
 machine lex_empty(
     ts: @mutable |lex|::TokenStream
 )

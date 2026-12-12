@@ -1,4 +1,5 @@
 use {omega}/language/core/numeric/integer.omg as int_ops;
+use keywords.omg as kw;
 use {omega}/language/core/numeric/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
@@ -1861,6 +1862,30 @@ data LexStep [copy] {
     end: u64;
 }
 
+// At the closing :: the whole |alias|:: window is known, including
+// intervening trivia. Expose the same identifier to every token consumer,
+// including contracts and types scanned with the compact buffer.
+machine resolve_file_qualifier(
+    src: @[u8],
+    tokens: @mutable [Token],
+    end: u64
+) {
+    match end >= 4 && end < tokens.length && tokens[end - 3].kind == TOK_PIPE && tokens[end - 1].kind == TOK_PIPE {
+        true -> {
+            let name: Token = tokens[end - 2];
+            match name.kind != TOK_IDENT && |kw|::is_identifier(src, name.start, name.len) {
+                true -> {
+                    tokens[end - 2].kind = TOK_IDENT;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
 public machine lex_slice(
     src: @[u8],
     ts: @mutable TokenStream
@@ -1889,6 +1914,13 @@ public machine lex_slice(
                                 ts.tokens[next].kind = st.kind;
                                 ts.tokens[next].start = st.start;
                                 ts.tokens[next].len = end_pos - st.start;
+                                match st.kind == TOK_COLON2 {
+                                    true -> {
+                                        resolve_file_qualifier(src, @mutable ts.tokens[..], next);
+                                    },
+                                    _ -> {
+                                    }
+                                };
                                 ts.count = next;
                                 next_tok(src, end_pos, ts)
                             },
@@ -2827,6 +2859,13 @@ public machine lex_slice_small(
                                 ts.tokens[next].kind = st.kind;
                                 ts.tokens[next].start = st.start;
                                 ts.tokens[next].len = end_pos - st.start;
+                                match st.kind == TOK_COLON2 {
+                                    true -> {
+                                        resolve_file_qualifier(src, @mutable ts.tokens[..], next);
+                                    },
+                                    _ -> {
+                                    }
+                                };
                                 ts.count = next;
                                 next_tok(src, end_pos, ts)
                             },

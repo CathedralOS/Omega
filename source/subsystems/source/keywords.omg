@@ -1,0 +1,226 @@
+// The reserved words of the source language. Contextual spellings such
+// as "blocks" are ordinary identifiers here, as in Rust KeywordKind.
+public const IDENT: u8 = 1;
+public const KW_AS: u8 = 10;
+public const KW_CALLING_CONVENTION: u8 = 11;
+public const KW_CAPABILITY: u8 = 12;
+public const KW_CONTAINS: u8 = 13;
+public const KW_DATA: u8 = 14;
+public const KW_ELSE: u8 = 15;
+public const KW_FALSE: u8 = 16;
+public const KW_FOREIGN: u8 = 17;
+public const KW_HOST: u8 = 18;
+public const KW_IF: u8 = 19;
+public const KW_LET: u8 = 20;
+public const KW_LIBRARY: u8 = 21;
+public const KW_LOOP: u8 = 22;
+public const KW_MACHINE: u8 = 23;
+public const KW_MATCH: u8 = 24;
+public const KW_OWNS: u8 = 25;
+public const KW_PLATFORM: u8 = 26;
+public const KW_PUBLIC: u8 = 27;
+public const KW_RETURN: u8 = 28;
+public const KW_SELF: u8 = 29;
+public const KW_STATE: u8 = 30;
+public const KW_STRUCT: u8 = 31;
+public const KW_TARGET: u8 = 32;
+public const KW_TRANSITION: u8 = 33;
+public const KW_TRUE: u8 = 34;
+public const KW_USE: u8 = 35;
+public const KW_WHEN: u8 = 36;
+public const KW_WHILE: u8 = 37;
+
+public machine is_identifier(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> bool {
+    is_word(src, start, len) && classify_keyword(src, start, len) == IDENT
+}
+
+public machine is_word(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> bool {
+    transition len > 0 && start < 1000000000 && len < 1000000000 && start <= src.length && len <= src.length - start {
+        true -> check_first(src, start, start + len),
+        _ -> false
+    }
+    machine check_first(
+        src: @[u8],
+        s: u64,
+        end: u64
+    ) -> bool
+        requires s < end, end < 2000000000, end <= src.length
+    {
+        let b: u8 = src[s];
+        let ok0: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+        transition ok0 {
+            true -> walk(src, s + 1, end),
+            _ -> false
+        }
+    }
+    machine walk(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i <= end, end < 2000000000, end <= src.length
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                let b: u8 = src[i];
+                let ok: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
+                transition ok {
+                    true -> walk(src, i + 1, end),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine span_eq_bytes(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    lit: @[u8]
+) -> bool {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp(src, start, lit, 0),
+        _ -> false
+    }
+    machine cmp(
+        src: @[u8],
+        base: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires base <= src.length, lit.length <= src.length - base, i <= lit.length
+        terminates by lit.length - i
+    {
+        transition i < lit.length {
+            true -> {
+                transition src[base + i] == lit[i] {
+                    true -> cmp(src, base, lit, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine classify_keyword(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u8 {
+    transition len {
+        2 -> {
+            let s_as: [u8; 2] = "as";
+            let s_if: [u8; 2] = "if";
+            match {
+                span_eq_bytes(src, start, len, @s_as[..]) -> KW_AS,
+                span_eq_bytes(src, start, len, @s_if[..]) -> KW_IF,
+                _ -> IDENT
+            }
+        },
+        3 -> {
+            let s_let: [u8; 3] = "let";
+            let s_use: [u8; 3] = "use";
+            match {
+                span_eq_bytes(src, start, len, @s_let[..]) -> KW_LET,
+                span_eq_bytes(src, start, len, @s_use[..]) -> KW_USE,
+                _ -> IDENT
+            }
+        },
+        4 -> {
+            let s_data: [u8; 4] = "data";
+            let s_else: [u8; 4] = "else";
+            let s_host: [u8; 4] = "host";
+            let s_loop: [u8; 4] = "loop";
+            let s_owns: [u8; 4] = "owns";
+            let s_self: [u8; 4] = "self";
+            let s_true: [u8; 4] = "true";
+            let s_when: [u8; 4] = "when";
+            match {
+                span_eq_bytes(src, start, len, @s_data[..]) -> KW_DATA,
+                span_eq_bytes(src, start, len, @s_else[..]) -> KW_ELSE,
+                span_eq_bytes(src, start, len, @s_host[..]) -> KW_HOST,
+                span_eq_bytes(src, start, len, @s_loop[..]) -> KW_LOOP,
+                span_eq_bytes(src, start, len, @s_owns[..]) -> KW_OWNS,
+                span_eq_bytes(src, start, len, @s_self[..]) -> KW_SELF,
+                span_eq_bytes(src, start, len, @s_true[..]) -> KW_TRUE,
+                span_eq_bytes(src, start, len, @s_when[..]) -> KW_WHEN,
+                _ -> IDENT
+            }
+        },
+        5 -> {
+            let s_false: [u8; 5] = "false";
+            let s_match: [u8; 5] = "match";
+            let s_state: [u8; 5] = "state";
+            let s_while: [u8; 5] = "while";
+            match {
+                span_eq_bytes(src, start, len, @s_false[..]) -> KW_FALSE,
+                span_eq_bytes(src, start, len, @s_match[..]) -> KW_MATCH,
+                span_eq_bytes(src, start, len, @s_state[..]) -> KW_STATE,
+                span_eq_bytes(src, start, len, @s_while[..]) -> KW_WHILE,
+                _ -> IDENT
+            }
+        },
+        6 -> {
+            let s_public: [u8; 6] = "public";
+            let s_return: [u8; 6] = "return";
+            let s_struct: [u8; 6] = "struct";
+            let s_target: [u8; 6] = "target";
+            match {
+                span_eq_bytes(src, start, len, @s_public[..]) -> KW_PUBLIC,
+                span_eq_bytes(src, start, len, @s_return[..]) -> KW_RETURN,
+                span_eq_bytes(src, start, len, @s_struct[..]) -> KW_STRUCT,
+                span_eq_bytes(src, start, len, @s_target[..]) -> KW_TARGET,
+                _ -> IDENT
+            }
+        },
+        7 -> {
+            let s_foreign: [u8; 7] = "foreign";
+            let s_library: [u8; 7] = "library";
+            let s_machine: [u8; 7] = "machine";
+            match {
+                span_eq_bytes(src, start, len, @s_foreign[..]) -> KW_FOREIGN,
+                span_eq_bytes(src, start, len, @s_library[..]) -> KW_LIBRARY,
+                span_eq_bytes(src, start, len, @s_machine[..]) -> KW_MACHINE,
+                _ -> IDENT
+            }
+        },
+        8 -> {
+            let s_contains: [u8; 8] = "contains";
+            let s_platform: [u8; 8] = "platform";
+            match {
+                span_eq_bytes(src, start, len, @s_contains[..]) -> KW_CONTAINS,
+                span_eq_bytes(src, start, len, @s_platform[..]) -> KW_PLATFORM,
+                _ -> IDENT
+            }
+        },
+        10 -> {
+            let s_cap: [u8; 10] = "capability";
+            let s_tr: [u8; 10] = "transition";
+            match {
+                span_eq_bytes(src, start, len, @s_cap[..]) -> KW_CAPABILITY,
+                span_eq_bytes(src, start, len, @s_tr[..]) -> KW_TRANSITION,
+                _ -> IDENT
+            }
+        },
+        18 -> {
+            let s_cc: [u8; 18] = "calling_convention";
+            match span_eq_bytes(src, start, len, @s_cc[..]) {
+                true -> KW_CALLING_CONVENTION,
+                _ -> IDENT
+            }
+        },
+        _ -> IDENT
+    }
+}
