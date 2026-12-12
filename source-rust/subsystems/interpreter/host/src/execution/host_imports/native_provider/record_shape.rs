@@ -84,15 +84,56 @@ impl Schema<'_> {
         Ok(())
     }
 
-    fn record_completed(&mut self, semantic: StructuralTypeId, public: u16, node_index: usize) {
-        match self
-            .completed
-            .binary_search_by_key(&(semantic, public), |&(ty, shape_id, _)| (ty, shape_id))
+    fn find_completed(&self, semantic: StructuralTypeId, public: u16) -> Result<usize, usize> {
+        let target = (semantic, public);
+        let Some(&(first_ty, first_public, _)) = self.completed.first() else {
+            return Err(0);
+        };
+        let first = (first_ty, first_public);
+        if target < first {
+            return Err(0);
+        }
+        if target == first {
+            return Ok(0);
+        }
+        let last_index = self.completed.len() - 1;
+        if last_index == 0 {
+            return Err(1);
+        }
+        let last = (self.completed[last_index].0, self.completed[last_index].1);
+        if target > last {
+            return Err(self.completed.len());
+        }
+        if target == last {
+            return Ok(last_index);
+        }
+        if last_index <= 1 {
+            return Err(1);
+        }
+        match self.completed[1..last_index]
+            .binary_search_by_key(&target, |&(ty, shape_id, _)| (ty, shape_id))
         {
-            Ok(existing) => self.completed[existing].2 = node_index,
-            Err(insert_index) => self
-                .completed
-                .insert(insert_index, (semantic, public, node_index)),
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
+    }
+
+    fn record_completed(&mut self, semantic: StructuralTypeId, public: u16, node_index: usize) {
+        let target = (semantic, public);
+        match self.completed.last_mut() {
+            None => self.completed.push((semantic, public, node_index)),
+            Some((last_ty, last_public, last_node)) => {
+                match (*last_ty, *last_public).cmp(&target) {
+                    std::cmp::Ordering::Less => self.completed.push((semantic, public, node_index)),
+                    std::cmp::Ordering::Equal => *last_node = node_index,
+                    std::cmp::Ordering::Greater => match self.find_completed(semantic, public) {
+                        Ok(existing) => self.completed[existing].2 = node_index,
+                        Err(insert_index) => self
+                            .completed
+                            .insert(insert_index, (semantic, public, node_index)),
+                    },
+                }
+            }
         }
     }
 
@@ -335,14 +376,18 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         .enumerate()
         .map(|(field_index, field)| (field.offset, field_index))
         .collect();
-    field_order_by_offset.sort_unstable_by_key(|&(field_offset, _)| field_offset);
+    if !field_order_by_offset.is_sorted_by_key(|&(field_offset, _)| field_offset) {
+        field_order_by_offset.sort_unstable_by_key(|&(field_offset, _)| field_offset);
+    }
     let mut reference_order_by_offset: Vec<(usize, usize)> = codec
         .references
         .iter()
         .enumerate()
         .map(|(reference_index, reference)| (reference.offset, reference_index))
         .collect();
-    reference_order_by_offset.sort_unstable_by_key(|&(reference_offset, _)| reference_offset);
+    if !reference_order_by_offset.is_sorted_by_key(|&(reference_offset, _)| reference_offset) {
+        reference_order_by_offset.sort_unstable_by_key(|&(reference_offset, _)| reference_offset);
+    }
     let mut offset = 0usize;
     let mut leaves = 0usize;
     let mut alignment = 1usize;
@@ -351,8 +396,8 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         if let IntegerRecordField::ReferenceRecord(..) | IntegerRecordField::ReferenceArray(..) =
             contract
         {
-            let Ok(reference_slot) = reference_order_by_offset
-                .binary_search_by_key(&offset, |&(reference_offset, _)| reference_offset)
+            let Some(reference_slot) =
+                find_offset_slot(&reference_order_by_offset, references, offset)
             else {
                 return false;
             };
@@ -423,8 +468,7 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         }
         let scalar = ScalarType::Integer(integer);
         let bytes = usize::from(bits / 8);
-        let Ok(first_field_slot) =
-            field_order_by_offset.binary_search_by_key(&offset, |&(field_offset, _)| field_offset)
+        let Some(first_field_slot) = find_offset_slot(&field_order_by_offset, leaves, offset)
         else {
             return false;
         };
@@ -475,17 +519,18 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         }
         alignment = alignment.max(bytes);
         let is_array = matches!(contract, IntegerRecordField::Array(..));
+        let mut next_slot_hint = first_field_slot;
         for element_index in 0..count {
             let slot_index = if element_index == 0 {
                 first_field_slot
             } else {
-                let Ok(found) = field_order_by_offset
-                    .binary_search_by_key(&offset, |&(field_offset, _)| field_offset)
+                let Some(found) = find_offset_slot(&field_order_by_offset, next_slot_hint, offset)
                 else {
                     return false;
                 };
                 found
             };
+            next_slot_hint = slot_index + 1;
             let candidate = &codec.fields[field_order_by_offset[slot_index].1];
             let path_matches = if is_array {
                 candidate.path.as_slice()
@@ -506,6 +551,43 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
     offset.checked_next_multiple_of(alignment) == Some(codec.extent)
         && codec.fields.len() == leaves
         && codec.references.len() == references
+}
+
+fn find_offset_slot(
+    entries: &[(usize, usize)],
+    hint: usize,
+    target_offset: usize,
+) -> Option<usize> {
+    if let Some(&(hint_offset, _)) = entries.get(hint)
+        && hint_offset == target_offset
+    {
+        return Some(hint);
+    }
+    let &(first_offset, _) = entries.first()?;
+    if target_offset < first_offset {
+        return None;
+    }
+    if target_offset == first_offset {
+        return Some(0);
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last_offset = entries[last_index].0;
+    if target_offset > last_offset {
+        return None;
+    }
+    if target_offset == last_offset {
+        return Some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by_key(&target_offset, |&(entry_offset, _)| entry_offset)
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 pub(super) fn validate<'declaration>(
@@ -542,10 +624,7 @@ pub(super) fn validate<'declaration>(
                 {
                     return Err(rejection("native value ABI has cyclic aggregate storage"));
                 }
-                if let Ok(completed_index) = schema
-                    .completed
-                    .binary_search_by_key(&(semantic.id, identity), |&(ty, public, _)| (ty, public))
-                {
+                if let Ok(completed_index) = schema.find_completed(semantic.id, identity) {
                     schema.results.push(schema.completed[completed_index].2);
                     continue;
                 }

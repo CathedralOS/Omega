@@ -162,11 +162,43 @@ impl Schema {
                     }
                 }
                 SchemaVisit::Complete(index, declaration) => {
-                    let child = |identity| {
-                        node_index_by_identity
-                            .binary_search_by_key(&identity, |(node_id, _)| *node_id)
-                            .ok()
-                            .map(|entry_index| node_index_by_identity[entry_index].1)
+                    let child = |identity: StructuralTypeId| {
+                        let node_index = (|| {
+                            let &(first_id, first_node) = node_index_by_identity.first()?;
+                            if identity < first_id {
+                                return None;
+                            }
+                            if identity == first_id {
+                                return Some(first_node);
+                            }
+                            let last_index = node_index_by_identity.len() - 1;
+                            if last_index == 0 {
+                                return None;
+                            }
+                            let (last_id, last_node) = node_index_by_identity[last_index];
+                            if identity > last_id {
+                                return None;
+                            }
+                            if identity == last_id {
+                                return Some(last_node);
+                            }
+                            if last_index <= 1 {
+                                return None;
+                            }
+                            let first_raw = first_id.get();
+                            let offset = (identity.get() - first_raw) as usize;
+                            if last_id.get() - first_raw == last_index as u64
+                                || (offset < last_index
+                                    && node_index_by_identity[offset].0 == identity)
+                            {
+                                return Some(node_index_by_identity[offset].1);
+                            }
+                            node_index_by_identity[1..last_index]
+                                .binary_search_by_key(&identity, |(node_id, _)| *node_id)
+                                .ok()
+                                .map(|entry_index| node_index_by_identity[entry_index + 1].1)
+                        })();
+                        node_index
                             .filter(|&node_index| nodes[node_index].shape.is_some())
                             .ok_or_else(|| {
                                 rejection("native scalar schema lost a completed child declaration")
