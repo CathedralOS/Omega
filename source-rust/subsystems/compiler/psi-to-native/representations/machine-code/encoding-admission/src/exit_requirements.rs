@@ -60,13 +60,35 @@ pub fn prepare_exit_requirements(
                 .ok_or(Error::FunctionRosterMismatch(function.machine))?;
             let mut rows = fn_rows.iter();
             let mut blocks = Vec::with_capacity(function.blocks.len());
+            let mut sorted_machine_blocks: Option<
+                Vec<(selected_instructions::SelectedBlockId, usize)>,
+            > = None;
             for (block_index, block) in function.blocks.iter().enumerate() {
-                let machine_block = machine
+                let machine_block = if let Some(candidate) = machine
                     .blocks
                     .get(block_index)
                     .filter(|b| b.block == block.id)
-                    .or_else(|| machine.blocks.iter().find(|b| b.block == block.id))
-                    .ok_or(Error::BlockRosterMismatch(block.id))?;
+                {
+                    candidate
+                } else {
+                    let index = sorted_machine_blocks.get_or_insert_with(|| {
+                        let mut entries: Vec<_> = machine
+                            .blocks
+                            .iter()
+                            .enumerate()
+                            .map(|(machine_block_index, row)| (row.block, machine_block_index))
+                            .collect();
+                        entries.sort_unstable();
+                        entries
+                    });
+                    let pos = index.partition_point(|&(candidate_id, _)| candidate_id < block.id);
+                    match index.get(pos) {
+                        Some(&(candidate_id, machine_block_index)) if candidate_id == block.id => {
+                            &machine.blocks[machine_block_index]
+                        }
+                        _ => return Err(Error::BlockRosterMismatch(block.id)),
+                    }
+                };
                 if machine_block.instructions.len() != block.instructions.len() + 1 {
                     return Err(Error::BlockRosterMismatch(block.id));
                 }
