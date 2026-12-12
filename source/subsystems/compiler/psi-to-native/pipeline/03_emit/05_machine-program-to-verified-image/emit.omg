@@ -3765,78 +3765,6 @@ machine emit_tail_call_plan(
     }
 }
 
-public machine emit_x64_append(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    mutable plan: |ra|::RegAllocPlan;
-    emit_x64_append_plan(prog, ir, cs, abi, @mutable plan, out)
-}
-
-public machine emit_x64_append_plan(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
-    plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    transition ir.ok && |evidence|::publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root) && ir.place_count <= |psi|::MAX_PLACES
-            && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) {
-        true -> check_and_plan(prog, ir, cs, abi, plan, out),
-        _ -> false
-    }
-    machine check_and_plan(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|chk|::CheckState,
-        abi: u8,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool {
-        let did: u64 = ir.decl_id;
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> check_erased(prog, ir, cs, did, abi, plan, out),
-            _ -> run_plan_and_emit(prog, ir, cs, abi, plan, out)
-        }
-    }
-    machine check_erased(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|chk|::CheckState,
-        did: u64,
-        abi: u8,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-    {
-        transition (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) != 0 || prog.decls[did].kind != |arena|::DECL_MACHINE {
-            true -> true,
-            _ -> run_plan_and_emit(prog, ir, cs, abi, plan, out)
-        }
-    }
-    machine run_plan_and_emit(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|chk|::CheckState,
-        abi: u8,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool {
-        let arch: u8 = match abi == |obuf|::ABI_WIN64 {
-            true -> |ra|::ARCH_X64_WIN,
-            _ -> |ra|::ARCH_X64_SYSV
-        };
-        let self_sret: bool = |ra|::plan_needs_sret(prog, ir, arch);
-        |ra|::plan_regalloc(prog, ir, arch, self_sret, plan);
-        emit_x64_with_ready_plan(prog, ir, cs, abi, plan, out)
-    }
-}
-
 public machine emit_x64_with_ready_plan(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -4894,43 +4822,20 @@ public machine emit_x64_with_ready_plan(
     }
 }
 
-public machine emit_x64(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    |obuf|::reset_output(out);
-    transition emit_x64_append(prog, ir, cs, abi, out) && |xops|::patch_call_fixups_single(out) {
-        true -> true,
-        _ -> fail_clean(out)
-    }
-    machine fail_clean(
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool {
-        |obuf|::reset_output(out);
-        false
-    }
-}
-
-// --- M20 Win64 4 KiB Stack-Probe Prologue (`__chkstk` inline loop for frames >= 4096 B) ---
-
-public machine emit_x64_append_debug(
+public machine record_x64_debug(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
+    plan: @|ra|::RegAllocPlan,
     abi: u8,
     file_id: u16,
-    out: @mutable |obuf|::OutputBuffer,
+    start_off: u64,
+    out: @|obuf|::OutputBuffer,
     ut: @mutable |ud|::UnwindTable,
     lm: @mutable |ud|::LineMapTable
 ) -> bool {
-    let start_off: u64 = out.len;
-    let ok_emit: bool = emit_x64_append(prog, ir, cs, abi, out);
-    transition ok_emit && out.len >= start_off {
-        true -> record_meta(src, prog, ir, abi, file_id, start_off, out, ut, lm),
+    transition out.len >= start_off {
+        true -> record_meta(src, prog, ir, plan, abi, file_id, start_off, out, ut, lm),
         _ -> false
     }
 
@@ -4938,6 +4843,7 @@ public machine emit_x64_append_debug(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
         abi: u8,
         file_id: u16,
         start_off: u64,
@@ -4950,7 +4856,7 @@ public machine emit_x64_append_debug(
         let code_len: u64 = out.len - start_off;
         transition code_len == 0 {
             true -> true, // Erased theorem/math decl emits 0 bytes
-            _ -> do_record(src, prog, ir, abi, file_id, start_off, code_len, out, ut, lm)
+            _ -> do_record(src, prog, ir, plan, abi, file_id, start_off, code_len, out, ut, lm)
         }
     }
 
@@ -4958,6 +4864,7 @@ public machine emit_x64_append_debug(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
         abi: u8,
         file_id: u16,
         start_off: u64,
@@ -4968,7 +4875,7 @@ public machine emit_x64_append_debug(
     ) -> bool {
         let vb: u64 = |xops|::val_base(ir);
         transition vb <= 16777216 && ir.val_count <= |psi|::MAX_VALS && start_off <= |obuf|::OUT_BUF_CAP && code_len <= |obuf|::OUT_BUF_CAP {
-            true -> do_record_bounded(src, prog, ir, abi, file_id, start_off, code_len, vb, out, ut, lm),
+            true -> do_record_bounded(src, prog, ir, plan, abi, file_id, start_off, code_len, vb, out, ut, lm),
             _ -> false
         }
     }
@@ -4977,6 +4884,7 @@ public machine emit_x64_append_debug(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
         abi: u8,
         file_id: u16,
         start_off: u64,
@@ -4991,12 +4899,6 @@ public machine emit_x64_append_debug(
         let fp: |xops|::FramePlan = scan_frame_plan(prog, ir, abi);
         let ret_sz: u64 = |xops|::aggregate_result_size(prog, ir.decl_id, ir.ret_type);
         let self_sret: bool = |xops|::needs_sret(abi, ret_sz);
-        let arch: u8 = match abi == |obuf|::ABI_WIN64 {
-            true -> |ra|::ARCH_X64_WIN,
-            _ -> |ra|::ARCH_X64_SYSV
-        };
-        mutable plan: |ra|::RegAllocPlan;
-        |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
         let vals_end: u64 = vb + (plan.spill_slot_count as u64) * 8;
         let after_self_sret: u64 = match self_sret {
             true -> (vals_end + 8),

@@ -14,6 +14,7 @@ use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use driver/x64_test_fixture.omg as x64_fixture;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as a64words;
@@ -196,8 +197,8 @@ machine g2_layout_storage_x64_and_arm64_emit(
     let i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ls_24, dst: 0, arg0: v2, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let bid: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i4, term_inst: i4 }, 0);
 
-    let ok_win: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0;
-    let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
+    let ok_win: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0;
+    let ok_sysv: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
     let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.ok && out.len > 0;
 
     // Exercise the hosted driver with the same aggregate return on all six targets.
@@ -266,13 +267,13 @@ machine g2_layout_storage_x64_and_arm64_emit(
     require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && plan.plan_runs == plan_runs && out.len == output_length);
     require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
     require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
-    require_true(!|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.len == 0);
+    require_true(!|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.len == 0);
     require_true(!|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len == 0);
     cs.open_sync_inst = 0;
 
     // Negative twin: unchecked CheckState must refuse emission on both x64 and ARM64.
     cs.ok = false;
-    let neg_x64: bool = !|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out);
+    let neg_x64: bool = !|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out);
     let neg_a64: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
     require_true(p_in == 1 && p_loc == 2 && i1 == 1 && i2 == 2 && i3 == 3 && i4 == 4 && bid == 1 && ok_win && ok_sysv && ok_a64 && neg_x64 && neg_a64);
@@ -1016,15 +1017,15 @@ machine array_field_writes_x64_emit(
     );
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
-    require_true(|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0);
-    require_true(|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0);
+    require_true(|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0);
+    require_true(|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0);
     ir.insts[2].imm = wrong_size;
-    require_true(!|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out));
+    require_true(!|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out));
     ir.insts[2].imm = 8;
     ir.insts[3].imm = wrong_size;
-    require_true(!|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out));
+    require_true(!|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out));
     ir.insts[3].imm = 8;
-    require_true(|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0);
+    require_true(|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0);
 }
 
 // G3: Scalar OP_IO_CALL (`Console::write_byte`, IO_CONSOLE_WRITE with i32 arg0) emits cleanly on SysV64 and Win64.
@@ -1066,8 +1067,8 @@ machine g3_console_write_byte_x64_emit(
     let i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let bid: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i3, term_inst: i3 }, 0);
 
-    let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
-    let ok_win: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0 && out.has_dll_import != 0;
+    let ok_sysv: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
+    let ok_win: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0 && out.has_dll_import != 0;
     require_true(i1 == 1 && i2 == 2 && i3 == 3 && bid == 1 && ok_sysv && ok_win);
 }
 
@@ -1225,14 +1226,14 @@ machine x64_case_payload_keeps_tag(
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
     ir.ok = true;
     cs.ok = true;
-    let implicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);
+    let implicit: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out);
     let implicit_len: u64 = out.len;
     mutable implicit_bytes: [u8; 128];
     save_code(@out.bytes[..], @mutable implicit_bytes[..], implicit_len, 0);
     transition arg > 0 && arg < 512 {
         true -> {
             ir.call_arg_offs[arg] = 8;
-            let explicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);
+            let explicit: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out);
             require_true(implicit && explicit && out.len > 0 && out.len <= 128 && out.len == implicit_len && same_code(
                 @implicit_bytes[..],
                 @out.bytes[..],

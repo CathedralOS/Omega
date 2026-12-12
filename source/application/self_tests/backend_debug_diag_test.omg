@@ -10,6 +10,7 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -176,7 +177,7 @@ machine test_g2_pe64_x64_debug(
 
     let src: [u8; 64] = "machine main() -> u8 {\n    let x: u8 = 20;\n    x + 22\n}         ";
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm) && |emit|::patch_call_fixups(out);
+        && |x64_fixture|::append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm) && |emit|::patch_call_fixups(out);
     let pdb: [u8; 9] = "omega.pdb";
     // Negative twin first (img is still ZII, O(1) reset): bad main_decl_id (0) refused:
     let neg: bool = !|pe64|::emit_pe64_debug(out, 0, @ut, @lm, @pdb[..], @mutable img);
@@ -257,7 +258,7 @@ machine test_g4_elf64_x64_part(
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_SYSV64, 0, out, @mutable ut, @mutable lm) && |emit|::patch_call_fixups(out);
+        && |x64_fixture|::append_debug(@src[..], prog, ir, cs, |emit|::ABI_SYSV64, 0, out, @mutable ut, @mutable lm) && |emit|::patch_call_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_elf: bool = ok_c && |elf64|::emit_elf64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
 
@@ -462,7 +463,7 @@ machine test_g8_e2e_multi_fn_unwind_line(
 
     let src: [u8; 96] = "machine dbl(a: u8) -> u8 requires a <= 100 {\n    a + a\n}\nmachine main() -> u8 {\n    dbl(21)\n}   ";
     let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
-    let ok_1: bool = ok_s && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append_debug(
+    let ok_1: bool = ok_s && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |x64_fixture|::append_debug(
         @src[..],
         prog,
         ir,
@@ -473,7 +474,7 @@ machine test_g8_e2e_multi_fn_unwind_line(
         @mutable ut,
         @mutable lm
     );
-    let ok_2: bool = ok_1 && |lower|::lower_machine(@src[..], prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append_debug(
+    let ok_2: bool = ok_1 && |lower|::lower_machine(@src[..], prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |x64_fixture|::append_debug(
         @src[..],
         prog,
         ir,
@@ -490,7 +491,7 @@ machine test_g8_e2e_multi_fn_unwind_line(
 
     // Negative twin: unchecked CheckState (cs.ok == false) refused by emit_x64_append_debug:
     cs.ok = false;
-    let neg_unchecked: bool = !|emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
+    let neg_unchecked: bool = !|x64_fixture|::append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
 
     ok_pe && ut.count == 2 && ut.is_leaf[0] == 1 && ut.prologue_size[0] == 0 && ut.is_leaf[1] == 0 && ut.prologue_size[1] == 11 && lm.count >= 2
         && lm.line[1] > lm.line[0] && dd3_sz == 24 && neg_unchecked

@@ -19,6 +19,7 @@ use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-progra
 use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/select.omg as sel00;
 use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel01;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
@@ -54,7 +55,7 @@ machine compile_decl_x64(
     terminates?
 {
     |emit|::reset_output(out);
-    |index|::scan_file(src, ts, prog) && lower_decl(src, prog, mono, did, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64(
+    |index|::scan_file(src, ts, prog) && lower_decl(src, prog, mono, did, ts, ir) && |chk|::check_machine(prog, ir, cs) && |x64_fixture|::single(
         prog,
         ir,
         cs,
@@ -271,11 +272,8 @@ machine test_g4_self_tail_loop_and_rsl_copy(
     let neg_src: [u8; 92] = "machine id(x: u64) -> u64 { x } machine call_id(x: u64) -> u64 { id(x) }                    ";
     |emit|::reset_output(out);
     let ok_n: bool = |index|::scan_file(@neg_src[..], ts, prog) && lower_decl(@neg_src[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && lower_decl(@neg_src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(
-        prog,
-        ir,
-        cs
-    ) && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && |emit|::patch_call_fixups(out);
+        && |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out) && lower_decl(@neg_src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out) && |emit|::patch_call_fixups(out);
     mutable plan_n: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n && plan_n.has_self_tail == 0 && out.fixup_count == 1 && out.fixups[0].kind == |emit|::FIXUP_CALL;
@@ -333,7 +331,7 @@ machine test_g6_register_pressure_spill_and_pe64(
 
     // Negative twin: `!cs.ok` refuses emission with 0 bytes!
     cs.ok = false;
-    let neg_ok: bool = !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !out.ok && out.len == 0;
+    let neg_ok: bool = !|x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && !out.ok && out.len == 0;
 
     ok_p && neg_ok
 }

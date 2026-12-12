@@ -32,6 +32,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use app_test_fixtures.omg as fix;
@@ -571,7 +572,7 @@ machine g4_activation_claims(
     let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
     let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_act_claim == 1 && |chk|::check_machine(prog, ir, cs) && cs.aux.act_claim_wcsu == 192;
-    let x64_ok: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len >= 4;
+    let x64_ok: bool = pos_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len >= 4;
     let a64_ok: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len >= 16;
 
     // Negative 1: out-of-order release (c1 before c2) -> CHK_ACT_CLAIM_ORDER
@@ -820,8 +821,12 @@ machine g6_device_access(
     ir.ok = true;
     let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_device_op == 1 && |chk|::check_machine(prog, ir, cs);
     // Verify real non-erased x86-64 sfence (0F AE F8), mfence (0F AE F0), lfence (0F AE E8) & ARM64 DMB ISHST/SY/ISHLD
-    let x64_bar: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 248) && has_x64_seq3(out, 15, 174, 240)
-        && has_x64_seq3(out, 15, 174, 232);
+    let x64_bar: bool = pos_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 248) && has_x64_seq3(
+        out,
+        15,
+        174,
+        240
+    ) && has_x64_seq3(out, 15, 174, 232);
     let a64_bar: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, 3573758655u32) && has_a64_word(
         out,
         3573759935u32
@@ -1564,7 +1569,7 @@ machine g11_cas_prior_and_task_plan_diag(
             }
     };
     let psi_prior_ok: bool = res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 41;
-    let x64_ok: bool = chk_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !has_x64_seq3(out, 15, 148, 192);
+    let x64_ok: bool = chk_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && !has_x64_seq3(out, 15, 148, 192);
     let a64_ok: bool = chk_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, |a64|::enc_clrex());
 
     transition {
@@ -1639,7 +1644,7 @@ machine g12_m4_r2_activation_ops_diag(
     let i_r0: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_s, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
     let pos_ok: bool = b0 > 0 && c0 > 0 && |psi|::close_block(ir, i_r0, 0) && |chk|::check_machine(prog, ir, cs);
-    let pos_x64: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let pos_x64: bool = pos_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out);
     let pos_a64: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
     // 2. Negative OP_ACT_OP: ACT_OP_STEP_FIXED on a worker with ACT_PLAN_SPLIT must reject CHK_TASK_PLAN_MISMATCH.
@@ -1715,7 +1720,7 @@ machine g12_m4_r2_activation_ops_diag(
     );
     let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_un, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_un: bool = b2 > 0 && c2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && !|emit|::emit_x64(
+    let neg_un: bool = b2 > 0 && c2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && !|x64_fixture|::single(
         prog,
         ir,
         cs,
