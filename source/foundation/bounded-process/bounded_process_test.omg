@@ -2,6 +2,7 @@
 
 use bounded_process.omg as bp;
 use container_and_windows_job.omg as cwj;
+use linux_spawn_wire.omg as lsw;
 
 public trait BoundedProcessTests {
     machine run()
@@ -392,4 +393,64 @@ public machine test_container_lifecycle_descriptors_and_windows_job_observer()
     require_true(|cwj|::classify_resume_thread_count(2u32) == |cwj|::RESUME_CONTINUE);
     require_true(|cwj|::classify_resume_thread_count(0u32) == |cwj|::RESUME_ERR_NOT_SUSPENDED);
     require_true(|cwj|::classify_resume_thread_count(4294967295u32) == |cwj|::RESUME_ERR_API_FAILED);
+}
+
+public machine test_linux_spawn_trampoline_wire_and_relocation()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    // 1. Launch flags and descriptor relocation fast path (`fd >= 4` skips dup2/close).
+    let flags: u32 = |lsw|::build_launch_flags(true, false, true);
+    require_true(flags == (|lsw|::FLAG_CREATE_PRIVATE_FILES | |lsw|::FLAG_HAS_PRIVATE_ROOT));
+    require_true(|lsw|::descriptor_needs_relocation(0i32));
+    require_true(|lsw|::descriptor_needs_relocation(3i32));
+    require_true(!|lsw|::descriptor_needs_relocation(4i32));
+    require_true(!|lsw|::descriptor_needs_relocation(17i32));
+
+    // 2. SCM_RIGHTS 64-fd batch planning (retained + image + optional sender).
+    let b0: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(0u64, false, false);
+    require_true(b0.total_descriptors == 0u64 && b0.batch_count == 0u64);
+    let b1: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(63u64, true, false);
+    require_true(b1.total_descriptors == 64u64 && b1.batch_count == 1u64);
+    let b2: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(63u64, true, true);
+    require_true(b2.total_descriptors == 65u64 && b2.batch_count == 2u64);
+
+    // 3. Header + rlimit little-endian wire encoding ("OMBP" magic + 2 rlimits = 52 bytes).
+    let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
+        |lsw|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 0u64, hard_limit: 0u64 },
+        |lsw|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 64u64, hard_limit: 128u64 }
+    ];
+    mutable payload: [u8; 64];
+    let encoded: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable payload[..], flags, @rlimits[..]);
+    require_true(encoded.ok && encoded.bytes_written == 52u64);
+    // "OMBP" in little-endian: 0x50, 0x42, 0x4D, 0x4F
+    require_true(payload[0u64] == 80u8 && payload[1u64] == 66u8 && payload[2u64] == 77u8 && payload[3u64] == 79u8);
+    require_true(payload[4u64] == 5u8 && payload[8u64] == 2u8 && payload[12u64] == 4u8 && payload[32u64] == 7u8 && payload[36u64] == 64u8 && payload[44u64] == 128u8);
+
+    // Too-small buffer rejected cleanly.
+    require_true(!|lsw|::encode_launch_header_and_rlimits(@mutable payload[0u64..30u64], flags, @rlimits[..]).ok);
+
+    // 4. Spawn reply and 152-byte completion frame decoding.
+    let reply_ok_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 122u8, 1u8, 0u8, 0u8]; // pid = 378
+    let reply_ok: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_ok_bytes[..]);
+    require_true(reply_ok.status == |lsw|::REPLY_SPAWNED_OK && reply_ok.target_pid == 378i32);
+
+    let reply_err_bytes: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8]; // errno = ENOENT (2)
+    let reply_err: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_err_bytes[..]);
+    require_true(reply_err.status == |lsw|::REPLY_SPAWN_ERROR && reply_err.error_number == 2i32);
+    require_true(|lsw|::decode_spawn_reply(@reply_ok_bytes[0u64..7u64]).status == |lsw|::REPLY_TRUNCATED);
+
+    mutable completion: [u8; 152];
+    completion[0u64] = 9u8; // SIGKILL wait status
+    let comp_ok: |lsw|::CompletionFrameResult = |lsw|::decode_completion_frame_header(@completion[..]);
+    require_true(comp_ok.valid && comp_ok.raw_exit_status == 9i32 && comp_ok.rusage_offset == 8u64 && comp_ok.rusage_length == 144u64);
+    require_true(!|lsw|::decode_completion_frame_header(@completion[0u64..151u64]).valid);
+
+    // 5. PATH candidate count planning.
+    let direct: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("/bin/true", true, "/usr/bin:/bin");
+    require_true(direct.is_direct_path && direct.candidate_count == 1u64);
+    let searched: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("sh", true, "/usr/local/bin:/usr/bin:/bin");
+    require_true(!searched.is_direct_path && searched.candidate_count == 3u64);
+    let no_path: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("sh", false, "");
+    require_true(!no_path.is_direct_path && no_path.candidate_count == 1u64);
 }
