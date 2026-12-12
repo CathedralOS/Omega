@@ -1,0 +1,4067 @@
+// Per-node operation, call, cleanup, and successor descriptor-flow adaptation
+// mirroring `descriptor_results/{operations.rs, calls.rs, control_and_cleanup.rs}`
+// and `DescriptorMachine` graph buffer operations.
+
+use storage_and_access.omg as storage_access;
+
+// Fixed-capacity table ceilings for flat, zero-allocation adaptation buffers.
+public const MAX_COHORT_FUNCTIONS: u64 = 16u64;
+public const MAX_UNIT_PLACES: u64 = 64u64;
+public const MAX_FLOW_STEPS: u64 = 64u64;
+public const MAX_FLOW_EDGES: u64 = 64u64;
+public const MAX_CASE_CONSTRUCTORS: u64 = 64u64;
+public const MAX_CASE_SUCCESSORS: u64 = 64u64;
+public const MAX_CALL_ENTRIES: u64 = 64u64;
+public const MAX_ORIGINATIONS: u64 = 64u64;
+public const MAX_NORMAL_EXITS: u64 = 32u64;
+public const MAX_RETURN_ROWS: u64 = 32u64;
+public const MAX_INDEX_LITERALS: u64 = 64u64;
+public const MAX_STORAGE_DERIVATIONS: u64 = 64u64;
+public const MAX_UNRESOLVED_WRITES: u64 = 32u64;
+public const BINARY_SEARCH_STEP_BUDGET: u64 = 64u64;
+
+// `DescriptorSlotKind` discriminants (`replay/replay.rs`).
+public const SLOT_KIND_VIEWS: u8 = 0u8;
+public const SLOT_KIND_REFERENCES: u8 = 1u8;
+public const SLOT_KIND_BORROWED_STORAGE: u8 = 2u8;
+public const SLOT_KIND_ACCESS_ORIGINS: u8 = 3u8;
+
+// `StructuralPlaceKind` discriminants.
+public const PLACE_KIND_PARAMETER: u8 = 0u8;
+public const PLACE_KIND_BLOCK_PARAMETER: u8 = 1u8;
+public const PLACE_KIND_OPERATION_RESULT: u8 = 2u8;
+public const PLACE_KIND_BYTE_SEQUENCE_LITERAL: u8 = 3u8;
+public const PLACE_KIND_TRIVIAL_AFFINE_LOCAL: u8 = 4u8;
+
+// `DescriptorDefinition` discriminants.
+public const DESCRIPTOR_DEFINITION_PARAMETER: u8 = 0u8;
+public const DESCRIPTOR_DEFINITION_ARRIVAL: u8 = 1u8;
+public const DESCRIPTOR_DEFINITION_LOCAL: u8 = 2u8;
+public const DESCRIPTOR_DEFINITION_LITERAL: u8 = 3u8;
+
+// `DescriptorInvocationOwner` discriminants (ordered: Operation < InvokeNoNormal < Cleanup).
+public const INVOCATION_OWNER_OPERATION: u8 = 0u8;
+public const INVOCATION_OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const INVOCATION_OWNER_CLEANUP: u8 = 2u8;
+
+// `DescriptorCallOrigin` discriminants.
+public const CALL_ORIGIN_EMPTY: u8 = 0u8;
+public const CALL_ORIGIN_LITERAL: u8 = 1u8;
+public const CALL_ORIGIN_ARGUMENT: u8 = 2u8;
+public const CALL_ORIGIN_ACCESS_FORMATION: u8 = 3u8;
+
+// Payload query shape & classification discriminants.
+public const PAYLOAD_SHAPE_OTHER: u8 = 0u8;
+public const PAYLOAD_SHAPE_ELEMENT_VIEW: u8 = 1u8;
+public const PAYLOAD_SHAPE_BYTE_SEQUENCE: u8 = 2u8;
+
+public const PAYLOAD_QUERY_EXACT: u8 = 0u8;
+public const PAYLOAD_QUERY_ANY_ELEMENT: u8 = 1u8;
+public const PAYLOAD_QUERY_OPAQUE_REFUSED: u8 = 2u8;
+
+public const SHARED_MUTATION_NONE: u8 = 0u8;
+public const SHARED_MUTATION_BOUNDED: u8 = 1u8;
+public const SHARED_MUTATION_UNBOUNDED: u8 = 2u8;
+
+public const INVALIDATION_SKIP: u8 = 0u8;
+public const INVALIDATION_OPAQUE: u8 = 1u8;
+public const INVALIDATION_QUERY_EXACT: u8 = 2u8;
+public const INVALIDATION_QUERY_ANY_ELEMENT: u8 = 3u8;
+
+// Boundary execution categories relevant to `adapt_boundary_call`.
+public const BOUNDARY_EXECUTION_OTHER: u8 = 0u8;
+public const BOUNDARY_EXECUTION_VIEW: u8 = 1u8;
+public const BOUNDARY_EXECUTION_LEASE_GET: u8 = 2u8;
+public const BOUNDARY_EXECUTION_OWNED_ACTIVATION_PREPARE: u8 = 3u8;
+
+// `AbstractOperation` discriminants covering all `UnitFlowAdapter` branches.
+public const OPERATION_OTHER: u8 = 0u8;
+public const OPERATION_DECOMPOSE_STRUCTURAL_VALUE: u8 = 1u8;
+public const OPERATION_RELEASE_REFERENCE: u8 = 2u8;
+public const OPERATION_BYTE_OR_ELEMENT_LENGTH: u8 = 3u8;
+public const OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL: u8 = 4u8;
+public const OPERATION_ESTABLISH_NATIVE_CODE_LAYOUT: u8 = 5u8;
+public const OPERATION_ESTABLISH_ZEROED_STRUCTURAL: u8 = 6u8;
+public const OPERATION_ESTABLISH_ACCESS_REFERENCE: u8 = 7u8;
+public const OPERATION_BORROW_AT: u8 = 8u8;
+public const OPERATION_UPGRADE_MUTABILITY: u8 = 9u8;
+public const OPERATION_ESTABLISH_ELEMENT_VIEW: u8 = 10u8;
+public const OPERATION_ESTABLISH_REFERENCE: u8 = 11u8;
+public const OPERATION_VIEW_OR_BYTE_SUBSLICE: u8 = 12u8;
+public const OPERATION_STRUCTURAL_TRANSPORT: u8 = 13u8;
+public const OPERATION_FIELD_READ: u8 = 14u8;
+public const OPERATION_MOVE_STRUCTURAL_FIELD: u8 = 15u8;
+public const OPERATION_STORE_STRUCTURAL_FIELD: u8 = 16u8;
+public const OPERATION_STRUCTURAL_BYTE_VIEW_FIELD_STORE: u8 = 17u8;
+public const OPERATION_ESTABLISH_STRUCTURAL_ARRAY: u8 = 18u8;
+public const OPERATION_ESTABLISH_RECORD: u8 = 19u8;
+public const OPERATION_ESTABLISH_CASE: u8 = 20u8;
+public const OPERATION_CALL_CALLABLE: u8 = 21u8;
+public const OPERATION_CALL_MODULE: u8 = 22u8;
+public const OPERATION_CALL_SCALAR: u8 = 23u8;
+public const OPERATION_BOUNDARY_CALL: u8 = 24u8;
+public const OPERATION_INVOKE_NO_NORMAL: u8 = 25u8;
+public const OPERATION_RETURN_STRUCTURAL: u8 = 26u8;
+public const OPERATION_RETURN_SCALAR_OR_UNIT: u8 = 27u8;
+public const OPERATION_STRUCTURAL_CASE: u8 = 28u8;
+public const OPERATION_CONDITIONAL: u8 = 29u8;
+public const OPERATION_INTEGER_CONSTANT_UNSIGNED: u8 = 30u8;
+public const OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL: u8 = 31u8;
+
+// Explicit adaptation refusal status codes.
+public const ADAPT_STATUS_OK: u8 = 0u8;
+public const ADAPT_STATUS_DUPLICATE_MACHINE_ID: u8 = 1u8;
+public const ADAPT_STATUS_DUPLICATE_PLACE_DECLARATION: u8 = 2u8;
+public const ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION: u8 = 3u8;
+public const ADAPT_STATUS_DUPLICATE_PLACE_REGISTRATION: u8 = 4u8;
+public const ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE: u8 = 5u8;
+public const ADAPT_STATUS_DUPLICATE_PRODUCER: u8 = 6u8;
+public const ADAPT_STATUS_INVALID_OPERATION_CONTRACT: u8 = 7u8;
+public const ADAPT_STATUS_INVALID_CLEANUP_INVOCATION: u8 = 8u8;
+public const ADAPT_STATUS_INVALID_INVOCATION_OWNER: u8 = 9u8;
+public const ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING: u8 = 10u8;
+public const ADAPT_STATUS_DUPLICATE_FLOW_POSITION: u8 = 11u8;
+public const ADAPT_STATUS_DUPLICATE_INDEX_LITERAL: u8 = 12u8;
+public const ADAPT_STATUS_RETURN_TYPE_MISMATCH: u8 = 13u8;
+public const ADAPT_STATUS_CAPACITY_EXCEEDED: u8 = 14u8;
+
+public data StructuralPlaceDeclarationRow [copy] {
+    place_id: u64;
+    kind: u8;
+    block_id: u64;
+    position: u32;
+    producer_operation_id: u64;
+    structural_type_id: u64;
+}
+
+public data StructuralParameterRow [copy] {
+    place_id: u64;
+    position: u32;
+    structural_type_id: u64;
+    access: u8;
+    multiplicity: u8;
+}
+
+public data StructuralTypeMetadataRow [copy] {
+    type_id: u64;
+    identity_index: u32;
+    is_descriptor: bool;
+    is_view_descriptor: bool;
+    is_reference: bool;
+    is_borrowed_descriptor: bool;
+    is_access_record: bool;
+    is_owned_element_sequence: bool;
+    is_inline_collection: bool;
+    has_erased_lifetimes: bool;
+    contains_case: bool;
+    has_unknown_contents: bool;
+    view_slot_count: u64;
+    reference_slot_count: u64;
+    borrowed_slot_count: u64;
+    access_origin_slot_count: u64;
+    zeroed_case_offset: u64;
+    zeroed_case_count: u64;
+    sum_case_offset: u64;
+    sum_case_count: u64;
+    has_nominal_cleanup: bool;
+    cleanup_declaration_identity: u32;
+    cleanup_machine_id: u64;
+    declared_owned_multiplicity: u8;
+}
+
+public data ZeroedCaseTemplateRow [copy] {
+    path_hash: u64;
+    case_id: u64;
+}
+
+public data SumCaseSlotRow [copy] {
+    case_id: u64;
+    slot_path_hash: u64;
+    has_slot: bool;
+}
+
+public data DescriptorPlaceRow [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+    has_producer: bool;
+    producer_block_id: u64;
+    producer_node_index: u32;
+    definition_kind: u8;
+    parameter_position: u32;
+    access: u8;
+}
+
+public data DescriptorFlowStepRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    input_count: u64;
+    observed_input_place_id: u64;
+    definition_count: u64;
+    derivation_count: u64;
+    authority_derivation_count: u64;
+    successor_start: u64;
+    successor_count: u64;
+    may_escape: bool;
+    has_byte_write: bool;
+    has_payload_invalidation: bool;
+    has_unresolved_contents_write: bool;
+    has_scalar_postconditions: bool;
+}
+
+public data DescriptorCasePredicateRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    subject_place_id: u64;
+    subject_path_hash: u64;
+    is_contents_query: bool;
+    selector_value_id: u64;
+    case_id: u64;
+    truth: bool;
+}
+
+public data DescriptorInvocationRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    represented: bool;
+    owner_kind: u8;
+    owner_id: u64;
+    action_ordinal: u32;
+    callee_machine_id: u64;
+}
+
+public data DescriptorOriginationRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    place_id: u64;
+    path_hash: u64;
+    origin_kind: u8;
+    origin_machine_id: u64;
+    origin_place_id: u64;
+}
+
+public data DescriptorFlowEdgeRow [copy] {
+    source_block_id: u64;
+    source_node_index: u32;
+    has_psi_edge: bool;
+    psi_edge_id: u64;
+    target_block_id: u64;
+    target_node_index: u32;
+    definition_count: u64;
+    binding_count: u64;
+    has_runtime_index_capture: bool;
+}
+
+public data UnsignedIndexLiteralRow [copy] {
+    value_id: u64;
+    literal_value: u64;
+}
+
+public data StorageDerivationRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    source_place_id: u64;
+    destination_place_id: u64;
+    coordinates_preserved: bool;
+}
+
+public data NormalExitRow [copy] {
+    block_id: u64;
+    node_index: u32;
+}
+
+public data ReturnValueRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    source_place_id: u64;
+}
+
+public data UnresolvedWriteRow [copy] {
+    block_id: u64;
+    node_index: u32;
+}
+
+public data CleanupActionInputRow [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    is_invoke_owned: bool;
+    subject_place_id: u64;
+    subject_access: u8;
+    subject_has_referent_segment: bool;
+    subject_tip_type_id: u64;
+    declared_structural_type_id: u64;
+    cleanup_machine_id: u64;
+    has_nonzero_claim_transfer: bool;
+    has_unresolved_argument: bool;
+}
+
+public data StructuralBindingInputRow [copy] {
+    parameter_place_id: u64;
+    argument_place_id: u64;
+    argument_access: u8;
+    argument_exact_location: bool;
+    has_runtime_index: bool;
+}
+
+public data CaseSuccessorInputRow [copy] {
+    psi_edge_id: u64;
+    target_block_id: u64;
+    case_id: u64;
+    payload_count: u64;
+    payloads_match_target_scalars: bool;
+}
+
+public data SuccessorEdgeInputRow [copy] {
+    psi_edge_id: u64;
+    target_block_id: u64;
+    scalar_binding_count: u64;
+    scalar_bindings_match_target: bool;
+    structural_binding_offset: u64;
+    structural_binding_count: u64;
+    cleanup_offset: u64;
+    cleanup_count: u64;
+}
+
+public data CallArgumentInputRow [copy] {
+    place_id: u64;
+    access: u8;
+    shared_mutation_kind: u8;
+    tip_shape_kind: u8;
+    tip_is_descriptor: bool;
+    storage_is_closed: bool;
+    may_write_indirect_contents: bool;
+    writable_slot_count: u64;
+}
+
+public data ScalarParameterTypeRow [copy] {
+    scalar_type_id: u64;
+}
+
+public data ScalarArgumentInputRow [copy] {
+    value_id: u64;
+    scalar_type_id: u64;
+}
+
+public data BoundaryDeclarationRow [copy] {
+    boundary_id: u64;
+    execution_kind: u8;
+    access_view_slot_path_hash: u64;
+    completion_preserves_descriptor_storage: bool;
+    has_reference_outputs: bool;
+}
+
+public data FunctionSummaryInputRow [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    is_unit_result: bool;
+    has_structural_result: bool;
+    return_structural_type_id: u64;
+    has_scalar_result: bool;
+    return_scalar_type_id: u64;
+    has_verified_contract: bool;
+    erased_scalar_formal_count: u64;
+    erased_proof_formal_count: u64;
+    scalar_parameter_offset: u64;
+    scalar_parameter_count: u64;
+    structural_parameter_count: u64;
+    first_structural_param_position: u32;
+    first_structural_param_type_id: u64;
+    first_structural_param_access: u8;
+    first_structural_param_multiplicity: u8;
+}
+
+public data BlockSummaryInputRow [copy] {
+    block_id: u64;
+    scalar_parameter_count: u64;
+    structural_parameter_offset: u64;
+    structural_parameter_count: u64;
+    node_offset: u64;
+    node_count: u64;
+}
+
+public data UnitNodeInputRow [copy] {
+    block_id: u64;
+    node_index: u32;
+    operation_kind: u8;
+    psi_operation_id: u64;
+    has_structural_result: bool;
+    result_place_id: u64;
+    result_type_id: u64;
+    result_case_id: u64;
+    declared_place_block_id: u64;
+    declared_place_position: u32;
+    declared_place_producer_id: u64;
+    default_place_input_count: u64;
+    source_place_id: u64;
+    source_path_hash: u64;
+    source_access: u8;
+    source_has_referent: bool;
+    source_exact_location: bool;
+    source_has_runtime_index_prefix: bool;
+    destination_place_id: u64;
+    destination_exact_location: bool;
+    destination_is_whole_place: bool;
+    overwritten_slot_count: u64;
+    fixed_runtime_alternatives_count: u64;
+    is_selected_copy: bool;
+    exact_structural_initializer_count: u64;
+    inexact_structural_initializer_present: bool;
+    callee_machine_id: u64;
+    boundary_id: u64;
+    callable_invalidates_contents: bool;
+    call_argument_offset: u64;
+    call_argument_count: u64;
+    call_arguments_all_exact: bool;
+    has_claim_transfers: bool;
+    has_scalar_call_result: bool;
+    scalar_call_result_value_id: u64;
+    scalar_call_result_type_id: u64;
+    scalar_argument_offset: u64;
+    scalar_argument_count: u64;
+    has_boundary_preservation: bool;
+    is_native_borrow_expired: bool;
+    has_element_count: bool;
+    coordinates_preserved: bool;
+    unsigned_value_id: u64;
+    unsigned_literal_value: u64;
+    case_selector_value_id: u64;
+    case_successor_offset: u64;
+    case_successor_count: u64;
+    successor_offset: u64;
+    successor_count: u64;
+    cleanup_offset: u64;
+    cleanup_count: u64;
+    writes_payload_bytes: bool;
+}
+
+public data TypeLookupResult [copy] {
+    found: bool;
+    type_index: u64;
+}
+
+public data PlaceIndexLookupResult [copy] {
+    found: bool;
+    place_index: u64;
+}
+
+public data BlockLookupResult [copy] {
+    match_count: u64;
+    block_index: u64;
+}
+
+public data FunctionLookupResult [copy] {
+    match_count: u64;
+    function_index: u64;
+}
+
+public data BoundaryLookupResult [copy] {
+    match_count: u64;
+    boundary_index: u64;
+}
+
+public data CaseSuccessorLookupResult [copy] {
+    match_count: u64;
+    case_index: u64;
+}
+
+public data StructuralBindingLookupResult [copy] {
+    match_count: u64;
+    binding_index: u64;
+}
+
+public data NodeFlowStepAccumulator [copy] {
+    input_count: u64;
+    observed_input_place_id: u64;
+    definition_count: u64;
+    derivation_count: u64;
+    authority_derivation_count: u64;
+    may_escape: bool;
+    has_byte_write: bool;
+    has_payload_invalidation: bool;
+    has_unresolved_contents_write: bool;
+    has_scalar_postconditions: bool;
+}
+
+public data UnitGraphOutput {
+    machine_id: u64;
+    entry_block_id: u64;
+    tracks_returns: bool;
+    track_native_address_effects: bool;
+    status: u8;
+    places: [DescriptorPlaceRow; 64];
+    place_count: u64;
+    flow_steps: [DescriptorFlowStepRow; 64];
+    flow_step_count: u64;
+    flow_edges: [DescriptorFlowEdgeRow; 64];
+    flow_edge_count: u64;
+    case_constructors: [DescriptorCasePredicateRow; 64];
+    case_constructor_count: u64;
+    case_successors: [DescriptorCasePredicateRow; 64];
+    case_successor_count: u64;
+    calls: [DescriptorInvocationRow; 64];
+    call_count: u64;
+    originations: [DescriptorOriginationRow; 64];
+    origination_count: u64;
+    normal_exits: [NormalExitRow; 32];
+    normal_exit_count: u64;
+    returns: [ReturnValueRow; 32];
+    return_count: u64;
+    index_literals: [UnsignedIndexLiteralRow; 64];
+    index_literal_count: u64;
+    storage_derivations: [StorageDerivationRow; 64];
+    storage_derivation_count: u64;
+    unresolved_contents_writes: [UnresolvedWriteRow; 32];
+    unresolved_contents_write_count: u64;
+}
+
+// ============================================================================
+// DescriptorSlotKind classification (`replay/replay.rs:365-417`)
+// ============================================================================
+
+public machine slot_kind_tracks_views(
+    slot_kind: u8
+) -> bool {
+    slot_kind == SLOT_KIND_VIEWS || slot_kind == SLOT_KIND_BORROWED_STORAGE
+}
+
+public machine slot_kind_tracks_references(
+    slot_kind: u8
+) -> bool {
+    slot_kind == SLOT_KIND_REFERENCES || slot_kind == SLOT_KIND_BORROWED_STORAGE
+}
+
+public machine slot_kind_is_slot(
+    slot_kind: u8,
+    type_row: StructuralTypeMetadataRow
+) -> bool {
+    match slot_kind == SLOT_KIND_VIEWS {
+        true -> type_row.is_view_descriptor,
+        _ ->
+            match slot_kind == SLOT_KIND_REFERENCES {
+                true -> type_row.is_reference,
+                _ ->
+                    match slot_kind == SLOT_KIND_BORROWED_STORAGE {
+                        true -> type_row.is_borrowed_descriptor || type_row.has_erased_lifetimes,
+                        _ ->
+                            match slot_kind == SLOT_KIND_ACCESS_ORIGINS {
+                                true -> type_row.is_reference || type_row.is_access_record,
+                                _ -> false
+                            }
+                    }
+            }
+    }
+}
+
+public machine slot_kind_slot_count_for_type(
+    slot_kind: u8,
+    type_row: StructuralTypeMetadataRow
+) -> u64 {
+    match slot_kind == SLOT_KIND_VIEWS {
+        true -> type_row.view_slot_count,
+        _ ->
+            match slot_kind == SLOT_KIND_REFERENCES {
+                true -> type_row.reference_slot_count,
+                _ ->
+                    match slot_kind == SLOT_KIND_BORROWED_STORAGE {
+                        true -> type_row.borrowed_slot_count,
+                        _ ->
+                            match slot_kind == SLOT_KIND_ACCESS_ORIGINS {
+                                true -> type_row.access_origin_slot_count,
+                                _ -> 0u64
+                            }
+                    }
+            }
+    }
+}
+
+public machine slot_kind_tracks_returned_value(
+    slot_kind: u8,
+    type_row: StructuralTypeMetadataRow
+) -> bool {
+    slot_kind_slot_count_for_type(slot_kind, type_row) > 0u64 || type_row.has_unknown_contents || type_row.contains_case
+}
+
+machine saturating_add_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    match right_value <= 18446744073709551615u64 - left_value {
+        true -> left_value + right_value,
+        _ -> 18446744073709551615u64
+    }
+}
+
+// ============================================================================
+// Graph buffer initialization & flat-table lookups
+// ============================================================================
+
+public machine reset_unit_graph_output(
+    output: @mutable UnitGraphOutput,
+    machine_id: u64,
+    entry_block_id: u64,
+    tracks_returns: bool,
+    track_native_address_effects: bool
+)
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.flow_step_count <= MAX_FLOW_STEPS
+    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.return_count <= MAX_RETURN_ROWS
+    ensures output.index_literal_count <= MAX_INDEX_LITERALS
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    output.machine_id = machine_id;
+    output.entry_block_id = entry_block_id;
+    output.tracks_returns = tracks_returns;
+    output.track_native_address_effects = track_native_address_effects;
+    output.status = ADAPT_STATUS_OK;
+    output.place_count = 0u64;
+    output.flow_step_count = 0u64;
+    output.flow_edge_count = 0u64;
+    output.case_constructor_count = 0u64;
+    output.case_successor_count = 0u64;
+    output.call_count = 0u64;
+    output.origination_count = 0u64;
+    output.normal_exit_count = 0u64;
+    output.return_count = 0u64;
+    output.index_literal_count = 0u64;
+    output.storage_derivation_count = 0u64;
+    output.unresolved_contents_write_count = 0u64;
+}
+
+public machine reset_unit_graph_flow_tables(
+    output: @mutable UnitGraphOutput
+)
+    requires output.place_count <= MAX_UNIT_PLACES
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.flow_step_count <= MAX_FLOW_STEPS
+    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.return_count <= MAX_RETURN_ROWS
+    ensures output.index_literal_count <= MAX_INDEX_LITERALS
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    output.flow_step_count = 0u64;
+    output.flow_edge_count = 0u64;
+    output.case_constructor_count = 0u64;
+    output.case_successor_count = 0u64;
+    output.call_count = 0u64;
+    output.origination_count = 0u64;
+    output.normal_exit_count = 0u64;
+    output.return_count = 0u64;
+    output.index_literal_count = 0u64;
+    output.storage_derivation_count = 0u64;
+    output.unresolved_contents_write_count = 0u64;
+}
+
+machine find_structural_type_index_loop(
+    types: @[StructuralTypeMetadataRow],
+    target_type_id: u64,
+    scan_index: u64
+) -> TypeLookupResult
+    requires scan_index <= types.length
+    ensures result.found == false || result.type_index < types.length
+    terminates by types.length - scan_index
+{
+    transition scan_index < types.length {
+        true ->
+            match types[scan_index].type_id == target_type_id {
+                true -> TypeLookupResult { found: true, type_index: scan_index },
+                _ -> find_structural_type_index_loop(types, target_type_id, scan_index + 1u64)
+            },
+        _ -> TypeLookupResult { found: false, type_index: 0u64 }
+    }
+}
+
+public machine find_structural_type_index(
+    types: @[StructuralTypeMetadataRow],
+    target_type_id: u64
+) -> TypeLookupResult
+    ensures result.found == false || result.type_index < types.length
+{
+    find_structural_type_index_loop(types, target_type_id, 0u64)
+}
+
+machine find_registered_place_binary_loop(
+    output: @UnitGraphOutput,
+    target_place_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> PlaceIndexLookupResult
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires low_index <= high_index
+    requires high_index <= output.place_count
+    ensures result.found == false || result.place_index < output.place_count
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && low_index < high_index {
+        true -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let candidate_place_id: u64 = output.places[middle_index].place_id;
+            match candidate_place_id == target_place_id {
+                true -> PlaceIndexLookupResult { found: true, place_index: middle_index },
+                _ ->
+                    match candidate_place_id < target_place_id {
+                        true -> find_registered_place_binary_loop(output, target_place_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                        _ -> find_registered_place_binary_loop(output, target_place_id, low_index, middle_index, remaining_steps - 1u64)
+                    }
+            }
+        },
+        _ -> PlaceIndexLookupResult { found: false, place_index: 0u64 }
+    }
+}
+
+public machine find_registered_place_binary(
+    output: @UnitGraphOutput,
+    target_place_id: u64
+) -> PlaceIndexLookupResult
+    requires output.place_count <= MAX_UNIT_PLACES
+    ensures result.found == false || result.place_index < output.place_count
+{
+    find_registered_place_binary_loop(output, target_place_id, 0u64, output.place_count, BINARY_SEARCH_STEP_BUDGET)
+}
+
+machine find_unique_function_loop(
+    cohort_functions: @[FunctionSummaryInputRow],
+    target_machine_id: u64,
+    scan_index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> FunctionLookupResult
+    requires scan_index <= cohort_functions.length
+    requires match_count == 0u64 || matched_index < cohort_functions.length
+    ensures result.match_count == 0u64 || result.function_index < cohort_functions.length
+    terminates by cohort_functions.length - scan_index
+{
+    transition scan_index < cohort_functions.length {
+        true ->
+            match cohort_functions[scan_index].machine_id == target_machine_id {
+                true ->
+                    match match_count == 0u64 {
+                        true -> find_unique_function_loop(cohort_functions, target_machine_id, scan_index + 1u64, 1u64, scan_index),
+                        _ -> FunctionLookupResult { match_count: 2u64, function_index: matched_index }
+                    },
+                _ -> find_unique_function_loop(cohort_functions, target_machine_id, scan_index + 1u64, match_count, matched_index)
+            },
+        _ -> FunctionLookupResult { match_count: match_count, function_index: matched_index }
+    }
+}
+
+public machine find_unique_function_by_machine_id(
+    cohort_functions: @[FunctionSummaryInputRow],
+    target_machine_id: u64
+) -> FunctionLookupResult
+    ensures result.match_count == 0u64 || result.function_index < cohort_functions.length
+{
+    find_unique_function_loop(cohort_functions, target_machine_id, 0u64, 0u64, 0u64)
+}
+
+machine find_unique_block_loop(
+    blocks: @[BlockSummaryInputRow],
+    target_block_id: u64,
+    scan_index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> BlockLookupResult
+    requires scan_index <=
+    blocks.length
+    requires match_count == 0u64 || matched_index <
+    blocks.length
+    ensures result.match_count == 0u64 || result.block_index <
+    blocks.length
+    terminates by
+    blocks.length - scan_index
+{
+    transition scan_index < blocks.length {
+        true ->
+            match blocks[scan_index].block_id == target_block_id {
+                true ->
+                    match match_count == 0u64 {
+                        true -> find_unique_block_loop(blocks, target_block_id, scan_index + 1u64, 1u64, scan_index),
+                        _ -> BlockLookupResult { match_count: 2u64, block_index: matched_index }
+                    },
+                _ -> find_unique_block_loop(blocks, target_block_id, scan_index + 1u64, match_count, matched_index)
+            },
+        _ -> BlockLookupResult { match_count: match_count, block_index: matched_index }
+    }
+}
+
+public machine find_unique_block_by_id(
+    blocks: @[BlockSummaryInputRow],
+    target_block_id: u64
+) -> BlockLookupResult
+    ensures result.match_count == 0u64 || result.block_index <
+    blocks.length
+{
+    find_unique_block_loop(blocks, target_block_id, 0u64, 0u64, 0u64)
+}
+
+machine find_unique_boundary_loop(
+    boundaries: @[BoundaryDeclarationRow],
+    target_boundary_id: u64,
+    scan_index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> BoundaryLookupResult
+    requires scan_index <= boundaries.length
+    requires match_count == 0u64 || matched_index < boundaries.length
+    ensures result.match_count == 0u64 || result.boundary_index < boundaries.length
+    terminates by boundaries.length - scan_index
+{
+    transition scan_index < boundaries.length {
+        true ->
+            match boundaries[scan_index].boundary_id == target_boundary_id {
+                true ->
+                    match match_count == 0u64 {
+                        true -> find_unique_boundary_loop(boundaries, target_boundary_id, scan_index + 1u64, 1u64, scan_index),
+                        _ -> BoundaryLookupResult { match_count: 2u64, boundary_index: matched_index }
+                    },
+                _ -> find_unique_boundary_loop(boundaries, target_boundary_id, scan_index + 1u64, match_count, matched_index)
+            },
+        _ -> BoundaryLookupResult { match_count: match_count, boundary_index: matched_index }
+    }
+}
+
+public machine find_unique_boundary_by_id(
+    boundaries: @[BoundaryDeclarationRow],
+    target_boundary_id: u64
+) -> BoundaryLookupResult
+    ensures result.match_count == 0u64 || result.boundary_index < boundaries.length
+{
+    find_unique_boundary_loop(boundaries, target_boundary_id, 0u64, 0u64, 0u64)
+}
+
+machine has_flow_step_at_loop(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    scan_index: u64
+) -> bool
+    requires output.flow_step_count <= MAX_FLOW_STEPS
+    requires scan_index <= output.flow_step_count
+    terminates by output.flow_step_count - scan_index
+{
+    transition scan_index < output.flow_step_count {
+        true ->
+            match output.flow_steps[scan_index].block_id == block_id && output.flow_steps[scan_index].node_index == node_index {
+                true -> true,
+                _ -> has_flow_step_at_loop(output, block_id, node_index, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+public machine has_flow_step_at(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32
+) -> bool
+    requires output.flow_step_count <= MAX_FLOW_STEPS
+{
+    has_flow_step_at_loop(output, block_id, node_index, 0u64)
+}
+
+machine has_call_entry_at_loop(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    scan_index: u64
+) -> bool
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires scan_index <= output.call_count
+    terminates by output.call_count - scan_index
+{
+    transition scan_index < output.call_count {
+        true ->
+            match output.calls[scan_index].block_id == block_id && output.calls[scan_index].node_index == node_index {
+                true -> true,
+                _ -> has_call_entry_at_loop(output, block_id, node_index, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+public machine has_call_entry_at(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32
+) -> bool
+    requires output.call_count <= MAX_CALL_ENTRIES
+{
+    has_call_entry_at_loop(output, block_id, node_index, 0u64)
+}
+
+machine has_normal_exit_at_loop(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    scan_index: u64
+) -> bool
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    requires scan_index <= output.normal_exit_count
+    terminates by output.normal_exit_count - scan_index
+{
+    transition scan_index < output.normal_exit_count {
+        true ->
+            match output.normal_exits[scan_index].block_id == block_id && output.normal_exits[scan_index].node_index == node_index {
+                true -> true,
+                _ -> has_normal_exit_at_loop(output, block_id, node_index, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+public machine has_normal_exit_at(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32
+) -> bool
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+{
+    has_normal_exit_at_loop(output, block_id, node_index, 0u64)
+}
+
+machine has_unresolved_write_at_loop(
+    output: @UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    scan_index: u64
+) -> bool
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    requires scan_index <= output.unresolved_contents_write_count
+    terminates by output.unresolved_contents_write_count - scan_index
+{
+    transition scan_index < output.unresolved_contents_write_count {
+        true ->
+            match output.unresolved_contents_writes[scan_index].block_id == block_id && output.unresolved_contents_writes[scan_index].node_index == node_index {
+                true -> true,
+                _ -> has_unresolved_write_at_loop(output, block_id, node_index, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+// ============================================================================
+// Graph buffer append helpers
+// ============================================================================
+
+public machine append_origination(
+    output: @mutable UnitGraphOutput,
+    row: DescriptorOriginationRow
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    match output.origination_count < MAX_ORIGINATIONS {
+        true -> {
+            let write_index: u64 = output.origination_count;
+            output.originations[write_index] = row;
+            output.origination_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+machine strip_self_originations_loop(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    place_id: u64,
+    read_index: u64,
+    write_index: u64,
+    initial_count: u64
+)
+    requires initial_count <= MAX_ORIGINATIONS
+    requires read_index <= initial_count
+    requires write_index <= read_index
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    terminates by initial_count - read_index
+{
+    transition read_index < initial_count {
+        true -> {
+            let entry: DescriptorOriginationRow = output.originations[read_index];
+            let is_matching_whole_self: bool = entry.block_id == block_id && entry.node_index == node_index && entry.place_id == place_id && entry.path_hash == 0u64;
+            match is_matching_whole_self {
+                true -> strip_self_originations_loop(output, block_id, node_index, place_id, read_index + 1u64, write_index, initial_count),
+                _ -> {
+                    output.originations[write_index] = entry;
+                    strip_self_originations_loop(output, block_id, node_index, place_id, read_index + 1u64, write_index + 1u64, initial_count)
+                }
+            }
+        },
+        _ -> {
+            output.origination_count = write_index;
+        }
+    }
+}
+
+public machine strip_self_originations(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    place_id: u64
+)
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    let initial_count: u64 = output.origination_count;
+    strip_self_originations_loop(output, block_id, node_index, place_id, 0u64, 0u64, initial_count);
+}
+
+public machine append_case_constructor(
+    output: @mutable UnitGraphOutput,
+    row: DescriptorCasePredicateRow
+) -> u8
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+{
+    match output.case_constructor_count < MAX_CASE_CONSTRUCTORS {
+        true -> {
+            let write_index: u64 = output.case_constructor_count;
+            output.case_constructors[write_index] = row;
+            output.case_constructor_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+public machine append_case_successor(
+    output: @mutable UnitGraphOutput,
+    row: DescriptorCasePredicateRow
+) -> u8
+    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+{
+    match output.case_successor_count < MAX_CASE_SUCCESSORS {
+        true -> {
+            let write_index: u64 = output.case_successor_count;
+            output.case_successors[write_index] = row;
+            output.case_successor_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+public machine append_storage_derivation(
+    output: @mutable UnitGraphOutput,
+    row: StorageDerivationRow
+) -> u8
+    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+{
+    match output.storage_derivation_count < MAX_STORAGE_DERIVATIONS {
+        true -> {
+            let write_index: u64 = output.storage_derivation_count;
+            output.storage_derivations[write_index] = row;
+            output.storage_derivation_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+public machine append_normal_exit(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32
+) -> u8
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+{
+    match output.normal_exit_count < MAX_NORMAL_EXITS {
+        true -> {
+            let write_index: u64 = output.normal_exit_count;
+            output.normal_exits[write_index] = NormalExitRow { block_id: block_id, node_index: node_index };
+            output.normal_exit_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+public machine append_return_row(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    source_place_id: u64
+) -> u8
+    requires output.return_count <= MAX_RETURN_ROWS
+    ensures output.return_count <= MAX_RETURN_ROWS
+{
+    match output.return_count < MAX_RETURN_ROWS {
+        true -> {
+            let write_index: u64 = output.return_count;
+            output.returns[write_index] = ReturnValueRow {
+                block_id: block_id,
+                node_index: node_index,
+                source_place_id: source_place_id
+            };
+            output.return_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+public machine append_index_literal(
+    output: @mutable UnitGraphOutput,
+    value_id: u64,
+    literal_value: u64
+) -> u8
+    requires output.index_literal_count <= MAX_INDEX_LITERALS
+    ensures output.index_literal_count <= MAX_INDEX_LITERALS
+{
+    match output.index_literal_count < MAX_INDEX_LITERALS {
+        true -> {
+            let write_index: u64 = output.index_literal_count;
+            output.index_literals[write_index] = UnsignedIndexLiteralRow { value_id: value_id, literal_value: literal_value };
+            output.index_literal_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+public machine record_unresolved_contents_write(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32
+) -> u8
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    match has_unresolved_write_at_loop(output, block_id, node_index, 0u64) {
+        true -> ADAPT_STATUS_OK,
+        _ ->
+            match output.unresolved_contents_write_count < MAX_UNRESOLVED_WRITES {
+                true -> {
+                    let write_index: u64 = output.unresolved_contents_write_count;
+                    output.unresolved_contents_writes[write_index] = UnresolvedWriteRow { block_id: block_id, node_index: node_index };
+                    output.unresolved_contents_write_count = write_index + 1u64;
+                    ADAPT_STATUS_OK
+                },
+                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+            }
+    }
+}
+
+public machine append_flow_edge(
+    output: @mutable UnitGraphOutput,
+    row: DescriptorFlowEdgeRow
+) -> u8
+    requires output.flow_edge_count <= MAX_FLOW_EDGES
+    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+{
+    match output.flow_edge_count < MAX_FLOW_EDGES {
+        true -> {
+            let write_index: u64 = output.flow_edge_count;
+            output.flow_edges[write_index] = row;
+            output.flow_edge_count = write_index + 1u64;
+            ADAPT_STATUS_OK
+        },
+        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+    }
+}
+
+// ============================================================================
+// Invocation owner ordering & insertion (`descriptor_results.rs:576-601`)
+// ============================================================================
+
+public machine invocation_owner_is_direct(
+    owner_kind: u8
+) -> bool {
+    owner_kind == INVOCATION_OWNER_OPERATION || owner_kind == INVOCATION_OWNER_INVOKE_NO_NORMAL
+}
+
+public machine invocation_row_comes_before(
+    left_row: DescriptorInvocationRow,
+    right_row: DescriptorInvocationRow
+) -> bool {
+    match left_row.block_id != right_row.block_id {
+        true -> left_row.block_id < right_row.block_id,
+        _ ->
+            match left_row.node_index != right_row.node_index {
+                true -> left_row.node_index < right_row.node_index,
+                _ ->
+                    match left_row.owner_kind != right_row.owner_kind {
+                        true -> left_row.owner_kind < right_row.owner_kind,
+                        _ ->
+                            match left_row.owner_id != right_row.owner_id {
+                                true -> left_row.owner_id < right_row.owner_id,
+                                _ -> left_row.action_ordinal < right_row.action_ordinal
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_invocation_slot_conflicts_loop(
+    output: @UnitGraphOutput,
+    incoming: DescriptorInvocationRow,
+    scan_index: u64
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires scan_index <= output.call_count
+    terminates by output.call_count - scan_index
+{
+    transition scan_index < output.call_count {
+        true -> {
+            let existing: DescriptorInvocationRow = output.calls[scan_index];
+            match existing.block_id == incoming.block_id && existing.node_index == incoming.node_index {
+                true ->
+                    match !existing.represented {
+                        true -> ADAPT_STATUS_INVALID_INVOCATION_OWNER,
+                        _ ->
+                            match invocation_owner_is_direct(incoming.owner_kind) || invocation_owner_is_direct(existing.owner_kind) {
+                                true -> ADAPT_STATUS_INVALID_INVOCATION_OWNER,
+                                _ ->
+                                    match existing.owner_kind == incoming.owner_kind && existing.owner_id == incoming.owner_id && existing.action_ordinal == incoming.action_ordinal {
+                                        true -> ADAPT_STATUS_INVALID_INVOCATION_OWNER,
+                                        _ -> validate_invocation_slot_conflicts_loop(output, incoming, scan_index + 1u64)
+                                    }
+                            }
+                    },
+                _ -> validate_invocation_slot_conflicts_loop(output, incoming, scan_index + 1u64)
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine find_invocation_insert_index_loop(
+    output: @UnitGraphOutput,
+    incoming: DescriptorInvocationRow,
+    scan_index: u64
+) -> u64
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires scan_index <= output.call_count
+    ensures result <= output.call_count
+    terminates by output.call_count - scan_index
+{
+    transition scan_index < output.call_count {
+        true ->
+            match invocation_row_comes_before(output.calls[scan_index], incoming) {
+                true -> find_invocation_insert_index_loop(output, incoming, scan_index + 1u64),
+                _ -> scan_index
+            },
+        _ -> scan_index
+    }
+}
+
+machine shift_invocations_right_loop(
+    output: @mutable UnitGraphOutput,
+    insert_index: u64,
+    shift_index: u64
+)
+    requires output.call_count < MAX_CALL_ENTRIES
+    requires insert_index <= shift_index
+    requires shift_index <= output.call_count
+    ensures output.call_count < MAX_CALL_ENTRIES
+    terminates by shift_index - insert_index
+{
+    transition shift_index > insert_index {
+        true -> {
+            output.calls[shift_index] = output.calls[shift_index - 1u64];
+            shift_invocations_right_loop(output, insert_index, shift_index - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine insert_invocation(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    owner_kind: u8,
+    owner_id: u64,
+    action_ordinal: u32,
+    callee_machine_id: u64
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+{
+    let incoming: DescriptorInvocationRow = DescriptorInvocationRow {
+        block_id: block_id,
+        node_index: node_index,
+        represented: true,
+        owner_kind: owner_kind,
+        owner_id: owner_id,
+        action_ordinal: action_ordinal,
+        callee_machine_id: callee_machine_id
+    };
+    let conflict_status: u8 = validate_invocation_slot_conflicts_loop(output, incoming, 0u64);
+    match conflict_status != ADAPT_STATUS_OK {
+        true -> conflict_status,
+        _ ->
+            match output.call_count < MAX_CALL_ENTRIES {
+                true -> {
+                    let insert_index: u64 = find_invocation_insert_index_loop(output, incoming, 0u64);
+                    let current_count: u64 = output.call_count;
+                    shift_invocations_right_loop(output, insert_index, current_count);
+                    output.calls[insert_index] = incoming;
+                    output.call_count = current_count + 1u64;
+                    ADAPT_STATUS_OK
+                },
+                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+            }
+    }
+}
+
+public machine insert_unrepresented_call_sentinel(
+    output: @mutable UnitGraphOutput,
+    block_id: u64,
+    node_index: u32
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+{
+    match has_call_entry_at(output, block_id, node_index) {
+        true -> ADAPT_STATUS_OK,
+        _ ->
+            match output.call_count < MAX_CALL_ENTRIES {
+                true -> {
+                    let sentinel: DescriptorInvocationRow = DescriptorInvocationRow {
+                        block_id: block_id,
+                        node_index: node_index,
+                        represented: false,
+                        owner_kind: 0u8,
+                        owner_id: 0u64,
+                        action_ordinal: 0u32,
+                        callee_machine_id: 0u64
+                    };
+                    let insert_index: u64 = find_invocation_insert_index_loop(output, sentinel, 0u64);
+                    let current_count: u64 = output.call_count;
+                    shift_invocations_right_loop(output, insert_index, current_count);
+                    output.calls[insert_index] = sentinel;
+                    output.call_count = current_count + 1u64;
+                    ADAPT_STATUS_OK
+                },
+                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+            }
+    }
+}
+
+// ============================================================================
+// Pure operation & payload query classification helpers
+// ============================================================================
+
+// Capturing a descriptor's slot forms a child loan; it does not transport the
+// permission already stored in that slot (`operations.rs:478-489`).
+public machine operation_copies_authority_derivations(
+    operation_kind: u8
+) -> bool {
+    operation_kind != OPERATION_ESTABLISH_ACCESS_REFERENCE && operation_kind != OPERATION_ESTABLISH_ELEMENT_VIEW && operation_kind != OPERATION_ESTABLISH_REFERENCE
+        && operation_kind != OPERATION_BORROW_AT && operation_kind != OPERATION_UPGRADE_MUTABILITY
+}
+
+// `operations.rs::payload_query`: ElementView without a field appends an
+// `any_element` step; descriptor ByteSequence without a field is opaque (`None`).
+public machine classify_payload_query(
+    has_field: bool,
+    tip_shape_kind: u8,
+    tip_is_descriptor: bool
+) -> u8 {
+    match has_field {
+        true -> PAYLOAD_QUERY_EXACT,
+        _ ->
+            match tip_shape_kind == PAYLOAD_SHAPE_ELEMENT_VIEW {
+                true -> PAYLOAD_QUERY_ANY_ELEMENT,
+                _ ->
+                    match tip_shape_kind == PAYLOAD_SHAPE_BYTE_SEQUENCE && tip_is_descriptor {
+                        true -> PAYLOAD_QUERY_OPAQUE_REFUSED,
+                        _ -> PAYLOAD_QUERY_EXACT
+                    }
+            }
+    }
+}
+
+// `operations.rs:771-797`: CallStructural / BoundaryCall argument invalidation.
+public machine classify_call_argument_invalidation(
+    argument_access: u8,
+    shared_mutation_kind: u8,
+    tip_shape_kind: u8,
+    tip_is_descriptor: bool
+) -> u8 {
+    match shared_mutation_kind == SHARED_MUTATION_UNBOUNDED {
+        true -> INVALIDATION_OPAQUE,
+        _ ->
+            match argument_access == |storage_access|::ACCESS_SHARED_BORROW && shared_mutation_kind == SHARED_MUTATION_NONE {
+                true -> INVALIDATION_SKIP,
+                _ -> {
+                    let query_class: u8 = classify_payload_query(false, tip_shape_kind, tip_is_descriptor);
+                    match query_class == PAYLOAD_QUERY_OPAQUE_REFUSED {
+                        true -> INVALIDATION_OPAQUE,
+                        _ ->
+                            match query_class == PAYLOAD_QUERY_ANY_ELEMENT {
+                                true -> INVALIDATION_QUERY_ANY_ELEMENT,
+                                _ -> INVALIDATION_QUERY_EXACT
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// ============================================================================
+// Structural result registration (`operations.rs:624-657`)
+// ============================================================================
+
+public machine record_structural_result(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    slot_kind: u8,
+    block_id: u64,
+    node_index: u32,
+    result_place_id: u64,
+    result_type_id: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, result_place_id);
+    match !place_lookup.found {
+        true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+        _ -> {
+            let place_index: u64 = place_lookup.place_index;
+            match output.places[place_index].has_producer {
+                true -> ADAPT_STATUS_DUPLICATE_PRODUCER,
+                _ -> {
+                    output.places[place_index].has_producer = true;
+                    output.places[place_index].producer_block_id = block_id;
+                    output.places[place_index].producer_node_index = node_index;
+                    step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                    let type_lookup: TypeLookupResult = find_structural_type_index(types, result_type_id);
+                    match !type_lookup.found {
+                        true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
+                        _ -> {
+                            let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
+                            match !type_row.is_descriptor && !slot_kind_is_slot(slot_kind, type_row) {
+                                true ->
+                                    append_origination(
+                                        output,
+                                        DescriptorOriginationRow {
+                                            block_id: block_id,
+                                            node_index: node_index,
+                                            place_id: result_place_id,
+                                            path_hash: 0u64,
+                                            origin_kind: CALL_ORIGIN_ARGUMENT,
+                                            origin_machine_id: 0u64,
+                                            origin_place_id: result_place_id
+                                        }
+                                    ),
+                                _ -> ADAPT_STATUS_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Scalar call guarantees (`calls.rs:410-466`)
+// ============================================================================
+
+machine scalar_arguments_match_formals_loop(
+    formal_parameters: @[ScalarParameterTypeRow],
+    formal_offset: u64,
+    actual_arguments: @[ScalarArgumentInputRow],
+    actual_offset: u64,
+    parameter_count: u64,
+    result_value_id: u64,
+    scan_index: u64
+) -> bool
+    requires formal_offset <= formal_parameters.length
+    requires parameter_count <= formal_parameters.length - formal_offset
+    requires actual_offset <= actual_arguments.length
+    requires parameter_count <= actual_arguments.length - actual_offset
+    requires scan_index <= parameter_count
+    terminates by parameter_count - scan_index
+{
+    transition scan_index < parameter_count {
+        true -> {
+            let actual: ScalarArgumentInputRow = actual_arguments[actual_offset + scan_index];
+            let formal: ScalarParameterTypeRow = formal_parameters[formal_offset + scan_index];
+            match actual.value_id == result_value_id || actual.scalar_type_id != formal.scalar_type_id {
+                true -> false,
+                _ ->
+                    scalar_arguments_match_formals_loop(
+                        formal_parameters,
+                        formal_offset,
+                        actual_arguments,
+                        actual_offset,
+                        parameter_count,
+                        result_value_id,
+                        scan_index + 1u64
+                    )
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine validate_scalar_call_guarantees(
+    cohort_functions: @[FunctionSummaryInputRow],
+    formal_scalar_parameters: @[ScalarParameterTypeRow],
+    actual_scalar_arguments: @[ScalarArgumentInputRow],
+    callee_machine_id: u64,
+    result_value_id: u64,
+    result_scalar_type_id: u64,
+    actual_offset: u64,
+    actual_count: u64
+) -> bool {
+    let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, callee_machine_id);
+    match callee_lookup.match_count != 1u64 {
+        true -> false,
+        _ -> {
+            let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
+            let contract_header_valid: bool = callee.has_verified_contract && callee.has_scalar_result && callee.return_scalar_type_id == result_scalar_type_id
+                && callee.scalar_parameter_count == actual_count && callee.erased_scalar_formal_count == 0u64 && callee.erased_proof_formal_count == 0u64;
+            match !contract_header_valid {
+                true -> false,
+                _ ->
+                    match callee.scalar_parameter_offset <= formal_scalar_parameters.length && actual_count <= formal_scalar_parameters.length - callee.scalar_parameter_offset
+                            && actual_offset <= actual_scalar_arguments.length && actual_count <= actual_scalar_arguments.length - actual_offset {
+                        true ->
+                            scalar_arguments_match_formals_loop(
+                                formal_scalar_parameters,
+                                callee.scalar_parameter_offset,
+                                actual_scalar_arguments,
+                                actual_offset,
+                                actual_count,
+                                result_value_id,
+                                0u64
+                            ),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Call & boundary adaptation (`calls.rs:40-375`)
+// ============================================================================
+
+machine record_call_argument_invalidations_loop(
+    call_arguments: @[CallArgumentInputRow],
+    argument_offset: u64,
+    argument_count: u64,
+    scan_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+)
+    requires argument_offset <= call_arguments.length
+    requires argument_count <= call_arguments.length - argument_offset
+    requires scan_index <= argument_count
+    terminates by argument_count - scan_index
+{
+    transition scan_index < argument_count {
+        true -> {
+            let argument: CallArgumentInputRow = call_arguments[argument_offset + scan_index];
+            let invalidation_class: u8 = classify_call_argument_invalidation(
+                argument.access,
+                argument.shared_mutation_kind,
+                argument.tip_shape_kind,
+                argument.tip_is_descriptor
+            );
+            match invalidation_class != INVALIDATION_SKIP {
+                true -> {
+                    step_state.has_payload_invalidation = true;
+                },
+                _ -> {
+                }
+            };
+            record_call_argument_invalidations_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64, step_state)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine accumulate_writable_argument_slots_loop(
+    call_arguments: @[CallArgumentInputRow],
+    argument_offset: u64,
+    argument_count: u64,
+    scan_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+)
+    requires argument_offset <= call_arguments.length
+    requires argument_count <= call_arguments.length - argument_offset
+    requires scan_index <= argument_count
+    terminates by argument_count - scan_index
+{
+    transition scan_index < argument_count {
+        true -> {
+            let argument: CallArgumentInputRow = call_arguments[argument_offset + scan_index];
+            match argument.access != |storage_access|::ACCESS_SHARED_BORROW {
+                true -> {
+                    step_state.definition_count = saturating_add_u64(step_state.definition_count, argument.writable_slot_count);
+                },
+                _ -> {
+                }
+            };
+            accumulate_writable_argument_slots_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64, step_state)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine any_call_argument_writes_indirect_contents_loop(
+    call_arguments: @[CallArgumentInputRow],
+    argument_offset: u64,
+    argument_count: u64,
+    scan_index: u64
+) -> bool
+    requires argument_offset <= call_arguments.length
+    requires argument_count <= call_arguments.length - argument_offset
+    requires scan_index <= argument_count
+    terminates by argument_count - scan_index
+{
+    transition scan_index < argument_count {
+        true ->
+            match call_arguments[argument_offset + scan_index].may_write_indirect_contents {
+                true -> true,
+                _ -> any_call_argument_writes_indirect_contents_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine all_call_arguments_closed_loop(
+    call_arguments: @[CallArgumentInputRow],
+    argument_offset: u64,
+    argument_count: u64,
+    scan_index: u64
+) -> bool
+    requires argument_offset <= call_arguments.length
+    requires argument_count <= call_arguments.length - argument_offset
+    requires scan_index <= argument_count
+    terminates by argument_count - scan_index
+{
+    transition scan_index < argument_count {
+        true -> {
+            let argument: CallArgumentInputRow = call_arguments[argument_offset + scan_index];
+            match argument.access == |storage_access|::ACCESS_SHARED_BORROW || argument.storage_is_closed {
+                true -> all_call_arguments_closed_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine record_escaped_invocation(
+    output: @mutable UnitGraphOutput,
+    call_arguments: @[CallArgumentInputRow],
+    argument_offset: u64,
+    argument_count: u64,
+    block_id: u64,
+    node_index: u32,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    requires argument_offset <= call_arguments.length
+    requires argument_count <= call_arguments.length - argument_offset
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    accumulate_writable_argument_slots_loop(call_arguments, argument_offset, argument_count, 0u64, step_state);
+    match any_call_argument_writes_indirect_contents_loop(call_arguments, argument_offset, argument_count, 0u64) {
+        true -> {
+            step_state.has_unresolved_contents_write = true;
+            record_unresolved_contents_write(output, block_id, node_index)
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_callable_call_flow(
+    output: @mutable UnitGraphOutput,
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
+        true -> {
+            accumulate_writable_argument_slots_loop(call_arguments, node.call_argument_offset, node.call_argument_count, 0u64, step_state);
+            match node.callable_invalidates_contents {
+                true -> {
+                    step_state.has_unresolved_contents_write = true;
+                    step_state.may_escape = true;
+                    let write_status: u8 = record_unresolved_contents_write(output, node.block_id, node.node_index);
+                    match write_status != ADAPT_STATUS_OK {
+                        true -> write_status,
+                        _ -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64)
+                    }
+                },
+                _ -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64)
+            }
+        },
+        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+    }
+}
+
+public machine adapt_module_call_flow(
+    output: @mutable UnitGraphOutput,
+    cohort_functions: @[FunctionSummaryInputRow],
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
+        true -> {
+            let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, node.callee_machine_id);
+            match callee_lookup.match_count > 1u64 {
+                true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                _ ->
+                    match callee_lookup.match_count == 1u64 {
+                        true -> {
+                            let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
+                            match callee.structural_parameter_count != node.call_argument_count || callee.scalar_parameter_count != node.scalar_argument_count {
+                                true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                                _ -> {
+                                    let insert_status: u8 = insert_invocation(
+                                        output,
+                                        node.block_id,
+                                        node.node_index,
+                                        INVOCATION_OWNER_OPERATION,
+                                        node.psi_operation_id,
+                                        0u32,
+                                        callee.machine_id
+                                    );
+                                    match insert_status != ADAPT_STATUS_OK {
+                                        true -> insert_status,
+                                        _ ->
+                                            match !node.call_arguments_all_exact {
+                                                true -> {
+                                                    step_state.may_escape = true;
+                                                    record_escaped_invocation(
+                                                        output,
+                                                        call_arguments,
+                                                        node.call_argument_offset,
+                                                        node.call_argument_count,
+                                                        node.block_id,
+                                                        node.node_index,
+                                                        step_state
+                                                    )
+                                                },
+                                                _ -> ADAPT_STATUS_OK
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let storage_is_closed: bool = !node.has_structural_result && !node.has_claim_transfers && all_call_arguments_closed_loop(
+                                call_arguments,
+                                node.call_argument_offset,
+                                node.call_argument_count,
+                                0u64
+                            );
+                            match !storage_is_closed {
+                                true -> {
+                                    step_state.may_escape = true;
+                                },
+                                _ -> {
+                                }
+                            };
+                            record_escaped_invocation(
+                                output,
+                                call_arguments,
+                                node.call_argument_offset,
+                                node.call_argument_count,
+                                node.block_id,
+                                node.node_index,
+                                step_state
+                            )
+                        }
+                    }
+            }
+        },
+        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+    }
+}
+
+machine record_boundary_access_origination(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    boundaries: @[BoundaryDeclarationRow],
+    boundary_lookup: BoundaryLookupResult,
+    slot_kind: u8,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires boundary_lookup.match_count == 0u64 || boundary_lookup.boundary_index < boundaries.length
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    let current_machine_id: u64 = output.machine_id;
+    match slot_kind == SLOT_KIND_REFERENCES && node.has_structural_result && boundary_lookup.match_count > 0u64 {
+        true -> {
+            let boundary_row: BoundaryDeclarationRow = boundaries[boundary_lookup.boundary_index];
+            match boundary_row.execution_kind == BOUNDARY_EXECUTION_VIEW {
+                true ->
+                    append_origination(
+                        output,
+                        DescriptorOriginationRow {
+                            block_id: node.block_id,
+                            node_index: node.node_index,
+                            place_id: node.result_place_id,
+                            path_hash: boundary_row.access_view_slot_path_hash,
+                            origin_kind: CALL_ORIGIN_ACCESS_FORMATION,
+                            origin_machine_id: current_machine_id,
+                            origin_place_id: node.result_place_id
+                        }
+                    ),
+                _ ->
+                    match boundary_row.execution_kind == BOUNDARY_EXECUTION_LEASE_GET {
+                        true -> {
+                            let result_type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+                            match result_type_lookup.found && types[result_type_lookup.type_index].is_reference {
+                                true ->
+                                    append_origination(
+                                        output,
+                                        DescriptorOriginationRow {
+                                            block_id: node.block_id,
+                                            node_index: node.node_index,
+                                            place_id: node.result_place_id,
+                                            path_hash: 0u64,
+                                            origin_kind: CALL_ORIGIN_ACCESS_FORMATION,
+                                            origin_machine_id: current_machine_id,
+                                            origin_place_id: node.result_place_id
+                                        }
+                                    ),
+                                _ -> ADAPT_STATUS_OK
+                            }
+                        },
+                        _ -> ADAPT_STATUS_OK
+                    }
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine record_boundary_escape_if_unpreserved(
+    output: @mutable UnitGraphOutput,
+    is_preserved: bool,
+    call_arguments: @[CallArgumentInputRow],
+    argument_offset: u64,
+    argument_count: u64,
+    block_id: u64,
+    node_index: u32,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    requires argument_offset <= call_arguments.length
+    requires argument_count <= call_arguments.length - argument_offset
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    match !is_preserved {
+        true -> {
+            step_state.may_escape = true;
+            record_escaped_invocation(output, call_arguments, argument_offset, argument_count, block_id, node_index, step_state)
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_boundary_call_flow(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    boundaries: @[BoundaryDeclarationRow],
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
+        true -> {
+            let boundary_lookup: BoundaryLookupResult = find_unique_boundary_by_id(boundaries, node.boundary_id);
+            let boundary_found: bool = boundary_lookup.match_count > 0u64;
+            let boundary_unique: bool = boundary_lookup.match_count == 1u64;
+            let origin_status: u8 = record_boundary_access_origination(output, types, boundaries, boundary_lookup, slot_kind, node);
+            match origin_status != ADAPT_STATUS_OK {
+                true -> origin_status,
+                _ -> {
+                    let completion_preserves: bool = match boundary_unique {
+                        true -> boundaries[boundary_lookup.boundary_index].completion_preserves_descriptor_storage,
+                        _ -> false
+                    };
+                    let is_lease_get: bool = match boundary_found {
+                        true -> boundaries[boundary_lookup.boundary_index].execution_kind == BOUNDARY_EXECUTION_LEASE_GET,
+                        _ -> false
+                    };
+                    let is_preserved: bool = completion_preserves || is_lease_get || (slot_kind_tracks_references(slot_kind) && node.has_boundary_preservation);
+                    let escape_status: u8 = record_boundary_escape_if_unpreserved(
+                        output,
+                        is_preserved,
+                        call_arguments,
+                        node.call_argument_offset,
+                        node.call_argument_count,
+                        node.block_id,
+                        node.node_index,
+                        step_state
+                    );
+                    match escape_status != ADAPT_STATUS_OK {
+                        true -> escape_status,
+                        _ ->
+                            match boundary_unique {
+                                true -> {
+                                    let boundary_row: BoundaryDeclarationRow = boundaries[boundary_lookup.boundary_index];
+                                    match boundary_row.execution_kind == BOUNDARY_EXECUTION_OWNED_ACTIVATION_PREPARE {
+                                        true ->
+                                            insert_invocation(
+                                                output,
+                                                node.block_id,
+                                                node.node_index,
+                                                INVOCATION_OWNER_OPERATION,
+                                                node.psi_operation_id,
+                                                0u32,
+                                                0u64
+                                            ),
+                                        _ -> {
+                                            let is_reference_view_or_lease: bool = slot_kind == SLOT_KIND_REFERENCES && (boundary_row.execution_kind == BOUNDARY_EXECUTION_VIEW
+                                                || boundary_row.execution_kind == BOUNDARY_EXECUTION_LEASE_GET);
+                                            match boundary_row.has_reference_outputs && slot_kind != SLOT_KIND_ACCESS_ORIGINS && !is_reference_view_or_lease {
+                                                true ->
+                                                    insert_invocation(
+                                                        output,
+                                                        node.block_id,
+                                                        node.node_index,
+                                                        INVOCATION_OWNER_OPERATION,
+                                                        node.psi_operation_id,
+                                                        0u32,
+                                                        0u64
+                                                    ),
+                                                _ -> ADAPT_STATUS_OK
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> ADAPT_STATUS_OK
+                            }
+                    }
+                }
+            }
+        },
+        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+    }
+}
+
+// ============================================================================
+// Owned cleanup validation & rosters (`control_and_cleanup.rs:49-162`)
+// ============================================================================
+
+public machine validate_owned_cleanup_action(
+    action: CleanupActionInputRow,
+    types: @[StructuralTypeMetadataRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    output: @UnitGraphOutput
+) -> bool
+    requires output.place_count <= MAX_UNIT_PLACES
+{
+    // Invariant 1-3: type exists, has nominal cleanup, declaration identity & cleanup machine match.
+    let type_lookup: TypeLookupResult = find_structural_type_index(types, action.declared_structural_type_id);
+    match !type_lookup.found {
+        true -> false,
+        _ -> {
+            let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
+            let nominal_valid: bool = type_row.has_nominal_cleanup && type_row.cleanup_declaration_identity == type_row.identity_index && type_row.cleanup_machine_id == action.cleanup_machine_id;
+            // Invariant 4-6: owned access, no Referent segment, no nonzero claim transfers.
+            let subject_valid: bool = action.subject_access == |storage_access|::ACCESS_OWNED && !action.subject_has_referent_segment && !action.has_nonzero_claim_transfer
+                && !action.has_unresolved_argument;
+            // Invariant 7: subject place exists and runtime path tip matches declared structural type.
+            let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, action.subject_place_id);
+            let tip_valid: bool = place_lookup.found && action.subject_tip_type_id == action.declared_structural_type_id;
+            // Invariant 8-10: unique callee in cohort with Unit result, 0 scalar params,
+            // 1 owned structural param at position 0 matching type & declared multiplicity.
+            let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, action.cleanup_machine_id);
+            match !(nominal_valid && subject_valid && tip_valid && callee_lookup.match_count == 1u64) {
+                true -> false,
+                _ -> {
+                    let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
+                    callee.is_unit_result && callee.scalar_parameter_count == 0u64 && callee.structural_parameter_count == 1u64 && callee.first_structural_param_position == 0u32
+                        && callee.first_structural_param_type_id == action.declared_structural_type_id && callee.first_structural_param_access == |storage_access|::ACCESS_OWNED
+                        && callee.first_structural_param_multiplicity == type_row.declared_owned_multiplicity
+                }
+            }
+        }
+    }
+}
+
+machine adapt_cleanup_slice_loop(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    cleanup_actions: @[CleanupActionInputRow],
+    cleanup_offset: u64,
+    cleanup_count: u64,
+    block_id: u64,
+    node_index: u32,
+    scan_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires cleanup_offset <= cleanup_actions.length
+    requires cleanup_count <= cleanup_actions.length - cleanup_offset
+    requires scan_index <= cleanup_count
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    terminates by cleanup_count - scan_index
+{
+    transition scan_index < cleanup_count {
+        true -> {
+            let action: CleanupActionInputRow = cleanup_actions[cleanup_offset + scan_index];
+            match !action.is_invoke_owned {
+                true ->
+                    adapt_cleanup_slice_loop(
+                        output,
+                        types,
+                        cohort_functions,
+                        cleanup_actions,
+                        cleanup_offset,
+                        cleanup_count,
+                        block_id,
+                        node_index,
+                        scan_index + 1u64,
+                        step_state
+                    ),
+                _ ->
+                    match !validate_owned_cleanup_action(action, types, cohort_functions, output) {
+                        true -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION,
+                        _ -> {
+                            step_state.input_count = saturating_add_u64(step_state.input_count, 1u64);
+                            let insert_status: u8 = insert_invocation(
+                                output,
+                                block_id,
+                                node_index,
+                                INVOCATION_OWNER_CLEANUP,
+                                action.edge_id,
+                                action.action_ordinal,
+                                action.cleanup_machine_id
+                            );
+                            match insert_status != ADAPT_STATUS_OK {
+                                true -> insert_status,
+                                _ ->
+                                    adapt_cleanup_slice_loop(
+                                        output,
+                                        types,
+                                        cohort_functions,
+                                        cleanup_actions,
+                                        cleanup_offset,
+                                        cleanup_count,
+                                        block_id,
+                                        node_index,
+                                        scan_index + 1u64,
+                                        step_state
+                                    )
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine adapt_successor_edge_cleanups_loop(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    successor_edges: @[SuccessorEdgeInputRow],
+    cleanup_actions: @[CleanupActionInputRow],
+    successor_offset: u64,
+    successor_count: u64,
+    block_id: u64,
+    node_index: u32,
+    scan_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires successor_offset <= successor_edges.length
+    requires successor_count <= successor_edges.length - successor_offset
+    requires scan_index <= successor_count
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    terminates by successor_count - scan_index
+{
+    transition scan_index < successor_count {
+        true -> {
+            let edge: SuccessorEdgeInputRow = successor_edges[successor_offset + scan_index];
+            match edge.cleanup_offset <= cleanup_actions.length && edge.cleanup_count <= cleanup_actions.length - edge.cleanup_offset {
+                true -> {
+                    let slice_status: u8 = adapt_cleanup_slice_loop(
+                        output,
+                        types,
+                        cohort_functions,
+                        cleanup_actions,
+                        edge.cleanup_offset,
+                        edge.cleanup_count,
+                        block_id,
+                        node_index,
+                        0u64,
+                        step_state
+                    );
+                    match slice_status != ADAPT_STATUS_OK {
+                        true -> slice_status,
+                        _ ->
+                            adapt_successor_edge_cleanups_loop(
+                                output,
+                                types,
+                                cohort_functions,
+                                successor_edges,
+                                cleanup_actions,
+                                successor_offset,
+                                successor_count,
+                                block_id,
+                                node_index,
+                                scan_index + 1u64,
+                                step_state
+                            )
+                    }
+                },
+                _ -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_cleanup_rosters_for_node(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    node: UnitNodeInputRow,
+    successor_edges: @[SuccessorEdgeInputRow],
+    cleanup_actions: @[CleanupActionInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+{
+    match node.successor_count == 0u64 {
+        true ->
+            match has_normal_exit_at(output, node.block_id, node.node_index) {
+                true ->
+                    match node.cleanup_offset <= cleanup_actions.length && node.cleanup_count <= cleanup_actions.length - node.cleanup_offset {
+                        true ->
+                            adapt_cleanup_slice_loop(
+                                output,
+                                types,
+                                cohort_functions,
+                                cleanup_actions,
+                                node.cleanup_offset,
+                                node.cleanup_count,
+                                node.block_id,
+                                node.node_index,
+                                0u64,
+                                step_state
+                            ),
+                        _ -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
+                    },
+                _ -> ADAPT_STATUS_OK
+            },
+        _ ->
+            match node.successor_offset <= successor_edges.length && node.successor_count <= successor_edges.length - node.successor_offset {
+                true ->
+                    adapt_successor_edge_cleanups_loop(
+                        output,
+                        types,
+                        cohort_functions,
+                        successor_edges,
+                        cleanup_actions,
+                        node.successor_offset,
+                        node.successor_count,
+                        node.block_id,
+                        node.node_index,
+                        0u64,
+                        step_state
+                    ),
+                _ -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
+            }
+    }
+}
+
+// ============================================================================
+// Normal exit handbacks (`control_and_cleanup.rs:164-179`)
+// ============================================================================
+
+machine record_normal_exit_handbacks_loop(
+    function_structural_parameters: @[StructuralParameterRow],
+    types: @[StructuralTypeMetadataRow],
+    slot_kind: u8,
+    scan_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires scan_index <= function_structural_parameters.length
+    terminates by function_structural_parameters.length - scan_index
+{
+    transition scan_index < function_structural_parameters.length {
+        true -> {
+            let parameter: StructuralParameterRow = function_structural_parameters[scan_index];
+            let is_exclusive_borrow: bool = parameter.access == |storage_access|::ACCESS_MUTABLE_BORROW || parameter.access == |storage_access|::ACCESS_WRITE_ONLY_BORROW;
+            match is_exclusive_borrow {
+                true -> {
+                    let type_lookup: TypeLookupResult = find_structural_type_index(types, parameter.structural_type_id);
+                    match !type_lookup.found {
+                        true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
+                        _ -> {
+                            let handback_slots: u64 = slot_kind_slot_count_for_type(slot_kind, types[type_lookup.type_index]);
+                            step_state.input_count = saturating_add_u64(step_state.input_count, handback_slots);
+                            record_normal_exit_handbacks_loop(function_structural_parameters, types, slot_kind, scan_index + 1u64, step_state)
+                        }
+                    }
+                },
+                _ -> record_normal_exit_handbacks_loop(function_structural_parameters, types, slot_kind, scan_index + 1u64, step_state)
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine record_normal_exit_handbacks(
+    function_structural_parameters: @[StructuralParameterRow],
+    types: @[StructuralTypeMetadataRow],
+    slot_kind: u8,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8 {
+    record_normal_exit_handbacks_loop(function_structural_parameters, types, slot_kind, 0u64, step_state)
+}
+
+// ============================================================================
+// Case successors & flow edge successors (`control_and_cleanup.rs:9-47, 181-356`)
+// ============================================================================
+
+machine find_unique_case_successor_loop(
+    case_successors: @[CaseSuccessorInputRow],
+    case_offset: u64,
+    case_count: u64,
+    psi_edge_id: u64,
+    target_block_id: u64,
+    scan_index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> CaseSuccessorLookupResult
+    requires case_offset <= case_successors.length
+    requires case_count <= case_successors.length - case_offset
+    requires scan_index <= case_count
+    requires match_count == 0u64 || matched_index < case_successors.length
+    ensures result.match_count == 0u64 || result.case_index < case_successors.length
+    terminates by case_count - scan_index
+{
+    transition scan_index < case_count {
+        true -> {
+            let absolute_index: u64 = case_offset + scan_index;
+            let row: CaseSuccessorInputRow = case_successors[absolute_index];
+            match row.psi_edge_id == psi_edge_id && row.target_block_id == target_block_id {
+                true ->
+                    match match_count == 0u64 {
+                        true ->
+                            find_unique_case_successor_loop(
+                                case_successors,
+                                case_offset,
+                                case_count,
+                                psi_edge_id,
+                                target_block_id,
+                                scan_index + 1u64,
+                                1u64,
+                                absolute_index
+                            ),
+                        _ -> CaseSuccessorLookupResult { match_count: 2u64, case_index: matched_index }
+                    },
+                _ ->
+                    find_unique_case_successor_loop(
+                        case_successors,
+                        case_offset,
+                        case_count,
+                        psi_edge_id,
+                        target_block_id,
+                        scan_index + 1u64,
+                        match_count,
+                        matched_index
+                    )
+            }
+        },
+        _ -> CaseSuccessorLookupResult { match_count: match_count, case_index: matched_index }
+    }
+}
+
+machine adapt_case_successors_loop(
+    output: @mutable UnitGraphOutput,
+    node: UnitNodeInputRow,
+    successor_edges: @[SuccessorEdgeInputRow],
+    case_successors: @[CaseSuccessorInputRow],
+    scan_index: u64
+) -> u8
+    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
+    requires node.successor_offset <= successor_edges.length
+    requires node.successor_count <= successor_edges.length - node.successor_offset
+    requires node.case_successor_offset <= case_successors.length
+    requires node.case_successor_count <= case_successors.length - node.case_successor_offset
+    requires scan_index <= node.successor_count
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+    terminates by node.successor_count - scan_index
+{
+    transition scan_index < node.successor_count {
+        true -> {
+            let edge: SuccessorEdgeInputRow = successor_edges[node.successor_offset + scan_index];
+            let case_lookup: CaseSuccessorLookupResult = find_unique_case_successor_loop(
+                case_successors,
+                node.case_successor_offset,
+                node.case_successor_count,
+                edge.psi_edge_id,
+                edge.target_block_id,
+                0u64,
+                0u64,
+                0u64
+            );
+            match case_lookup.match_count != 1u64 {
+                true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                _ -> {
+                    let matched_case: CaseSuccessorInputRow = case_successors[case_lookup.case_index];
+                    let append_status: u8 = append_case_successor(
+                        output,
+                        DescriptorCasePredicateRow {
+                            block_id: node.block_id,
+                            node_index: node.node_index,
+                            subject_place_id: node.source_place_id,
+                            subject_path_hash: node.source_path_hash,
+                            is_contents_query: !node.source_exact_location,
+                            selector_value_id: node.case_selector_value_id,
+                            case_id: matched_case.case_id,
+                            truth: true
+                        }
+                    );
+                    match append_status != ADAPT_STATUS_OK {
+                        true -> append_status,
+                        _ -> adapt_case_successors_loop(output, node, successor_edges, case_successors, scan_index + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_case_successors_for_node(
+    output: @mutable UnitGraphOutput,
+    node: UnitNodeInputRow,
+    successor_edges: @[SuccessorEdgeInputRow],
+    case_successors: @[CaseSuccessorInputRow]
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+{
+    let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
+    match !source_lookup.found {
+        true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+        _ ->
+            match node.successor_offset <= successor_edges.length && node.successor_count <= successor_edges.length - node.successor_offset && node.case_successor_offset <= case_successors.length
+                    && node.case_successor_count <= case_successors.length - node.case_successor_offset {
+                true -> adapt_case_successors_loop(output, node, successor_edges, case_successors, 0u64),
+                _ -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
+            }
+    }
+}
+
+machine find_unique_structural_binding_loop(
+    structural_bindings: @[StructuralBindingInputRow],
+    binding_offset: u64,
+    binding_count: u64,
+    parameter_place_id: u64,
+    scan_index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> StructuralBindingLookupResult
+    requires binding_offset <= structural_bindings.length
+    requires binding_count <= structural_bindings.length - binding_offset
+    requires scan_index <= binding_count
+    requires match_count == 0u64 || matched_index < structural_bindings.length
+    ensures result.match_count == 0u64 || result.binding_index < structural_bindings.length
+    terminates by binding_count - scan_index
+{
+    transition scan_index < binding_count {
+        true -> {
+            let absolute_index: u64 = binding_offset + scan_index;
+            match structural_bindings[absolute_index].parameter_place_id == parameter_place_id {
+                true ->
+                    match match_count == 0u64 {
+                        true ->
+                            find_unique_structural_binding_loop(
+                                structural_bindings,
+                                binding_offset,
+                                binding_count,
+                                parameter_place_id,
+                                scan_index + 1u64,
+                                1u64,
+                                absolute_index
+                            ),
+                        _ -> StructuralBindingLookupResult { match_count: 2u64, binding_index: matched_index }
+                    },
+                _ ->
+                    find_unique_structural_binding_loop(
+                        structural_bindings,
+                        binding_offset,
+                        binding_count,
+                        parameter_place_id,
+                        scan_index + 1u64,
+                        match_count,
+                        matched_index
+                    )
+            }
+        },
+        _ -> StructuralBindingLookupResult { match_count: match_count, binding_index: matched_index }
+    }
+}
+
+data EdgeBindingCheckOutcome [copy] {
+    status: u8;
+    definition_count: u64;
+    has_runtime_index_capture: bool;
+}
+
+machine verify_edge_structural_bindings_loop(
+    output: @UnitGraphOutput,
+    block_structural_parameters: @[StructuralParameterRow],
+    parameter_offset: u64,
+    parameter_count: u64,
+    structural_bindings: @[StructuralBindingInputRow],
+    binding_offset: u64,
+    binding_count: u64,
+    scan_index: u64,
+    definition_count: u64,
+    has_runtime_index_capture: bool,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> EdgeBindingCheckOutcome
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires parameter_offset <= block_structural_parameters.length
+    requires parameter_count <= block_structural_parameters.length - parameter_offset
+    requires binding_offset <= structural_bindings.length
+    requires binding_count <= structural_bindings.length - binding_offset
+    requires scan_index <= parameter_count
+    terminates by parameter_count - scan_index
+{
+    transition scan_index < parameter_count {
+        true -> {
+            let parameter: StructuralParameterRow = block_structural_parameters[parameter_offset + scan_index];
+            let binding_lookup: StructuralBindingLookupResult = find_unique_structural_binding_loop(
+                structural_bindings,
+                binding_offset,
+                binding_count,
+                parameter.place_id,
+                0u64,
+                0u64,
+                0u64
+            );
+            match binding_lookup.match_count != 1u64 {
+                true ->
+                    EdgeBindingCheckOutcome {
+                        status: ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                        definition_count: definition_count,
+                        has_runtime_index_capture: has_runtime_index_capture
+                    },
+                _ -> {
+                    let binding: StructuralBindingInputRow = structural_bindings[binding_lookup.binding_index];
+                    let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, binding.argument_place_id);
+                    match binding.argument_access != parameter.access || !place_lookup.found {
+                        true ->
+                            EdgeBindingCheckOutcome {
+                                status: ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                                definition_count: definition_count,
+                                has_runtime_index_capture: has_runtime_index_capture
+                            },
+                        _ -> {
+                            step_state.input_count = saturating_add_u64(step_state.input_count, 1u64);
+                            match !binding.argument_exact_location {
+                                true -> {
+                                    step_state.may_escape = true;
+                                },
+                                _ -> {
+                                }
+                            };
+                            let next_definitions: u64 = match parameter.access == |storage_access|::ACCESS_OWNED && parameter.multiplicity != |storage_access|::MULT_UNRESTRICTED {
+                                true -> saturating_add_u64(definition_count, 1u64),
+                                _ -> definition_count
+                            };
+                            let next_capture: bool = has_runtime_index_capture || (!binding.argument_exact_location && binding.has_runtime_index);
+                            verify_edge_structural_bindings_loop(
+                                output,
+                                block_structural_parameters,
+                                parameter_offset,
+                                parameter_count,
+                                structural_bindings,
+                                binding_offset,
+                                binding_count,
+                                scan_index + 1u64,
+                                next_definitions,
+                                next_capture,
+                                step_state
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        _ -> EdgeBindingCheckOutcome {
+                status: ADAPT_STATUS_OK,
+                definition_count: definition_count,
+                has_runtime_index_capture: has_runtime_index_capture
+            }
+    }
+}
+
+machine verify_edge_cleanup_places_loop(
+    output: @UnitGraphOutput,
+    cleanup_actions: @[CleanupActionInputRow],
+    cleanup_offset: u64,
+    cleanup_count: u64,
+    scan_index: u64
+) -> bool
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires cleanup_offset <= cleanup_actions.length
+    requires cleanup_count <= cleanup_actions.length - cleanup_offset
+    requires scan_index <= cleanup_count
+    terminates by cleanup_count - scan_index
+{
+    transition scan_index < cleanup_count {
+        true -> {
+            let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, cleanup_actions[cleanup_offset + scan_index].subject_place_id);
+            match !place_lookup.found {
+                true -> false,
+                _ -> verify_edge_cleanup_places_loop(output, cleanup_actions, cleanup_offset, cleanup_count, scan_index + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine adapt_explicit_successors_loop(
+    output: @mutable UnitGraphOutput,
+    blocks: @[BlockSummaryInputRow],
+    block_structural_parameters: @[StructuralParameterRow],
+    node: UnitNodeInputRow,
+    successor_edges: @[SuccessorEdgeInputRow],
+    structural_bindings: @[StructuralBindingInputRow],
+    case_successors: @[CaseSuccessorInputRow],
+    cleanup_actions: @[CleanupActionInputRow],
+    scan_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.flow_edge_count <= MAX_FLOW_EDGES
+    requires node.successor_offset <= successor_edges.length
+    requires node.successor_count <= successor_edges.length - node.successor_offset
+    requires scan_index <= node.successor_count
+    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+    terminates by node.successor_count - scan_index
+{
+    transition scan_index < node.successor_count {
+        true -> {
+            let edge: SuccessorEdgeInputRow = successor_edges[node.successor_offset + scan_index];
+            let block_lookup: BlockLookupResult = find_unique_block_by_id(blocks, edge.target_block_id);
+            match block_lookup.match_count != 1u64 {
+                true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                _ -> {
+                    let target_block: BlockSummaryInputRow = blocks[block_lookup.block_index];
+                    match target_block.structural_parameter_count != edge.structural_binding_count {
+                        true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                        _ -> {
+                            let scalar_bindings_valid: bool = match node.operation_kind == OPERATION_STRUCTURAL_CASE {
+                                true ->
+                                    match node.case_successor_offset <= case_successors.length && node.case_successor_count <= case_successors.length - node.case_successor_offset {
+                                        true -> {
+                                            let case_lookup: CaseSuccessorLookupResult = find_unique_case_successor_loop(
+                                                case_successors,
+                                                node.case_successor_offset,
+                                                node.case_successor_count,
+                                                edge.psi_edge_id,
+                                                edge.target_block_id,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match case_lookup.match_count != 1u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    let matched_case: CaseSuccessorInputRow = case_successors[case_lookup.case_index];
+                                                    edge.scalar_binding_count == 0u64 && matched_case.payload_count == target_block.scalar_parameter_count
+                                                        && matched_case.payloads_match_target_scalars
+                                                }
+                                            }
+                                        },
+                                        _ -> false
+                                    },
+                                _ -> edge.scalar_binding_count == target_block.scalar_parameter_count && edge.scalar_bindings_match_target
+                            };
+                            match !scalar_bindings_valid {
+                                true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                                _ ->
+                                    match target_block.structural_parameter_offset <= block_structural_parameters.length && target_block.structural_parameter_count <= block_structural_parameters.length - target_block.structural_parameter_offset
+                                            && edge.structural_binding_offset <= structural_bindings.length && edge.structural_binding_count <= structural_bindings.length - edge.structural_binding_offset
+                                            && edge.cleanup_offset <= cleanup_actions.length && edge.cleanup_count <= cleanup_actions.length - edge.cleanup_offset {
+                                        true -> {
+                                            let binding_outcome: EdgeBindingCheckOutcome = verify_edge_structural_bindings_loop(
+                                                output,
+                                                block_structural_parameters,
+                                                target_block.structural_parameter_offset,
+                                                target_block.structural_parameter_count,
+                                                structural_bindings,
+                                                edge.structural_binding_offset,
+                                                edge.structural_binding_count,
+                                                0u64,
+                                                0u64,
+                                                false,
+                                                step_state
+                                            );
+                                            match binding_outcome.status != ADAPT_STATUS_OK {
+                                                true -> binding_outcome.status,
+                                                _ ->
+                                                    match !verify_edge_cleanup_places_loop(
+                                                            output,
+                                                            cleanup_actions,
+                                                            edge.cleanup_offset,
+                                                            edge.cleanup_count,
+                                                            0u64
+                                                        ) {
+                                                        true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
+                                                        _ -> {
+                                                            let append_status: u8 = append_flow_edge(
+                                                                output,
+                                                                DescriptorFlowEdgeRow {
+                                                                    source_block_id: node.block_id,
+                                                                    source_node_index: node.node_index,
+                                                                    has_psi_edge: true,
+                                                                    psi_edge_id: edge.psi_edge_id,
+                                                                    target_block_id: edge.target_block_id,
+                                                                    target_node_index: 0u32,
+                                                                    definition_count: saturating_add_u64(binding_outcome.definition_count, edge.cleanup_count),
+                                                                    binding_count: edge.structural_binding_count,
+                                                                    has_runtime_index_capture: binding_outcome.has_runtime_index_capture
+                                                                }
+                                                            );
+                                                            match append_status != ADAPT_STATUS_OK {
+                                                                true -> append_status,
+                                                                _ ->
+                                                                    adapt_explicit_successors_loop(
+                                                                        output,
+                                                                        blocks,
+                                                                        block_structural_parameters,
+                                                                        node,
+                                                                        successor_edges,
+                                                                        structural_bindings,
+                                                                        case_successors,
+                                                                        cleanup_actions,
+                                                                        scan_index + 1u64,
+                                                                        step_state
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        _ -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_node_successors(
+    output: @mutable UnitGraphOutput,
+    blocks: @[BlockSummaryInputRow],
+    block_structural_parameters: @[StructuralParameterRow],
+    current_block: BlockSummaryInputRow,
+    node: UnitNodeInputRow,
+    successor_edges: @[SuccessorEdgeInputRow],
+    structural_bindings: @[StructuralBindingInputRow],
+    case_successors: @[CaseSuccessorInputRow],
+    cleanup_actions: @[CleanupActionInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.flow_edge_count <= MAX_FLOW_EDGES
+    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+{
+    match node.successor_count == 0u64 {
+        true -> {
+            match node.node_index < 4294967295u32 && (node.node_index as u64) + 1u64 < current_block.node_count {
+                true ->
+                    append_flow_edge(
+                        output,
+                        DescriptorFlowEdgeRow {
+                            source_block_id: node.block_id,
+                            source_node_index: node.node_index,
+                            has_psi_edge: false,
+                            psi_edge_id: 0u64,
+                            target_block_id: current_block.block_id,
+                            target_node_index: node.node_index + 1u32,
+                            definition_count: 0u64,
+                            binding_count: 0u64,
+                            has_runtime_index_capture: false
+                        }
+                    ),
+                _ -> ADAPT_STATUS_OK
+            }
+        },
+        _ ->
+            match node.successor_offset <= successor_edges.length && node.successor_count <= successor_edges.length - node.successor_offset {
+                true ->
+                    adapt_explicit_successors_loop(
+                        output,
+                        blocks,
+                        block_structural_parameters,
+                        node,
+                        successor_edges,
+                        structural_bindings,
+                        case_successors,
+                        cleanup_actions,
+                        0u64,
+                        step_state
+                    ),
+                _ -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
+            }
+    }
+}
+
+// ============================================================================
+// Case-constructor & sum-case slot helpers (`operations.rs:103-114, 449-468, 1096-1123`)
+// ============================================================================
+
+machine append_zeroed_case_constructors_loop(
+    output: @mutable UnitGraphOutput,
+    zeroed_case_templates: @[ZeroedCaseTemplateRow],
+    template_offset: u64,
+    template_count: u64,
+    block_id: u64,
+    node_index: u32,
+    result_place_id: u64,
+    scan_index: u64
+) -> u8
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    requires template_offset <= zeroed_case_templates.length
+    requires template_count <= zeroed_case_templates.length - template_offset
+    requires scan_index <= template_count
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    terminates by template_count - scan_index
+{
+    transition scan_index < template_count {
+        true -> {
+            let template_row: ZeroedCaseTemplateRow = zeroed_case_templates[template_offset + scan_index];
+            let append_status: u8 = append_case_constructor(
+                output,
+                DescriptorCasePredicateRow {
+                    block_id: block_id,
+                    node_index: node_index,
+                    subject_place_id: result_place_id,
+                    subject_path_hash: template_row.path_hash,
+                    is_contents_query: false,
+                    selector_value_id: 0u64,
+                    case_id: template_row.case_id,
+                    truth: true
+                }
+            );
+            match append_status != ADAPT_STATUS_OK {
+                true -> append_status,
+                _ ->
+                    append_zeroed_case_constructors_loop(
+                        output,
+                        zeroed_case_templates,
+                        template_offset,
+                        template_count,
+                        block_id,
+                        node_index,
+                        result_place_id,
+                        scan_index + 1u64
+                    )
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine append_zeroed_slot_originations_loop(
+    output: @mutable UnitGraphOutput,
+    sum_case_slots: @[SumCaseSlotRow],
+    sum_offset: u64,
+    sum_count: u64,
+    block_id: u64,
+    node_index: u32,
+    result_place_id: u64,
+    scan_index: u64
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires sum_offset <= sum_case_slots.length
+    requires sum_count <= sum_case_slots.length - sum_offset
+    requires scan_index <= sum_count
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    terminates by sum_count - scan_index
+{
+    transition scan_index < sum_count {
+        true -> {
+            let slot_row: SumCaseSlotRow = sum_case_slots[sum_offset + scan_index];
+            match slot_row.has_slot {
+                true -> {
+                    let append_status: u8 = append_origination(
+                        output,
+                        DescriptorOriginationRow {
+                            block_id: block_id,
+                            node_index: node_index,
+                            place_id: result_place_id,
+                            path_hash: slot_row.slot_path_hash,
+                            origin_kind: CALL_ORIGIN_EMPTY,
+                            origin_machine_id: 0u64,
+                            origin_place_id: 0u64
+                        }
+                    );
+                    match append_status != ADAPT_STATUS_OK {
+                        true -> append_status,
+                        _ ->
+                            append_zeroed_slot_originations_loop(
+                                output,
+                                sum_case_slots,
+                                sum_offset,
+                                sum_count,
+                                block_id,
+                                node_index,
+                                result_place_id,
+                                scan_index + 1u64
+                            )
+                    }
+                },
+                _ ->
+                    append_zeroed_slot_originations_loop(
+                        output,
+                        sum_case_slots,
+                        sum_offset,
+                        sum_count,
+                        block_id,
+                        node_index,
+                        result_place_id,
+                        scan_index + 1u64
+                    )
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine validate_sum_case_exists_loop(
+    sum_case_slots: @[SumCaseSlotRow],
+    sum_offset: u64,
+    sum_count: u64,
+    selected_case_id: u64,
+    scan_index: u64
+) -> bool
+    requires sum_offset <= sum_case_slots.length
+    requires sum_count <= sum_case_slots.length - sum_offset
+    requires scan_index <= sum_count
+    terminates by sum_count - scan_index
+{
+    transition scan_index < sum_count {
+        true ->
+            match sum_case_slots[sum_offset + scan_index].case_id == selected_case_id {
+                true -> true,
+                _ -> validate_sum_case_exists_loop(sum_case_slots, sum_offset, sum_count, selected_case_id, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine append_establish_case_other_slot_originations_loop(
+    output: @mutable UnitGraphOutput,
+    sum_case_slots: @[SumCaseSlotRow],
+    sum_offset: u64,
+    sum_count: u64,
+    selected_case_id: u64,
+    block_id: u64,
+    node_index: u32,
+    result_place_id: u64,
+    scan_index: u64
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires sum_offset <= sum_case_slots.length
+    requires sum_count <= sum_case_slots.length - sum_offset
+    requires scan_index <= sum_count
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    terminates by sum_count - scan_index
+{
+    transition scan_index < sum_count {
+        true -> {
+            let slot_row: SumCaseSlotRow = sum_case_slots[sum_offset + scan_index];
+            match slot_row.has_slot && slot_row.case_id != selected_case_id {
+                true -> {
+                    let append_status: u8 = append_origination(
+                        output,
+                        DescriptorOriginationRow {
+                            block_id: block_id,
+                            node_index: node_index,
+                            place_id: result_place_id,
+                            path_hash: slot_row.slot_path_hash,
+                            origin_kind: CALL_ORIGIN_EMPTY,
+                            origin_machine_id: 0u64,
+                            origin_place_id: 0u64
+                        }
+                    );
+                    match append_status != ADAPT_STATUS_OK {
+                        true -> append_status,
+                        _ ->
+                            append_establish_case_other_slot_originations_loop(
+                                output,
+                                sum_case_slots,
+                                sum_offset,
+                                sum_count,
+                                selected_case_id,
+                                block_id,
+                                node_index,
+                                result_place_id,
+                                scan_index + 1u64
+                            )
+                    }
+                },
+                _ ->
+                    append_establish_case_other_slot_originations_loop(
+                        output,
+                        sum_case_slots,
+                        sum_offset,
+                        sum_count,
+                        selected_case_id,
+                        block_id,
+                        node_index,
+                        result_place_id,
+                        scan_index + 1u64
+                    )
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+// ============================================================================
+// Full per-node operation flow adaptation (`operations.rs::adapt_node`)
+// ============================================================================
+
+machine record_zeroed_slot_originations(
+    output: @mutable UnitGraphOutput,
+    sum_case_slots: @[SumCaseSlotRow],
+    type_row: StructuralTypeMetadataRow,
+    slot_kind: u8,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    match type_row.sum_case_count > 0u64 {
+        true ->
+            match type_row.sum_case_offset <= sum_case_slots.length && type_row.sum_case_count <= sum_case_slots.length - type_row.sum_case_offset {
+                true ->
+                    append_zeroed_slot_originations_loop(
+                        output,
+                        sum_case_slots,
+                        type_row.sum_case_offset,
+                        type_row.sum_case_count,
+                        node.block_id,
+                        node.node_index,
+                        node.result_place_id,
+                        0u64
+                    ),
+                _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+            },
+        _ ->
+            match slot_kind_slot_count_for_type(slot_kind, type_row) > 0u64 {
+                true ->
+                    append_origination(
+                        output,
+                        DescriptorOriginationRow {
+                            block_id: node.block_id,
+                            node_index: node.node_index,
+                            place_id: node.result_place_id,
+                            path_hash: 0u64,
+                            origin_kind: CALL_ORIGIN_EMPTY,
+                            origin_machine_id: 0u64,
+                            origin_place_id: 0u64
+                        }
+                    ),
+                _ -> ADAPT_STATUS_OK
+            }
+    }
+}
+
+machine adapt_reference_or_view_derivation(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    source_place_index: u64,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires source_place_index < output.place_count
+    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+{
+    let operation_kind: u8 = node.operation_kind;
+    match node.fixed_runtime_alternatives_count > 0u64 {
+        true -> {
+            step_state.derivation_count = saturating_add_u64(step_state.derivation_count, node.fixed_runtime_alternatives_count);
+            ADAPT_STATUS_OK
+        },
+        _ ->
+            match node.source_exact_location {
+                true -> {
+                    step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                    let source_type_id: u64 = output.places[source_place_index].structural_type_id;
+                    let source_type_lookup: TypeLookupResult = find_structural_type_index(types, source_type_id);
+                    let captures_storage: bool = operation_kind == OPERATION_ESTABLISH_REFERENCE || (operation_kind == OPERATION_ESTABLISH_ELEMENT_VIEW
+                        && source_type_lookup.found && types[source_type_lookup.type_index].is_inline_collection);
+                    match slot_kind_tracks_references(slot_kind) && captures_storage {
+                        true ->
+                            append_storage_derivation(
+                                output,
+                                StorageDerivationRow {
+                                    block_id: node.block_id,
+                                    node_index: node.node_index,
+                                    source_place_id: node.source_place_id,
+                                    destination_place_id: node.result_place_id,
+                                    coordinates_preserved: node.coordinates_preserved
+                                }
+                            ),
+                        _ -> ADAPT_STATUS_OK
+                    }
+                },
+                _ ->
+                    match operation_kind == OPERATION_ESTABLISH_REFERENCE && node.source_has_runtime_index_prefix {
+                        true -> {
+                            step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                            ADAPT_STATUS_OK
+                        },
+                        _ -> {
+                            step_state.may_escape = true;
+                            ADAPT_STATUS_OK
+                        }
+                    }
+            }
+    }
+}
+
+machine maybe_strip_transport_self_originations(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    node: UnitNodeInputRow
+)
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    let result_type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+    match result_type_lookup.found && (types[result_type_lookup.type_index].is_descriptor || types[result_type_lookup.type_index].is_reference) {
+        true -> {
+            strip_self_originations(output, node.block_id, node.node_index, node.result_place_id);
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_record_erased_lifetimes_empty_origin(
+    output: @mutable UnitGraphOutput,
+    slot_kind: u8,
+    type_row: StructuralTypeMetadataRow,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    match slot_kind == SLOT_KIND_BORROWED_STORAGE && type_row.has_erased_lifetimes && !type_row.is_borrowed_descriptor {
+        true ->
+            append_origination(
+                output,
+                DescriptorOriginationRow {
+                    block_id: node.block_id,
+                    node_index: node.node_index,
+                    place_id: node.result_place_id,
+                    path_hash: 0u64,
+                    origin_kind: CALL_ORIGIN_EMPTY,
+                    origin_machine_id: 0u64,
+                    origin_place_id: 0u64
+                }
+            ),
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine maybe_record_establish_case_effects(
+    output: @mutable UnitGraphOutput,
+    sum_case_slots: @[SumCaseSlotRow],
+    type_row: StructuralTypeMetadataRow,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+{
+    match node.operation_kind == OPERATION_ESTABLISH_CASE {
+        true ->
+            match type_row.sum_case_offset <= sum_case_slots.length && type_row.sum_case_count <= sum_case_slots.length - type_row.sum_case_offset {
+                true ->
+                    match !validate_sum_case_exists_loop(sum_case_slots, type_row.sum_case_offset, type_row.sum_case_count, node.result_case_id, 0u64) {
+                        true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                        _ -> {
+                            let other_slots_status: u8 = append_establish_case_other_slot_originations_loop(
+                                output,
+                                sum_case_slots,
+                                type_row.sum_case_offset,
+                                type_row.sum_case_count,
+                                node.result_case_id,
+                                node.block_id,
+                                node.node_index,
+                                node.result_place_id,
+                                0u64
+                            );
+                            match other_slots_status != ADAPT_STATUS_OK {
+                                true -> other_slots_status,
+                                _ ->
+                                    append_case_constructor(
+                                        output,
+                                        DescriptorCasePredicateRow {
+                                            block_id: node.block_id,
+                                            node_index: node.node_index,
+                                            subject_place_id: node.result_place_id,
+                                            subject_path_hash: 0u64,
+                                            is_contents_query: false,
+                                            selector_value_id: 0u64,
+                                            case_id: node.result_case_id,
+                                            truth: true
+                                        }
+                                    )
+                            }
+                        }
+                    },
+                _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+            },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine maybe_append_tracked_return_row(
+    output: @mutable UnitGraphOutput,
+    current_function: FunctionSummaryInputRow,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.return_count <= MAX_RETURN_ROWS
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.return_count <= MAX_RETURN_ROWS
+{
+    match output.tracks_returns {
+        true -> {
+            let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
+            match !source_lookup.found || !current_function.has_structural_result || output.places[source_lookup.place_index].structural_type_id != current_function.return_structural_type_id {
+                true -> ADAPT_STATUS_RETURN_TYPE_MISMATCH,
+                _ -> append_return_row(output, node.block_id, node.node_index, node.source_place_id)
+            }
+        },
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine adapt_operation_body(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    zeroed_case_templates: @[ZeroedCaseTemplateRow],
+    sum_case_slots: @[SumCaseSlotRow],
+    boundaries: @[BoundaryDeclarationRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    current_function: FunctionSummaryInputRow,
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    requires output.return_count <= MAX_RETURN_ROWS
+    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.return_count <= MAX_RETURN_ROWS
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    let operation_kind: u8 = node.operation_kind;
+    let current_machine_id: u64 = output.machine_id;
+    match operation_kind == OPERATION_DECOMPOSE_STRUCTURAL_VALUE {
+        true ->
+            match node.source_access != |storage_access|::ACCESS_OWNED || node.source_has_referent {
+                true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                _ -> {
+                    let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
+                    match !source_lookup.found || !node.source_exact_location {
+                        true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                        _ -> {
+                            step_state.input_count = 1u64;
+                            step_state.observed_input_place_id = node.source_place_id;
+                            ADAPT_STATUS_OK
+                        }
+                    }
+                }
+            },
+        _ ->
+            match operation_kind == OPERATION_RELEASE_REFERENCE {
+                true ->
+                    match !node.source_exact_location {
+                        true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                        _ -> {
+                            step_state.input_count = 1u64;
+                            step_state.observed_input_place_id = node.source_place_id;
+                            step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                            ADAPT_STATUS_OK
+                        }
+                    },
+                _ ->
+                    match operation_kind == OPERATION_BYTE_OR_ELEMENT_LENGTH {
+                        true -> {
+                            step_state.input_count = 1u64;
+                            step_state.observed_input_place_id = node.source_place_id;
+                            ADAPT_STATUS_OK
+                        },
+                        _ ->
+                            match operation_kind == OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL {
+                                true -> {
+                                    step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                                    append_origination(
+                                        output,
+                                        DescriptorOriginationRow {
+                                            block_id: node.block_id,
+                                            node_index: node.node_index,
+                                            place_id: node.result_place_id,
+                                            path_hash: 0u64,
+                                            origin_kind: CALL_ORIGIN_LITERAL,
+                                            origin_machine_id: current_machine_id,
+                                            origin_place_id: node.result_place_id
+                                        }
+                                    )
+                                },
+                                _ ->
+                                    match operation_kind == OPERATION_ESTABLISH_NATIVE_CODE_LAYOUT {
+                                        true ->
+                                            match slot_kind_tracks_views(slot_kind) {
+                                                true -> {
+                                                    step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                                                    append_origination(
+                                                        output,
+                                                        DescriptorOriginationRow {
+                                                            block_id: node.block_id,
+                                                            node_index: node.node_index,
+                                                            place_id: node.result_place_id,
+                                                            path_hash: 0u64,
+                                                            origin_kind: CALL_ORIGIN_LITERAL,
+                                                            origin_machine_id: current_machine_id,
+                                                            origin_place_id: node.result_place_id
+                                                        }
+                                                    )
+                                                },
+                                                _ -> ADAPT_STATUS_OK
+                                            },
+                                        _ ->
+                                            match operation_kind == OPERATION_ESTABLISH_ZEROED_STRUCTURAL {
+                                                true -> {
+                                                    let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+                                                    match !type_lookup.found {
+                                                        true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
+                                                        _ -> {
+                                                            let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
+                                                            let origin_status: u8 = record_zeroed_slot_originations(
+                                                                output,
+                                                                sum_case_slots,
+                                                                type_row,
+                                                                slot_kind,
+                                                                node
+                                                            );
+                                                            match origin_status != ADAPT_STATUS_OK {
+                                                                true -> origin_status,
+                                                                _ ->
+                                                                    match type_row.zeroed_case_offset <= zeroed_case_templates.length && type_row.zeroed_case_count <= zeroed_case_templates.length - type_row.zeroed_case_offset {
+                                                                        true ->
+                                                                            append_zeroed_case_constructors_loop(
+                                                                                output,
+                                                                                zeroed_case_templates,
+                                                                                type_row.zeroed_case_offset,
+                                                                                type_row.zeroed_case_count,
+                                                                                node.block_id,
+                                                                                node.node_index,
+                                                                                node.result_place_id,
+                                                                                0u64
+                                                                            ),
+                                                                        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ ->
+                                                    match operation_kind == OPERATION_ESTABLISH_ACCESS_REFERENCE {
+                                                        true ->
+                                                            match slot_kind_tracks_references(slot_kind) {
+                                                                true ->
+                                                                    append_origination(
+                                                                        output,
+                                                                        DescriptorOriginationRow {
+                                                                            block_id: node.block_id,
+                                                                            node_index: node.node_index,
+                                                                            place_id: node.result_place_id,
+                                                                            path_hash: 0u64,
+                                                                            origin_kind: CALL_ORIGIN_ACCESS_FORMATION,
+                                                                            origin_machine_id: current_machine_id,
+                                                                            origin_place_id: node.result_place_id
+                                                                        }
+                                                                    ),
+                                                                _ -> ADAPT_STATUS_OK
+                                                            },
+                                                        _ ->
+                                                            adapt_operation_body_second_half(
+                                                                output,
+                                                                types,
+                                                                sum_case_slots,
+                                                                boundaries,
+                                                                cohort_functions,
+                                                                current_function,
+                                                                slot_kind,
+                                                                node,
+                                                                call_arguments,
+                                                                step_state
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine adapt_operation_body_second_half(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    sum_case_slots: @[SumCaseSlotRow],
+    boundaries: @[BoundaryDeclarationRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    current_function: FunctionSummaryInputRow,
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    requires output.return_count <= MAX_RETURN_ROWS
+    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.return_count <= MAX_RETURN_ROWS
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    let operation_kind: u8 = node.operation_kind;
+    match operation_kind == OPERATION_BORROW_AT {
+        true -> {
+            let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+            let guarded_active: bool = match node.has_element_count {
+                true -> type_lookup.found && slot_kind_is_slot(slot_kind, types[type_lookup.type_index]),
+                _ -> slot_kind_tracks_references(slot_kind)
+            };
+            match !guarded_active {
+                true -> ADAPT_STATUS_OK,
+                _ ->
+                    match node.is_native_borrow_expired {
+                        true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
+                        _ -> {
+                            match node.source_exact_location {
+                                true -> {
+                                    step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                                },
+                                _ -> {
+                                    step_state.may_escape = true;
+                                }
+                            };
+                            ADAPT_STATUS_OK
+                        }
+                    }
+            }
+        },
+        _ ->
+            match operation_kind == OPERATION_UPGRADE_MUTABILITY {
+                true -> {
+                    let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+                    match slot_kind != SLOT_KIND_ACCESS_ORIGINS && type_lookup.found && slot_kind_is_slot(slot_kind, types[type_lookup.type_index]) {
+                        true -> {
+                            step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                            ADAPT_STATUS_OK
+                        },
+                        _ -> ADAPT_STATUS_OK
+                    }
+                },
+                _ ->
+                    match operation_kind == OPERATION_ESTABLISH_ELEMENT_VIEW || operation_kind == OPERATION_ESTABLISH_REFERENCE {
+                        true -> {
+                            let source_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
+                            match !source_place_lookup.found {
+                                true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+                                _ -> {
+                                    let derive_status: u8 = adapt_reference_or_view_derivation(
+                                        output,
+                                        types,
+                                        slot_kind,
+                                        node,
+                                        source_place_lookup.place_index,
+                                        step_state
+                                    );
+                                    strip_self_originations(output, node.block_id, node.node_index, node.result_place_id);
+                                    derive_status
+                                }
+                            }
+                        },
+                        _ ->
+                            match operation_kind == OPERATION_VIEW_OR_BYTE_SUBSLICE {
+                                true -> {
+                                    step_state.input_count = 1u64;
+                                    step_state.observed_input_place_id = node.source_place_id;
+                                    step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                                    ADAPT_STATUS_OK
+                                },
+                                _ ->
+                                    match operation_kind == OPERATION_STRUCTURAL_TRANSPORT {
+                                        true -> {
+                                            match node.source_exact_location {
+                                                true -> {
+                                                    step_state.input_count = 1u64;
+                                                    step_state.observed_input_place_id = node.source_place_id;
+                                                    step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                                                },
+                                                _ ->
+                                                    match !node.is_selected_copy {
+                                                        true -> {
+                                                            step_state.may_escape = true;
+                                                        },
+                                                        _ -> {
+                                                        }
+                                                    }
+                                            };
+                                            maybe_strip_transport_self_originations(output, types, node);
+                                            ADAPT_STATUS_OK
+                                        },
+                                        _ ->
+                                            match operation_kind == OPERATION_FIELD_READ {
+                                                true -> {
+                                                    match node.source_exact_location {
+                                                        true -> {
+                                                            step_state.input_count = 1u64;
+                                                            step_state.observed_input_place_id = node.source_place_id;
+                                                        },
+                                                        _ -> {
+                                                            step_state.may_escape = true;
+                                                        }
+                                                    };
+                                                    ADAPT_STATUS_OK
+                                                },
+                                                _ ->
+                                                    match operation_kind == OPERATION_MOVE_STRUCTURAL_FIELD {
+                                                        true -> {
+                                                            match node.source_exact_location {
+                                                                true -> {
+                                                                    step_state.input_count = 1u64;
+                                                                    step_state.observed_input_place_id = node.source_place_id;
+                                                                    step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                                                                    step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                                                                },
+                                                                _ -> {
+                                                                    step_state.may_escape = true;
+                                                                }
+                                                            };
+                                                            ADAPT_STATUS_OK
+                                                        },
+                                                        _ ->
+                                                            adapt_operation_body_third_half(
+                                                                output,
+                                                                types,
+                                                                sum_case_slots,
+                                                                boundaries,
+                                                                cohort_functions,
+                                                                current_function,
+                                                                slot_kind,
+                                                                node,
+                                                                call_arguments,
+                                                                step_state
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine adapt_operation_body_third_half(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    sum_case_slots: @[SumCaseSlotRow],
+    boundaries: @[BoundaryDeclarationRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    current_function: FunctionSummaryInputRow,
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    requires output.return_count <= MAX_RETURN_ROWS
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.return_count <= MAX_RETURN_ROWS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    let operation_kind: u8 = node.operation_kind;
+    let current_machine_id: u64 = output.machine_id;
+    match operation_kind == OPERATION_STORE_STRUCTURAL_FIELD {
+        true ->
+            match node.destination_exact_location && node.source_exact_location {
+                true -> {
+                    step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                    step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
+                    match node.destination_is_whole_place {
+                        true -> {
+                            let dest_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.destination_place_id);
+                            match !dest_place_lookup.found {
+                                true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+                                _ -> {
+                                    let dest_type_id: u64 = output.places[dest_place_lookup.place_index].structural_type_id;
+                                    let dest_type_lookup: TypeLookupResult = find_structural_type_index(types, dest_type_id);
+                                    match dest_type_lookup.found && !types[dest_type_lookup.type_index].is_descriptor && !slot_kind_is_slot(
+                                            slot_kind,
+                                            types[dest_type_lookup.type_index]
+                                        ) {
+                                        true ->
+                                            append_origination(
+                                                output,
+                                                DescriptorOriginationRow {
+                                                    block_id: node.block_id,
+                                                    node_index: node.node_index,
+                                                    place_id: node.destination_place_id,
+                                                    path_hash: 0u64,
+                                                    origin_kind: CALL_ORIGIN_ARGUMENT,
+                                                    origin_machine_id: 0u64,
+                                                    origin_place_id: node.destination_place_id
+                                                }
+                                            ),
+                                        _ -> ADAPT_STATUS_OK
+                                    }
+                                }
+                            }
+                        },
+                        _ -> ADAPT_STATUS_OK
+                    }
+                },
+                _ -> {
+                    step_state.definition_count = saturating_add_u64(step_state.definition_count, node.overwritten_slot_count);
+                    step_state.may_escape = true;
+                    ADAPT_STATUS_OK
+                }
+            },
+        _ ->
+            match operation_kind == OPERATION_STRUCTURAL_BYTE_VIEW_FIELD_STORE {
+                true -> {
+                    step_state.has_payload_invalidation = true;
+                    match !node.destination_exact_location {
+                        true -> {
+                            step_state.has_unresolved_contents_write = true;
+                            step_state.may_escape = true;
+                            record_unresolved_contents_write(output, node.block_id, node.node_index)
+                        },
+                        _ -> ADAPT_STATUS_OK
+                    }
+                },
+                _ ->
+                    match operation_kind == OPERATION_ESTABLISH_STRUCTURAL_ARRAY {
+                        true -> {
+                            let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+                            match !type_lookup.found {
+                                true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
+                                _ ->
+                                    match types[type_lookup.type_index].is_owned_element_sequence {
+                                        true -> {
+                                            step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
+                                            append_origination(
+                                                output,
+                                                DescriptorOriginationRow {
+                                                    block_id: node.block_id,
+                                                    node_index: node.node_index,
+                                                    place_id: node.result_place_id,
+                                                    path_hash: 0u64,
+                                                    origin_kind: CALL_ORIGIN_LITERAL,
+                                                    origin_machine_id: current_machine_id,
+                                                    origin_place_id: node.result_place_id
+                                                }
+                                            )
+                                        },
+                                        _ -> {
+                                            step_state.derivation_count = saturating_add_u64(
+                                                step_state.derivation_count,
+                                                node.exact_structural_initializer_count
+                                            );
+                                            match node.inexact_structural_initializer_present {
+                                                true -> {
+                                                    step_state.may_escape = true;
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            ADAPT_STATUS_OK
+                                        }
+                                    }
+                            }
+                        },
+                        _ ->
+                            match operation_kind == OPERATION_ESTABLISH_RECORD || operation_kind == OPERATION_ESTABLISH_CASE {
+                                true -> {
+                                    let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+                                    match !type_lookup.found {
+                                        true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
+                                        _ -> {
+                                            let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
+                                            let erased_status: u8 = maybe_record_erased_lifetimes_empty_origin(output, slot_kind, type_row, node);
+                                            match erased_status != ADAPT_STATUS_OK {
+                                                true -> erased_status,
+                                                _ -> {
+                                                    let case_status: u8 = maybe_record_establish_case_effects(output, sum_case_slots, type_row, node);
+                                                    match case_status != ADAPT_STATUS_OK {
+                                                        true -> case_status,
+                                                        _ -> {
+                                                            step_state.derivation_count = saturating_add_u64(
+                                                                step_state.derivation_count,
+                                                                node.exact_structural_initializer_count
+                                                            );
+                                                            match node.inexact_structural_initializer_present {
+                                                                true -> {
+                                                                    step_state.may_escape = true;
+                                                                },
+                                                                _ -> {
+                                                                }
+                                                            };
+                                                            ADAPT_STATUS_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    match operation_kind == OPERATION_CALL_CALLABLE {
+                                        true -> adapt_callable_call_flow(output, node, call_arguments, step_state),
+                                        _ ->
+                                            match operation_kind == OPERATION_CALL_MODULE || (operation_kind == OPERATION_CALL_SCALAR && output.track_native_address_effects) {
+                                                true -> adapt_module_call_flow(output, cohort_functions, node, call_arguments, step_state),
+                                                _ ->
+                                                    match operation_kind == OPERATION_BOUNDARY_CALL {
+                                                        true -> adapt_boundary_call_flow(output, types, boundaries, slot_kind, node, call_arguments, step_state),
+                                                        _ ->
+                                                            match operation_kind == OPERATION_INVOKE_NO_NORMAL {
+                                                                true -> {
+                                                                    step_state.input_count = node.call_argument_count;
+                                                                    step_state.may_escape = true;
+                                                                    ADAPT_STATUS_OK
+                                                                },
+                                                                _ ->
+                                                                    match operation_kind == OPERATION_RETURN_STRUCTURAL {
+                                                                        true -> {
+                                                                            let return_status: u8 = maybe_append_tracked_return_row(
+                                                                                output,
+                                                                                current_function,
+                                                                                node
+                                                                            );
+                                                                            match return_status != ADAPT_STATUS_OK {
+                                                                                true -> return_status,
+                                                                                _ -> {
+                                                                                    step_state.may_escape = true;
+                                                                                    append_normal_exit(output, node.block_id, node.node_index)
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        _ ->
+                                                                            match operation_kind == OPERATION_RETURN_SCALAR_OR_UNIT {
+                                                                                true -> append_normal_exit(output, node.block_id, node.node_index),
+                                                                                _ -> ADAPT_STATUS_OK
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine maybe_append_node_index_literal(
+    output: @mutable UnitGraphOutput,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.index_literal_count <= MAX_INDEX_LITERALS
+    ensures output.index_literal_count <= MAX_INDEX_LITERALS
+{
+    match node.operation_kind == OPERATION_INTEGER_CONSTANT_UNSIGNED {
+        true -> append_index_literal(output, node.unsigned_value_id, node.unsigned_literal_value),
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine maybe_record_node_structural_result(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    step_state: @mutable NodeFlowStepAccumulator
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+{
+    match node.has_structural_result && node.operation_kind != OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL && node.operation_kind != OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL {
+        true -> record_structural_result(output, types, slot_kind, node.block_id, node.node_index, node.result_place_id, node.result_type_id, step_state),
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine maybe_insert_node_unrepresented_call_sentinel(
+    output: @mutable UnitGraphOutput,
+    node: UnitNodeInputRow
+) -> u8
+    requires output.call_count <= MAX_CALL_ENTRIES
+    ensures output.call_count <= MAX_CALL_ENTRIES
+{
+    let is_call_operation: bool = node.operation_kind == OPERATION_CALL_SCALAR || node.operation_kind == OPERATION_CALL_MODULE || node.operation_kind == OPERATION_CALL_CALLABLE
+        || node.operation_kind == OPERATION_BOUNDARY_CALL || node.operation_kind == OPERATION_INVOKE_NO_NORMAL;
+    match is_call_operation {
+        true -> insert_unrepresented_call_sentinel(output, node.block_id, node.node_index),
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+machine maybe_adapt_node_case_successors(
+    output: @mutable UnitGraphOutput,
+    node: UnitNodeInputRow,
+    successor_edges: @[SuccessorEdgeInputRow],
+    case_successors: @[CaseSuccessorInputRow]
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+{
+    match node.operation_kind == OPERATION_STRUCTURAL_CASE {
+        true -> adapt_case_successors_for_node(output, node, successor_edges, case_successors),
+        _ -> ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_operation_flow_step(
+    output: @mutable UnitGraphOutput,
+    types: @[StructuralTypeMetadataRow],
+    zeroed_case_templates: @[ZeroedCaseTemplateRow],
+    sum_case_slots: @[SumCaseSlotRow],
+    boundaries: @[BoundaryDeclarationRow],
+    cohort_functions: @[FunctionSummaryInputRow],
+    formal_scalar_parameters: @[ScalarParameterTypeRow],
+    actual_scalar_arguments: @[ScalarArgumentInputRow],
+    function_structural_parameters: @[StructuralParameterRow],
+    blocks: @[BlockSummaryInputRow],
+    block_structural_parameters: @[StructuralParameterRow],
+    current_function: FunctionSummaryInputRow,
+    current_block: BlockSummaryInputRow,
+    slot_kind: u8,
+    node: UnitNodeInputRow,
+    call_arguments: @[CallArgumentInputRow],
+    successor_edges: @[SuccessorEdgeInputRow],
+    structural_bindings: @[StructuralBindingInputRow],
+    case_successors: @[CaseSuccessorInputRow],
+    cleanup_actions: @[CleanupActionInputRow]
+) -> u8
+    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.flow_step_count <= MAX_FLOW_STEPS
+    requires output.flow_edge_count <= MAX_FLOW_EDGES
+    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
+    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    requires output.return_count <= MAX_RETURN_ROWS
+    requires output.index_literal_count <= MAX_INDEX_LITERALS
+    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    ensures output.place_count <= MAX_UNIT_PLACES
+    ensures output.flow_step_count <= MAX_FLOW_STEPS
+    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
+    ensures output.return_count <= MAX_RETURN_ROWS
+    ensures output.index_literal_count <= MAX_INDEX_LITERALS
+    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
+    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+{
+    mutable step_state: NodeFlowStepAccumulator = NodeFlowStepAccumulator {
+        input_count: node.default_place_input_count,
+        observed_input_place_id: node.source_place_id,
+        definition_count: 0u64,
+        derivation_count: 0u64,
+        authority_derivation_count: 0u64,
+        may_escape: false,
+        has_byte_write: node.writes_payload_bytes,
+        has_payload_invalidation: node.writes_payload_bytes,
+        has_unresolved_contents_write: false,
+        has_scalar_postconditions: false
+    };
+
+    // 1. Scalar call guarantees (`operations.rs:19-39`).
+    match (node.operation_kind == OPERATION_CALL_SCALAR || node.operation_kind == OPERATION_CALL_MODULE) && node.has_scalar_call_result {
+        true -> {
+            step_state.has_scalar_postconditions = validate_scalar_call_guarantees(
+                cohort_functions,
+                formal_scalar_parameters,
+                actual_scalar_arguments,
+                node.callee_machine_id,
+                node.scalar_call_result_value_id,
+                node.scalar_call_result_type_id,
+                node.scalar_argument_offset,
+                node.scalar_argument_count
+            );
+        },
+        _ -> {
+        }
+    };
+
+    // 2. Scalar observation: unsigned integer index literals.
+    let literal_status: u8 = maybe_append_node_index_literal(output, node);
+    match literal_status != ADAPT_STATUS_OK {
+        true -> literal_status,
+        _ -> {
+            // 3. Structural result registration (`operations.rs:51-53`).
+            let result_status: u8 = maybe_record_node_structural_result(output, types, slot_kind, node, @mutable step_state);
+            match result_status != ADAPT_STATUS_OK {
+                true -> result_status,
+                _ -> {
+                    // 4. Call argument payload invalidations (`operations.rs:763-798`).
+                    match (node.operation_kind == OPERATION_CALL_CALLABLE || node.operation_kind == OPERATION_CALL_MODULE || node.operation_kind == OPERATION_BOUNDARY_CALL)
+                            && node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
+                        true -> {
+                            record_call_argument_invalidations_loop(
+                                call_arguments,
+                                node.call_argument_offset,
+                                node.call_argument_count,
+                                0u64,
+                                @mutable step_state
+                            );
+                        },
+                        _ -> {
+                        }
+                    };
+
+                    // 5. Operation-specific flow rules.
+                    let body_status: u8 = adapt_operation_body(
+                        output,
+                        types,
+                        zeroed_case_templates,
+                        sum_case_slots,
+                        boundaries,
+                        cohort_functions,
+                        current_function,
+                        slot_kind,
+                        node,
+                        call_arguments,
+                        @mutable step_state
+                    );
+                    match body_status != ADAPT_STATUS_OK {
+                        true -> body_status,
+                        _ -> {
+                            // 6. Unrepresented call sentinel (`operations.rs:439-448`).
+                            let sentinel_status: u8 = maybe_insert_node_unrepresented_call_sentinel(output, node);
+                            match sentinel_status != ADAPT_STATUS_OK {
+                                true -> sentinel_status,
+                                _ -> {
+                                    // 7. Case successors (`operations.rs:469-477`).
+                                    let case_succ_status: u8 = maybe_adapt_node_case_successors(output, node, successor_edges, case_successors);
+                                    match case_succ_status != ADAPT_STATUS_OK {
+                                        true -> case_succ_status,
+                                        _ -> {
+                                            // 8. Authority derivations (`operations.rs:478-489`).
+                                            match operation_copies_authority_derivations(node.operation_kind) {
+                                                true -> {
+                                                    step_state.authority_derivation_count = step_state.derivation_count;
+                                                },
+                                                _ -> {
+                                                    step_state.authority_derivation_count = 0u64;
+                                                }
+                                            };
+
+                                            // 9. Cleanup rosters (`operations.rs:490`).
+                                            let cleanup_status: u8 = adapt_cleanup_rosters_for_node(
+                                                output,
+                                                types,
+                                                cohort_functions,
+                                                node,
+                                                successor_edges,
+                                                cleanup_actions,
+                                                @mutable step_state
+                                            );
+                                            match cleanup_status != ADAPT_STATUS_OK {
+                                                true -> cleanup_status,
+                                                _ -> {
+                                                    // 10. Normal exit handbacks (`operations.rs:491-493`).
+                                                    let handback_status: u8 = match has_normal_exit_at(output, node.block_id, node.node_index) {
+                                                        true ->
+                                                            record_normal_exit_handbacks(function_structural_parameters, types, slot_kind, @mutable step_state),
+                                                        _ -> ADAPT_STATUS_OK
+                                                    };
+                                                    match handback_status != ADAPT_STATUS_OK {
+                                                        true -> handback_status,
+                                                        _ -> {
+                                                            // 11. Successors (`operations.rs:494`).
+                                                            let edge_start: u64 = output.flow_edge_count;
+                                                            let successor_status: u8 = adapt_node_successors(
+                                                                output,
+                                                                blocks,
+                                                                block_structural_parameters,
+                                                                current_block,
+                                                                node,
+                                                                successor_edges,
+                                                                structural_bindings,
+                                                                case_successors,
+                                                                cleanup_actions,
+                                                                @mutable step_state
+                                                            );
+                                                            match successor_status != ADAPT_STATUS_OK {
+                                                                true -> successor_status,
+                                                                _ -> {
+                                                                    // 12. Flow map insertion with duplicate-position check.
+                                                                    match has_flow_step_at(output, node.block_id, node.node_index) {
+                                                                        true -> ADAPT_STATUS_DUPLICATE_FLOW_POSITION,
+                                                                        _ ->
+                                                                            match output.flow_step_count < MAX_FLOW_STEPS {
+                                                                                true -> {
+                                                                                    let step_index: u64 = output.flow_step_count;
+                                                                                    let edge_count: u64 = match output.flow_edge_count >= edge_start {
+                                                                                        true -> output.flow_edge_count - edge_start,
+                                                                                        _ -> 0u64
+                                                                                    };
+                                                                                    output.flow_steps[step_index] = DescriptorFlowStepRow {
+                                                                                        block_id: node.block_id,
+                                                                                        node_index: node.node_index,
+                                                                                        input_count: step_state.input_count,
+                                                                                        observed_input_place_id: step_state.observed_input_place_id,
+                                                                                        definition_count: step_state.definition_count,
+                                                                                        derivation_count: step_state.derivation_count,
+                                                                                        authority_derivation_count: step_state.authority_derivation_count,
+                                                                                        successor_start: edge_start,
+                                                                                        successor_count: edge_count,
+                                                                                        may_escape: step_state.may_escape,
+                                                                                        has_byte_write: step_state.has_byte_write,
+                                                                                        has_payload_invalidation: step_state.has_payload_invalidation,
+                                                                                        has_unresolved_contents_write: step_state.has_unresolved_contents_write,
+                                                                                        has_scalar_postconditions: step_state.has_scalar_postconditions
+                                                                                    };
+                                                                                    output.flow_step_count = step_index + 1u64;
+                                                                                    ADAPT_STATUS_OK
+                                                                                },
+                                                                                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

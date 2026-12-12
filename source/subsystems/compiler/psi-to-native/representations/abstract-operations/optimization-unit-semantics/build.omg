@@ -1,8 +1,10 @@
 use optimization_unit_semantics_test.omg as oustest;
+use unit_flow_adapter_test.omg as unit_flow_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_optimization_unit_semantics" };
     _ = builder.tests.group::<|oustest|::OptimizationUnitSemanticsTests::run, |oustest|::with_ous_bufs>();
+    _ = builder.tests.group::<|unit_flow_tests|::UnitFlowAdapterTests::run, |unit_flow_tests|::with_unit_flow_buffers>();
 }
