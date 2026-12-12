@@ -72,6 +72,64 @@ machine binary_search_node_summary_loop(
     }
 }
 
+machine probe_node_summary_at(
+    sorted_nodes: @[IndexedNodeSummary],
+    count: u64,
+    probe_index: u64,
+    target_type_id: u64
+) -> NodeLookup
+    requires count <= sorted_nodes.length
+    requires probe_index < count
+    ensures !result.found || result.node_index < count
+{
+    match sorted_nodes[probe_index].structural_type_id == target_type_id {
+        true -> NodeLookup { found: true, node_index: probe_index },
+        false -> binary_search_node_summary_loop(sorted_nodes, count, target_type_id, 0u64, count)
+    }
+}
+
+machine lookup_node_summary(
+    sorted_nodes: @[IndexedNodeSummary],
+    count: u64,
+    target_type_id: u64
+) -> NodeLookup
+    requires count <= sorted_nodes.length
+    ensures !result.found || result.node_index < count
+{
+    let missing: NodeLookup = NodeLookup { found: false, node_index: 0u64 };
+    match count == 0u64 {
+        true -> missing,
+        false -> {
+            let first_id: u64 = sorted_nodes[0u64].structural_type_id;
+            match target_type_id < first_id {
+                true -> missing,
+                false ->
+                    match target_type_id == first_id {
+                        true -> NodeLookup { found: true, node_index: 0u64 },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            let last_id: u64 = sorted_nodes[last_index].structural_type_id;
+                            match target_type_id > last_id {
+                                true -> missing,
+                                false ->
+                                    match target_type_id == last_id {
+                                        true -> NodeLookup { found: true, node_index: last_index },
+                                        false -> {
+                                            let offset: u64 = target_type_id - first_id;
+                                            match offset < count {
+                                                true -> probe_node_summary_at(sorted_nodes, count, offset, target_type_id),
+                                                false -> binary_search_node_summary_loop(sorted_nodes, count, target_type_id, 0u64, count)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine checked_add_leaf_count(
     left_has_count: bool,
     left_count: u64,
@@ -153,7 +211,7 @@ machine summarize_record_fields_single_pass_loop(
                 false ->
                     match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
                         true -> {
-                            let lookup: NodeLookup = binary_search_node_summary_loop(sorted_nodes, node_count, field.child_structural_type_id, 0u64, node_count);
+                            let lookup: NodeLookup = lookup_node_summary(sorted_nodes, node_count, field.child_structural_type_id);
                             match lookup.found {
                                 false ->
                                     AggregateSummaryResult {
