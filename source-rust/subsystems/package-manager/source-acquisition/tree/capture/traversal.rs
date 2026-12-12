@@ -175,10 +175,7 @@ impl OpenDirectoryHandles {
         if relative_path.as_os_str().is_empty() {
             return Ok(Arc::clone(&self.root));
         }
-        if let Ok(existing_index) = self
-            .entries
-            .binary_search_by(|(existing_path, _)| existing_path.as_path().cmp(relative_path))
-        {
+        if let Ok(existing_index) = find_sorted_dir_entry(&self.entries, relative_path) {
             return Ok(Arc::clone(&self.entries[existing_index].1));
         }
         if self.entries.len() >= MAX_OPEN_DIRECTORIES {
@@ -191,30 +188,63 @@ impl OpenDirectoryHandles {
             .expect("nonempty directory relative path");
         let display_path = root_display.join(relative_path);
         let child = open_verified_child(&parent_directory, leaf, &display_path)?;
-        if self
-            .entries
-            .last()
-            .is_none_or(|(last_path, _)| last_path.as_path() < relative_path)
-        {
-            self.entries
-                .push((relative_path.to_path_buf(), Arc::clone(&child)));
-        } else {
-            match self
+        match self.entries.last_mut() {
+            None => self
                 .entries
-                .binary_search_by(|(existing_path, _)| existing_path.as_path().cmp(relative_path))
-            {
-                Ok(existing_index) => {
-                    self.entries[existing_index].1 = Arc::clone(&child);
+                .push((relative_path.to_path_buf(), Arc::clone(&child))),
+            Some((last_path, last_dir)) => match last_path.as_path().cmp(relative_path) {
+                std::cmp::Ordering::Less => self
+                    .entries
+                    .push((relative_path.to_path_buf(), Arc::clone(&child))),
+                std::cmp::Ordering::Equal => *last_dir = Arc::clone(&child),
+                std::cmp::Ordering::Greater => {
+                    match find_sorted_dir_entry(&self.entries, relative_path) {
+                        Ok(existing_index) => {
+                            self.entries[existing_index].1 = Arc::clone(&child);
+                        }
+                        Err(insert_index) => {
+                            self.entries.insert(
+                                insert_index,
+                                (relative_path.to_path_buf(), Arc::clone(&child)),
+                            );
+                        }
+                    }
                 }
-                Err(insert_index) => {
-                    self.entries.insert(
-                        insert_index,
-                        (relative_path.to_path_buf(), Arc::clone(&child)),
-                    );
-                }
-            }
+            },
         }
         Ok(child)
+    }
+}
+
+fn find_sorted_dir_entry(
+    entries: &[(PathBuf, Arc<CapabilityDirectory>)],
+    relative_path: &Path,
+) -> Result<usize, usize> {
+    let Some((first_path, _)) = entries.first() else {
+        return Err(0);
+    };
+    match first_path.as_path().cmp(relative_path) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match entries[last_index].0.as_path().cmp(relative_path) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match entries[1..last_index]
+        .binary_search_by(|(existing_path, _)| existing_path.as_path().cmp(relative_path))
+    {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
     }
 }
 
@@ -352,10 +382,29 @@ fn group_by_parent<'a, T>(mut rows: Vec<(&'a Path, T)>) -> Vec<(&'a Path, Vec<T>
 }
 
 fn lookup_grouped<'b, T>(grouped: &'b [(&Path, Vec<T>)], key: &Path) -> Option<&'b [T]> {
-    grouped
+    let (first_parent, first_items) = grouped.first()?;
+    match (*first_parent).cmp(key) {
+        std::cmp::Ordering::Equal => return Some(first_items.as_slice()),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = grouped.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let (last_parent, last_items) = &grouped[last_index];
+    match (*last_parent).cmp(key) {
+        std::cmp::Ordering::Equal => return Some(last_items.as_slice()),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    grouped[1..last_index]
         .binary_search_by(|(parent, _)| (*parent).cmp(key))
         .ok()
-        .map(|position| grouped[position].1.as_slice())
+        .map(|position| grouped[position + 1].1.as_slice())
 }
 
 pub(super) fn verify_captured_tree(
@@ -380,13 +429,17 @@ pub(super) fn verify_captured_tree(
         .iter()
         .map(|record| record.relative_path.as_path())
         .collect();
-    if dir_paths.len() > 1 {
+    if !dir_paths.windows(2).all(|pair| pair[0] < pair[1]) {
         if !dir_paths.is_sorted() {
             dir_paths.sort_unstable();
         }
         dir_paths.dedup();
     }
 
+    let dir_bounds = dir_paths
+        .first()
+        .copied()
+        .map(|first| (first, dir_paths.len() - 1, dir_paths[dir_paths.len() - 1]));
     let mut child_rows: Vec<(&Path, &CapturedDirectoryObservation)> =
         Vec::with_capacity(observations.directories.len());
     let mut roots: Vec<&CapturedDirectoryObservation> = Vec::new();
@@ -395,7 +448,18 @@ pub(super) fn verify_captured_tree(
             roots.push(record);
         } else {
             let parent = record.relative_path.parent().unwrap_or(Path::new(""));
-            if dir_paths.binary_search(&parent).is_ok() {
+            let has_parent = dir_bounds.is_some_and(|(first, last_index, last)| {
+                if parent < first || parent > last {
+                    false
+                } else if parent == first || parent == last {
+                    true
+                } else if last_index <= 1 {
+                    false
+                } else {
+                    dir_paths[1..last_index].binary_search(&parent).is_ok()
+                }
+            });
+            if has_parent {
                 child_rows.push((parent, record));
             } else {
                 roots.push(record);

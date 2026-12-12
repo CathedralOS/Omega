@@ -110,6 +110,29 @@ public machine test_entry_path_validation_and_sorted_insert_fast_path()
     // Duplicate entry rejected with ERR_ALREADY_EXISTS.
     |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
     assert_true(t.err == |ct|::ERR_ALREADY_EXISTS);
+
+    // Edge cases for tree_find: empty, 1-entry, 2-entry gap, and 5-entry endpoints/interior/out-of-range.
+    let empty_tree: |ct|::CapturedTree = |ct|::tree_new();
+    assert_true(|ct|::tree_find(@empty_tree, dir_a) == |ct|::NONE_SLOT);
+
+    mutable one_tree: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable one_tree, |ct|::TreeEntry { path: file_ac, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(|ct|::tree_find(@one_tree, file_ac) == 0u64);
+    assert_true(|ct|::tree_find(@one_tree, file_ab) == |ct|::NONE_SLOT);
+    assert_true(|ct|::tree_find(@one_tree, file_ad) == |ct|::NONE_SLOT);
+
+    mutable two_tree: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable two_tree, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable two_tree, |ct|::TreeEntry { path: file_ad, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(|ct|::tree_find(@two_tree, file_ab) == 0u64);
+    assert_true(|ct|::tree_find(@two_tree, file_ac) == |ct|::NONE_SLOT);
+    assert_true(|ct|::tree_find(@two_tree, file_ad) == 1u64);
+
+    let path_z: |ct|::Path32 = p32_from(122u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
+    assert_true(|ct|::tree_find(@t, dir_a) == 0u64);
+    assert_true(|ct|::tree_find(@t, file_ac) == 2u64);
+    assert_true(|ct|::tree_find(@t, file_m) == 4u64);
+    assert_true(|ct|::tree_find(@t, path_z) == |ct|::NONE_SLOT);
 }
 
 public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()

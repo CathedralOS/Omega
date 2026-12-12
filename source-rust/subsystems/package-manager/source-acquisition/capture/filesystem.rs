@@ -49,10 +49,39 @@ impl record_storage::Record for SourceFileSystem {
     }
 }
 
+fn find_capture_slot(
+    captures: &[(PathBuf, Arc<CapturedSourceTree>)],
+    target: &Path,
+) -> Result<usize, usize> {
+    let Some((first, _)) = captures.first() else {
+        return Err(0);
+    };
+    match first.as_path().cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = captures.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match captures[last_index].0.as_path().cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(captures.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match captures[1..last_index].binary_search_by(|(existing, _)| existing.as_path().cmp(target)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 impl SourceFileSystem {
     fn get_capture(&self, root: &Path) -> Option<(&PathBuf, &Arc<CapturedSourceTree>)> {
-        self.captures
-            .binary_search_by(|(existing, _)| existing.as_path().cmp(root))
+        find_capture_slot(&self.captures, root)
             .ok()
             .map(|slot| (&self.captures[slot].0, &self.captures[slot].1))
     }
@@ -65,10 +94,18 @@ impl SourceFileSystem {
             [] => None,
             [(root, tree)] => absolute.starts_with(root).then_some((root, tree)),
             _ => {
-                let upper = captures.partition_point(|(root, _)| root.as_path() <= absolute);
-                if upper == 0 {
+                if absolute < captures[0].0.as_path() {
                     return None;
                 }
+                let last_index = captures.len() - 1;
+                let upper = if captures[last_index].0.as_path() <= absolute {
+                    captures.len()
+                } else if last_index <= 1 {
+                    1
+                } else {
+                    1 + captures[1..last_index]
+                        .partition_point(|(root, _)| root.as_path() <= absolute)
+                };
                 let candidate = &captures[upper - 1];
                 if absolute.starts_with(&candidate.0) {
                     return Some((&candidate.0, &candidate.1));
@@ -78,9 +115,7 @@ impl SourceFileSystem {
                     return None;
                 }
                 for ancestor in absolute.ancestors() {
-                    if let Ok(slot) = prefix_slice
-                        .binary_search_by(|(existing, _)| existing.as_path().cmp(ancestor))
-                    {
+                    if let Ok(slot) = find_capture_slot(prefix_slice, ancestor) {
                         return Some((&prefix_slice[slot].0, &prefix_slice[slot].1));
                     }
                 }
@@ -101,9 +136,7 @@ impl SourceFileSystem {
         root: PathBuf,
         tree: Arc<CapturedSourceTree>,
     ) -> io::Result<()> {
-        let lookup = self
-            .captures
-            .binary_search_by(|(existing, _)| existing.cmp(&root));
+        let lookup = find_capture_slot(&self.captures, root.as_path());
         let (before_end, after_start) = match lookup {
             Ok(slot) => (slot, slot + 1),
             Err(slot) => (slot, slot),
@@ -207,18 +240,26 @@ impl SourceFileSystem {
                 ),
             ));
         }
-        if self
-            .captures
-            .last()
-            .is_none_or(|(existing, _)| *existing < root)
-        {
-            self.captures.push((root, tree));
-            return Ok(());
+        match self.captures.last() {
+            None => {
+                self.captures.push((root, tree));
+                return Ok(());
+            }
+            Some((existing, _)) => match existing.cmp(&root) {
+                std::cmp::Ordering::Less => {
+                    self.captures.push((root, tree));
+                    return Ok(());
+                }
+                std::cmp::Ordering::Equal => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("capture root is already mounted: {}", root.display()),
+                    ));
+                }
+                std::cmp::Ordering::Greater => {}
+            },
         }
-        match self
-            .captures
-            .binary_search_by(|(existing, _)| existing.cmp(&root))
-        {
+        match find_capture_slot(&self.captures, root.as_path()) {
             Ok(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,

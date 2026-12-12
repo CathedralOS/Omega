@@ -181,17 +181,30 @@ impl<'a> SeenScopedPaths<'a> {
     }
 
     fn lookup(&self, path: &[u8]) -> Result<usize, usize> {
-        if let Some(&(last_path, _)) = self.entries.last() {
-            match last_path.cmp(path) {
-                std::cmp::Ordering::Less => return Err(self.entries.len()),
-                std::cmp::Ordering::Equal => return Ok(self.entries.len() - 1),
-                std::cmp::Ordering::Greater => {
-                    return self.entries[..self.entries.len() - 1]
-                        .binary_search_by(|(seen, _)| seen.cmp(&path));
-                }
-            }
+        let Some(&(last_path, _)) = self.entries.last() else {
+            return Err(0);
+        };
+        let last_index = self.entries.len() - 1;
+        match last_path.cmp(path) {
+            std::cmp::Ordering::Less => return Err(self.entries.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
         }
-        Err(0)
+        if last_index == 0 {
+            return Err(0);
+        }
+        match self.entries[0].0.cmp(path) {
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return Err(1);
+        }
+        match self.entries[1..last_index].binary_search_by(|(seen, _)| seen.cmp(&path)) {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
     }
 
     fn get(&self, path: &[u8]) -> Option<bool> {
