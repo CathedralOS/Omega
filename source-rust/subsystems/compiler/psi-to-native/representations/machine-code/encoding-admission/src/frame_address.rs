@@ -51,13 +51,21 @@ fn local_slot_region<'function, 'frame>(
     Error,
 > {
     let geometry = require_geometry(function, geometry)?;
-    let (start, size, limit, _) = slot_region(function, geometry, FrameStorageSlotId::Local(slot))?;
-    let source = function
-        .local_storage_slots
-        .iter()
-        .find(|entry| entry.id == slot)
-        .ok_or(Error::ArtifactMismatch)?;
-    Ok((geometry, start, size, limit, source))
+    let source = unique(&function.local_storage_slots, |entry| entry.id == slot)?;
+    let position = unique(&geometry.local_storage_slots, |entry| entry.id == slot)?;
+    if source.byte_size != position.size_bytes
+        || source.alignment != position.alignment_bytes
+        || position.frame_offset_bytes < geometry.outgoing_abi_area.byte_size
+    {
+        return Err(Error::ArtifactMismatch);
+    }
+    Ok((
+        geometry,
+        position.frame_offset_bytes,
+        source.byte_size,
+        geometry.frame_size_bytes,
+        source,
+    ))
 }
 
 pub fn validate_frame_root(
@@ -81,6 +89,13 @@ pub fn validate_frame_root(
     {
         return Err(Error::ArtifactMismatch);
     }
+    // Windows ARM64 keeps preserved registers and the saved link register
+    // between the outgoing area and the locals; elsewhere they sit above.
+    let low_preservation = frame_admission::frame_layout::frame_unwind_policy(frame.target)
+        .is_some_and(|policy| {
+            policy.preservation
+                == frame_admission::frame_layout::FramePreservationPlacement::BelowLocals
+        });
     for (row, source) in frame.functions.iter().zip(&machine.functions) {
         if row.machine != source.machine
             || row.outgoing_abi_area.byte_size > row.frame_size_bytes
@@ -90,13 +105,6 @@ pub fn validate_frame_root(
         {
             return Err(Error::ArtifactMismatch);
         }
-        // Windows ARM64 keeps preserved registers and the saved link register
-        // between the outgoing area and the locals; elsewhere they sit above.
-        let low_preservation = frame_admission::frame_layout::frame_unwind_policy(frame.target)
-            .is_some_and(|policy| {
-                policy.preservation
-                    == frame_admission::frame_layout::FramePreservationPlacement::BelowLocals
-            });
         let saved_link_end = match row.return_address {
             machine_code::ReturnAddressFrameCustody::SavedLinkRegister {
                 frame_offset_bytes,
@@ -117,72 +125,99 @@ pub fn validate_frame_root(
         } else {
             row.outgoing_abi_area.byte_size
         };
-        let mut local_ids: Vec<LocalStorageSlotId> =
-            Vec::with_capacity(row.local_storage_slots.len());
-        let overlays = frame_admission::frame_layout::local_storage_overlays(
-            source,
-            machine.selected.function(source.machine),
-        );
-        for (index, (placed, local)) in row
-            .local_storage_slots
-            .iter()
-            .zip(&source.local_storage_slots)
-            .enumerate()
-        {
-            if placed.id != local.id
-                || placed.size_bytes != local.byte_size
-                || placed.alignment_bytes != local.alignment
-                || local.byte_size == 0
-                || !local.alignment.is_power_of_two()
-                || !placed.frame_offset_bytes.is_multiple_of(u64::from(
-                    local.alignment.min(row.abi_stack_alignment_bytes),
-                ))
-            {
+        if row.local_storage_slots.is_empty() {
+            if !row.stable_address_loans.is_empty() {
                 return Err(Error::ArtifactMismatch);
             }
-            local_ids.push(local.id);
-            if let Some(backing) = overlays.get(index).copied().flatten() {
-                if row.local_storage_slots[backing].frame_offset_bytes != placed.frame_offset_bytes
+        } else {
+            let overlays = frame_admission::frame_layout::local_storage_overlays(
+                source,
+                machine.selected.function(source.machine),
+            );
+            let mut strictly_increasing = true;
+            for (index, (placed, local)) in row
+                .local_storage_slots
+                .iter()
+                .zip(&source.local_storage_slots)
+                .enumerate()
+            {
+                let eff_align = u64::from(local.alignment.min(row.abi_stack_alignment_bytes));
+                if placed.id != local.id
+                    || placed.size_bytes != local.byte_size
+                    || placed.alignment_bytes != local.alignment
+                    || local.byte_size == 0
+                    || !local.alignment.is_power_of_two()
+                    || !placed.frame_offset_bytes.is_multiple_of(eff_align)
                 {
                     return Err(Error::ArtifactMismatch);
                 }
-                continue;
+                if index > 0 && row.local_storage_slots[index - 1].id >= local.id {
+                    strictly_increasing = false;
+                }
+                if let Some(backing) = overlays.get(index).copied().flatten() {
+                    if row.local_storage_slots[backing].frame_offset_bytes
+                        != placed.frame_offset_bytes
+                    {
+                        return Err(Error::ArtifactMismatch);
+                    }
+                    continue;
+                }
+                if placed
+                    .frame_offset_bytes
+                    .checked_sub(local_end)
+                    .is_none_or(|padding| padding >= eff_align)
+                {
+                    return Err(Error::ArtifactMismatch);
+                }
+                local_end = placed
+                    .frame_offset_bytes
+                    .checked_add(placed.reserved_size_bytes(row.abi_stack_alignment_bytes))
+                    .filter(|end| *end <= row.frame_size_bytes)
+                    .ok_or(Error::ArtifactMismatch)?;
             }
-            if placed
-                .frame_offset_bytes
-                .checked_sub(local_end)
-                .is_none_or(|padding| {
-                    padding >= u64::from(local.alignment.min(row.abi_stack_alignment_bytes))
-                })
-            {
-                return Err(Error::ArtifactMismatch);
-            }
-            local_end = placed
-                .frame_offset_bytes
-                .checked_add(placed.reserved_size_bytes(row.abi_stack_alignment_bytes))
-                .filter(|end| *end <= row.frame_size_bytes)
-                .ok_or(Error::ArtifactMismatch)?;
-        }
-        if !local_ids.is_sorted() {
-            local_ids.sort_unstable();
-        }
-        if local_ids.windows(2).any(|pair| pair[0] == pair[1])
-            || row
+            if row
                 .stable_address_loans
                 .windows(2)
                 .any(|pair| pair[0] >= pair[1])
-        {
-            return Err(Error::ArtifactMismatch);
-        }
-        let mut id_cursor = 0usize;
-        for loan in &row.stable_address_loans {
-            while id_cursor < local_ids.len() && local_ids[id_cursor] < *loan {
-                id_cursor += 1;
-            }
-            if id_cursor >= local_ids.len() || local_ids[id_cursor] != *loan {
+            {
                 return Err(Error::ArtifactMismatch);
             }
-            id_cursor += 1;
+            if strictly_increasing {
+                let mut id_cursor = 0usize;
+                for loan in &row.stable_address_loans {
+                    while id_cursor < row.local_storage_slots.len()
+                        && row.local_storage_slots[id_cursor].id < *loan
+                    {
+                        id_cursor += 1;
+                    }
+                    if id_cursor >= row.local_storage_slots.len()
+                        || row.local_storage_slots[id_cursor].id != *loan
+                    {
+                        return Err(Error::ArtifactMismatch);
+                    }
+                    id_cursor += 1;
+                }
+            } else {
+                let mut local_ids: Vec<LocalStorageSlotId> = row
+                    .local_storage_slots
+                    .iter()
+                    .map(|placed| placed.id)
+                    .collect();
+                local_ids.sort_unstable();
+                if local_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(Error::ArtifactMismatch);
+                }
+                let mut id_cursor = 0usize;
+                for loan in &row.stable_address_loans {
+                    while id_cursor < local_ids.len() && local_ids[id_cursor] < *loan {
+                        id_cursor += 1;
+                    }
+                    if id_cursor >= local_ids.len() || local_ids[id_cursor] != *loan {
+                        return Err(Error::ArtifactMismatch);
+                    }
+                    id_cursor += 1;
+                }
+            }
         }
         let save_floor = if low_preservation {
             row.outgoing_abi_area.byte_size
