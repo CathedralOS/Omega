@@ -2414,6 +2414,215 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
 }
 
 #[test]
+fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees() {
+    use super::super::scoped_ranges::ScopedValueRanges;
+    use legalized_operations::LegalizedScalarComparison::Equal;
+    use semantic_vocabulary::ScalarType;
+
+    let boolean = ClosedScalarType::Boolean;
+    let value = |number| ValueId::new(number).unwrap();
+    let flag = value(1);
+    let inverted = value(2);
+    let literal = value(3);
+    let agreed = value(4);
+    let mixed = value(5);
+    let successor = |edge, source| {
+        let mut successor = succ(edge, 2, vec![(agreed, source), (mixed, flag)]);
+        for binding in &mut successor.bindings {
+            binding.scalar_type = ScalarType::Boolean;
+        }
+        successor
+    };
+    let comparison = |number, operand| {
+        inst(
+            number,
+            Some(def(number, boolean)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate: Equal,
+                operand_type: boolean,
+                right_operand_type: boolean,
+                left: operand,
+                right: literal,
+            },
+        )
+    };
+    // A branch on !flag establishes both the tested result and its operand.
+    // Each arm forwards the same truth value under a different SSA name.
+    for (when_true, when_false, expected) in [(inverted, flag, true), (flag, inverted, false)] {
+        let function = function_with_blocks(
+            vec![(flag, boolean)],
+            vec![
+                LegalizedScalarBlock {
+                    id: BlockId::new(1).unwrap(),
+                    parameters: vec![],
+                    structural_parameters: Default::default(),
+                    instructions: vec![inst(
+                        2,
+                        Some(def(2, boolean)),
+                        LegalizedScalarInstructionKind::BooleanNot { operand: flag },
+                    )],
+                    terminator: LegalizedScalarTerminator::Conditional {
+                        condition: inverted,
+                        when_true: successor(1, when_true),
+                        when_false: successor(2, when_false),
+                        effect: effect(),
+                        ownership: vec![],
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: BlockId::new(2).unwrap(),
+                    parameters: vec![def(4, boolean), def(5, boolean)],
+                    structural_parameters: Default::default(),
+                    instructions: vec![
+                        inst(
+                            3,
+                            Some(def(3, boolean)),
+                            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+                        ),
+                        comparison(6, agreed),
+                        comparison(7, mixed),
+                        comparison(8, flag),
+                        comparison(9, inverted),
+                    ],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(3).unwrap(),
+                        value: LegalizedScalarReturnValue::Value {
+                            value: value(6),
+                            scalar_type: boolean,
+                        },
+                        work: Vec::new(),
+                        effect: effect(),
+                        ownership: Vec::new(),
+                    }),
+                },
+            ],
+        );
+        let constants = ImmediateConstants {
+            scoped_ranges: ScopedValueRanges::analyze(&function, None, None),
+            ..ImmediateConstants::default()
+        };
+        let comparisons = &function.blocks[1].instructions[1..];
+        assert_eq!(
+            constants
+                .static_compare(&comparisons[0])
+                .map(|fold| fold.result),
+            Some(expected)
+        );
+        for comparison in &comparisons[1..] {
+            assert!(constants.static_compare(comparison).is_none());
+        }
+    }
+}
+
+#[test]
+fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
+    use super::super::scoped_ranges::ScopedValueRanges;
+    use semantic_vocabulary::ScalarType;
+
+    let boolean = ClosedScalarType::Boolean;
+    let value = |number| ValueId::new(number).unwrap();
+    let literal = |number, bit| {
+        inst(
+            number,
+            Some(def(number, boolean)),
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(bit)),
+        )
+    };
+    let edge = |number, target, bindings| {
+        let mut successor = succ(number, target, bindings);
+        for binding in &mut successor.bindings {
+            binding.scalar_type = ScalarType::Boolean;
+        }
+        successor
+    };
+    let block = |number, parameters, instructions, terminator| LegalizedScalarBlock {
+        id: BlockId::new(number).unwrap(),
+        parameters,
+        structural_parameters: Default::default(),
+        instructions,
+        terminator,
+    };
+    let jump = |successor| LegalizedScalarTerminator::Jump {
+        successor,
+        effect: effect(),
+        ownership: vec![],
+    };
+    // All flags start true. A false flag advances one position per iteration.
+    // The first flag changes only after the regular widening budget expires.
+    let flags = 3..=34;
+    let initial = flags
+        .clone()
+        .map(|number| (value(number), value(1)))
+        .collect();
+    let shifted = flags
+        .clone()
+        .map(|number| {
+            let next = if number == 34 { 2 } else { number + 1 };
+            (value(number), value(next))
+        })
+        .collect();
+    let function = function_with_blocks(
+        vec![],
+        vec![
+            block(
+                1,
+                vec![],
+                vec![literal(1, 1), literal(2, 0)],
+                jump(edge(1, 2, initial)),
+            ),
+            block(
+                2,
+                flags.map(|number| def(number, boolean)).collect(),
+                vec![],
+                jump(edge(2, 3, vec![(value(35), value(3))])),
+            ),
+            block(
+                3,
+                vec![def(35, boolean)],
+                vec![inst(
+                    36,
+                    Some(def(36, boolean)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::Equal,
+                        operand_type: boolean,
+                        right_operand_type: boolean,
+                        left: value(35),
+                        right: value(1),
+                    },
+                )],
+                LegalizedScalarTerminator::Conditional {
+                    condition: value(36),
+                    when_true: edge(3, 2, shifted),
+                    when_false: edge(4, 4, vec![]),
+                    effect: effect(),
+                    ownership: vec![],
+                },
+            ),
+            block(
+                4,
+                vec![],
+                vec![],
+                LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(5).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: value(36),
+                        scalar_type: boolean,
+                    },
+                    work: vec![],
+                    effect: effect(),
+                    ownership: vec![],
+                }),
+            ),
+        ],
+    );
+    let facts = ScopedValueRanges::analyze(&function, None, None);
+    assert_eq!(
+        facts.decided_comparison(&function.blocks[2].instructions[0]),
+        None
+    );
+}
+
+#[test]
 fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     let bool_type = ClosedScalarType::Boolean;
     let v_x = ValueId::new(1).unwrap();
