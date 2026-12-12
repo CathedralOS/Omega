@@ -113,6 +113,8 @@ fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Ve
         }
         let symbol = program.symbols.get(binder);
         if symbol.kind != SymbolKind::TypeParameter
+            || !symbol.parent.is_valid()
+            || program.symbols.get(symbol.parent).kind != SymbolKind::Trait
             || program.trait_definition_by_symbol(symbol.parent).is_none()
             || !program
                 .data_type_parameter_by_symbol(binder)
@@ -178,7 +180,10 @@ fn enclosing_default(
     declaring: SymbolHandle,
 ) -> Option<DefaultMember> {
     while owner.is_valid() {
-        if let Some((_, row)) = program.owned_conformance_realization(owner) {
+        let entry = program.symbols.get(owner);
+        if entry.kind == SymbolKind::Machine
+            && let Some((_, row)) = program.owned_conformance_realization(owner)
+        {
             return (row.source == ConformanceRowSource::TraitDefault
                 && row.declaring_trait == declaring)
                 .then_some(DefaultMember {
@@ -187,7 +192,7 @@ fn enclosing_default(
                     requirement: row.requirement,
                 });
         }
-        owner = program.symbols.get(owner).parent;
+        owner = entry.parent;
     }
     None
 }

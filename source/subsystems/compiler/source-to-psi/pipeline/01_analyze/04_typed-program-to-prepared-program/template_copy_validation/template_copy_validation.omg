@@ -321,3 +321,48 @@ public machine lookup_copied_symbol(
 ) -> SymbolLookupResult {
     lookup_copied_symbol_loop(sorted_rebindings, 0u64, sorted_rebindings.length, original_symbol)
 }
+
+// Mirrors the zero-allocation 0/1-operand fast path in `copy_declarations_with_region_binders`
+// before falling back to binary search on sorted multi-operand parameter lists.
+public machine is_symbol_in_bound_operands(
+    sorted_bound_parameters: @[SymbolKey],
+    bound_count: u64,
+    candidate_symbol: SymbolKey
+) -> bool
+    requires bound_count <= sorted_bound_parameters.length
+{
+    match {
+        bound_count == 0u64 -> false,
+        bound_count == 1u64 -> symbol_equal(sorted_bound_parameters[0u64], candidate_symbol),
+        _ -> contains_symbol_binary_search_loop(sorted_bound_parameters, 0u64, bound_count, candidate_symbol)
+    }
+}
+
+// Mirrors the empty-equation early exit in `copy::reference_with_declared_lifetime`.
+public machine should_scan_declared_type_equations(
+    declared_type_equation_count: u64,
+    is_elided_reference: bool
+) -> bool {
+    declared_type_equation_count > 0u64 && is_elided_reference
+}
+
+public const CALLABLE_LOOKUP_INVALID: u8 = 0u8;
+public const CALLABLE_LOOKUP_MACHINE_DIRECT: u8 = 1u8;
+public const CALLABLE_LOOKUP_ENTRY_STATE: u8 = 2u8;
+
+public const SYMBOL_KIND_MACHINE: u8 = 1u8;
+public const SYMBOL_KIND_STATE: u8 = 2u8;
+public const SYMBOL_KIND_OTHER: u8 = 0u8;
+
+// Mirrors `SymbolKind`-dispatched machine lookup in `copy::generate`.
+public machine classify_callable_entry_lookup(
+    symbol_valid: bool,
+    symbol_kind: u8
+) -> u8 {
+    match {
+        !symbol_valid -> CALLABLE_LOOKUP_INVALID,
+        symbol_kind == SYMBOL_KIND_MACHINE -> CALLABLE_LOOKUP_MACHINE_DIRECT,
+        symbol_kind == SYMBOL_KIND_STATE -> CALLABLE_LOOKUP_ENTRY_STATE,
+        _ -> CALLABLE_LOOKUP_INVALID
+    }
+}

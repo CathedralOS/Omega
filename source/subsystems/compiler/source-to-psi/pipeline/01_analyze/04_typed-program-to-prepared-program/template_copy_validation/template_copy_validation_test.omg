@@ -196,3 +196,25 @@ public machine test_plain_interface_gate_custody_and_symbol_rebinding()
     let miss: |tcv|::SymbolLookupResult = |tcv|::lookup_copied_symbol(@rebindings[0u64..3u64], make_symbol(25u32, 1u32));
     assert_true(!miss.found);
 }
+
+public machine test_bound_operand_fast_path_equation_gate_and_callable_lookup()
+    satisfies Stage04TemplateCopyValidationTests::run
+    crashes? Trap
+{
+    let bound_list: [|tcv|::SymbolKey; 2] = [make_symbol(10u32, 1u32), make_symbol(20u32, 1u32)];
+
+    assert_true(!|tcv|::is_symbol_in_bound_operands(@bound_list[..], 0u64, make_symbol(10u32, 1u32)));
+    assert_true(|tcv|::is_symbol_in_bound_operands(@bound_list[..], 1u64, make_symbol(10u32, 1u32)));
+    assert_true(!|tcv|::is_symbol_in_bound_operands(@bound_list[..], 1u64, make_symbol(20u32, 1u32)));
+    assert_true(|tcv|::is_symbol_in_bound_operands(@bound_list[..], 2u64, make_symbol(20u32, 1u32)));
+    assert_true(!|tcv|::is_symbol_in_bound_operands(@bound_list[..], 2u64, make_symbol(30u32, 1u32)));
+
+    assert_true(!|tcv|::should_scan_declared_type_equations(0u64, true));
+    assert_true(!|tcv|::should_scan_declared_type_equations(2u64, false));
+    assert_true(|tcv|::should_scan_declared_type_equations(2u64, true));
+
+    assert_true(|tcv|::classify_callable_entry_lookup(false, |tcv|::SYMBOL_KIND_MACHINE) == |tcv|::CALLABLE_LOOKUP_INVALID);
+    assert_true(|tcv|::classify_callable_entry_lookup(true, |tcv|::SYMBOL_KIND_MACHINE) == |tcv|::CALLABLE_LOOKUP_MACHINE_DIRECT);
+    assert_true(|tcv|::classify_callable_entry_lookup(true, |tcv|::SYMBOL_KIND_STATE) == |tcv|::CALLABLE_LOOKUP_ENTRY_STATE);
+    assert_true(|tcv|::classify_callable_entry_lookup(true, |tcv|::SYMBOL_KIND_OTHER) == |tcv|::CALLABLE_LOOKUP_INVALID);
+}
