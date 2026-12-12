@@ -383,3 +383,541 @@ public machine match_bound_arguments(
         }
     }
 }
+
+public const TRIM_OK: u8 = 0u8;
+public const TRIM_ERR_ARITY: u8 = 1u8;
+public const TRIM_ERR_REPEATED_BINDER: u8 = 2u8;
+public const TRIM_ERR_MISSING_BINDER: u8 = 3u8;
+public const TRIM_ERR_BINDER_PROPERTY: u8 = 4u8;
+
+public const APP_BUCKET_EMPTY: u32 = 4294967295u32;
+
+public data OriginalBinderSpec [copy] {
+    symbol: u32;
+    kind: u8;
+    bounds_hash: u64;
+}
+
+public data CopiedBinderSpec [copy] {
+    generated_from: u32;
+    kind: u8;
+    bounds_hash: u64;
+}
+
+public data RemainingTrimResult [copy] {
+    status: u8;
+    used_positional_fast_path: bool;
+    enclosing_count: u64;
+    remaining_count: u64;
+}
+
+public data StoredAppKey [copy] {
+    hash: u64;
+    template_slot: u32;
+    template_gen: u32;
+    has_requirement: bool;
+    req_slot: u32;
+    req_gen: u32;
+    args_start: u32;
+    args_len: u32;
+}
+
+public data AppProbeResult [copy] {
+    found: bool;
+    entry_index: u32;
+    probes: u64;
+}
+
+machine enclosing_matches_prefix(
+    enclosing: @[u32],
+    original: @[OriginalBinderSpec],
+    cursor: u64
+) -> bool
+    requires enclosing.length <= 4096u64
+    requires enclosing.length <= original.length
+    requires cursor <= enclosing.length
+    terminates by enclosing.length - cursor
+{
+    transition cursor == enclosing.length {
+        true -> true,
+        false -> {
+            transition original[cursor].symbol == enclosing[cursor] {
+                false -> false,
+                true -> enclosing_matches_prefix(enclosing, original, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine copied_matches_suffix(
+    copied: @[CopiedBinderSpec],
+    original: @[OriginalBinderSpec],
+    prefix_len: u64,
+    cursor: u64
+) -> u8
+    requires original.length <= 4096u64
+    requires prefix_len <= original.length
+    requires copied.length == original.length - prefix_len
+    requires cursor <= copied.length
+    terminates by copied.length - cursor
+{
+    transition cursor == copied.length {
+        true -> TRIM_OK,
+        false -> {
+            let orig: OriginalBinderSpec = original[prefix_len + cursor];
+            let copy_b: CopiedBinderSpec = copied[cursor];
+            transition copy_b.generated_from == orig.symbol {
+                false -> TRIM_ERR_MISSING_BINDER,
+                true -> {
+                    transition copy_b.kind == orig.kind && copy_b.bounds_hash == orig.bounds_hash {
+                        false -> TRIM_ERR_BINDER_PROPERTY,
+                        true -> copied_matches_suffix(copied, original, prefix_len, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_suffix_positions(
+    prefix_len: u64,
+    count: u64,
+    out: @mutable [u32],
+    cursor: u64
+) -> u64
+    requires prefix_len <= 4096u64
+    requires count <= 4096u64
+    requires out.length <= 1048576u64
+    requires count <= out.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> count,
+        false -> {
+            out[cursor] = (prefix_len + cursor) as u32;
+            fill_suffix_positions(prefix_len, count, out, cursor + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_symbol_inner(
+    original: @[OriginalBinderSpec],
+    needle: u32,
+    cursor: u64
+) -> bool
+    requires original.length <= 4096u64
+    requires cursor <= original.length
+    terminates by original.length - cursor
+{
+    transition cursor == original.length {
+        true -> false,
+        false -> {
+            transition original[cursor].symbol == needle {
+                true -> true,
+                false -> has_duplicate_symbol_inner(original, needle, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine original_has_duplicate_binders(
+    original: @[OriginalBinderSpec],
+    cursor: u64
+) -> bool
+    requires original.length <= 4096u64
+    requires cursor <= original.length
+    terminates by original.length - cursor
+{
+    transition cursor == original.length {
+        true -> false,
+        false -> {
+            transition has_duplicate_symbol_inner(original, original[cursor].symbol, cursor + 1u64) {
+                true -> true,
+                false -> original_has_duplicate_binders(original, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine find_original_binder(
+    original: @[OriginalBinderSpec],
+    needle: u32,
+    cursor: u64
+) -> u64
+    requires original.length <= 4096u64
+    requires cursor <= original.length
+    terminates by original.length - cursor
+{
+    transition cursor == original.length {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition original[cursor].symbol == needle {
+                true -> cursor,
+                false -> find_original_binder(original, needle, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_all_enclosing_present(
+    enclosing: @[u32],
+    original: @[OriginalBinderSpec],
+    cursor: u64
+) -> bool
+    requires enclosing.length <= 4096u64
+    requires original.length <= 4096u64
+    requires cursor <= enclosing.length
+    terminates by enclosing.length - cursor
+{
+    transition cursor == enclosing.length {
+        true -> true,
+        false -> {
+            let pos: u64 = find_original_binder(original, enclosing[cursor], 0u64);
+            transition pos == 18446744073709551615u64 {
+                true -> false,
+                false -> verify_all_enclosing_present(enclosing, original, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_reordered_copied_binders(
+    copied: @[CopiedBinderSpec],
+    original: @[OriginalBinderSpec],
+    out: @mutable [u32],
+    cursor: u64
+) -> u8
+    requires copied.length <= 4096u64
+    requires original.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires copied.length <= out.length
+    requires cursor <= copied.length
+    terminates by copied.length - cursor
+{
+    transition cursor == copied.length {
+        true -> TRIM_OK,
+        false -> {
+            let copy_b: CopiedBinderSpec = copied[cursor];
+            let pos: u64 = find_original_binder(original, copy_b.generated_from, 0u64);
+            transition pos < original.length {
+                false -> TRIM_ERR_MISSING_BINDER,
+                true -> {
+                    let orig: OriginalBinderSpec = original[pos];
+                    transition copy_b.kind == orig.kind && copy_b.bounds_hash == orig.bounds_hash {
+                        false -> TRIM_ERR_BINDER_PROPERTY,
+                        true -> {
+                            out[cursor] = pos as u32;
+                            resolve_reordered_copied_binders(copied, original, out, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `remaining_arguments` positional prefix/suffix fast path
+// with fallback to reordered binder position lookup.
+public machine plan_remaining_arguments_trim(
+    original: @[OriginalBinderSpec],
+    enclosing: @[u32],
+    copied: @[CopiedBinderSpec],
+    arg_count: u64,
+    out_positions: @mutable [u32]
+) -> RemainingTrimResult
+    requires original.length <= 4096u64
+    requires enclosing.length <= 4096u64
+    requires copied.length <= 4096u64
+    requires out_positions.length <= 1048576u64
+    requires copied.length <= out_positions.length
+{
+    transition original.length == arg_count {
+        false -> RemainingTrimResult {
+                status: TRIM_ERR_ARITY,
+                used_positional_fast_path: false,
+                enclosing_count: 0u64,
+                remaining_count: 0u64
+            },
+        true -> {
+            transition original_has_duplicate_binders(original, 0u64) {
+                true -> RemainingTrimResult {
+                        status: TRIM_ERR_REPEATED_BINDER,
+                        used_positional_fast_path: false,
+                        enclosing_count: 0u64,
+                        remaining_count: 0u64
+                    },
+                false -> {
+                    transition enclosing.length <= original.length {
+                        true -> {
+                            let prefix_ok: bool = enclosing_matches_prefix(enclosing, original, 0u64);
+                            transition prefix_ok && copied.length == original.length - enclosing.length {
+                                true -> {
+                                    let suffix_status: u8 = copied_matches_suffix(copied, original, enclosing.length, 0u64);
+                                    transition suffix_status == TRIM_OK {
+                                        true -> {
+                                            let written: u64 = fill_suffix_positions(enclosing.length, copied.length, out_positions, 0u64);
+                                            RemainingTrimResult {
+                                                status: TRIM_OK,
+                                                used_positional_fast_path: true,
+                                                enclosing_count: enclosing.length,
+                                                remaining_count: written
+                                            }
+                                        },
+                                        false -> {
+                                            transition suffix_status == TRIM_ERR_BINDER_PROPERTY {
+                                                true ->
+                                                    RemainingTrimResult {
+                                                        status: TRIM_ERR_BINDER_PROPERTY,
+                                                        used_positional_fast_path: true,
+                                                        enclosing_count: enclosing.length,
+                                                        remaining_count: 0u64
+                                                    },
+                                                false -> {
+                                                    let fb: u8 = resolve_reordered_copied_binders(copied, original, out_positions, 0u64);
+                                                    RemainingTrimResult {
+                                                        status: fb,
+                                                        used_positional_fast_path: false,
+                                                        enclosing_count: enclosing.length,
+                                                        remaining_count: match fb == TRIM_OK {
+                                                            true -> copied.length,
+                                                            false -> 0u64
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition verify_all_enclosing_present(enclosing, original, 0u64) {
+                                        false ->
+                                            RemainingTrimResult {
+                                                status: TRIM_ERR_MISSING_BINDER,
+                                                used_positional_fast_path: false,
+                                                enclosing_count: 0u64,
+                                                remaining_count: 0u64
+                                            },
+                                        true -> {
+                                            let fb: u8 = resolve_reordered_copied_binders(copied, original, out_positions, 0u64);
+                                            RemainingTrimResult {
+                                                status: fb,
+                                                used_positional_fast_path: false,
+                                                enclosing_count: enclosing.length,
+                                                remaining_count: match fb == TRIM_OK {
+                                                    true -> copied.length,
+                                                    false -> 0u64
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            RemainingTrimResult {
+                                status: TRIM_ERR_MISSING_BINDER,
+                                used_positional_fast_path: false,
+                                enclosing_count: 0u64,
+                                remaining_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine args_slice_equal(
+    stored_args: @[u64],
+    start: u64,
+    query_args: @[u64],
+    cursor: u64
+) -> bool
+    requires stored_args.length <= 65536u64
+    requires query_args.length <= 4096u64
+    requires start <= stored_args.length
+    requires query_args.length <= stored_args.length - start
+    requires cursor <= query_args.length
+    terminates by query_args.length - cursor
+{
+    transition cursor == query_args.length {
+        true -> true,
+        false -> {
+            transition stored_args[start + cursor] == query_args[cursor] {
+                false -> false,
+                true -> args_slice_equal(stored_args, start, query_args, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine probe_app_buckets_loop(
+    buckets: @[u32],
+    entries: @[StoredAppKey],
+    stored_args: @[u64],
+    query_hash: u64,
+    template_slot: u32,
+    template_gen: u32,
+    has_req: bool,
+    req_slot: u32,
+    req_gen: u32,
+    query_args: @[u64],
+    slot: u64,
+    step: u64
+) -> AppProbeResult
+    requires buckets.length > 0u64
+    requires buckets.length <= 4096u64
+    requires entries.length <= 4096u64
+    requires stored_args.length <= 65536u64
+    requires query_args.length <= 4096u64
+    requires slot < buckets.length
+    requires step <= buckets.length
+    terminates by buckets.length - step
+{
+    transition step == buckets.length {
+        true -> AppProbeResult { found: false, entry_index: APP_BUCKET_EMPTY, probes: step },
+        false -> {
+            let bucket: u32 = buckets[slot];
+            transition bucket == APP_BUCKET_EMPTY {
+                true -> AppProbeResult {
+                        found: false,
+                        entry_index: APP_BUCKET_EMPTY,
+                        probes: step + 1u64
+                    },
+                false -> {
+                    let entry_idx: u64 = bucket as u64;
+                    let next_slot: u64 = match slot + 1u64 == buckets.length {
+                        true -> 0u64,
+                        false -> slot + 1u64
+                    };
+                    transition entry_idx < entries.length {
+                        false ->
+                            probe_app_buckets_loop(
+                                buckets,
+                                entries,
+                                stored_args,
+                                query_hash,
+                                template_slot,
+                                template_gen,
+                                has_req,
+                                req_slot,
+                                req_gen,
+                                query_args,
+                                next_slot,
+                                step + 1u64
+                            ),
+                        true -> {
+                            let e: StoredAppKey = entries[entry_idx];
+                            let req_match: bool = match has_req {
+                                false -> !e.has_requirement,
+                                true -> e.has_requirement && e.req_slot == req_slot && e.req_gen == req_gen
+                            };
+                            let header_match: bool = e.hash == query_hash && e.template_slot == template_slot && e.template_gen == template_gen
+                                && req_match && (e.args_len as u64) == query_args.length;
+                            transition header_match {
+                                false ->
+                                    probe_app_buckets_loop(
+                                        buckets,
+                                        entries,
+                                        stored_args,
+                                        query_hash,
+                                        template_slot,
+                                        template_gen,
+                                        has_req,
+                                        req_slot,
+                                        req_gen,
+                                        query_args,
+                                        next_slot,
+                                        step + 1u64
+                                    ),
+                                true -> {
+                                    let start: u64 = e.args_start as u64;
+                                    transition start <= stored_args.length && query_args.length <= stored_args.length - start {
+                                        false ->
+                                            probe_app_buckets_loop(
+                                                buckets,
+                                                entries,
+                                                stored_args,
+                                                query_hash,
+                                                template_slot,
+                                                template_gen,
+                                                has_req,
+                                                req_slot,
+                                                req_gen,
+                                                query_args,
+                                                next_slot,
+                                                step + 1u64
+                                            ),
+                                        true -> {
+                                            transition args_slice_equal(stored_args, start, query_args, 0u64) {
+                                                true -> AppProbeResult { found: true, entry_index: bucket, probes: step + 1u64 },
+                                                false ->
+                                                    probe_app_buckets_loop(
+                                                        buckets,
+                                                        entries,
+                                                        stored_args,
+                                                        query_hash,
+                                                        template_slot,
+                                                        template_gen,
+                                                        has_req,
+                                                        req_slot,
+                                                        req_gen,
+                                                        query_args,
+                                                        next_slot,
+                                                        step + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `ApplicationIndex::find_by_parts` borrowed-key probe:
+// matches `(hash, template, requirement, args)` directly against stored entries
+// without materializing a key copy on hit.
+public machine probe_application_key_index(
+    buckets: @[u32],
+    entries: @[StoredAppKey],
+    stored_args: @[u64],
+    query_hash: u64,
+    template_slot: u32,
+    template_gen: u32,
+    has_req: bool,
+    req_slot: u32,
+    req_gen: u32,
+    query_args: @[u64]
+) -> AppProbeResult
+    requires buckets.length <= 4096u64
+    requires entries.length <= 4096u64
+    requires stored_args.length <= 65536u64
+    requires query_args.length <= 4096u64
+{
+    transition buckets.length == 0u64 {
+        true -> AppProbeResult { found: false, entry_index: APP_BUCKET_EMPTY, probes: 0u64 },
+        false -> {
+            let start_slot: u64 = query_hash % buckets.length;
+            probe_app_buckets_loop(
+                buckets,
+                entries,
+                stored_args,
+                query_hash,
+                template_slot,
+                template_gen,
+                has_req,
+                req_slot,
+                req_gen,
+                query_args,
+                start_slot,
+                0u64
+            )
+        }
+    }
+}

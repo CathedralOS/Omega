@@ -649,3 +649,151 @@ public machine test_closed_overload_selection_and_ambiguity_short_circuit()
     assert_equal_u32(r_ambig.status as u32, |argument_and_overload_substitution|::OVERLOAD_AMBIGUOUS as u32);
     assert_equal_u64(r_ambig.candidates_checked, 2u64);
 }
+
+// 11. Remaining-arguments trimming takes the positional prefix/suffix fast path when aligned,
+//     falls back on permuted copied binders, and refuses changed binder properties or duplicates.
+public machine test_remaining_arguments_positional_fast_path_and_fallback()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let orig: [|application_dispatch|::OriginalBinderSpec; 3] = [
+        |application_dispatch|::OriginalBinderSpec { symbol: 10u32, kind: 1u8, bounds_hash: 100u64 },
+        |application_dispatch|::OriginalBinderSpec { symbol: 20u32, kind: 1u8, bounds_hash: 200u64 },
+        |application_dispatch|::OriginalBinderSpec { symbol: 30u32, kind: 2u8, bounds_hash: 300u64 }
+    ];
+    let enclosing: [u32; 1] = [10u32];
+    let copied_aligned: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 1u8, bounds_hash: 200u64 },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 }
+    ];
+    mutable pos_out: [u32; 4];
+
+    let r_fast: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @orig[..],
+        @enclosing[..],
+        @copied_aligned[..],
+        3u64,
+        @mutable pos_out[..]
+    );
+    assert_equal_u32(r_fast.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(r_fast.used_positional_fast_path, true);
+    assert_equal_u64(r_fast.enclosing_count, 1u64);
+    assert_equal_u64(r_fast.remaining_count, 2u64);
+    assert_equal_u32(pos_out[0u64], 1u32);
+    assert_equal_u32(pos_out[1u64], 2u32);
+
+    // Permuted copied binders fall back cleanly and record exact original indices.
+    let copied_swapped: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 1u8, bounds_hash: 200u64 }
+    ];
+    let r_fb: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @orig[..],
+        @enclosing[..],
+        @copied_swapped[..],
+        3u64,
+        @mutable pos_out[..]
+    );
+    assert_equal_u32(r_fb.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(r_fb.used_positional_fast_path, false);
+    assert_equal_u32(pos_out[0u64], 2u32);
+    assert_equal_u32(pos_out[1u64], 1u32);
+
+    // Changed binder kind is rejected immediately.
+    let copied_bad: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 9u8, bounds_hash: 200u64 },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 }
+    ];
+    let r_bad: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @orig[..],
+        @enclosing[..],
+        @copied_bad[..],
+        3u64,
+        @mutable pos_out[..]
+    );
+    assert_equal_u32(r_bad.status as u32, |application_dispatch|::TRIM_ERR_BINDER_PROPERTY as u32);
+}
+
+// 12. Borrowed-key application index probe resolves hash collisions and distinguishes requirements/args.
+public machine test_borrowed_application_key_index_probe()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let empty: u32 = |application_dispatch|::APP_BUCKET_EMPTY;
+    let buckets: [u32; 4] = [empty, 0u32, 1u32, empty];
+    let entries: [|application_dispatch|::StoredAppKey; 2] = [
+        |application_dispatch|::StoredAppKey {
+            hash: 5u64,
+            template_slot: 10u32,
+            template_gen: 1u32,
+            has_requirement: false,
+            req_slot: 0u32,
+            req_gen: 0u32,
+            args_start: 0u32,
+            args_len: 2u32
+        },
+        |application_dispatch|::StoredAppKey {
+            hash: 5u64,
+            template_slot: 10u32,
+            template_gen: 1u32,
+            has_requirement: true,
+            req_slot: 77u32,
+            req_gen: 2u32,
+            args_start: 2u32,
+            args_len: 2u32
+        }
+    ];
+    let stored_args: [u64; 4] = [1001u64, 1002u64, 1001u64, 2002u64];
+    let q_first: [u64; 2] = [1001u64, 1002u64];
+    let q_second: [u64; 2] = [1001u64, 2002u64];
+    let q_miss: [u64; 2] = [1001u64, 9999u64];
+
+    let hit0: |application_dispatch|::AppProbeResult = |application_dispatch|::probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        5u64,
+        10u32,
+        1u32,
+        false,
+        0u32,
+        0u32,
+        @q_first[..]
+    );
+    assert_equal_bool(hit0.found, true);
+    assert_equal_u32(hit0.entry_index, 0u32);
+    assert_equal_u64(hit0.probes, 1u64);
+
+    // Same hash collides on slot 1 and advances via linear probe to slot 2 (entry 1).
+    let hit1: |application_dispatch|::AppProbeResult = |application_dispatch|::probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        5u64,
+        10u32,
+        1u32,
+        true,
+        77u32,
+        2u32,
+        @q_second[..]
+    );
+    assert_equal_bool(hit1.found, true);
+    assert_equal_u32(hit1.entry_index, 1u32);
+    assert_equal_u64(hit1.probes, 2u64);
+
+    // Unseen argument sequence probes past both occupied slots and stops at empty slot 3.
+    let miss: |application_dispatch|::AppProbeResult = |application_dispatch|::probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        5u64,
+        10u32,
+        1u32,
+        true,
+        77u32,
+        2u32,
+        @q_miss[..]
+    );
+    assert_equal_bool(miss.found, false);
+    assert_equal_u64(miss.probes, 3u64);
+}

@@ -779,11 +779,15 @@ fn mix_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
-fn hash_application_key(key: &ApplicationKey) -> u64 {
+fn hash_application_parts<'a>(
+    template: (u32, u32),
+    requirement: Option<(u32, u32)>,
+    arguments: impl ExactSizeIterator<Item = &'a Identity>,
+) -> u64 {
     let mut hash = FNV_OFFSET_BASIS;
-    hash = mix_u32(hash, key.template.0);
-    hash = mix_u32(hash, key.template.1);
-    match key.requirement {
+    hash = mix_u32(hash, template.0);
+    hash = mix_u32(hash, template.1);
+    match requirement {
         None => hash = mix_u32(hash, 0),
         Some((a, b)) => {
             hash = mix_u32(hash, 1);
@@ -791,8 +795,8 @@ fn hash_application_key(key: &ApplicationKey) -> u64 {
             hash = mix_u32(hash, b);
         }
     }
-    hash = mix_u32(hash, key.arguments.len() as u32);
-    for arg in &key.arguments {
+    hash = mix_u32(hash, arguments.len() as u32);
+    for arg in arguments {
         match arg {
             Identity::Type(id) => {
                 hash = mix_u32(hash, 1);
@@ -840,6 +844,10 @@ fn hash_application_key(key: &ApplicationKey) -> u64 {
     hash
 }
 
+fn hash_application_key(key: &ApplicationKey) -> u64 {
+    hash_application_parts(key.template, key.requirement, key.arguments.iter())
+}
+
 struct ApplicationIndex<V> {
     entries: Vec<(u64, ApplicationKey, V)>,
     buckets: Vec<u32>,
@@ -861,6 +869,16 @@ impl<V> ApplicationIndex<V> {
     }
 
     fn find(&self, hash: u64, key: &ApplicationKey) -> Option<usize> {
+        self.find_by_parts(hash, key.template, key.requirement, key.arguments.iter())
+    }
+
+    fn find_by_parts<'a>(
+        &self,
+        hash: u64,
+        template: (u32, u32),
+        requirement: Option<(u32, u32)>,
+        arguments: impl ExactSizeIterator<Item = &'a Identity> + Clone,
+    ) -> Option<usize> {
         if self.buckets.is_empty() {
             return None;
         }
@@ -873,7 +891,12 @@ impl<V> ApplicationIndex<V> {
             }
             let index = entry as usize;
             let (entry_hash, entry_key, _) = &self.entries[index];
-            if *entry_hash == hash && entry_key == key {
+            if *entry_hash == hash
+                && entry_key.template == template
+                && entry_key.requirement == requirement
+                && entry_key.arguments.len() == arguments.len()
+                && entry_key.arguments.iter().eq(arguments.clone())
+            {
                 return Some(index);
             }
             slot = (slot + 1) & mask;
@@ -925,6 +948,7 @@ struct GeneratedMachines {
 }
 
 impl GeneratedMachines {
+    #[cfg(test)]
     fn get_or_generate(
         &mut self,
         template: SymbolHandle,
@@ -942,6 +966,40 @@ impl GeneratedMachines {
             Some(index) => index,
             None => {
                 let generated = generate()?;
+                self.applications.insert(hash, key, generated)
+            }
+        };
+        Ok(&self.applications.entries[index].2)
+    }
+
+    fn get_or_generate_operands(
+        &mut self,
+        template: SymbolHandle,
+        requirement: Option<SymbolHandle>,
+        operands: &[typed_trees::static_operand_binding::Operand],
+        generate: impl FnOnce() -> Served<Generated>,
+    ) -> Served<&Generated> {
+        let template_order = symbol_order(template);
+        let requirement_order = requirement.map(symbol_order);
+        let identities = operands.iter().map(|operand| &operand.identity);
+        let hash = hash_application_parts(template_order, requirement_order, identities.clone());
+        let index = match self.applications.find_by_parts(
+            hash,
+            template_order,
+            requirement_order,
+            identities,
+        ) {
+            Some(index) => index,
+            None => {
+                let generated = generate()?;
+                let key = ApplicationKey {
+                    template: template_order,
+                    requirement: requirement_order,
+                    arguments: operands
+                        .iter()
+                        .map(|operand| operand.identity.clone())
+                        .collect(),
+                };
                 self.applications.insert(hash, key, generated)
             }
         };
