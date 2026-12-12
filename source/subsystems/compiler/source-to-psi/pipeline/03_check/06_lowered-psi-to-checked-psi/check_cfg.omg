@@ -7,9 +7,7 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 
 machine loan_act_prio(
     a: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         a == |cst|::LOAN_SUSPENDED -> 3,
         a == |cst|::LOAN_FROZEN -> 2,
@@ -24,7 +22,6 @@ public machine store_cfg_state(
     cs: @mutable |cst|::CheckState
 )
     requires slot < 16
-    terminates?
 {
     let bp: u64 = slot * 128;
     let bv: u64 = slot * 1024;
@@ -107,33 +104,22 @@ public machine store_cfg_state(
         cgc: u64,
         i: u64
     )
-        requires bcg <= 480
-        terminates?
+        requires bcg <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i < cgc && i < 32 {
-            true -> step_st_cg(cs, bcg, cgc, i),
+            true -> {
+                let idx: u64 = bcg + i;
+                cs.cfg.cg_guard[idx] = cs.cg_guard[i];
+                cs.cfg.cg_guard2[idx] = cs.cg_guard2[i];
+                cs.cfg.cg_target[idx] = cs.cg_target[i];
+                cs.cfg.cg_flags[idx] = cs.cg_flags[i];
+                cs.cfg.cg_lo[idx] = cs.cg_lo[i];
+                cs.cfg.cg_hi[idx] = cs.cg_hi[i];
+                st_cg(cs, bcg, cgc, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_st_cg(
-        cs: @mutable |cst|::CheckState,
-        bcg: u64,
-        cgc: u64,
-        i: u64
-    )
-        requires bcg <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = bcg + i;
-        cs.cfg.cg_guard[idx] = cs.cg_guard[i];
-        cs.cfg.cg_guard2[idx] = cs.cg_guard2[i];
-        cs.cfg.cg_target[idx] = cs.cg_target[i];
-        cs.cfg.cg_flags[idx] = cs.cg_flags[i];
-        cs.cfg.cg_lo[idx] = cs.cg_lo[i];
-        cs.cfg.cg_hi[idx] = cs.cg_hi[i];
-        transition {
-            _ -> st_cg(cs, bcg, cgc, i + 1)
         }
     }
 
@@ -143,62 +129,49 @@ public machine store_cfg_state(
         max_p: u64,
         i: u64
     )
-        requires bp <= 1920
-        terminates?
+        requires bp <= 1920, i <= 128
+        terminates by 128u64 - i
     {
         transition i <= max_p && i < 128 {
-            true -> do_p(cs, bp, max_p, i),
-            _ -> {
-            }
-        }
-    }
-    machine do_p(
-        cs: @mutable |cst|::CheckState,
-        bp: u64,
-        max_p: u64,
-        i: u64
-    )
-        requires bp <= 1920, i < 128
-        terminates?
-    {
-        let idx: u64 = bp + i;
-        let un_bit: u8 = match (cs.place_unest[i] & 1) != 0 {
-            true -> 8u8,
-            _ -> 0u8
-        };
-        let ru_bit: u8 = match (cs.place_recast_uninit[i] & 1) != 0 {
-            true -> 64u8,
-            _ -> 0u8
-        };
-        let io_bit: u8 = match (cs.place_inv_open[i] & 1) != 0 {
-            true -> 128u8,
-            _ -> 0u8
-        };
-        cs.cfg.place_flags[idx] = (cs.place_live[i] & 1) | ((cs.place_lo_neg[i] & 1) << 1) | ((cs.place_hi_neg[i] & 1) << 2) | un_bit | ((cs.place_state[i] & 3) << 4) | ru_bit | io_bit;
-        cs.cfg.place_loan_id[idx] = cs.place_loan_id[i];
-        cs.cfg.place_val[idx] = (cs.place_val[i] & 65535) as u16;
-        cs.cfg.place_init_mask[idx] = cs.place_init_mask[i];
-        cs.cfg.place_linear_mask[idx] = cs.place_linear_mask[i];
-        cs.cfg.place_rest_mask[idx] = cs.place_rest_mask[i];
-        cs.cfg.arr_est_mask[idx] = cs.arr_est_mask[i];
-        cs.cfg.place_lo[idx] = cs.place_lo[i];
-        cs.cfg.place_hi[idx] = cs.place_hi[i];
-        cs.cfg.place_case[idx] = cs.place_case[i];
-        cs.cfg.slice_len_val[idx] = (cs.slice_len_val[i] & 65535) as u16;
-        cs.cfg.place_le_val[idx] = cs.place_le_val[i];
-        cs.cfg.place_ge_val[idx] = cs.place_ge_val[i];
-        cs.cfg.place_key[idx] = cs.place_key[i];
-        cs.cfg.place_agg_key[idx] = cs.place_agg_key[i];
-        let pfw_idx: u64 = (bp >> 2) + i;
-        match i < 32 && pfw_idx < 512 {
             true -> {
-                cs.cfg.param_field_written[pfw_idx] = cs.param_field_written[i];
+                let idx: u64 = bp + i;
+                let un_bit: u8 = match (cs.place_unest[i] & 1) != 0 {
+                    true -> 8u8,
+                    _ -> 0u8
+                };
+                let ru_bit: u8 = match (cs.place_recast_uninit[i] & 1) != 0 {
+                    true -> 64u8,
+                    _ -> 0u8
+                };
+                let io_bit: u8 = match (cs.place_inv_open[i] & 1) != 0 {
+                    true -> 128u8,
+                    _ -> 0u8
+                };
+                cs.cfg.place_flags[idx] = (cs.place_live[i] & 1) | ((cs.place_lo_neg[i] & 1) << 1) | ((cs.place_hi_neg[i] & 1) << 2) | un_bit | ((cs.place_state[i] & 3) << 4) | ru_bit | io_bit;
+                cs.cfg.place_loan_id[idx] = cs.place_loan_id[i];
+                cs.cfg.place_val[idx] = (cs.place_val[i] & 65535) as u16;
+                cs.cfg.place_init_mask[idx] = cs.place_init_mask[i];
+                cs.cfg.place_linear_mask[idx] = cs.place_linear_mask[i];
+                cs.cfg.place_rest_mask[idx] = cs.place_rest_mask[i];
+                cs.cfg.arr_est_mask[idx] = cs.arr_est_mask[i];
+                cs.cfg.place_lo[idx] = cs.place_lo[i];
+                cs.cfg.place_hi[idx] = cs.place_hi[i];
+                cs.cfg.place_case[idx] = cs.place_case[i];
+                cs.cfg.slice_len_val[idx] = (cs.slice_len_val[i] & 65535) as u16;
+                cs.cfg.place_le_val[idx] = cs.place_le_val[i];
+                cs.cfg.place_ge_val[idx] = cs.place_ge_val[i];
+                cs.cfg.place_key[idx] = cs.place_key[i];
+                cs.cfg.place_agg_key[idx] = cs.place_agg_key[i];
+                let pfw_idx: u64 = (bp >> 2) + i;
+                match i < 32 && pfw_idx < 512 {
+                    true -> {
+                        cs.cfg.param_field_written[pfw_idx] = cs.param_field_written[i];
+                    },
+                    _ -> {
+                    }
+                };
+                st_p(cs, bp, max_p, i + 1)
             },
-            _ -> {
-            }
-        };
-        transition i + 1 <= max_p && i + 1 < 128 {
-            true -> do_p(cs, bp, max_p, i + 1),
             _ -> {
             }
         }
@@ -209,24 +182,28 @@ public machine store_cfg_state(
         max_v: u64,
         i: u64
     )
-        requires bv <= 15360
-        terminates?
+        requires bv <= 15360, i <= 1024
+        terminates by 1024u64 - i
     {
         transition {
-            i <= 1020 && i + 3 <= max_v -> do_v4(cs, bv, max_v, i),
-            i <= max_v && i < 1024 -> do_v(cs, bv, max_v, i),
+            i <= 1020 && i + 3 <= max_v -> {
+                copy_v4(cs, bv, i);
+                st_v(cs, bv, max_v, i + 4)
+            },
+            i <= max_v && i < 1024 -> {
+                copy_v1(cs, bv, i);
+                st_v(cs, bv, max_v, i + 1)
+            },
             _ -> {
             }
         }
     }
-    machine do_v4(
+    machine copy_v4(
         cs: @mutable |cst|::CheckState,
         bv: u64,
-        max_v: u64,
         i: u64
     )
         requires bv <= 15360, i <= 1020
-        terminates?
     {
         let i0: u64 = bv + i;
         let i1: u64 = i0 + 1;
@@ -272,18 +249,13 @@ public machine store_cfg_state(
                 cs.cfg.val_flags[i3] = 0;
             }
         };
-        transition {
-            _ -> st_v(cs, bv, max_v, i + 4)
-        }
     }
-    machine do_v(
+    machine copy_v1(
         cs: @mutable |cst|::CheckState,
         bv: u64,
-        max_v: u64,
         i: u64
     )
         requires bv <= 15360, i < 1024
-        terminates?
     {
         let idx: u64 = bv + i;
         match cs.val_known[i] == 1 {
@@ -296,9 +268,6 @@ public machine store_cfg_state(
                 cs.cfg.val_flags[idx] = 0;
             }
         };
-        transition {
-            _ -> st_v(cs, bv, max_v, i + 1)
-        }
     }
     machine st_l(
         cs: @mutable |cst|::CheckState,
@@ -306,37 +275,26 @@ public machine store_cfg_state(
         lc: u64,
         i: u64
     )
-        requires bl <= 480
-        terminates?
+        requires bl <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i <= lc && i < 32 {
-            true -> do_l(cs, bl, lc, i),
+            true -> {
+                let idx: u64 = bl + i;
+                cs.cfg.loan_active_kind[idx] = (cs.loan_active[i] & 15) | ((cs.loan_kind[i] & 15) << 4);
+                cs.cfg.loan_root[idx] = cs.loan_root[i];
+                cs.cfg.loan_field_mask[idx] = cs.loan_field_mask[i];
+                cs.cfg.loan_high_field[idx] = cs.loan_high_field[i];
+                cs.cfg.loan_carrier[idx] = cs.loan_carrier[i];
+                cs.cfg.loan_member[idx] = cs.loan_member[i];
+                cs.cfg.loan_val[idx] = cs.loan_val[i];
+                cs.cfg.loan_parent[idx] = cs.loan_parent[i];
+                cs.cfg.loan_child_cnt[idx] = cs.loan_child_cnt[i];
+                cs.cfg.loan_origin_param[idx] = cs.loan_origin_param[i];
+                st_l(cs, bl, lc, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine do_l(
-        cs: @mutable |cst|::CheckState,
-        bl: u64,
-        lc: u64,
-        i: u64
-    )
-        requires bl <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = bl + i;
-        cs.cfg.loan_active_kind[idx] = (cs.loan_active[i] & 15) | ((cs.loan_kind[i] & 15) << 4);
-        cs.cfg.loan_root[idx] = cs.loan_root[i];
-        cs.cfg.loan_field_mask[idx] = cs.loan_field_mask[i];
-        cs.cfg.loan_high_field[idx] = cs.loan_high_field[i];
-        cs.cfg.loan_carrier[idx] = cs.loan_carrier[i];
-        cs.cfg.loan_member[idx] = cs.loan_member[i];
-        cs.cfg.loan_val[idx] = cs.loan_val[i];
-        cs.cfg.loan_parent[idx] = cs.loan_parent[i];
-        cs.cfg.loan_child_cnt[idx] = cs.loan_child_cnt[i];
-        cs.cfg.loan_origin_param[idx] = cs.loan_origin_param[i];
-        transition {
-            _ -> st_l(cs, bl, lc, i + 1)
         }
     }
     machine st_r(
@@ -345,31 +303,20 @@ public machine store_cfg_state(
         rmax: u64,
         i: u64
     )
-        requires br <= 480
-        terminates?
+        requires br <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i < rmax && i < 32 {
-            true -> do_r(cs, br, rmax, i),
+            true -> {
+                let idx: u64 = br + i;
+                cs.cfg.rel_lhs[idx] = (cs.rel_lhs[i] & 65535) as u16;
+                cs.cfg.rel_rhs[idx] = (cs.rel_rhs[i] & 65535) as u16;
+                cs.cfg.rel_le_lhs[idx] = (cs.rel_le_lhs[i] & 65535) as u16;
+                cs.cfg.rel_le_rhs[idx] = (cs.rel_le_rhs[i] & 65535) as u16;
+                st_r(cs, br, rmax, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine do_r(
-        cs: @mutable |cst|::CheckState,
-        br: u64,
-        rmax: u64,
-        i: u64
-    )
-        requires br <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = br + i;
-        cs.cfg.rel_lhs[idx] = (cs.rel_lhs[i] & 65535) as u16;
-        cs.cfg.rel_rhs[idx] = (cs.rel_rhs[i] & 65535) as u16;
-        cs.cfg.rel_le_lhs[idx] = (cs.rel_le_lhs[i] & 65535) as u16;
-        cs.cfg.rel_le_rhs[idx] = (cs.rel_le_rhs[i] & 65535) as u16;
-        transition {
-            _ -> st_r(cs, br, rmax, i + 1)
         }
     }
     machine st_s(
@@ -378,31 +325,20 @@ public machine store_cfg_state(
         smax: u64,
         i: u64
     )
-        requires bs <= 240
-        terminates?
+        requires bs <= 240, i <= 16
+        terminates by 16u64 - i
     {
         transition i < smax && i < 16 {
-            true -> do_s(cs, bs, smax, i),
+            true -> {
+                let idx: u64 = bs + i;
+                cs.cfg.sum_a[idx] = (cs.sum_a[i] & 65535) as u16;
+                cs.cfg.sum_b[idx] = (cs.sum_b[i] & 65535) as u16;
+                cs.cfg.sum_hi[idx] = cs.sum_hi[i];
+                cs.cfg.sum_endpoint[idx] = cs.sum_endpoint[i];
+                st_s(cs, bs, smax, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine do_s(
-        cs: @mutable |cst|::CheckState,
-        bs: u64,
-        smax: u64,
-        i: u64
-    )
-        requires bs <= 240, i < 16
-        terminates?
-    {
-        let idx: u64 = bs + i;
-        cs.cfg.sum_a[idx] = (cs.sum_a[i] & 65535) as u16;
-        cs.cfg.sum_b[idx] = (cs.sum_b[i] & 65535) as u16;
-        cs.cfg.sum_hi[idx] = cs.sum_hi[i];
-        cs.cfg.sum_endpoint[idx] = cs.sum_endpoint[i];
-        transition {
-            _ -> st_s(cs, bs, smax, i + 1)
         }
     }
 }
@@ -413,7 +349,6 @@ public machine load_cfg_state(
     cs: @mutable |cst|::CheckState
 )
     requires slot < 16
-    terminates?
 {
     let bp: u64 = slot * 128;
     let bv: u64 = slot * 1024;
@@ -509,26 +444,17 @@ public machine load_cfg_state(
         i: u64,
         lim: u64
     )
-        terminates?
+        requires i <= 1024
+        terminates by 1024u64 - i
     {
         transition i <= lim && i < 1024 {
-            true -> step_ctv(cs, i, lim),
+            true -> {
+                cs.val_known[i] = 0;
+                cs.val_flt_flags[i] = 0;
+                clr_tail_v(cs, i + 1, lim)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_ctv(
-        cs: @mutable |cst|::CheckState,
-        i: u64,
-        lim: u64
-    )
-        requires i < 1024
-        terminates?
-    {
-        cs.val_known[i] = 0;
-        cs.val_flt_flags[i] = 0;
-        transition {
-            _ -> clr_tail_v(cs, i + 1, lim)
         }
     }
 
@@ -538,33 +464,22 @@ public machine load_cfg_state(
         cgc: u64,
         i: u64
     )
-        requires bcg <= 480
-        terminates?
+        requires bcg <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i < cgc && i < 32 {
-            true -> step_ld_cg(cs, bcg, cgc, i),
+            true -> {
+                let idx: u64 = bcg + i;
+                cs.cg_guard[i] = cs.cfg.cg_guard[idx];
+                cs.cg_guard2[i] = cs.cfg.cg_guard2[idx];
+                cs.cg_target[i] = cs.cfg.cg_target[idx];
+                cs.cg_flags[i] = cs.cfg.cg_flags[idx];
+                cs.cg_lo[i] = cs.cfg.cg_lo[idx];
+                cs.cg_hi[i] = cs.cfg.cg_hi[idx];
+                ld_cg(cs, bcg, cgc, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_ld_cg(
-        cs: @mutable |cst|::CheckState,
-        bcg: u64,
-        cgc: u64,
-        i: u64
-    )
-        requires bcg <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = bcg + i;
-        cs.cg_guard[i] = cs.cfg.cg_guard[idx];
-        cs.cg_guard2[i] = cs.cfg.cg_guard2[idx];
-        cs.cg_target[i] = cs.cfg.cg_target[idx];
-        cs.cg_flags[i] = cs.cfg.cg_flags[idx];
-        cs.cg_lo[i] = cs.cfg.cg_lo[idx];
-        cs.cg_hi[i] = cs.cfg.cg_hi[idx];
-        transition {
-            _ -> ld_cg(cs, bcg, cgc, i + 1)
         }
     }
 
@@ -574,57 +489,44 @@ public machine load_cfg_state(
         max_p: u64,
         i: u64
     )
-        requires bp <= 1920
-        terminates?
+        requires bp <= 1920, i <= 128
+        terminates by 128u64 - i
     {
         transition i <= max_p && i < 128 {
-            true -> do_p(cs, bp, max_p, i),
-            _ -> {
-            }
-        }
-    }
-    machine do_p(
-        cs: @mutable |cst|::CheckState,
-        bp: u64,
-        max_p: u64,
-        i: u64
-    )
-        requires bp <= 1920, i < 128
-        terminates?
-    {
-        let idx: u64 = bp + i;
-        let pf: u8 = cs.cfg.place_flags[idx];
-        cs.place_live[i] = pf & 1;
-        cs.place_val[i] = cs.cfg.place_val[idx] as u64;
-        cs.place_lo[i] = cs.cfg.place_lo[idx];
-        cs.place_hi[i] = cs.cfg.place_hi[idx];
-        cs.place_lo_neg[i] = (pf >> 1) & 1;
-        cs.place_hi_neg[i] = (pf >> 2) & 1;
-        cs.place_unest[i] = (pf >> 3) & 1;
-        cs.place_state[i] = (pf >> 4) & 3;
-        cs.place_recast_uninit[i] = (pf >> 6) & 1;
-        cs.place_inv_open[i] = (pf >> 7) & 1;
-        cs.place_loan_id[i] = cs.cfg.place_loan_id[idx];
-        cs.place_init_mask[i] = cs.cfg.place_init_mask[idx];
-        cs.place_linear_mask[i] = cs.cfg.place_linear_mask[idx];
-        cs.place_rest_mask[i] = cs.cfg.place_rest_mask[idx];
-        cs.arr_est_mask[i] = cs.cfg.arr_est_mask[idx];
-        cs.place_case[i] = cs.cfg.place_case[idx];
-        cs.slice_len_val[i] = cs.cfg.slice_len_val[idx] as u64;
-        cs.place_le_val[i] = cs.cfg.place_le_val[idx];
-        cs.place_ge_val[i] = cs.cfg.place_ge_val[idx];
-        cs.place_key[i] = cs.cfg.place_key[idx];
-        cs.place_agg_key[i] = cs.cfg.place_agg_key[idx];
-        let pfw_idx: u64 = (bp >> 2) + i;
-        match i < 32 && pfw_idx < 512 {
             true -> {
-                cs.param_field_written[i] = cs.cfg.param_field_written[pfw_idx];
+                let idx: u64 = bp + i;
+                let pf: u8 = cs.cfg.place_flags[idx];
+                cs.place_live[i] = pf & 1;
+                cs.place_val[i] = cs.cfg.place_val[idx] as u64;
+                cs.place_lo[i] = cs.cfg.place_lo[idx];
+                cs.place_hi[i] = cs.cfg.place_hi[idx];
+                cs.place_lo_neg[i] = (pf >> 1) & 1;
+                cs.place_hi_neg[i] = (pf >> 2) & 1;
+                cs.place_unest[i] = (pf >> 3) & 1;
+                cs.place_state[i] = (pf >> 4) & 3;
+                cs.place_recast_uninit[i] = (pf >> 6) & 1;
+                cs.place_inv_open[i] = (pf >> 7) & 1;
+                cs.place_loan_id[i] = cs.cfg.place_loan_id[idx];
+                cs.place_init_mask[i] = cs.cfg.place_init_mask[idx];
+                cs.place_linear_mask[i] = cs.cfg.place_linear_mask[idx];
+                cs.place_rest_mask[i] = cs.cfg.place_rest_mask[idx];
+                cs.arr_est_mask[i] = cs.cfg.arr_est_mask[idx];
+                cs.place_case[i] = cs.cfg.place_case[idx];
+                cs.slice_len_val[i] = cs.cfg.slice_len_val[idx] as u64;
+                cs.place_le_val[i] = cs.cfg.place_le_val[idx];
+                cs.place_ge_val[i] = cs.cfg.place_ge_val[idx];
+                cs.place_key[i] = cs.cfg.place_key[idx];
+                cs.place_agg_key[i] = cs.cfg.place_agg_key[idx];
+                let pfw_idx: u64 = (bp >> 2) + i;
+                match i < 32 && pfw_idx < 512 {
+                    true -> {
+                        cs.param_field_written[i] = cs.cfg.param_field_written[pfw_idx];
+                    },
+                    _ -> {
+                    }
+                };
+                ld_p(cs, bp, max_p, i + 1)
             },
-            _ -> {
-            }
-        };
-        transition i + 1 <= max_p && i + 1 < 128 {
-            true -> do_p(cs, bp, max_p, i + 1),
             _ -> {
             }
         }
@@ -635,24 +537,28 @@ public machine load_cfg_state(
         max_v: u64,
         i: u64
     )
-        requires bv <= 15360
-        terminates?
+        requires bv <= 15360, i <= 1024
+        terminates by 1024u64 - i
     {
         transition {
-            i <= 1020 && i + 3 <= max_v -> do_v4(cs, bv, max_v, i),
-            i <= max_v && i < 1024 -> do_v(cs, bv, max_v, i),
+            i <= 1020 && i + 3 <= max_v -> {
+                load_v4(cs, bv, i);
+                ld_v(cs, bv, max_v, i + 4)
+            },
+            i <= max_v && i < 1024 -> {
+                load_v1(cs, bv, i);
+                ld_v(cs, bv, max_v, i + 1)
+            },
             _ -> {
             }
         }
     }
-    machine do_v4(
+    machine load_v4(
         cs: @mutable |cst|::CheckState,
         bv: u64,
-        max_v: u64,
         i: u64
     )
         requires bv <= 15360, i <= 1020
-        terminates?
     {
         let i0: u64 = bv + i;
         let i1: u64 = i0 + 1;
@@ -718,18 +624,13 @@ public machine load_cfg_state(
                 cs.val_flt_flags[i + 3] = 0;
             }
         };
-        transition {
-            _ -> ld_v(cs, bv, max_v, i + 4)
-        }
     }
-    machine do_v(
+    machine load_v1(
         cs: @mutable |cst|::CheckState,
         bv: u64,
-        max_v: u64,
         i: u64
     )
         requires bv <= 15360, i < 1024
-        terminates?
     {
         let idx: u64 = bv + i;
         let vf: u8 = cs.cfg.val_flags[idx];
@@ -747,9 +648,6 @@ public machine load_cfg_state(
                 cs.val_flt_flags[i] = 0;
             }
         };
-        transition {
-            _ -> ld_v(cs, bv, max_v, i + 1)
-        }
     }
     machine ld_l(
         cs: @mutable |cst|::CheckState,
@@ -757,39 +655,28 @@ public machine load_cfg_state(
         lc: u64,
         i: u64
     )
-        requires bl <= 480
-        terminates?
+        requires bl <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i <= lc && i < 32 {
-            true -> do_l(cs, bl, lc, i),
+            true -> {
+                let idx: u64 = bl + i;
+                let ak: u8 = cs.cfg.loan_active_kind[idx];
+                cs.loan_active[i] = ak & 15;
+                cs.loan_kind[i] = (ak >> 4) & 15;
+                cs.loan_root[i] = cs.cfg.loan_root[idx];
+                cs.loan_field_mask[i] = cs.cfg.loan_field_mask[idx];
+                cs.loan_high_field[i] = cs.cfg.loan_high_field[idx];
+                cs.loan_carrier[i] = cs.cfg.loan_carrier[idx];
+                cs.loan_member[i] = cs.cfg.loan_member[idx];
+                cs.loan_val[i] = cs.cfg.loan_val[idx];
+                cs.loan_parent[i] = cs.cfg.loan_parent[idx];
+                cs.loan_child_cnt[i] = cs.cfg.loan_child_cnt[idx];
+                cs.loan_origin_param[i] = cs.cfg.loan_origin_param[idx];
+                ld_l(cs, bl, lc, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine do_l(
-        cs: @mutable |cst|::CheckState,
-        bl: u64,
-        lc: u64,
-        i: u64
-    )
-        requires bl <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = bl + i;
-        let ak: u8 = cs.cfg.loan_active_kind[idx];
-        cs.loan_active[i] = ak & 15;
-        cs.loan_kind[i] = (ak >> 4) & 15;
-        cs.loan_root[i] = cs.cfg.loan_root[idx];
-        cs.loan_field_mask[i] = cs.cfg.loan_field_mask[idx];
-        cs.loan_high_field[i] = cs.cfg.loan_high_field[idx];
-        cs.loan_carrier[i] = cs.cfg.loan_carrier[idx];
-        cs.loan_member[i] = cs.cfg.loan_member[idx];
-        cs.loan_val[i] = cs.cfg.loan_val[idx];
-        cs.loan_parent[i] = cs.cfg.loan_parent[idx];
-        cs.loan_child_cnt[i] = cs.cfg.loan_child_cnt[idx];
-        cs.loan_origin_param[i] = cs.cfg.loan_origin_param[idx];
-        transition {
-            _ -> ld_l(cs, bl, lc, i + 1)
         }
     }
     machine ld_r(
@@ -798,31 +685,20 @@ public machine load_cfg_state(
         rmax: u64,
         i: u64
     )
-        requires br <= 480
-        terminates?
+        requires br <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i < rmax && i < 32 {
-            true -> do_r(cs, br, rmax, i),
+            true -> {
+                let idx: u64 = br + i;
+                cs.rel_lhs[i] = cs.cfg.rel_lhs[idx] as u64;
+                cs.rel_rhs[i] = cs.cfg.rel_rhs[idx] as u64;
+                cs.rel_le_lhs[i] = cs.cfg.rel_le_lhs[idx] as u64;
+                cs.rel_le_rhs[i] = cs.cfg.rel_le_rhs[idx] as u64;
+                ld_r(cs, br, rmax, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine do_r(
-        cs: @mutable |cst|::CheckState,
-        br: u64,
-        rmax: u64,
-        i: u64
-    )
-        requires br <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = br + i;
-        cs.rel_lhs[i] = cs.cfg.rel_lhs[idx] as u64;
-        cs.rel_rhs[i] = cs.cfg.rel_rhs[idx] as u64;
-        cs.rel_le_lhs[i] = cs.cfg.rel_le_lhs[idx] as u64;
-        cs.rel_le_rhs[i] = cs.cfg.rel_le_rhs[idx] as u64;
-        transition {
-            _ -> ld_r(cs, br, rmax, i + 1)
         }
     }
     machine ld_s(
@@ -831,31 +707,20 @@ public machine load_cfg_state(
         smax: u64,
         i: u64
     )
-        requires bs <= 240
-        terminates?
+        requires bs <= 240, i <= 16
+        terminates by 16u64 - i
     {
         transition i < smax && i < 16 {
-            true -> do_s(cs, bs, smax, i),
+            true -> {
+                let idx: u64 = bs + i;
+                cs.sum_a[i] = cs.cfg.sum_a[idx] as u64;
+                cs.sum_b[i] = cs.cfg.sum_b[idx] as u64;
+                cs.sum_hi[i] = cs.cfg.sum_hi[idx];
+                cs.sum_endpoint[i] = cs.cfg.sum_endpoint[idx];
+                ld_s(cs, bs, smax, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine do_s(
-        cs: @mutable |cst|::CheckState,
-        bs: u64,
-        smax: u64,
-        i: u64
-    )
-        requires bs <= 240, i < 16
-        terminates?
-    {
-        let idx: u64 = bs + i;
-        cs.sum_a[i] = cs.cfg.sum_a[idx] as u64;
-        cs.sum_b[i] = cs.cfg.sum_b[idx] as u64;
-        cs.sum_hi[i] = cs.cfg.sum_hi[idx];
-        cs.sum_endpoint[i] = cs.cfg.sum_endpoint[idx];
-        transition {
-            _ -> ld_s(cs, bs, smax, i + 1)
         }
     }
 }
@@ -870,7 +735,6 @@ machine join_case_keys(
     limit: u64
 )
     requires bp <= 1920
-    terminates?
 {
     mutable joined: [u64; 128];
     visit(cs, bp, limit, 1, @mutable joined);
@@ -882,35 +746,23 @@ machine join_case_keys(
         i: u64,
         joined: @mutable [u64; 128]
     )
-        requires bp <= 1920
-        terminates?
+        requires bp <= 1920, i >= 1, i <= 128
+        terminates by 128u64 - i
     {
         transition i <= limit && i < 128 {
-            true -> row(cs, bp, limit, i, joined),
+            true -> {
+                let left: u64 = cs.cfg.place_case[bp + i].identity;
+                let right: u64 = cs.place_case[i].identity;
+                let value: u64 = match {
+                    left == right -> left,
+                    left == 0 || right == 0 -> 0,
+                    _ -> intersection(cs, bp, left, right, i, 1, joined)
+                };
+                joined[i] = value;
+                visit(cs, bp, limit, i + 1, joined)
+            },
             false -> {
             }
-        }
-    }
-    machine row(
-        cs: @mutable |cst|::CheckState,
-        bp: u64,
-        limit: u64,
-        i: u64,
-        joined: @mutable [u64; 128]
-    )
-        requires bp <= 1920, i < 128
-        terminates?
-    {
-        let left: u64 = cs.cfg.place_case[bp + i].identity;
-        let right: u64 = cs.place_case[i].identity;
-        let value: u64 = match {
-            left == right -> left,
-            left == 0 || right == 0 -> 0,
-            _ -> intersection(cs, bp, left, right, i, 1, joined)
-        };
-        joined[i] = value;
-        transition {
-            _ -> visit(cs, bp, limit, i + 1, joined)
         }
     }
     machine intersection(
@@ -922,29 +774,16 @@ machine join_case_keys(
         j: u64,
         joined: @[u64; 128]
     ) -> u64
-        requires bp <= 1920, i < 128
-        terminates?
+        requires bp <= 1920, i < 128, j <= i
+        terminates by i - j
     {
-        transition {
-            j >= i -> fresh(cs),
-            _ -> compare(cs, bp, left, right, i, j, joined)
-        }
-    }
-    machine compare(
-        cs: @mutable |cst|::CheckState,
-        bp: u64,
-        left: u64,
-        right: u64,
-        i: u64,
-        j: u64,
-        joined: @[u64; 128]
-    ) -> u64
-        requires bp <= 1920, i < 128, j < 128
-        terminates?
-    {
-        transition cs.cfg.place_case[bp + j].identity == left && cs.place_case[j].identity == right {
-            true -> (joined[j]),
-            false -> intersection(cs, bp, left, right, i, j + 1, joined)
+        transition j < i {
+            true ->
+                match cs.cfg.place_case[bp + j].identity == left && cs.place_case[j].identity == right {
+                    true -> joined[j],
+                    false -> intersection(cs, bp, left, right, i, j + 1, joined)
+                },
+            false -> fresh(cs)
         }
     }
     machine fresh(
@@ -965,28 +804,16 @@ machine join_case_keys(
         i: u64,
         joined: @[u64; 128]
     )
-        requires bp <= 1920
-        terminates?
+        requires bp <= 1920, i <= 128
+        terminates by 128u64 - i
     {
         transition i <= limit && i < 128 {
-            true -> write(cs, bp, limit, i, joined),
+            true -> {
+                cs.cfg.place_case[bp + i].identity = joined[i];
+                install(cs, bp, limit, i + 1, joined)
+            },
             false -> {
             }
-        }
-    }
-    machine write(
-        cs: @mutable |cst|::CheckState,
-        bp: u64,
-        limit: u64,
-        i: u64,
-        joined: @[u64; 128]
-    )
-        requires bp <= 1920, i < 128
-        terminates?
-    {
-        cs.cfg.place_case[bp + i].identity = joined[i];
-        transition {
-            _ -> install(cs, bp, limit, i + 1, joined)
         }
     }
 }
@@ -997,7 +824,6 @@ machine merge_cfg_state(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires slot < 16
-    terminates?
 {
     let bp: u64 = slot * 128;
     let bv: u64 = slot * 1024;
@@ -1048,7 +874,6 @@ machine merge_cfg_state(
         cs: @mutable |cst|::CheckState
     )
         requires slot < 16, bp <= 1920
-        terminates?
     {
         let bcg: u64 = slot * 32;
         let c1: u64 = cs.cfg.cg_cnt[slot] as u64;
@@ -1075,11 +900,23 @@ machine merge_cfg_state(
             wit_g: @mutable [u8; 32],
             cs: @|cst|::CheckState
         ) -> u64
-            requires bp <= 1920, dqc <= 32, wgc <= 32
-            terminates?
+            requires bp <= 1920, p <= 128, dqc <= 32, wgc <= 32
+            terminates by 128u64 - p
         {
             transition p <= max_p && p < 128 {
-                true -> step_cd(bp, max_p, p, dqc, wgc, diff_q, wit_g, cs),
+                true -> {
+                    let f1: u8 = cs.cfg.place_flags[bp + p];
+                    let l1: bool = (f1 & 1) == 1;
+                    let l2: bool = cs.place_live[p] == 1;
+                    let same_b: bool = l1 && l2 && ((f1 >> 1) & 1) == cs.place_lo_neg[p] && ((f1 >> 2) & 1) == cs.place_hi_neg[p] && cs.cfg.place_lo[bp + p] == cs.place_lo[p]
+                        && cs.cfg.place_hi[bp + p] == cs.place_hi[p];
+                    let ndq: u64 = push_diff_q(diff_q, dqc, p, l1 && l2 && !same_b);
+                    let maybe_w: bool = (!same_b && (l1 || l2)) && wgc < 32;
+                    let is_w: bool = maybe_w && ((is_s1_zero(bp, p, cs) && !is_s2_zero(p, cs)) || (is_s2_zero(p, cs) && !is_s1_zero(bp, p, cs))
+                        || (is_s1_nz(bp, p, cs) && is_s2_zero(p, cs)) || (is_s2_nz(p, cs) && is_s1_zero(bp, p, cs)));
+                    let nwg: u64 = push_wit_g(wit_g, wgc, p, is_w);
+                    collect_diffs(bp, max_p, p + 1, ndq, nwg, diff_q, wit_g, cs)
+                },
                 _ -> (dqc | (wgc << 8))
             }
         }
@@ -1091,7 +928,6 @@ machine merge_cfg_state(
         ) -> u64
             requires dqc <= 32, p < 128
             ensures result <= 32
-            terminates?
         {
             transition push_ok && dqc < 32 {
                 true -> {
@@ -1109,7 +945,6 @@ machine merge_cfg_state(
         ) -> u64
             requires wgc <= 32, p < 128
             ensures result <= 32
-            terminates?
         {
             transition push_ok && wgc < 32 {
                 true -> {
@@ -1117,33 +952,6 @@ machine merge_cfg_state(
                     wgc + 1
                 },
                 _ -> wgc
-            }
-        }
-        machine step_cd(
-            bp: u64,
-            max_p: u64,
-            p: u64,
-            dqc: u64,
-            wgc: u64,
-            diff_q: @mutable [u8; 32],
-            wit_g: @mutable [u8; 32],
-            cs: @|cst|::CheckState
-        ) -> u64
-            requires bp <= 1920, p < 128, dqc <= 32, wgc <= 32
-            terminates?
-        {
-            let f1: u8 = cs.cfg.place_flags[bp + p];
-            let l1: bool = (f1 & 1) == 1;
-            let l2: bool = cs.place_live[p] == 1;
-            let same_b: bool = l1 && l2 && ((f1 >> 1) & 1) == cs.place_lo_neg[p] && ((f1 >> 2) & 1) == cs.place_hi_neg[p] && cs.cfg.place_lo[bp + p] == cs.place_lo[p]
-                && cs.cfg.place_hi[bp + p] == cs.place_hi[p];
-            let ndq: u64 = push_diff_q(diff_q, dqc, p, l1 && l2 && !same_b);
-            let maybe_w: bool = (!same_b && (l1 || l2)) && wgc < 32;
-            let is_w: bool = maybe_w && ((is_s1_zero(bp, p, cs) && !is_s2_zero(p, cs)) || (is_s2_zero(p, cs) && !is_s1_zero(bp, p, cs)) || (is_s1_nz(bp, p, cs)
-                && is_s2_zero(p, cs)) || (is_s2_nz(p, cs) && is_s1_zero(bp, p, cs)));
-            let nwg: u64 = push_wit_g(wit_g, wgc, p, is_w);
-            transition {
-                _ -> collect_diffs(bp, max_p, p + 1, ndq, nwg, diff_q, wit_g, cs)
             }
         }
         machine run_merge(
@@ -1159,7 +967,6 @@ machine merge_cfg_state(
             cs: @mutable |cst|::CheckState
         )
             requires slot < 16, bcg <= 480, bp <= 1920
-            terminates?
         {
             mutable og: [u8; 32];
             mutable og2: [u8; 32];
@@ -1181,10 +988,7 @@ machine merge_cfg_state(
                 true -> derive_witnesses(bp, packed, 0, n2, diff_q, wit_g, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
                 _ -> n2
             };
-            cs.cfg.cg_cnt[slot] = match n3 <= 32 {
-                true -> (n3 as u8),
-                _ -> 32
-            };
+            cs.cfg.cg_cnt[slot] = n3 as u8;
             match n3 > 0 {
                 true -> write_out(bcg, n3, 0, @og, @og2, @oq, @ofl, @olo, @ohi, cs),
                 _ -> {
@@ -1205,7 +1009,8 @@ machine merge_cfg_state(
             oq: @[u8; 32],
             ofl: @[u8; 32]
         ) -> bool
-            terminates?
+            requires k <= 32
+            terminates by 32u64 - k
         {
             transition k < cnt && k < 32 {
                 true ->
@@ -1233,7 +1038,7 @@ machine merge_cfg_state(
             ohi: @mutable [u64; 32]
         ) -> u64
             requires cnt <= 32
-            terminates?
+            ensures result <= 32
         {
             transition cnt < 32 && !has_out(g, g2, q, wz, wz2, cnt, 0, og, og2, oq, ofl) {
                 true -> do_push(g, g2, q, wz, wz2, lo, hi, cnt, og, og2, oq, ofl, olo, ohi),
@@ -1256,7 +1061,7 @@ machine merge_cfg_state(
                 ohi: @mutable [u64; 32]
             ) -> u64
                 requires cnt < 32
-                terminates?
+                ensures result <= 32
             {
                 let b0: u8 = match wz != 0 {
                     true -> 1,
@@ -1289,7 +1094,6 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> bool
             requires bp <= 1920, s < 128
-            terminates?
         {
             let f: u8 = cs.cfg.place_flags[bp + s];
             (f & 1) == 1 && (f & 2) == 0 && (f & 4) == 0 && cs.cfg.place_lo[bp + s] == 0 && cs.cfg.place_hi[bp + s] == 0
@@ -1300,7 +1104,6 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> bool
             requires bp <= 1920, s < 128
-            terminates?
         {
             let f: u8 = cs.cfg.place_flags[bp + s];
             (f & 1) == 1 && (((f & 2) == 0 && cs.cfg.place_lo[bp + s] > 0) || ((f & 4) != 0 && cs.cfg.place_hi[bp + s] > 0))
@@ -1310,7 +1113,6 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> bool
             requires s < 128
-            terminates?
         {
             cs.place_live[s] == 1 && cs.place_lo_neg[s] == 0 && cs.place_hi_neg[s] == 0 && cs.place_lo[s] == 0 && cs.place_hi[s] == 0
         }
@@ -1319,7 +1121,6 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> bool
             requires s < 128
-            terminates?
         {
             cs.place_live[s] == 1 && ((cs.place_lo_neg[s] == 0 && cs.place_lo[s] > 0) || (cs.place_hi_neg[s] == 1 && cs.place_hi[s] > 0))
         }
@@ -1333,7 +1134,8 @@ machine merge_cfg_state(
             k: u64,
             cs: @|cst|::CheckState
         ) -> u64
-            terminates?
+            requires k <= 32
+            terminates by 32u64 - k
         {
             transition k < c2 && k < 32 {
                 true ->
@@ -1353,34 +1155,23 @@ machine merge_cfg_state(
             w: u64,
             cs: @|cst|::CheckState
         ) -> u64
-            requires bp <= 1920
-            terminates?
+            requires bp <= 1920, w <= 128
+            terminates by 128u64 - w
         {
             transition w <= max_p && w < 128 {
-                true -> step_fd(bp, max_p, skip_g, skip_q, w, cs),
+                true -> {
+                    let ok_w: bool = w != skip_g && w != skip_q;
+                    let z1: bool = ok_w && is_s1_zero(bp, w, cs);
+                    let z2: bool = ok_w && is_s2_zero(w, cs);
+                    let nz1: bool = ok_w && is_s1_nz(bp, w, cs);
+                    let nz2: bool = ok_w && is_s2_nz(w, cs);
+                    transition {
+                        z1 && !z2 -> (w | 256),
+                        nz1 && z2 -> (w | 512),
+                        _ -> find_s2_disjoint(bp, max_p, skip_g, skip_q, w + 1, cs)
+                    }
+                },
                 _ -> 0
-            }
-            machine step_fd(
-                bp: u64,
-                max_p: u64,
-                skip_g: u64,
-                skip_q: u64,
-                w: u64,
-                cs: @|cst|::CheckState
-            ) -> u64
-                requires bp <= 1920, w < 128
-                terminates?
-            {
-                let ok_w: bool = w != skip_g && w != skip_q;
-                let z1: bool = ok_w && is_s1_zero(bp, w, cs);
-                let z2: bool = ok_w && is_s2_zero(w, cs);
-                let nz1: bool = ok_w && is_s1_nz(bp, w, cs);
-                let nz2: bool = ok_w && is_s2_nz(w, cs);
-                transition {
-                    z1 && !z2 -> (w | 256),
-                    nz1 && z2 -> (w | 512),
-                    _ -> find_s2_disjoint(bp, max_p, skip_g, skip_q, w + 1, cs)
-                }
             }
         }
         machine keep_from_s1(
@@ -1397,68 +1188,53 @@ machine merge_cfg_state(
             ohi: @mutable [u64; 32],
             cs: @|cst|::CheckState
         ) -> u64
-            requires bcg <= 480
-            terminates?
+            requires bcg <= 480, k <= 32, cnt <= 32
+            ensures result <= 32
+            terminates by 32u64 - k
         {
             transition k < c1 && k < 32 && cnt < 32 {
-                true -> step_k1(bcg, c1, c2, k, cnt, og, og2, oq, ofl, olo, ohi, cs),
-                _ -> cnt
-            }
-        }
-        machine step_k1(
-            bcg: u64,
-            c1: u64,
-            c2: u64,
-            k: u64,
-            cnt: u64,
-            og: @mutable [u8; 32],
-            og2: @mutable [u8; 32],
-            oq: @mutable [u8; 32],
-            ofl: @mutable [u8; 32],
-            olo: @mutable [u64; 32],
-            ohi: @mutable [u64; 32],
-            cs: @|cst|::CheckState
-        ) -> u64
-            requires bcg <= 480, k < 32, cnt < 32
-            terminates?
-        {
-            let idx: u64 = bcg + k;
-            let g: u8 = cs.cfg.cg_guard[idx];
-            let g2: u8 = cs.cfg.cg_guard2[idx];
-            let q: u8 = cs.cfg.cg_target[idx];
-            let fl: u8 = cs.cfg.cg_flags[idx];
-            let wz: u8 = fl & 1;
-            let wz2: u8 = (fl >> 3) & 1;
-            let lo1: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 1) & 1, mag: cs.cfg.cg_lo[idx] };
-            let hi1: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 2) & 1, mag: cs.cfg.cg_hi[idx] };
-            let gu: u64 = g as u64;
-            let g2u: u64 = g2 as u64;
-            let vac1: bool = gu > 0 && gu < 128 && match wz == 0 {
-                true -> is_s2_zero(gu, cs),
-                _ -> is_s2_nz(gu, cs)
-            };
-            let vac2: bool = g2u > 0 && g2u < 128 && match wz2 == 0 {
-                true -> is_s2_zero(g2u, cs),
-                _ -> is_s2_nz(g2u, cs)
-            };
-            let vac: bool = vac1 || vac2;
-            let m2: u64 = match g > 0 && q > 0 && !vac {
-                true -> find_in_s2(g, g2, q, wz, wz2, c2, 0, cs),
-                _ -> 0
-            };
-            let nc: u64 = match {
-                g > 0 && q > 0 && vac -> push_out(g, g2, q, wz, wz2, lo1, hi1, cnt, og, og2, oq, ofl, olo, ohi),
-                g > 0 && q > 0 && m2 > 0 && m2 <= 32 -> {
-                    let j: u64 = m2 - 1;
-                    let fl2: u8 = cs.cg_flags[j];
-                    let lo2: |cint|::SmInt = |cint|::SmInt { neg: (fl2 >> 1) & 1, mag: cs.cg_lo[j] };
-                    let hi2: |cint|::SmInt = |cint|::SmInt { neg: (fl2 >> 2) & 1, mag: cs.cg_hi[j] };
-                    push_out(g, g2, q, wz, wz2, |cint|::sm_min(lo1, lo2), |cint|::sm_max(hi1, hi2), cnt, og, og2, oq, ofl, olo, ohi)
+                true -> {
+                    let idx: u64 = bcg + k;
+                    let g: u8 = cs.cfg.cg_guard[idx];
+                    let g2: u8 = cs.cfg.cg_guard2[idx];
+                    let q: u8 = cs.cfg.cg_target[idx];
+                    let fl: u8 = cs.cfg.cg_flags[idx];
+                    let wz: u8 = fl & 1;
+                    let wz2: u8 = (fl >> 3) & 1;
+                    let lo1: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 1) & 1, mag: cs.cfg.cg_lo[idx] };
+                    let hi1: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 2) & 1, mag: cs.cfg.cg_hi[idx] };
+                    let gu: u64 = g as u64;
+                    let g2u: u64 = g2 as u64;
+                    let vac1: bool = gu > 0 && gu < 128 && match wz == 0 {
+                        true -> is_s2_zero(gu, cs),
+                        _ -> is_s2_nz(gu, cs)
+                    };
+                    let vac2: bool = g2u > 0 && g2u < 128 && match wz2 == 0 {
+                        true -> is_s2_zero(g2u, cs),
+                        _ -> is_s2_nz(g2u, cs)
+                    };
+                    let vac: bool = vac1 || vac2;
+                    let m2: u64 = match g > 0 && q > 0 && !vac {
+                        true -> find_in_s2(g, g2, q, wz, wz2, c2, 0, cs),
+                        _ -> 0
+                    };
+                    transition {
+                        g > 0 && q > 0 && vac -> {
+                            let nc: u64 = push_out(g, g2, q, wz, wz2, lo1, hi1, cnt, og, og2, oq, ofl, olo, ohi);
+                            keep_from_s1(bcg, c1, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs)
+                        },
+                        g > 0 && q > 0 && m2 > 0 && m2 <= 32 -> {
+                            let j: u64 = m2 - 1;
+                            let fl2: u8 = cs.cg_flags[j];
+                            let lo2: |cint|::SmInt = |cint|::SmInt { neg: (fl2 >> 1) & 1, mag: cs.cg_lo[j] };
+                            let hi2: |cint|::SmInt = |cint|::SmInt { neg: (fl2 >> 2) & 1, mag: cs.cg_hi[j] };
+                            let nc: u64 = push_out(g, g2, q, wz, wz2, |cint|::sm_min(lo1, lo2), |cint|::sm_max(hi1, hi2), cnt, og, og2, oq, ofl, olo, ohi);
+                            keep_from_s1(bcg, c1, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs)
+                        },
+                        _ -> keep_from_s1(bcg, c1, c2, k + 1, cnt, og, og2, oq, ofl, olo, ohi, cs)
+                    }
                 },
                 _ -> cnt
-            };
-            transition {
-                _ -> keep_from_s1(bcg, c1, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs)
             }
         }
         machine keep_from_s2(
@@ -1475,66 +1251,48 @@ machine merge_cfg_state(
             ohi: @mutable [u64; 32],
             cs: @|cst|::CheckState
         ) -> u64
-            requires bp <= 1920
-            terminates?
+            requires bp <= 1920, k <= 32, cnt <= 32
+            ensures result <= 32
+            terminates by 32u64 - k
         {
             transition k < c2 && k < 32 && cnt < 32 {
-                true -> step_k2(bp, max_p, c2, k, cnt, og, og2, oq, ofl, olo, ohi, cs),
+                true -> {
+                    let g: u8 = cs.cg_guard[k];
+                    let g2: u8 = cs.cg_guard2[k];
+                    let q: u8 = cs.cg_target[k];
+                    let fl: u8 = cs.cg_flags[k];
+                    let wz: u8 = fl & 1;
+                    let wz2: u8 = (fl >> 3) & 1;
+                    let gu: u64 = g as u64;
+                    let g2u: u64 = g2 as u64;
+                    let vac1: bool = gu > 0 && gu < 128 && match wz == 0 {
+                        true -> is_s1_zero(bp, gu, cs),
+                        _ -> is_s1_nz(bp, gu, cs)
+                    };
+                    let vac2: bool = g2u > 0 && g2u < 128 && match wz2 == 0 {
+                        true -> is_s1_zero(bp, g2u, cs),
+                        _ -> is_s1_nz(bp, g2u, cs)
+                    };
+                    let vac: bool = vac1 || vac2;
+                    let lo: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 1) & 1, mag: cs.cg_lo[k] };
+                    let hi: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 2) & 1, mag: cs.cg_hi[k] };
+                    let dw: u64 = match g > 0 && q > 0 && !vac && g2 == 0 {
+                        true -> find_s2_disjoint(bp, max_p, gu, q as u64, 1, cs),
+                        _ -> 0
+                    };
+                    let dw_g2: u8 = (dw & 127) as u8;
+                    let dw_wz2: u8 = match (dw & 512) != 0 {
+                        true -> 1,
+                        _ -> 0
+                    };
+                    let nc: u64 = match {
+                        g > 0 && q > 0 && vac -> push_out(g, g2, q, wz, wz2, lo, hi, cnt, og, og2, oq, ofl, olo, ohi),
+                        dw > 0 -> push_out(g, dw_g2, q, wz, dw_wz2, lo, hi, cnt, og, og2, oq, ofl, olo, ohi),
+                        _ -> cnt
+                    };
+                    keep_from_s2(bp, max_p, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs)
+                },
                 _ -> cnt
-            }
-        }
-        machine step_k2(
-            bp: u64,
-            max_p: u64,
-            c2: u64,
-            k: u64,
-            cnt: u64,
-            og: @mutable [u8; 32],
-            og2: @mutable [u8; 32],
-            oq: @mutable [u8; 32],
-            ofl: @mutable [u8; 32],
-            olo: @mutable [u64; 32],
-            ohi: @mutable [u64; 32],
-            cs: @|cst|::CheckState
-        ) -> u64
-            requires bp <= 1920, k < 32, cnt < 32
-            terminates?
-        {
-            let g: u8 = cs.cg_guard[k];
-            let g2: u8 = cs.cg_guard2[k];
-            let q: u8 = cs.cg_target[k];
-            let fl: u8 = cs.cg_flags[k];
-            let wz: u8 = fl & 1;
-            let wz2: u8 = (fl >> 3) & 1;
-            let gu: u64 = g as u64;
-            let g2u: u64 = g2 as u64;
-            let vac1: bool = gu > 0 && gu < 128 && match wz == 0 {
-                true -> is_s1_zero(bp, gu, cs),
-                _ -> is_s1_nz(bp, gu, cs)
-            };
-            let vac2: bool = g2u > 0 && g2u < 128 && match wz2 == 0 {
-                true -> is_s1_zero(bp, g2u, cs),
-                _ -> is_s1_nz(bp, g2u, cs)
-            };
-            let vac: bool = vac1 || vac2;
-            let lo: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 1) & 1, mag: cs.cg_lo[k] };
-            let hi: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 2) & 1, mag: cs.cg_hi[k] };
-            let dw: u64 = match g > 0 && q > 0 && !vac && g2 == 0 {
-                true -> find_s2_disjoint(bp, max_p, gu, q as u64, 1, cs),
-                _ -> 0
-            };
-            let dw_g2: u8 = (dw & 127) as u8;
-            let dw_wz2: u8 = match (dw & 512) != 0 {
-                true -> 1,
-                _ -> 0
-            };
-            let nc: u64 = match {
-                g > 0 && q > 0 && vac -> push_out(g, g2, q, wz, wz2, lo, hi, cnt, og, og2, oq, ofl, olo, ohi),
-                dw > 0 -> push_out(g, dw_g2, q, wz, dw_wz2, lo, hi, cnt, og, og2, oq, ofl, olo, ohi),
-                _ -> cnt
-            };
-            transition {
-                _ -> keep_from_s2(bp, max_p, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs)
             }
         }
         machine derive_witnesses(
@@ -1552,62 +1310,43 @@ machine merge_cfg_state(
             ohi: @mutable [u64; 32],
             cs: @|cst|::CheckState
         ) -> u64
-            requires bp <= 1920
-            terminates?
+            requires bp <= 1920, wi <= 32, cnt <= 32
+            ensures result <= 32
+            terminates by 32u64 - wi
         {
             let wg_cnt: u64 = (packed >> 8) & 63;
             transition wi < wg_cnt && wi < 32 && cnt < 32 {
-                true -> step_w_diff(bp, packed, wi, cnt, diff_q, wit_g, og, og2, oq, ofl, olo, ohi, cs),
-                _ -> cnt
-            }
-        }
-        machine step_w_diff(
-            bp: u64,
-            packed: u64,
-            wi: u64,
-            cnt: u64,
-            diff_q: @[u8; 32],
-            wit_g: @[u8; 32],
-            og: @mutable [u8; 32],
-            og2: @mutable [u8; 32],
-            oq: @mutable [u8; 32],
-            ofl: @mutable [u8; 32],
-            olo: @mutable [u64; 32],
-            ohi: @mutable [u64; 32],
-            cs: @|cst|::CheckState
-        ) -> u64
-            requires bp <= 1920, wi < 32
-            terminates?
-        {
-            let g: u64 = wit_g[wi] as u64;
-            let dq_cnt: u64 = packed & 63;
-            let nc: u64 = match g < 128 {
                 true -> {
-                    let z1: bool = is_s1_zero(bp, g, cs);
-                    let z2: bool = is_s2_zero(g, cs);
-                    let nz1: bool = is_s1_nz(bp, g, cs);
-                    let nz2: bool = is_s2_nz(g, cs);
-                    let c1: u64 = match z1 && !z2 {
-                        true -> scan_q(bp, dq_cnt, g, 0, true, 0, cnt, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                    let g: u64 = wit_g[wi] as u64;
+                    let dq_cnt: u64 = packed & 63;
+                    let nc: u64 = match g < 128 {
+                        true -> {
+                            let z1: bool = is_s1_zero(bp, g, cs);
+                            let z2: bool = is_s2_zero(g, cs);
+                            let nz1: bool = is_s1_nz(bp, g, cs);
+                            let nz2: bool = is_s2_nz(g, cs);
+                            let c1: u64 = match z1 && !z2 {
+                                true -> scan_q(bp, dq_cnt, g, 0, true, 0, cnt, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                                _ -> cnt
+                            };
+                            let c2: u64 = match z2 && !z1 {
+                                true -> scan_q(bp, dq_cnt, g, 0, false, 0, c1, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                                _ -> c1
+                            };
+                            let c3: u64 = match nz1 && z2 {
+                                true -> scan_q(bp, dq_cnt, g, 1, true, 0, c2, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                                _ -> c2
+                            };
+                            match nz2 && z1 {
+                                true -> scan_q(bp, dq_cnt, g, 1, false, 0, c3, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                                _ -> c3
+                            }
+                        },
                         _ -> cnt
                     };
-                    let c2: u64 = match z2 && !z1 {
-                        true -> scan_q(bp, dq_cnt, g, 0, false, 0, c1, diff_q, og, og2, oq, ofl, olo, ohi, cs),
-                        _ -> c1
-                    };
-                    let c3: u64 = match nz1 && z2 {
-                        true -> scan_q(bp, dq_cnt, g, 1, true, 0, c2, diff_q, og, og2, oq, ofl, olo, ohi, cs),
-                        _ -> c2
-                    };
-                    match nz2 && z1 {
-                        true -> scan_q(bp, dq_cnt, g, 1, false, 0, c3, diff_q, og, og2, oq, ofl, olo, ohi, cs),
-                        _ -> c3
-                    }
+                    derive_witnesses(bp, packed, wi + 1, nc, diff_q, wit_g, og, og2, oq, ofl, olo, ohi, cs)
                 },
                 _ -> cnt
-            };
-            transition {
-                _ -> derive_witnesses(bp, packed, wi + 1, nc, diff_q, wit_g, og, og2, oq, ofl, olo, ohi, cs)
             }
         }
         machine scan_q(
@@ -1627,41 +1366,20 @@ machine merge_cfg_state(
             ohi: @mutable [u64; 32],
             cs: @|cst|::CheckState
         ) -> u64
-            requires bp <= 1920, g < 128
-            terminates?
+            requires bp <= 1920, g < 128, qi <= 32, cnt <= 32
+            ensures result <= 32
+            terminates by 32u64 - qi
         {
             transition qi < dq_cnt && qi < 32 && cnt < 32 {
-                true -> step_q(bp, dq_cnt, g, wz, take_s2, qi, cnt, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                true -> {
+                    let q: u64 = diff_q[qi] as u64;
+                    let nc: u64 = match q != g && q < 128 {
+                        true -> step_q_live(bp, cs.cfg.place_flags[bp + q], g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
+                        _ -> cnt
+                    };
+                    scan_q(bp, dq_cnt, g, wz, take_s2, qi + 1, nc, diff_q, og, og2, oq, ofl, olo, ohi, cs)
+                },
                 _ -> cnt
-            }
-        }
-        machine step_q(
-            bp: u64,
-            dq_cnt: u64,
-            g: u64,
-            wz: u8,
-            take_s2: bool,
-            qi: u64,
-            cnt: u64,
-            diff_q: @[u8; 32],
-            og: @mutable [u8; 32],
-            og2: @mutable [u8; 32],
-            oq: @mutable [u8; 32],
-            ofl: @mutable [u8; 32],
-            olo: @mutable [u64; 32],
-            ohi: @mutable [u64; 32],
-            cs: @|cst|::CheckState
-        ) -> u64
-            requires bp <= 1920, g < 128, qi < 32, cnt < 32
-            terminates?
-        {
-            let q: u64 = diff_q[qi] as u64;
-            let nc: u64 = match q != g && q < 128 {
-                true -> step_q_live(bp, cs.cfg.place_flags[bp + q], g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
-                _ -> cnt
-            };
-            transition {
-                _ -> scan_q(bp, dq_cnt, g, wz, take_s2, qi + 1, nc, diff_q, og, og2, oq, ofl, olo, ohi, cs)
             }
         }
         machine step_q_live(
@@ -1681,7 +1399,7 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> u64
             requires bp <= 1920, g < 128, q < 128, cnt < 32
-            terminates?
+            ensures result <= 32
         {
             let lo1: |cint|::SmInt = |cint|::SmInt { neg: (f1 >> 1) & 1, mag: cs.cfg.place_lo[bp + q] };
             let hi1: |cint|::SmInt = |cint|::SmInt { neg: (f1 >> 2) & 1, mag: cs.cfg.place_hi[bp + q] };
@@ -1712,39 +1430,22 @@ machine merge_cfg_state(
             ohi: @[u64; 32],
             cs: @mutable |cst|::CheckState
         )
-            requires bcg <= 480
-            terminates?
+            requires bcg <= 480, i <= 32
+            terminates by 32u64 - i
         {
             transition i < cnt && i < 32 {
-                true -> step_wo(bcg, cnt, i, og, og2, oq, ofl, olo, ohi, cs),
+                true -> {
+                    let idx: u64 = bcg + i;
+                    cs.cfg.cg_guard[idx] = og[i];
+                    cs.cfg.cg_guard2[idx] = og2[i];
+                    cs.cfg.cg_target[idx] = oq[i];
+                    cs.cfg.cg_flags[idx] = ofl[i];
+                    cs.cfg.cg_lo[idx] = olo[i];
+                    cs.cfg.cg_hi[idx] = ohi[i];
+                    write_out(bcg, cnt, i + 1, og, og2, oq, ofl, olo, ohi, cs)
+                },
                 _ -> {
                 }
-            }
-        }
-        machine step_wo(
-            bcg: u64,
-            cnt: u64,
-            i: u64,
-            og: @[u8; 32],
-            og2: @[u8; 32],
-            oq: @[u8; 32],
-            ofl: @[u8; 32],
-            olo: @[u64; 32],
-            ohi: @[u64; 32],
-            cs: @mutable |cst|::CheckState
-        )
-            requires bcg <= 480, i < 32
-            terminates?
-        {
-            let idx: u64 = bcg + i;
-            cs.cfg.cg_guard[idx] = og[i];
-            cs.cfg.cg_guard2[idx] = og2[i];
-            cs.cfg.cg_target[idx] = oq[i];
-            cs.cfg.cg_flags[idx] = ofl[i];
-            cs.cfg.cg_lo[idx] = olo[i];
-            cs.cfg.cg_hi[idx] = ohi[i];
-            transition {
-                _ -> write_out(bcg, cnt, i + 1, og, og2, oq, ofl, olo, ohi, cs)
             }
         }
     }
@@ -1760,7 +1461,6 @@ machine merge_cfg_state(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires bv <= 15360, br <= 480
-        terminates?
     {
         match max_v > 0 {
             true -> merge_v(ir, bv, cs, max_v, 1),
@@ -1793,55 +1493,45 @@ machine merge_cfg_state(
         max_p: u64,
         i: u64
     ) -> bool
-        requires bp <= 1920, bv <= 15360
-        terminates?
+        requires bp <= 1920, bv <= 15360, i <= 128
+        terminates by 128u64 - i
     {
         transition i <= max_p && i < 128 {
-            true -> step_p(ir, bp, bv, cs, max_p, i),
+            true -> {
+                let idx: u64 = bp + i;
+                let is_real_p: bool = i <= ir.place_count;
+                let d_lin: u64 = cs.cfg.place_linear_mask[idx];
+                let i_lin: u64 = cs.place_linear_mask[i];
+                let d_rst: u64 = cs.cfg.place_rest_mask[idx];
+                let i_rst: u64 = cs.place_rest_mask[i];
+                let cur_pf: u8 = (cs.place_live[i] & 1) | ((cs.place_lo_neg[i] & 1) << 1) | ((cs.place_hi_neg[i] & 1) << 2) | ((cs.place_state[i] & 3) << 4);
+                let d_ple: u16 = cs.cfg.place_le_val[idx];
+                let d_pv: u16 = cs.cfg.place_val[idx];
+                let pfw_idx: u64 = (bp >> 2) + i;
+                let pfw_same: bool = i >= 32 || pfw_idx >= 512 || cs.cfg.param_field_written[pfw_idx] == cs.param_field_written[i];
+                let unchanged: bool = cs.cfg.place_flags[idx] == cur_pf && cs.cfg.place_lo[idx] == cs.place_lo[i] && cs.cfg.place_hi[idx] == cs.place_hi[i]
+                    && (d_pv as u64) == cs.place_val[i] && cs.cfg.place_init_mask[idx] == cs.place_init_mask[i] && cs.cfg.place_loan_id[idx] == cs.place_loan_id[i]
+                    && cs.cfg.place_case[idx].mask == cs.place_case[i].mask && (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i] && d_ple == cs.place_le_val[i]
+                    && cs.cfg.place_ge_val[idx] == cs.place_ge_val[i] && cs.cfg.place_key[idx] == cs.place_key[i] && cs.cfg.place_agg_key[idx] == cs.place_agg_key[i]
+                    && pfw_same && !(d_ple == 0 && d_pv > 0 && cs.place_hi_neg[i] == 0 && cs.place_hi[i] == 0);
+                transition {
+                    is_real_p && d_lin != i_lin -> |cint|::reject(cs, |cst|::CHK_LINEAR_JOIN_MISMATCH, 0, 0),
+                    is_real_p && d_rst != i_rst -> |cint|::reject(cs, |cst|::CHK_RESTORE_JOIN_MISMATCH, 0, 0),
+                    unchanged -> merge_p(ir, bp, bv, cs, max_p, i + 1),
+                    true -> {
+                        commit_p(ir, bp, bv, idx, cs, i);
+                        merge_p(ir, bp, bv, cs, max_p, i + 1)
+                    }
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_p(
-        ir: @|psi|::TerminalMachine,
-        bp: u64,
-        bv: u64,
-        cs: @mutable |cst|::CheckState,
-        max_p: u64,
-        i: u64
-    ) -> bool
-        requires bp <= 1920, bv <= 15360, i < 128
-        terminates?
-    {
-        let idx: u64 = bp + i;
-        let is_real_p: bool = i <= ir.place_count;
-        let d_lin: u64 = cs.cfg.place_linear_mask[idx];
-        let i_lin: u64 = cs.place_linear_mask[i];
-        let d_rst: u64 = cs.cfg.place_rest_mask[idx];
-        let i_rst: u64 = cs.place_rest_mask[i];
-        let cur_pf: u8 = (cs.place_live[i] & 1) | ((cs.place_lo_neg[i] & 1) << 1) | ((cs.place_hi_neg[i] & 1) << 2) | ((cs.place_state[i] & 3) << 4);
-        let d_ple: u16 = cs.cfg.place_le_val[idx];
-        let d_pv: u16 = cs.cfg.place_val[idx];
-        let pfw_idx: u64 = (bp >> 2) + i;
-        let pfw_same: bool = i >= 32 || pfw_idx >= 512 || cs.cfg.param_field_written[pfw_idx] == cs.param_field_written[i];
-        let unchanged: bool = cs.cfg.place_flags[idx] == cur_pf && cs.cfg.place_lo[idx] == cs.place_lo[i] && cs.cfg.place_hi[idx] == cs.place_hi[i]
-            && (d_pv as u64) == cs.place_val[i] && cs.cfg.place_init_mask[idx] == cs.place_init_mask[i] && cs.cfg.place_loan_id[idx] == cs.place_loan_id[i]
-            && cs.cfg.place_case[idx].mask == cs.place_case[i].mask && (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i] && d_ple == cs.place_le_val[i]
-            && cs.cfg.place_ge_val[idx] == cs.place_ge_val[i] && cs.cfg.place_key[idx] == cs.place_key[i] && cs.cfg.place_agg_key[idx] == cs.place_agg_key[i]
-            && pfw_same && !(d_ple == 0 && d_pv > 0 && cs.place_hi_neg[i] == 0 && cs.place_hi[i] == 0);
-        transition {
-            is_real_p && d_lin != i_lin -> |cint|::reject(cs, |cst|::CHK_LINEAR_JOIN_MISMATCH, 0, 0),
-            is_real_p && d_rst != i_rst -> |cint|::reject(cs, |cst|::CHK_RESTORE_JOIN_MISMATCH, 0, 0),
-            unchanged -> merge_p(ir, bp, bv, cs, max_p, i + 1),
-            true -> commit_p(ir, bp, bv, idx, cs, max_p, i)
         }
     }
     machine val_lo_in_cs(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         v: u64
-    ) -> |cint|::SmOpt
-        terminates?
-    {
+    ) -> |cint|::SmOpt {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> chk(ir, cs, v),
             _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -1852,7 +1542,6 @@ machine merge_cfg_state(
             v: u64
         ) -> |cint|::SmOpt
             requires v < |psi|::MAX_VALS
-            terminates?
         {
             transition cs.val_known[v] == 1 {
                 true -> |cint|::SmOpt {
@@ -1866,9 +1555,7 @@ machine merge_cfg_state(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             di: u64
-        ) -> |cint|::SmOpt
-            terminates?
-        {
+        ) -> |cint|::SmOpt {
             transition di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ {
                 true -> chk_p(ir, cs, ir.insts[di].arg0),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -1878,9 +1565,7 @@ machine merge_cfg_state(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             pid: u64
-        ) -> |cint|::SmOpt
-            terminates?
-        {
+        ) -> |cint|::SmOpt {
             transition pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].mutable_flag == 0 {
                 true -> chk_slot(cs, |cint|::place_slot(ir, pid)),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -1889,9 +1574,7 @@ machine merge_cfg_state(
         machine chk_slot(
             cs: @|cst|::CheckState,
             s: u64
-        ) -> |cint|::SmOpt
-            terminates?
-        {
+        ) -> |cint|::SmOpt {
             transition s > 0 && s < 128 && cs.place_live[s] == 1 {
                 true -> |cint|::SmOpt {
                         ok: true,
@@ -1905,9 +1588,7 @@ machine merge_cfg_state(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         v: u64
-    ) -> |cint|::SmOpt
-        terminates?
-    {
+    ) -> |cint|::SmOpt {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> chk(ir, cs, v),
             _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -1918,7 +1599,6 @@ machine merge_cfg_state(
             v: u64
         ) -> |cint|::SmOpt
             requires v < |psi|::MAX_VALS
-            terminates?
         {
             transition cs.val_known[v] == 1 {
                 true -> |cint|::SmOpt {
@@ -1932,9 +1612,7 @@ machine merge_cfg_state(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             di: u64
-        ) -> |cint|::SmOpt
-            terminates?
-        {
+        ) -> |cint|::SmOpt {
             transition di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ {
                 true -> chk_p(ir, cs, ir.insts[di].arg0),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -1944,9 +1622,7 @@ machine merge_cfg_state(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             pid: u64
-        ) -> |cint|::SmOpt
-            terminates?
-        {
+        ) -> |cint|::SmOpt {
             transition pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].mutable_flag == 0 {
                 true -> chk_slot(cs, |cint|::place_slot(ir, pid)),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -1955,9 +1631,7 @@ machine merge_cfg_state(
         machine chk_slot(
             cs: @|cst|::CheckState,
             s: u64
-        ) -> |cint|::SmOpt
-            terminates?
-        {
+        ) -> |cint|::SmOpt {
             transition s > 0 && s < 128 && cs.place_live[s] == 1 {
                 true -> |cint|::SmOpt {
                         ok: true,
@@ -1975,7 +1649,6 @@ machine merge_cfg_state(
         v: u64
     ) -> |cint|::SmOpt
         requires bp <= 1920, bv <= 15360
-        terminates?
     {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> chk(ir, bp, bv, cs, v),
@@ -1989,7 +1662,6 @@ machine merge_cfg_state(
             v: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920, bv <= 15360, v < |psi|::MAX_VALS
-            terminates?
         {
             let vf: u8 = cs.cfg.val_flags[bv + v];
             transition (vf & 1) == 1 {
@@ -2007,7 +1679,6 @@ machine merge_cfg_state(
             di: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920
-            terminates?
         {
             transition di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ {
                 true -> chk_p(ir, bp, cs, ir.insts[di].arg0),
@@ -2021,7 +1692,6 @@ machine merge_cfg_state(
             pid: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920
-            terminates?
         {
             transition pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].mutable_flag == 0 {
                 true -> chk_slot(bp, cs, |cint|::place_slot(ir, pid)),
@@ -2034,7 +1704,6 @@ machine merge_cfg_state(
             s: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920
-            terminates?
         {
             transition s > 0 && s < 128 && (cs.cfg.place_flags[bp + s] & 1) == 1 {
                 true -> |cint|::SmOpt {
@@ -2056,7 +1725,6 @@ machine merge_cfg_state(
         v: u64
     ) -> |cint|::SmOpt
         requires bp <= 1920, bv <= 15360
-        terminates?
     {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> chk(ir, bp, bv, cs, v),
@@ -2070,7 +1738,6 @@ machine merge_cfg_state(
             v: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920, bv <= 15360, v < |psi|::MAX_VALS
-            terminates?
         {
             let vf: u8 = cs.cfg.val_flags[bv + v];
             transition (vf & 1) == 1 {
@@ -2088,7 +1755,6 @@ machine merge_cfg_state(
             di: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920
-            terminates?
         {
             transition di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ {
                 true -> chk_p(ir, bp, cs, ir.insts[di].arg0),
@@ -2102,7 +1768,6 @@ machine merge_cfg_state(
             pid: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920
-            terminates?
         {
             transition pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].mutable_flag == 0 {
                 true -> chk_slot(bp, cs, |cint|::place_slot(ir, pid)),
@@ -2115,7 +1780,6 @@ machine merge_cfg_state(
             s: u64
         ) -> |cint|::SmOpt
             requires bp <= 1920
-            terminates?
         {
             transition s > 0 && s < 128 && (cs.cfg.place_flags[bp + s] & 1) == 1 {
                 true -> |cint|::SmOpt {
@@ -2132,9 +1796,7 @@ machine merge_cfg_state(
     machine is_imm_leaf_val(
         ir: @|psi|::TerminalMachine,
         v: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> chk_il(ir, ir.vals[v].def_inst),
             _ -> false
@@ -2142,9 +1804,7 @@ machine merge_cfg_state(
         machine chk_il(
             ir: @|psi|::TerminalMachine,
             di: u64
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition di > 0 && di < |psi|::MAX_INSTS {
                 true -> chk_op(ir, ir.insts[di]),
                 _ -> false
@@ -2153,9 +1813,7 @@ machine merge_cfg_state(
         machine chk_op(
             ir: @|psi|::TerminalMachine,
             ins: |psi|::Inst
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition {
                 ins.op == |psi|::OP_CONST_INT -> true,
                 (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_SLICE_LEN) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES ->
@@ -2167,9 +1825,7 @@ machine merge_cfg_state(
     machine is_unsigned_imm_expr(
         ir: @|psi|::TerminalMachine,
         v: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> chk_u(ir, v),
             _ -> false
@@ -2179,7 +1835,6 @@ machine merge_cfg_state(
             v: u64
         ) -> bool
             requires v < |psi|::MAX_VALS
-            terminates?
         {
             let cmin: |cint|::SmInt = |cint|::carrier_min(ir.vals[v].type_id);
             let di: u64 = ir.vals[v].def_inst;
@@ -2191,9 +1846,7 @@ machine merge_cfg_state(
         machine chk_di(
             ir: @|psi|::TerminalMachine,
             ins: |psi|::Inst
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition {
                 (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_SLICE_LEN) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES ->
                     (ir.places[ins.arg0].mutable_flag == 0),
@@ -2209,11 +1862,9 @@ machine merge_cfg_state(
         bv: u64,
         idx: u64,
         cs: @mutable |cst|::CheckState,
-        max_p: u64,
         i: u64
-    ) -> bool
+    )
         requires bp <= 1920, bv <= 15360, idx < 2048, i < 128
-        terminates?
     {
         let pf: u8 = cs.cfg.place_flags[idx];
         let both_live: bool = (pf & 1) == 1 && cs.place_live[i] == 1;
@@ -2387,7 +2038,6 @@ machine merge_cfg_state(
             _ -> 0
         };
         cs.cfg.place_ge_val[idx] = pge_m;
-        merge_p(ir, bp, bv, cs, max_p, i + 1)
     }
 
     // If one edge stores the base and the other establishes base + offset as
@@ -2398,9 +2048,7 @@ machine merge_cfg_state(
         cs: @|cst|::CheckState,
         bound: u64,
         base_value: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition bound > 0 && bound < |psi|::MAX_VALS && base_value > 0 && base_value < |psi|::MAX_VALS {
             true -> {
                 let definition: u64 = ir.vals[bound].def_inst;
@@ -2423,9 +2071,7 @@ machine merge_cfg_state(
         machine nonnegative_literal(
             ir: @|psi|::TerminalMachine,
             value: u64
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition value > 0 && value < |psi|::MAX_VALS {
                 true -> {
                     let definition: u64 = ir.vals[value].def_inst;
@@ -2450,7 +2096,6 @@ machine merge_cfg_state(
         cs: @|cst|::CheckState
     ) -> u16
         requires bp <= 1920, bv <= 15360, idx < 2048, i < 128
-        terminates?
     {
         transition both_live {
             true -> compute(ir, bp, bv, idx, i, d_pv, i_pv, d_hi, i_hi, cs),
@@ -2469,7 +2114,6 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> u16
             requires bp <= 1920, bv <= 15360, idx < 2048, i < 128
-            terminates?
         {
             let d_raw: u16 = cs.cfg.place_le_val[idx];
             let i_raw: u16 = cs.place_le_val[i];
@@ -2503,7 +2147,6 @@ machine merge_cfg_state(
             cs: @|cst|::CheckState
         ) -> u16
             requires bp <= 1920, bv <= 15360
-            terminates?
         {
             let d_lo: |cint|::SmOpt = match d_ple > 0 {
                 true -> val_lo_in_cs(ir, cs, d_ple),
@@ -2533,9 +2176,7 @@ machine merge_cfg_state(
             i_pv: u64,
             d_hi: |cint|::SmInt,
             i_hi: |cint|::SmInt
-        ) -> u16
-            terminates?
-        {
+        ) -> u16 {
             let i_is_zero: bool = i_hi.neg == 0 && i_hi.mag == 0;
             let d_is_zero: bool = d_hi.neg == 0 && d_hi.mag == 0;
             transition {
@@ -2554,80 +2195,69 @@ machine merge_cfg_state(
         lc: u64,
         i: u64
     )
-        requires bl <= 480
-        terminates?
+        requires bl <= 480, i <= 32
+        terminates by 32u64 - i
     {
         transition i <= lc && i < 32 {
-            true -> step_l(bl, cs, lc, i),
+            true -> {
+                let idx: u64 = bl + i;
+                let ak: u8 = cs.cfg.loan_active_kind[idx];
+                let d_act: u8 = ak & 15;
+                let d_knd: u8 = (ak >> 4) & 15;
+                let i_act: u8 = cs.loan_active[i];
+                let i_knd: u8 = cs.loan_kind[i];
+                let new_act: u8 = match loan_act_prio(i_act) > loan_act_prio(d_act) {
+                    true -> i_act,
+                    _ -> d_act
+                };
+                let new_knd: u8 = match d_act == |cst|::LOAN_DEAD {
+                    true -> i_knd,
+                    _ -> d_knd
+                };
+                cs.cfg.loan_active_kind[idx] = (new_act & 15) | ((new_knd & 15) << 4);
+                cs.cfg.loan_root[idx] = match d_act == |cst|::LOAN_DEAD {
+                    true -> cs.loan_root[i],
+                    _ -> cs.cfg.loan_root[idx]
+                };
+                cs.cfg.loan_field_mask[idx] = cs.cfg.loan_field_mask[idx] | cs.loan_field_mask[i];
+                cs.cfg.loan_high_field[idx] = match d_act == |cst|::LOAN_DEAD {
+                    true -> cs.loan_high_field[i],
+                    _ ->
+                        match i_act == |cst|::LOAN_DEAD || cs.cfg.loan_high_field[idx] == cs.loan_high_field[i] {
+                            true -> cs.cfg.loan_high_field[idx],
+                            _ -> 0
+                        }
+                };
+                cs.cfg.loan_member[idx] = match {
+                    d_act == |cst|::LOAN_DEAD -> cs.loan_member[i],
+                    i_act == |cst|::LOAN_DEAD || (cs.cfg.loan_carrier[idx] == cs.loan_carrier[i] && cs.cfg.loan_member[idx] == cs.loan_member[i]) ->
+                        cs.cfg.loan_member[idx],
+                    _ -> 0
+                };
+                cs.cfg.loan_carrier[idx] = match d_act == |cst|::LOAN_DEAD {
+                    true -> cs.loan_carrier[i],
+                    _ -> cs.cfg.loan_carrier[idx]
+                };
+                cs.cfg.loan_val[idx] = match d_act == |cst|::LOAN_DEAD {
+                    true -> cs.loan_val[i],
+                    _ -> cs.cfg.loan_val[idx]
+                };
+                cs.cfg.loan_parent[idx] = match d_act == |cst|::LOAN_DEAD {
+                    true -> cs.loan_parent[i],
+                    _ -> cs.cfg.loan_parent[idx]
+                };
+                cs.cfg.loan_child_cnt[idx] = match cs.loan_child_cnt[i] > cs.cfg.loan_child_cnt[idx] {
+                    true -> cs.loan_child_cnt[i],
+                    _ -> cs.cfg.loan_child_cnt[idx]
+                };
+                cs.cfg.loan_origin_param[idx] = match d_act == |cst|::LOAN_DEAD {
+                    true -> cs.loan_origin_param[i],
+                    _ -> cs.cfg.loan_origin_param[idx]
+                };
+                merge_l(bl, cs, lc, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_l(
-        bl: u64,
-        cs: @mutable |cst|::CheckState,
-        lc: u64,
-        i: u64
-    )
-        requires bl <= 480, i < 32
-        terminates?
-    {
-        let idx: u64 = bl + i;
-        let ak: u8 = cs.cfg.loan_active_kind[idx];
-        let d_act: u8 = ak & 15;
-        let d_knd: u8 = (ak >> 4) & 15;
-        let i_act: u8 = cs.loan_active[i];
-        let i_knd: u8 = cs.loan_kind[i];
-        let new_act: u8 = match loan_act_prio(i_act) > loan_act_prio(d_act) {
-            true -> i_act,
-            _ -> d_act
-        };
-        let new_knd: u8 = match d_act == |cst|::LOAN_DEAD {
-            true -> i_knd,
-            _ -> d_knd
-        };
-        cs.cfg.loan_active_kind[idx] = (new_act & 15) | ((new_knd & 15) << 4);
-        cs.cfg.loan_root[idx] = match d_act == |cst|::LOAN_DEAD {
-            true -> cs.loan_root[i],
-            _ -> cs.cfg.loan_root[idx]
-        };
-        cs.cfg.loan_field_mask[idx] = cs.cfg.loan_field_mask[idx] | cs.loan_field_mask[i];
-        cs.cfg.loan_high_field[idx] = match d_act == |cst|::LOAN_DEAD {
-            true -> cs.loan_high_field[i],
-            _ ->
-                match i_act == |cst|::LOAN_DEAD || cs.cfg.loan_high_field[idx] == cs.loan_high_field[i] {
-                    true -> cs.cfg.loan_high_field[idx],
-                    _ -> 0
-                }
-        };
-        cs.cfg.loan_member[idx] = match {
-            d_act == |cst|::LOAN_DEAD -> cs.loan_member[i],
-            i_act == |cst|::LOAN_DEAD || (cs.cfg.loan_carrier[idx] == cs.loan_carrier[i] && cs.cfg.loan_member[idx] == cs.loan_member[i]) ->
-                cs.cfg.loan_member[idx],
-            _ -> 0
-        };
-        cs.cfg.loan_carrier[idx] = match d_act == |cst|::LOAN_DEAD {
-            true -> cs.loan_carrier[i],
-            _ -> cs.cfg.loan_carrier[idx]
-        };
-        cs.cfg.loan_val[idx] = match d_act == |cst|::LOAN_DEAD {
-            true -> cs.loan_val[i],
-            _ -> cs.cfg.loan_val[idx]
-        };
-        cs.cfg.loan_parent[idx] = match d_act == |cst|::LOAN_DEAD {
-            true -> cs.loan_parent[i],
-            _ -> cs.cfg.loan_parent[idx]
-        };
-        cs.cfg.loan_child_cnt[idx] = match cs.loan_child_cnt[i] > cs.cfg.loan_child_cnt[idx] {
-            true -> cs.loan_child_cnt[i],
-            _ -> cs.cfg.loan_child_cnt[idx]
-        };
-        cs.cfg.loan_origin_param[idx] = match d_act == |cst|::LOAN_DEAD {
-            true -> cs.loan_origin_param[i],
-            _ -> cs.cfg.loan_origin_param[idx]
-        };
-        transition {
-            _ -> merge_l(bl, cs, lc, i + 1)
         }
     }
 
@@ -2638,25 +2268,29 @@ machine merge_cfg_state(
         max_v: u64,
         i: u64
     )
-        requires bv <= 15360
-        terminates?
+        requires bv <= 15360, i <= 1024
+        terminates by 1024u64 - i
     {
         transition {
-            i <= 1020 && i + 3 <= max_v -> step_v4(ir, bv, cs, max_v, i),
-            i <= max_v && i < 1024 -> step_v(ir, bv, cs, max_v, i),
+            i <= 1020 && i + 3 <= max_v -> {
+                merge_v4(ir, bv, cs, i);
+                merge_v(ir, bv, cs, max_v, i + 4)
+            },
+            i <= max_v && i < 1024 -> {
+                merge_v1(ir, bv, cs, i);
+                merge_v(ir, bv, cs, max_v, i + 1)
+            },
             _ -> {
             }
         }
     }
-    machine step_v4(
+    machine merge_v4(
         ir: @|psi|::TerminalMachine,
         bv: u64,
         cs: @mutable |cst|::CheckState,
-        max_v: u64,
         i: u64
     )
         requires bv <= 15360, i <= 1020
-        terminates?
     {
         let i0: u64 = bv + i;
         let i1: u64 = i0 + 1;
@@ -2710,19 +2344,14 @@ machine merge_cfg_state(
                     }
                 }
         };
-        transition {
-            _ -> merge_v(ir, bv, cs, max_v, i + 4)
-        }
     }
-    machine step_v(
+    machine merge_v1(
         ir: @|psi|::TerminalMachine,
         bv: u64,
         cs: @mutable |cst|::CheckState,
-        max_v: u64,
         i: u64
     )
         requires bv <= 15360, i < 1024
-        terminates?
     {
         let idx: u64 = bv + i;
         let vf: u8 = cs.cfg.val_flags[idx];
@@ -2737,9 +2366,6 @@ machine merge_cfg_state(
                     }
                 }
         };
-        transition {
-            _ -> merge_v(ir, bv, cs, max_v, i + 1)
-        }
     }
     machine merge_known_v(
         ir: @|psi|::TerminalMachine,
@@ -2749,7 +2375,6 @@ machine merge_cfg_state(
         i: u64
     )
         requires idx < 16384, i < 1024
-        terminates?
     {
         let d_ln: u8 = (vf >> 1) & 1;
         let d_hn: u8 = (vf >> 2) & 1;
@@ -2788,7 +2413,6 @@ machine merge_cfg_state(
         m_ff: u8
     )
         requires idx < 16384
-        terminates?
     {
         let d_hlo: bool = d_ln == 1 || ((d_ff & |cst|::FLT_KNOWN_CONST) != 0 && (d_ff & |cst|::FLT_KNOWN_NAN) == 0);
         let i_hlo: bool = i_ln == 1 || ((i_ff & |cst|::FLT_KNOWN_CONST) != 0 && (i_ff & |cst|::FLT_KNOWN_NAN) == 0);
@@ -2841,7 +2465,6 @@ machine merge_cfg_state(
         m_ff: u8
     )
         requires idx < 16384
-        terminates?
     {
         let min_lo: |cint|::SmInt = |cint|::sm_min(|cint|::SmInt { neg: d_ln, mag: d_lm }, |cint|::SmInt { neg: i_ln, mag: i_lm });
         let max_hi: |cint|::SmInt = |cint|::sm_max(|cint|::SmInt { neg: d_hn, mag: d_hm }, |cint|::SmInt { neg: i_hn, mag: i_hm });
@@ -2857,39 +2480,27 @@ machine merge_cfg_state(
         cs: @mutable |cst|::CheckState,
         k: u64
     )
-        requires br <= 480
-        terminates?
+        requires br <= 480, k <= 32
+        terminates by 32u64 - k
     {
         transition k < rcnt && k < 32 {
-            true -> step_r(ir, br, rcnt, cs, k),
+            true -> {
+                let idx: u64 = br + k;
+                let lhs: u64 = cs.cfg.rel_lhs[idx] as u64;
+                let rhs: u64 = cs.cfg.rel_rhs[idx] as u64;
+                let keep: bool = lhs > 0 && rhs > 0 && |crel|::has_rel_lt(ir, cs, lhs, rhs);
+                cs.cfg.rel_lhs[idx] = match keep {
+                    true -> (lhs & 65535) as u16,
+                    _ -> 0
+                };
+                cs.cfg.rel_rhs[idx] = match keep {
+                    true -> (rhs & 65535) as u16,
+                    _ -> 0
+                };
+                merge_r(ir, br, rcnt, cs, k + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_r(
-        ir: @|psi|::TerminalMachine,
-        br: u64,
-        rcnt: u64,
-        cs: @mutable |cst|::CheckState,
-        k: u64
-    )
-        requires br <= 480, k < 32
-        terminates?
-    {
-        let idx: u64 = br + k;
-        let lhs: u64 = cs.cfg.rel_lhs[idx] as u64;
-        let rhs: u64 = cs.cfg.rel_rhs[idx] as u64;
-        let keep: bool = lhs > 0 && rhs > 0 && |crel|::has_rel_lt(ir, cs, lhs, rhs);
-        cs.cfg.rel_lhs[idx] = match keep {
-            true -> (lhs & 65535) as u16,
-            _ -> 0
-        };
-        cs.cfg.rel_rhs[idx] = match keep {
-            true -> (rhs & 65535) as u16,
-            _ -> 0
-        };
-        transition {
-            _ -> merge_r(ir, br, rcnt, cs, k + 1)
         }
     }
 
@@ -2900,90 +2511,60 @@ machine merge_cfg_state(
         cs: @mutable |cst|::CheckState,
         k: u64
     )
-        requires br <= 480
-        terminates?
+        requires br <= 480, k <= 32
+        terminates by 32u64 - k
     {
         transition k < rcnt && k < 32 {
-            true -> step_rle(ir, br, rcnt, cs, k),
+            true -> {
+                let idx: u64 = br + k;
+                let lhs: u64 = cs.cfg.rel_le_lhs[idx] as u64;
+                let rhs: u64 = cs.cfg.rel_le_rhs[idx] as u64;
+                let keep: bool = lhs > 0 && rhs > 0 && |crel|::has_rel_le(ir, cs, lhs, rhs);
+                cs.cfg.rel_le_lhs[idx] = match keep {
+                    true -> (lhs & 65535) as u16,
+                    _ -> 0
+                };
+                cs.cfg.rel_le_rhs[idx] = match keep {
+                    true -> (rhs & 65535) as u16,
+                    _ -> 0
+                };
+                merge_rle(ir, br, rcnt, cs, k + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_rle(
-        ir: @|psi|::TerminalMachine,
-        br: u64,
-        rcnt: u64,
-        cs: @mutable |cst|::CheckState,
-        k: u64
-    )
-        requires br <= 480, k < 32
-        terminates?
-    {
-        let idx: u64 = br + k;
-        let lhs: u64 = cs.cfg.rel_le_lhs[idx] as u64;
-        let rhs: u64 = cs.cfg.rel_le_rhs[idx] as u64;
-        let keep: bool = lhs > 0 && rhs > 0 && |crel|::has_rel_le(ir, cs, lhs, rhs);
-        cs.cfg.rel_le_lhs[idx] = match keep {
-            true -> (lhs & 65535) as u16,
-            _ -> 0
-        };
-        cs.cfg.rel_le_rhs[idx] = match keep {
-            true -> (rhs & 65535) as u16,
-            _ -> 0
-        };
-        transition {
-            _ -> merge_rle(ir, br, rcnt, cs, k + 1)
         }
     }
 }
 
 machine alloc_cfg_slot(
     cs: @mutable |cst|::CheckState
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(cs, 1)
     machine scan(
         cs: @mutable |cst|::CheckState,
         s: u64
     ) -> u64
-        terminates?
+        requires s <= 16
+        terminates by 16u64 - s
     {
         transition s < 16 {
-            true -> check_s(cs, s),
+            true ->
+                match cs.cfg.slot_used[s] == 0 {
+                    true -> {
+                        cs.cfg.slot_used[s] = 1;
+                        s
+                    },
+                    _ -> scan(cs, s + 1)
+                },
             _ -> 0
         }
-    }
-    machine check_s(
-        cs: @mutable |cst|::CheckState,
-        s: u64
-    ) -> u64
-        requires s < 16
-        terminates?
-    {
-        transition cs.cfg.slot_used[s] == 0 {
-            true -> take_s(cs, s),
-            _ -> scan(cs, s + 1)
-        }
-    }
-    machine take_s(
-        cs: @mutable |cst|::CheckState,
-        s: u64
-    ) -> u64
-        requires s < 16
-        terminates?
-    {
-        cs.cfg.slot_used[s] = 1;
-        s
     }
 }
 
 public machine free_cfg_slot(
     cs: @mutable |cst|::CheckState,
     s: u64
-)
-    terminates?
-{
+) {
     transition s > 0 && s < 16 {
         true -> clr_s(cs, s),
         _ -> {
@@ -2994,7 +2575,6 @@ public machine free_cfg_slot(
         s: u64
     )
         requires s < 16
-        terminates?
     {
         cs.cfg.slot_used[s] = 0;
     }
@@ -3006,7 +2586,6 @@ public machine merge_into_block(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires target < 512
-    terminates?
 {
     let s: u64 = cs.cfg.block_slot[target] as u64;
     transition {
@@ -3020,7 +2599,6 @@ public machine merge_into_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires target < 512
-        terminates?
     {
         let ns: u64 = alloc_cfg_slot(cs);
         transition ns > 0 && ns < 16 {
@@ -3035,7 +2613,6 @@ public machine merge_into_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires target < 512, ns < 16
-        terminates?
     {
         cs.cfg.block_slot[target] = ns as u8;
         store_cfg_state(ir, ns, cs);
