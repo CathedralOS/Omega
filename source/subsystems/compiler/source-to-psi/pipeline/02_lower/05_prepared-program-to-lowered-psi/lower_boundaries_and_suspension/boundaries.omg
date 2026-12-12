@@ -1,0 +1,115 @@
+// Stage 05 no-normal external-completion boundary calls.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/boundaries.rs
+// borrowing signature requires_len directly without cloning Signature.
+// BoundaryCompletion kind: 0 = Normal, 1 = External(external_kind)
+public data BoundaryContractRow [copy] {
+    present: bool;
+    completion_kind: u64;
+    external_kind: u64;
+    requires_len: u64;
+    crash_route_count: u64;
+}
+
+public data BoundaryCallArgs [copy] {
+    erased_count: u64;
+    loan_count: u64;
+    scalar_count: u64;
+    structural_count: u64;
+}
+
+// Error codes:
+//   0 = ok
+//   1 = no external completion contract
+//   2 = external completion cannot discard erased actuals
+//   3 = missing retained signature / outcome
+//   4 = external completion declares a crash route
+public data ExternalCompletionEmit [copy] {
+    error_code: u64;
+    edge_id: u64;
+    boundary_id: u64;
+    external_kind: u64;
+    abandoned_loans: u64;
+    requirement_obligations: u64;
+    scalar_args: u64;
+    structural_args: u64;
+}
+
+public machine invoke_boundary_no_normal(
+    boundaries: @[BoundaryContractRow; 8],
+    boundary_id: u64,
+    args: BoundaryCallArgs,
+    next_edge_id: u64
+) -> ExternalCompletionEmit {
+    let empty: ExternalCompletionEmit = ExternalCompletionEmit {
+        error_code: 1u64,
+        edge_id: 0u64,
+        boundary_id: boundary_id,
+        external_kind: 0u64,
+        abandoned_loans: 0u64,
+        requirement_obligations: 0u64,
+        scalar_args: 0u64,
+        structural_args: 0u64
+    };
+    match (boundary_id >= 1u64) && (boundary_id <= 8u64) {
+        false -> empty,
+        true -> {
+            let row: BoundaryContractRow = boundaries[boundary_id - 1u64];
+            match row.present {
+                false ->
+                    ExternalCompletionEmit {
+                        error_code: 3u64,
+                        edge_id: 0u64,
+                        boundary_id: boundary_id,
+                        external_kind: 0u64,
+                        abandoned_loans: 0u64,
+                        requirement_obligations: 0u64,
+                        scalar_args: 0u64,
+                        structural_args: 0u64
+                    },
+                true ->
+                    match row.completion_kind != 1u64 {
+                        true -> empty,
+                        false ->
+                            match args.erased_count != 0u64 {
+                                true ->
+                                    ExternalCompletionEmit {
+                                        error_code: 2u64,
+                                        edge_id: 0u64,
+                                        boundary_id: boundary_id,
+                                        external_kind: 0u64,
+                                        abandoned_loans: 0u64,
+                                        requirement_obligations: 0u64,
+                                        scalar_args: 0u64,
+                                        structural_args: 0u64
+                                    },
+                                false ->
+                                    match row.crash_route_count != 0u64 {
+                                        true ->
+                                            ExternalCompletionEmit {
+                                                error_code: 4u64,
+                                                edge_id: 0u64,
+                                                boundary_id: boundary_id,
+                                                external_kind: 0u64,
+                                                abandoned_loans: 0u64,
+                                                requirement_obligations: 0u64,
+                                                scalar_args: 0u64,
+                                                structural_args: 0u64
+                                            },
+                                        false ->
+                                            ExternalCompletionEmit {
+                                                error_code: 0u64,
+                                                edge_id: next_edge_id,
+                                                boundary_id: boundary_id,
+                                                external_kind: row.external_kind,
+                                                abandoned_loans: args.loan_count,
+                                                requirement_obligations: row.requires_len,
+                                                scalar_args: args.scalar_count,
+                                                structural_args: args.structural_count
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

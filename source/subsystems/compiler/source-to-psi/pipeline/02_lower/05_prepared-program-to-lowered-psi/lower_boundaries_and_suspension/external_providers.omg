@@ -1,0 +1,156 @@
+// Stage 05 external provider candidate publication with empty fast path
+// and hoisted toolchain source identity resolution.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/declare/external_providers.rs
+
+public data ExternalProviderSpec [copy] {
+    requirement_id: u64;
+    has_required_row: bool;
+    has_boundary_header: bool;
+    has_checked_declaration: bool;
+    has_provider_owner: bool;
+    provider_identity: u64;
+}
+
+// Error codes:
+//   0 = ok
+//   1 = module already has external_providers (cannot overwrite)
+//   2 = missing requirement row / boundary header / declaration
+//   3 = missing typed_source or toolchain_source_identities for provider owner
+public data PublishProvidersResult [copy] {
+    error_code: u64;
+    candidate_count: u64;
+    identity_table_rebuilds: u64;
+    toolchain_source_lookups: u64;
+}
+
+machine publish_rows_loop(
+    rows: @[ExternalProviderSpec; 4],
+    row_count: u64,
+    has_typed_source: bool,
+    has_toolchain_sources: bool,
+    idx: u64,
+    toolchain_loaded: @mutable bool,
+    toolchain_lookups: @mutable u64,
+    published: @mutable u64
+) -> u64
+    terminates?
+{
+    match (idx < row_count) && (idx < 4u64) {
+        false -> 0u64,
+        true -> {
+            let row: ExternalProviderSpec = rows[idx];
+            match (!row.has_required_row) || (!row.has_boundary_header) || (!row.has_checked_declaration) {
+                true -> 2u64,
+                false -> {
+                    mutable owner_err: u64 = 0u64;
+                    match row.has_provider_owner {
+                        true -> {
+                            match !has_typed_source {
+                                true -> {
+                                    owner_err = 3u64;
+                                },
+                                false -> {
+                                    match !$toolchain_loaded {
+                                        true -> {
+                                            match $toolchain_lookups < 1000u64 {
+                                                true -> {
+                                                    $toolchain_lookups = $toolchain_lookups + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            match !has_toolchain_sources {
+                                                true -> {
+                                                    owner_err = 3u64;
+                                                },
+                                                false -> {
+                                                    $toolchain_loaded = true;
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    match owner_err != 0u64 {
+                        true -> owner_err,
+                        false -> {
+                            match $published < 1000u64 {
+                                true -> {
+                                    $published = $published + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            publish_rows_loop(
+                                rows,
+                                row_count,
+                                has_typed_source,
+                                has_toolchain_sources,
+                                idx + 1u64,
+                                toolchain_loaded,
+                                toolchain_lookups,
+                                published
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_external_providers(
+    existing_external_providers: u64,
+    rows: @[ExternalProviderSpec; 4],
+    row_count: u64,
+    has_typed_source: bool,
+    has_toolchain_sources: bool
+) -> PublishProvidersResult
+    terminates?
+{
+    match existing_external_providers != 0u64 {
+        true -> PublishProvidersResult {
+                error_code: 1u64,
+                candidate_count: 0u64,
+                identity_table_rebuilds: 0u64,
+                toolchain_source_lookups: 0u64
+            },
+        false ->
+            // Fast path: when self.rows is empty, skip into_builder() / build() round-trip completely!
+            match row_count == 0u64 {
+                true -> PublishProvidersResult {
+                        error_code: 0u64,
+                        candidate_count: 0u64,
+                        identity_table_rebuilds: 0u64,
+                        toolchain_source_lookups: 0u64
+                    },
+                false -> {
+                    mutable toolchain_loaded: bool = false;
+                    mutable toolchain_lookups: u64 = 0u64;
+                    mutable published: u64 = 0u64;
+                    let err: u64 = publish_rows_loop(
+                        rows,
+                        row_count,
+                        has_typed_source,
+                        has_toolchain_sources,
+                        0u64,
+                        @mutable toolchain_loaded,
+                        @mutable toolchain_lookups,
+                        @mutable published
+                    );
+                    PublishProvidersResult {
+                        error_code: err,
+                        candidate_count: published,
+                        identity_table_rebuilds: 2u64,
+                        toolchain_source_lookups: toolchain_lookups
+                    }
+                }
+            }
+    }
+}

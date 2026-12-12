@@ -1,0 +1,195 @@
+use boundaries.omg as bnd;
+use suspension.omg as susp;
+use external_providers.omg as ext;
+
+public trait Stage05LowerBoundariesAndSuspensionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_invoke_boundary_no_normal_validation_and_emission()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|bnd|::BoundaryContractRow; 8];
+    rows[0u64] = |bnd|::BoundaryContractRow {
+        present: true,
+        completion_kind: 1u64,
+        external_kind: 7u64,
+        requires_len: 3u64,
+        crash_route_count: 0u64
+    };
+    rows[1u64] = |bnd|::BoundaryContractRow {
+        present: true,
+        completion_kind: 0u64,
+        external_kind: 0u64,
+        requires_len: 1u64,
+        crash_route_count: 0u64
+    };
+    rows[2u64] = |bnd|::BoundaryContractRow {
+        present: true,
+        completion_kind: 1u64,
+        external_kind: 7u64,
+        requires_len: 1u64,
+        crash_route_count: 2u64
+    };
+
+    let ok_args: |bnd|::BoundaryCallArgs = |bnd|::BoundaryCallArgs {
+        erased_count: 0u64,
+        loan_count: 2u64,
+        scalar_count: 4u64,
+        structural_count: 1u64
+    };
+    let emit: |bnd|::ExternalCompletionEmit = |bnd|::invoke_boundary_no_normal(@rows, 1u64, ok_args, 55u64);
+    assert_true((emit.error_code == 0u64) && (emit.edge_id == 55u64) && (emit.external_kind == 7u64));
+    assert_true((emit.abandoned_loans == 2u64) && (emit.requirement_obligations == 3u64) && (emit.scalar_args == 4u64) && (emit.structural_args == 1u64));
+
+    // Normal completion rejected (err=1), erased actuals rejected (err=2), crash route rejected (err=4), absent rejected (err=3).
+    assert_true(|bnd|::invoke_boundary_no_normal(@rows, 2u64, ok_args, 56u64).error_code == 1u64);
+    let erased_args: |bnd|::BoundaryCallArgs = |bnd|::BoundaryCallArgs {
+        erased_count: 1u64,
+        loan_count: 0u64,
+        scalar_count: 0u64,
+        structural_count: 0u64
+    };
+    assert_true(|bnd|::invoke_boundary_no_normal(@rows, 1u64, erased_args, 57u64).error_code == 2u64);
+    assert_true(|bnd|::invoke_boundary_no_normal(@rows, 3u64, ok_args, 58u64).error_code == 4u64);
+    assert_true(|bnd|::invoke_boundary_no_normal(@rows, 4u64, ok_args, 59u64).error_code == 3u64);
+}
+
+public machine test_publish_crossings_single_pass_lazy_callable_values()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Direct non-suspending ops -> 0 crossings AND callable_values never computed.
+    mutable machines: [|susp|::MachineOps; 4];
+    mutable ops0: [|susp|::OpSpec; 4];
+    ops0[0u64] = |susp|::OpSpec {
+        operation_id: 10u64,
+        is_callable_invocation: false,
+        direct_may_suspend: false,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[0u64] = |susp|::MachineOps { machine_id: 1u64, op_count: 1u64, ops: ops0 };
+    let r0: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines, 1u64);
+    assert_true((r0.crossing_count == 0u64) && (!r0.callable_values_computed) && (!r0.sorted_plans));
+
+    // Single suspending callable invocation -> computes callable_values lazily, 1 crossing, skips sort (len == 1).
+    machines[0u64].ops[0u64] = |susp|::OpSpec {
+        operation_id: 25u64,
+        is_callable_invocation: true,
+        direct_may_suspend: false,
+        callable_may_suspend: true,
+        assigned_crossing: 0u64
+    };
+    let r1: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines, 1u64);
+    assert_true((r1.crossing_count == 1u64) && r1.callable_values_computed && (r1.frontier_builds == 1u64) && (!r1.sorted_plans));
+    assert_true((r1.plan_ops[0u64] == 25u64) && (r1.plan_crossings[0u64] == 1u64) && (machines[0u64].ops[0u64].assigned_crossing == 1u64));
+}
+
+public machine test_publish_crossings_chunking_and_length_gated_sort()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machine 0 has 2 suspending ops (op_id 30, 12); Machine 1 has 1 suspending op (op_id 20).
+    // Expects 2 frontier_builds (one per machine chunk!), sorted plans by (operation_id, crossing_id) = [12, 20, 30].
+    mutable machines: [|susp|::MachineOps; 4];
+    mutable ops0: [|susp|::OpSpec; 4];
+    ops0[0u64] = |susp|::OpSpec {
+        operation_id: 30u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops0[1u64] = |susp|::OpSpec {
+        operation_id: 12u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[0u64] = |susp|::MachineOps { machine_id: 1u64, op_count: 2u64, ops: ops0 };
+    mutable ops1: [|susp|::OpSpec; 4];
+    ops1[0u64] = |susp|::OpSpec {
+        operation_id: 20u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[1u64] = |susp|::MachineOps { machine_id: 2u64, op_count: 1u64, ops: ops1 };
+
+    let res: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines, 2u64);
+    assert_true((res.crossing_count == 3u64) && (!res.callable_values_computed) && (res.frontier_builds == 2u64) && res.sorted_plans);
+    assert_true((res.plan_ops[0u64] == 12u64) && (res.plan_crossings[0u64] == 2u64));
+    assert_true((res.plan_ops[1u64] == 20u64) && (res.plan_crossings[1u64] == 3u64));
+    assert_true((res.plan_ops[2u64] == 30u64) && (res.plan_crossings[2u64] == 1u64));
+}
+
+public machine test_external_providers_empty_fast_path_and_hoisted_sources()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|ext|::ExternalProviderSpec; 4];
+    // Existing providers rejected (err=1) even when rows is empty.
+    let overwrite: |ext|::PublishProvidersResult = |ext|::publish_external_providers(1u64, @rows, 0u64, true, true);
+    assert_true((overwrite.error_code == 1u64) && (overwrite.identity_table_rebuilds == 0u64));
+
+    // Empty rows fast path: 0 identity_table_rebuilds!
+    let empty_ok: |ext|::PublishProvidersResult = |ext|::publish_external_providers(0u64, @rows, 0u64, true, true);
+    assert_true((empty_ok.error_code == 0u64) && (empty_ok.candidate_count == 0u64) && (empty_ok.identity_table_rebuilds == 0u64));
+
+    // 3 provider rows with provider_owner: toolchain_source_identities looked up ONCE (hoisted!).
+    rows[0u64] = |ext|::ExternalProviderSpec {
+        requirement_id: 1u64,
+        has_required_row: true,
+        has_boundary_header: true,
+        has_checked_declaration: true,
+        has_provider_owner: true,
+        provider_identity: 10u64
+    };
+    rows[1u64] = |ext|::ExternalProviderSpec {
+        requirement_id: 2u64,
+        has_required_row: true,
+        has_boundary_header: true,
+        has_checked_declaration: true,
+        has_provider_owner: true,
+        provider_identity: 20u64
+    };
+    rows[2u64] = |ext|::ExternalProviderSpec {
+        requirement_id: 3u64,
+        has_required_row: true,
+        has_boundary_header: true,
+        has_checked_declaration: true,
+        has_provider_owner: false,
+        provider_identity: 0u64
+    };
+    let hoisted: |ext|::PublishProvidersResult = |ext|::publish_external_providers(0u64, @rows, 3u64, true, true);
+    assert_true((hoisted.error_code == 0u64) && (hoisted.candidate_count == 3u64) && (hoisted.toolchain_source_lookups == 1u64));
+
+    // Missing toolchain sources returns err=3.
+    let no_tc: |ext|::PublishProvidersResult = |ext|::publish_external_providers(0u64, @rows, 1u64, true, false);
+    assert_true(no_tc.error_code == 3u64);
+}
