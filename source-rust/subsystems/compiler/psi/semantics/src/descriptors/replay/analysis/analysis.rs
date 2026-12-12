@@ -271,7 +271,10 @@ impl<'a> DescriptorAnalysis<'a> {
         types: &'a [StructuralTypeDeclaration],
         machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
     ) -> Self {
-        let mut analysis = Self::new(types, machines);
+        // A callee can lend a record whose inline array backs a later
+        // returned slice. Replay both kinds of loan so that projecting
+        // through the reference reaches the original storage.
+        let mut analysis = Self::with_borrowed_storage_slots(types, machines);
         analysis.replay.follows_current_returns = true;
         analysis
     }

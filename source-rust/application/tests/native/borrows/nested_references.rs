@@ -3,6 +3,54 @@
 use super::{Program, READ, UPGRADE};
 
 #[test]
+fn a_view_returned_through_a_selected_row_keeps_its_backing() {
+    let program = Program::new(
+        r#"
+public data Name { bytes: [u8; 4]; length: u64; }
+public data Row { tag: u64; name: Name; }
+public data Table { rows: [Row; 2]; }
+
+machine row(table: @Table, index: u64) -> @Row {
+    transition index < 2 {
+        true -> (@table.rows[index]),
+        false -> (@table.rows[0])
+    }
+}
+
+machine as_bytes(name: @Name) -> @[u8] {
+    transition name.length <= 4 {
+        true -> (@name.bytes[0..name.length]),
+        false -> (@name.bytes[0..4])
+    }
+}
+
+machine label(table: @Table, index: u64) -> @[u8] {
+    let selected: @Row = row(table, index);
+    as_bytes(@selected.name)
+}
+
+machine main() crashes? Trap {
+    mutable table: Table;
+    table.rows[0].name.bytes[0] = 37;
+    table.rows[0].name.length = 1;
+    table.rows[1].name.bytes[0] = 71;
+    table.rows[1].name.bytes[1] = 29;
+    table.rows[1].name.length = 2;
+    let first: @[u8] = label(@table, 9);
+    let second: @[u8] = label(@table, 1);
+    transition first.length == 1 && first[0] == 37
+        && second.length == 2 && second[0] == 71 && second[1] == 29 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#,
+        &[],
+    );
+    program.assert_psi_returns();
+    program.assert_native_returns();
+}
+
+#[test]
 fn copying_through_incoming_references_selects_each_named_field() {
     let program = Program::new(
         r#"
