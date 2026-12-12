@@ -83,10 +83,8 @@ fn field_list(
     if fields.len() > capacity {
         return Err("layout exceeds the core Schema's complete field capacity".into());
     }
-    let mut values = fields
-        .iter()
-        .map(|entry| field(Some(entry)))
-        .collect::<Vec<_>>();
+    let mut values = Vec::with_capacity(capacity);
+    values.extend(fields.iter().map(|entry| field(Some(entry))));
     values.resize(capacity, placeholder.clone());
     Ok(Value::Array(values))
 }
@@ -95,7 +93,8 @@ fn retirements(numbers: &[u64], capacity: usize) -> Result<Value, String> {
     if numbers.len() > capacity {
         return Err("layout exceeds the core Schema's complete retirement capacity".into());
     }
-    let mut values = numbers.iter().copied().map(count).collect::<Vec<_>>();
+    let mut values = Vec::with_capacity(capacity);
+    values.extend(numbers.iter().copied().map(count));
     values.resize(capacity, count(0));
     Ok(Value::Array(values))
 }
@@ -135,12 +134,13 @@ pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
         return Err("layout exceeds the core Schema's complete case capacity".into());
     }
     let placeholder = field(None);
-    let mut cases = schema
-        .cases
-        .iter()
-        .map(|case| case_argument(Some(case), &placeholder))
-        .collect::<Result<Vec<_>, _>>()?;
-    cases.resize(CASE_CAPACITY, case_argument(None, &placeholder)?);
+    let mut cases = Vec::with_capacity(CASE_CAPACITY);
+    for case in &schema.cases {
+        cases.push(case_argument(Some(case), &placeholder)?);
+    }
+    if cases.len() < CASE_CAPACITY {
+        cases.resize(CASE_CAPACITY, case_argument(None, &placeholder)?);
+    }
     let field_retirements = if !schema.fields.is_empty() || schema.cases.is_empty() {
         schema.retired.as_slice()
     } else {

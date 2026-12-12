@@ -1,0 +1,350 @@
+use schema.omg as s;
+
+public trait CompileTimeFixedLayoutsSchemaTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_checked_schema_record_and_inactive_tails()
+    satisfies CompileTimeFixedLayoutsSchemaTests::run
+    crashes? Trap
+{
+    let high_id: u64 = 18446744073709551615u64;
+    let fields_in: [|s|::InputSchemaField; 2] = [
+        |s|::InputSchemaField {
+            key: 11u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            has_identity: true,
+            identity: high_id,
+            kind: |s|::FIELD_KIND_NESTED,
+            layout_source: |s|::LAYOUT_SOURCE_EXPLICIT
+        },
+        |s|::InputSchemaField {
+            key: 22u64,
+            byte_size: 4u64,
+            byte_alignment: 4u64,
+            has_identity: false,
+            identity: 999u64,
+            kind: |s|::FIELD_KIND_REPEATED,
+            layout_source: |s|::LAYOUT_SOURCE_SCALAR
+        }
+    ];
+    let cases_in: [|s|::InputSchemaCase; 0] = [];
+    let case_pf_in: [|s|::InputSchemaField; 0] = [];
+    let case_ret_in: [u64; 0] = [];
+    let top_retired: [u64; 2] = [7u64, 9u64];
+
+    mutable out_fields: [|s|::CheckedSchemaField; 64];
+    mutable out_field_ret: [u64; 64];
+    out_field_ret[2u64] = 99u64;
+    mutable out_case_headers: [|s|::CheckedSchemaCaseHeader; 32];
+    mutable out_case_pf: [|s|::CheckedSchemaField; 1024];
+    mutable out_case_ret: [u64; 1024];
+    out_case_ret[0u64] = 77u64;
+    mutable out_top_case_ret: [u64; 32];
+    out_top_case_ret[0u64] = 88u64;
+
+    let res: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @fields_in[..],
+        @cases_in[..],
+        @case_pf_in[..],
+        @case_ret_in[..],
+        @top_retired[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(res.status == |s|::SCHEMA_OK);
+    require_true(res.field_count == 2u64);
+    require_true(res.retired_field_identity_count == 2u64);
+    require_true(res.case_count == 0u64);
+    require_true(res.retired_case_identity_count == 0u64);
+
+    // Active field 0: u64::MAX identity bitcasts to -1i64 while preserving has_identity/identity.
+    require_true(out_fields[0u64].key == 11u64);
+    require_true(out_fields[0u64].size == 8u64);
+    require_true(out_fields[0u64].align == 8u64);
+    require_true(out_fields[0u64].has_identity);
+    require_true(out_fields[0u64].identity == high_id);
+    require_true(out_fields[0u64].number == -1i64);
+    require_true(out_fields[0u64].kind == |s|::FIELD_KIND_NESTED);
+    require_true(out_fields[0u64].layout_source == |s|::LAYOUT_SOURCE_EXPLICIT);
+
+    // Active field 1: no identity -> number == -1i64, identity == 0.
+    require_true(out_fields[1u64].key == 22u64);
+    require_true(!out_fields[1u64].has_identity);
+    require_true(out_fields[1u64].identity == 0u64);
+    require_true(out_fields[1u64].number == -1i64);
+    require_true(out_fields[1u64].kind == |s|::FIELD_KIND_REPEATED);
+    require_true(out_fields[1u64].layout_source == |s|::LAYOUT_SOURCE_SCALAR);
+
+    // Inactive field tail has alignment 1, size 0, number -1.
+    require_true(out_fields[2u64].key == 0u64);
+    require_true(out_fields[2u64].size == 0u64);
+    require_true(out_fields[2u64].align == 1u64);
+    require_true(out_fields[2u64].number == -1i64);
+    require_true(out_fields[63u64].align == 1u64);
+
+    // Top-level retirements routed to field_retirements only; tails zeroed.
+    require_true(out_field_ret[0u64] == 7u64);
+    require_true(out_field_ret[1u64] == 9u64);
+    require_true(out_field_ret[2u64] == 0u64);
+    require_true(out_top_case_ret[0u64] == 0u64);
+    require_true(out_case_ret[0u64] == 0u64);
+}
+
+public machine test_checked_schema_sum_mixed_and_capacity_errors()
+    satisfies CompileTimeFixedLayoutsSchemaTests::run
+    crashes? Trap
+{
+    let fields_empty: [|s|::InputSchemaField; 0] = [];
+    let fields_one: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 1u64, byte_size: 4u64, byte_alignment: 4u64, has_identity: true, identity: 42u64, kind: |s|::FIELD_KIND_SCALAR, layout_source: |s|::LAYOUT_SOURCE_DEFAULT }];
+    let case_pf_in: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 101u64, byte_size: 2u64, byte_alignment: 2u64, has_identity: true, identity: 5u64, kind: |s|::FIELD_KIND_SCALAR, layout_source: |s|::LAYOUT_SOURCE_SCALAR }];
+    let case_ret_in: [u64; 1] = [13u64];
+    let cases_in: [|s|::InputSchemaCase; 1] = [|s|::InputSchemaCase { key: 300u64, has_identity: true, identity: 3u64, fields_start: 0u64, fields_len: 1u64, retired_start: 0u64, retired_len: 1u64 }];
+    let top_retired: [u64; 1] = [55u64];
+
+    mutable out_fields: [|s|::CheckedSchemaField; 64];
+    mutable out_field_ret: [u64; 64];
+    mutable out_case_headers: [|s|::CheckedSchemaCaseHeader; 32];
+    mutable out_case_pf: [|s|::CheckedSchemaField; 1024];
+    mutable out_case_ret: [u64; 1024];
+    mutable out_top_case_ret: [u64; 32];
+
+    // Pure sum: top-level retirement goes ONLY to case_retirements.
+    let sum_res: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @fields_empty[..],
+        @cases_in[..],
+        @case_pf_in[..],
+        @case_ret_in[..],
+        @top_retired[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(sum_res.status == |s|::SCHEMA_OK);
+    require_true(sum_res.retired_field_identity_count == 0u64);
+    require_true(sum_res.case_count == 1u64);
+    require_true(sum_res.retired_case_identity_count == 1u64);
+    require_true(out_field_ret[0u64] == 0u64);
+    require_true(out_top_case_ret[0u64] == 55u64);
+    require_true(out_case_headers[0u64].key == 300u64);
+    require_true(out_case_headers[0u64].payload_field_count == 1u64);
+    require_true(out_case_headers[0u64].retired_payload_identity_count == 1u64);
+    require_true(out_case_pf[0u64].key == 101u64);
+    require_true(out_case_pf[0u64].number == 5i64);
+    require_true(out_case_pf[1u64].align == 1u64);
+    require_true(out_case_ret[0u64] == 13u64);
+    require_true(out_case_ret[1u64] == 0u64);
+
+    // Mixed record+sum: top-level retirement goes to BOTH field and case retirements.
+    let mixed_res: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @fields_one[..],
+        @cases_in[..],
+        @case_pf_in[..],
+        @case_ret_in[..],
+        @top_retired[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(mixed_res.status == |s|::SCHEMA_OK);
+    require_true(mixed_res.field_count == 1u64);
+    require_true(mixed_res.retired_field_identity_count == 1u64);
+    require_true(mixed_res.retired_case_identity_count == 1u64);
+    require_true(out_fields[0u64].number == 42i64);
+    require_true(out_field_ret[0u64] == 55u64);
+    require_true(out_top_case_ret[0u64] == 55u64);
+
+    // Exceeding CASE_CAPACITY (33 cases) is refused.
+    mutable too_many_cases: [|s|::InputSchemaCase; 33];
+    let cap_res: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @fields_empty[..],
+        @too_many_cases[..],
+        @case_pf_in[..],
+        @case_ret_in[..],
+        @top_retired[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(cap_res.status == |s|::SCHEMA_ERR_CASE_CAPACITY);
+
+    // Exceeding case payload capacity (> 32) is refused.
+    let bad_case: [|s|::InputSchemaCase; 1] = [|s|::InputSchemaCase { key: 1u64, has_identity: false, identity: 0u64, fields_start: 0u64, fields_len: 33u64, retired_start: 0u64, retired_len: 0u64 }];
+    let pf_cap_res: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @fields_empty[..],
+        @bad_case[..],
+        @case_pf_in[..],
+        @case_ret_in[..],
+        @top_retired[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(pf_cap_res.status == |s|::SCHEMA_ERR_CASE_PAYLOAD_CAPACITY);
+}
+
+public machine test_recast_storage_traversal_and_cycles()
+    satisfies CompileTimeFixedLayoutsSchemaTests::run
+    crashes? Trap
+{
+    // Graph:
+    // 0: constrained wrapper -> canonical_id = 1
+    // 1: Named/Generic with members [0..3]: member0(non-erased -> 2), member1(erased -> 4), member2(non-erased -> 5)
+    // 2: LayoutStorage(plannable=true, storage_id=100, semantic=3)
+    // 3: FixedArray(elem=0)  <-- cycles back to 0 -> 1!
+    // 4: LayoutStorage(plannable=true, storage_id=999, semantic=6) <-- unreachable because member1 is erased
+    // 5: LayoutStorage(plannable=false, storage_id=888, semantic=6) <-- skipped because unplannable
+    // 6: LayoutStorage(plannable=true, storage_id=777, semantic=7) <-- unreachable
+    // 7: Other (scalar)
+    let nodes: [|s|::TypeRefNode; 8] = [
+        |s|::TypeRefNode {
+            canonical_id: 1u64,
+            arena_index: 0u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_OTHER,
+            can_plan_storage: false,
+            storage_id: 0u64,
+            semantic_or_elem_ref: 0u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 1u64,
+            arena_index: 1u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_NAMED_OR_GENERIC,
+            can_plan_storage: false,
+            storage_id: 0u64,
+            semantic_or_elem_ref: 0u64,
+            has_closed_data: true,
+            members_start: 0u64,
+            members_len: 3u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 2u64,
+            arena_index: 2u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_LAYOUT_STORAGE,
+            can_plan_storage: true,
+            storage_id: 100u64,
+            semantic_or_elem_ref: 3u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 3u64,
+            arena_index: 3u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_FIXED_ARRAY,
+            can_plan_storage: false,
+            storage_id: 0u64,
+            semantic_or_elem_ref: 0u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 4u64,
+            arena_index: 4u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_LAYOUT_STORAGE,
+            can_plan_storage: true,
+            storage_id: 999u64,
+            semantic_or_elem_ref: 6u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 5u64,
+            arena_index: 5u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_LAYOUT_STORAGE,
+            can_plan_storage: false,
+            storage_id: 888u64,
+            semantic_or_elem_ref: 6u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 6u64,
+            arena_index: 6u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_LAYOUT_STORAGE,
+            can_plan_storage: true,
+            storage_id: 777u64,
+            semantic_or_elem_ref: 7u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |s|::TypeRefNode {
+            canonical_id: 7u64,
+            arena_index: 7u32,
+            generation: 1u32,
+            kind: |s|::TYPE_REF_OTHER,
+            can_plan_storage: false,
+            storage_id: 0u64,
+            semantic_or_elem_ref: 0u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        }
+    ];
+    let members: [|s|::DataMemberRef; 3] = [
+        |s|::DataMemberRef { is_erased: false, type_ref: 2u64 },
+        |s|::DataMemberRef { is_erased: true, type_ref: 4u64 },
+        |s|::DataMemberRef { is_erased: false, type_ref: 5u64 }
+    ];
+    mutable pending: [u64; 16];
+    mutable visited: [|s|::VisitedTypeKey; 16];
+    mutable out_ids: [u64; 8];
+
+    let out: |s|::RecastStorageOutcome = |s|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_ids[..]
+    );
+    require_true(out.ok);
+    require_true(out.count == 1u64);
+    require_true(out_ids[0u64] == 100u64);
+}

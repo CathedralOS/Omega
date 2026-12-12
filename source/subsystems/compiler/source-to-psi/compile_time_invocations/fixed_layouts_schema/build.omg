@@ -1,0 +1,8 @@
+use schema_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_fixed_layouts_schema" };
+    _ = builder.tests.group::<|test|::CompileTimeFixedLayoutsSchemaTests::run>();
+}
