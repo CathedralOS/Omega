@@ -143,3 +143,97 @@ public machine test_callable_interner_and_schema_headers()
     require_true(buf[7u64] == |cii|::PARAM_KIND_CONST && buf[8u64] == |cii|::MULT_AFFINE);
     require_true(buf[10u64] == 2u8 && buf[11u64] == 1u8 && buf[12u64] == 0u8 && buf[13u64] == 0u8);
 }
+
+public machine test_flat_open_addressed_slot_index_probing_and_collisions()
+    satisfies ConstraintAndCallableIdentitiesTests::run
+    crashes? Trap
+{
+    let empty_rec: |cii|::CallableSlotRow = |cii|::CallableSlotRow {
+        path_id: 0u32,
+        params_id: 0u32,
+        dispatch_id: 0u32,
+        text_rendered: false
+    };
+    let empty_bucket: |cii|::SlotBucket = |cii|::SlotBucket { hash: 0u64, slot: |cii|::EMPTY_SLOT };
+    mutable records: [|cii|::CallableSlotRow; 4] = [empty_rec, empty_rec, empty_rec, empty_rec];
+    mutable buckets: [|cii|::SlotBucket; 8] = [
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket
+    ];
+    |cii|::slot_index_clear(@mutable buckets[..]);
+
+    // Positive: miss inserts and caches; repeat lookup hits without growing len.
+    let i1: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed(@mutable records[..], 0u64, @mutable buckets[..], 10u32, 20u32, 30u32);
+    require_true(i1.id == 1u32 && i1.new_len == 1u64 && !i1.cache_hit);
+
+    let i2: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed(@mutable records[..], i1.new_len, @mutable buckets[..], 10u32, 20u32, 30u32);
+    require_true(i2.id == 1u32 && i2.new_len == 1u64 && i2.cache_hit);
+
+    let i3: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed(@mutable records[..], i2.new_len, @mutable buckets[..], 10u32, 21u32, 30u32);
+    require_true(i3.id == 2u32 && i3.new_len == 2u64 && !i3.cache_hit);
+
+    let hit: |cii|::SlotProbe = |cii|::slot_index_probe(@records[..], i3.new_len, @buckets[..], 10u32, 21u32, 30u32);
+    require_true(hit.found && hit.pos == 1u64);
+
+    let miss: |cii|::SlotProbe = |cii|::slot_index_probe(@records[..], i3.new_len, @buckets[..], 99u32, 21u32, 30u32);
+    require_true(!miss.found && miss.pos < 8u64);
+
+    // Collision + wrap-around probing + full-table negative case on 2-bucket index.
+    mutable small_records: [|cii|::CallableSlotRow; 3] = [empty_rec, empty_rec, empty_rec];
+    mutable small_buckets: [|cii|::SlotBucket; 2] = [empty_bucket, empty_bucket];
+    |cii|::slot_index_clear(@mutable small_buckets[..]);
+
+    let c1: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed_with_hash(
+        @mutable small_records[..],
+        0u64,
+        @mutable small_buckets[..],
+        1u32,
+        2u32,
+        3u32,
+        7u64
+    );
+    require_true(c1.id == 1u32 && c1.new_len == 1u64 && !c1.cache_hit);
+
+    let c2: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed_with_hash(
+        @mutable small_records[..],
+        c1.new_len,
+        @mutable small_buckets[..],
+        4u32,
+        5u32,
+        6u32,
+        7u64
+    );
+    require_true(c2.id == 2u32 && c2.new_len == 2u64 && !c2.cache_hit);
+
+    let c2_hit: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed_with_hash(
+        @mutable small_records[..],
+        c2.new_len,
+        @mutable small_buckets[..],
+        4u32,
+        5u32,
+        6u32,
+        7u64
+    );
+    require_true(c2_hit.id == 2u32 && c2_hit.new_len == 2u64 && c2_hit.cache_hit);
+
+    // Negative: table full, absent key cannot be inserted and returns INVALID_CALLABLE_ID.
+    let full_probe: |cii|::SlotProbe = |cii|::slot_index_probe_with_hash(@small_records[..], c2.new_len, @small_buckets[..], 9u32, 9u32, 9u32, 7u64);
+    require_true(!full_probe.found && full_probe.pos == 2u64);
+
+    let full_res: |cii|::InternCallableResult = |cii|::intern_callable_record_indexed_with_hash(
+        @mutable small_records[..],
+        c2.new_len,
+        @mutable small_buckets[..],
+        9u32,
+        9u32,
+        9u32,
+        7u64
+    );
+    require_true(full_res.id == |cii|::INVALID_CALLABLE_ID && full_res.new_len == 2u64 && !full_res.cache_hit);
+}
