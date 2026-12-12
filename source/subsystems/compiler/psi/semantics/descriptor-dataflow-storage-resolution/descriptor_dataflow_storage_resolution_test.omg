@@ -134,65 +134,43 @@ public machine test_read_slot_paths_and_root_aliasing()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    // Direct slot hit
-    let hit: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
-        ends_with_unknown_contents: false,
-        path_is_empty: false,
-        is_borrowed_arrival: false,
-        is_descriptor_root: false,
-        is_slot_root: false,
-        is_direct_storage: true,
-        has_referent_carrier: false,
-        has_slot_entry: true,
-        slot_value_is_some: true,
-        external_pointee: false,
-        tracks_references: true,
-        path_contains_referent: false,
-        endpoint_is_slot: false,
-        is_access_origins: false,
-        has_unknown_ancestor: false
-    };
-    assert_true(|rsb|::classify_read_slot_path(hit) == 3u64);
+    mutable input: |rsb|::ReadSlotInput;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::RootProjection);
+    input.has_unknown_ancestor = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.entry = |rsb|::SlotEntry::Known;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ExactSlot);
+    input.entry = |rsb|::SlotEntry::Unknown;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.external_pointee = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::RootProjection);
 
-    // Unknown ancestor blocks root projection when !external_pointee
-    let unknown_ancestor: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
-        ends_with_unknown_contents: false,
-        path_is_empty: false,
-        is_borrowed_arrival: false,
-        is_descriptor_root: false,
-        is_slot_root: false,
-        is_direct_storage: true,
-        has_referent_carrier: false,
-        has_slot_entry: false,
-        slot_value_is_some: false,
-        external_pointee: false,
-        tracks_references: true,
-        path_contains_referent: false,
-        endpoint_is_slot: false,
-        is_access_origins: false,
-        has_unknown_ancestor: true
-    };
-    assert_true(|rsb|::classify_read_slot_path(unknown_ancestor) == 6u64);
+    input.mode = |rsb|::SlotReadMode::AccessOrigins;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.entry = |rsb|::SlotEntry::Missing;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::AccessPrefix);
 
-    // Borrowed arrival non-descriptor non-slot uses arrival_backing
-    let arrival: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
-        ends_with_unknown_contents: false,
-        path_is_empty: true,
-        is_borrowed_arrival: true,
-        is_descriptor_root: false,
-        is_slot_root: false,
-        is_direct_storage: false,
-        has_referent_carrier: false,
-        has_slot_entry: false,
-        slot_value_is_some: false,
-        external_pointee: false,
-        tracks_references: false,
-        path_contains_referent: false,
-        endpoint_is_slot: false,
-        is_access_origins: false,
-        has_unknown_ancestor: false
-    };
-    assert_true(|rsb|::classify_read_slot_path(arrival) == 1u64);
+    input.mode = |rsb|::SlotReadMode::FollowReferences;
+    input.path_contains_referent = true;
+    input.endpoint_is_slot = true;
+    input.entry = |rsb|::SlotEntry::Unknown;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ReferentContents);
+    input.external_pointee = false;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.entry = |rsb|::SlotEntry::Missing;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ReferentContents);
+
+    input.path_contains_referent = false;
+    input.path_is_empty = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.is_borrowed_arrival = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ArrivalBacking);
+    input.is_slot_root = true;
+    input.has_referent_carrier = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ReferentCarrier);
+    input.path_is_empty = false;
+    input.ends_with_unknown_contents = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::UnknownContents);
 
     // A borrowed non-descriptor arrival aliases its backing.
     let borrowed: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, false);

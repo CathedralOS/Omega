@@ -2,64 +2,108 @@
 // origin partitioning, and `resolve_storage_branch` root-aliasing rules from
 // `descriptors/dataflow/engine/storage_resolution.rs`.
 
+public data SlotEntry [copy] {
+    case Missing;
+    case Unknown;
+    case Known;
+}
+
+public data SlotReadMode [copy] {
+    case Project;
+    case FollowReferences;
+    case AccessOrigins;
+}
+
 public data ReadSlotInput [copy] {
     ends_with_unknown_contents: bool;
     path_is_empty: bool;
     is_borrowed_arrival: bool;
     is_descriptor_root: bool;
     is_slot_root: bool;
-    is_direct_storage: bool;
     has_referent_carrier: bool;
-    has_slot_entry: bool;
-    slot_value_is_some: bool;
+    entry: SlotEntry;
+    mode: SlotReadMode;
     external_pointee: bool;
-    tracks_references: bool;
     path_contains_referent: bool;
     endpoint_is_slot: bool;
-    is_access_origins: bool;
     has_unknown_ancestor: bool;
 }
 
-// Outcome:
-// 0 = ReturnUnknownContents, 1 = ReturnArrivalBacking, 2 = FollowReferentCarrier,
-// 3 = ReturnSlotHit, 4 = ReadContentsAcrossReferent, 5 = ScanAccessOriginsPrefix,
-// 6 = ReturnNoneUnknownAncestor, 7 = ProjectFromRootSlot.
+public data SlotReadPath [copy] {
+    case Unavailable;
+    case UnknownContents;
+    case ArrivalBacking;
+    case ReferentCarrier;
+    case ExactSlot;
+    case ReferentContents;
+    case AccessPrefix;
+    case RootProjection;
+}
+
 public machine classify_read_slot_path(
     input: ReadSlotInput
-) -> u64 {
-    transition (input.ends_with_unknown_contents) {
-        true -> 0u64,
+) -> SlotReadPath
+    reaches none
+{
+    transition input.ends_with_unknown_contents {
+        true -> SlotReadPath::UnknownContents,
         false -> {
-            transition (input.path_is_empty && input.is_borrowed_arrival && !input.is_descriptor_root && !input.is_slot_root) {
-                true -> 1u64,
-                false -> {
-                    transition (input.has_referent_carrier) {
-                        true -> 2u64,
-                        false -> {
-                            transition (input.has_slot_entry && (input.slot_value_is_some || input.path_is_empty || !input.external_pointee)) {
-                                true -> 3u64,
-                                false -> {
-                                    transition (input.tracks_references && input.path_contains_referent && input.endpoint_is_slot) {
-                                        true -> 4u64,
-                                        false -> {
-                                            transition (input.is_access_origins) {
-                                                true -> 5u64,
-                                                false -> {
-                                                    transition (!input.external_pointee && input.has_unknown_ancestor) {
-                                                        true -> 6u64,
-                                                        false -> 7u64
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            transition input.path_is_empty && input.is_borrowed_arrival && !input.is_descriptor_root && !input.is_slot_root {
+                true -> SlotReadPath::ArrivalBacking,
+                false ->
+                    match input.has_referent_carrier {
+                        true -> SlotReadPath::ReferentCarrier,
+                        false -> read_resolved_slot(input)
                     }
-                }
             }
         }
+    }
+}
+
+machine read_resolved_slot(
+    input: ReadSlotInput
+) -> SlotReadPath
+    reaches none
+{
+    transition input.entry == SlotEntry::Known {
+        true -> SlotReadPath::ExactSlot,
+        false ->
+            match input.path_is_empty || (input.entry == SlotEntry::Unknown && !input.external_pointee) {
+                true -> SlotReadPath::Unavailable,
+                false -> project_slot(input)
+            }
+    }
+}
+
+machine project_slot(
+    input: ReadSlotInput
+) -> SlotReadPath
+    reaches none
+{
+    match input.mode {
+        // An unknown access slot shadows shorter prefixes even on external storage.
+        SlotReadMode::AccessOrigins ->
+            match input.entry == SlotEntry::Missing {
+                true -> SlotReadPath::AccessPrefix,
+                false -> SlotReadPath::Unavailable
+            },
+        SlotReadMode::FollowReferences ->
+            match input.path_contains_referent && input.endpoint_is_slot {
+                true -> SlotReadPath::ReferentContents,
+                false -> project_root(input)
+            },
+        SlotReadMode::Project -> project_root(input)
+    }
+}
+
+machine project_root(
+    input: ReadSlotInput
+) -> SlotReadPath
+    reaches none
+{
+    match input.has_unknown_ancestor && !input.external_pointee {
+        true -> SlotReadPath::Unavailable,
+        false -> SlotReadPath::RootProjection
     }
 }
 

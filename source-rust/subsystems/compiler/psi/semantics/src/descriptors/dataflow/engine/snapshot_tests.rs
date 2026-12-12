@@ -544,6 +544,51 @@ fn equal_input_states_still_materialize_incoming_contents_at_join() {
     assert_eq!(before.contents.get(&query), Some(&Some(original)));
     assert!(!merge_state(std::iter::empty(), &mut joined, &before));
 }
+
+#[test]
+fn access_reads_stop_at_the_nearest_stored_slot_even_when_unknown() {
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        Vec::new(),
+        BTreeMap::new(),
+        BTreeSet::new(),
+    );
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &[],
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::AccessOrigins,
+    );
+    let root = location(1);
+    let mut parent = root.clone();
+    parent.path.push(DescriptorPathSegment::FixedIndex(2));
+    let mut leaf = parent.clone();
+    leaf.path.push(DescriptorPathSegment::FixedIndex(3));
+    let mut state = State::default();
+    state.slots_mut().alias_index = Some(AliasIndex {
+        independent: Arc::from([(root.root, true)]),
+        indirect: Arc::default(),
+    });
+    let incoming = |source| Some(OriginSet::singleton(Origin::Incoming(location(source))));
+    let read = |state: &State| dataflow.read(&machine, state, &leaf);
+    assert_eq!(read(&state), None);
+    state.slots_mut().insert(root.clone(), incoming(5));
+    assert_eq!(read(&state), incoming(5));
+    state.slots_mut().insert(parent.clone(), incoming(6));
+    assert_eq!(read(&state), incoming(6));
+    state.slots_mut().insert(parent.clone(), None);
+    assert_eq!(read(&state), None);
+    state.slots_mut().insert(leaf.clone(), incoming(7));
+    assert_eq!(read(&state), incoming(7));
+    state.slots_mut().insert(parent, incoming(6));
+    state.slots_mut().insert(leaf.clone(), None);
+    assert_eq!(read(&state), None);
+    state.slots_mut().insert(
+        root,
+        Some(OriginSet::singleton(Origin::Storage(location(9)))),
+    );
+    assert_eq!(read(&state), None);
+}
+
 #[test]
 fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
     let variants = [
