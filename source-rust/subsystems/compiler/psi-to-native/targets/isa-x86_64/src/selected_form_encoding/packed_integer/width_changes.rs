@@ -96,13 +96,13 @@ fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
     })
 }
 
-fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
+fn push_unary_instructions(op: Unary, src: u8, dst: u8, scratch: u8, ops: &mut Vec<Insn>) {
     match op {
-        Unary::Widen => vec![Insn::Vpmovsxwd {
+        Unary::Widen => ops.push(Insn::Vpmovsxwd {
             destination_xmm: dst,
             source_xmm: src,
-        }],
-        Unary::WidenHigh => vec![
+        }),
+        Unary::WidenHigh => ops.extend([
             Insn::Vpunpckhqdq {
                 destination_xmm: dst,
                 left_xmm: src,
@@ -112,8 +112,8 @@ fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
                 destination_xmm: dst,
                 source_xmm: dst,
             },
-        ],
-        Unary::DuplicateBytes => vec![
+        ]),
+        Unary::DuplicateBytes => ops.extend([
             Insn::Vpmovzxbw {
                 destination_xmm: dst,
                 source_xmm: src,
@@ -123,16 +123,16 @@ fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
                 left_xmm: dst,
                 right_xmm: dst,
             },
-        ],
-        Unary::Narrow => vec![Insn::Vpackssdw {
+        ]),
+        Unary::Narrow => ops.push(Insn::Vpackssdw {
             destination_xmm: dst,
             left_xmm: src,
             right_xmm: src,
-        }],
-        Unary::Round(0) => vec![Insn::VmovapsReg {
+        }),
+        Unary::Round(0) => ops.push(Insn::VmovapsReg {
             destination_xmm: dst,
             source_xmm: src,
-        }],
+        }),
         Unary::Round(count) => {
             // Rounding adds the highest discarded bit to the signed quotient.
             // Biasing the input first would wrap at i32::MAX.
@@ -157,12 +157,26 @@ fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
                 right_xmm: scratch,
             };
             if dst == src {
-                vec![extract, bit, quotient, sum]
+                ops.extend([extract, bit, quotient, sum]);
             } else {
-                vec![quotient, extract, bit, sum]
+                ops.extend([quotient, extract, bit, sum]);
             }
         }
     }
+}
+
+fn unary_instruction_count(op: Unary) -> usize {
+    match op {
+        Unary::Widen | Unary::Narrow | Unary::Round(0) => 1,
+        Unary::WidenHigh | Unary::DuplicateBytes => 2,
+        Unary::Round(_) => 4,
+    }
+}
+
+fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
+    let mut ops = Vec::with_capacity(unary_instruction_count(op));
+    push_unary_instructions(op, src, dst, scratch, &mut ops);
+    ops
 }
 
 fn pack(family: Family, dst: u8, left: u8, right: u8) -> Insn {
@@ -283,8 +297,9 @@ pub(super) fn memory(
             },
         ),
     };
-    let mut ops = vec![load];
-    ops.extend(instructions(op, 0, 0, 1));
+    let mut ops = Vec::with_capacity(2 + unary_instruction_count(op));
+    ops.push(load);
+    push_unary_instructions(op, 0, 0, 1, &mut ops);
     ops.push(if matches!(op, Unary::Narrow) {
         Insn::VmovqStore {
             base: dst,
@@ -323,11 +338,12 @@ fn round_and_pack(left: u8, right: u8, dst: u8, count: u8) -> Vec<Insn> {
         (right, Some(left), dst, scratch)
     };
     // Read a source that aliases scratch before the first shift overwrites it.
-    let mut ops = vec![Insn::VpsradImm {
+    let mut ops = Vec::with_capacity(if second.is_some() { 6 } else { 5 });
+    ops.push(Insn::VpsradImm {
         destination_xmm: scratch,
         source_xmm: first,
         count: count - 1,
-    }];
+    });
     if let Some(second) = second {
         ops.push(Insn::VpsradImm {
             destination_xmm: dst,
@@ -464,28 +480,6 @@ pub(super) fn unary_reg_spec(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
-    if let Kind::PackedShiftRightArithmeticI16x8Reg { count }
-    | Kind::PackedShiftLeftI16x8Reg { count }
-    | Kind::PackedShiftRightLogicalI16x8Reg { count }
-    | Kind::PackedShiftLeftBytesU8x16Reg { count }
-    | Kind::PackedShiftRightBytesU8x16Reg { count } = kind
-        && count >= 16
-    {
-        return Err(Error::EncodedFormMismatch);
-    }
-    if let Kind::PackedShiftLeftU32x4Reg { count }
-    | Kind::PackedShiftRightArithmeticI32x4Reg { count }
-    | Kind::PackedShiftRightLogicalU32x4Reg { count } = kind
-        && count >= 32
-    {
-        return Err(Error::EncodedFormMismatch);
-    }
-    if let Kind::PackedShiftLeftU64x2Reg { count } | Kind::PackedShiftRightLogicalU64x2Reg { count } =
-        kind
-        && count >= 64
-    {
-        return Err(Error::EncodedFormMismatch);
-    }
     let family = match kind {
         Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
         Kind::PackedAbsI8x16Reg => Family::PackedAbsI8x16Reg,
@@ -495,20 +489,40 @@ pub(super) fn unary_reg_spec(
         Kind::PackedConvertI32x4ToF32x4Reg => Family::PackedConvertI32x4ToF32x4Reg,
         Kind::PackedConvertF16x4ToF32x4Reg => Family::PackedConvertF16x4ToF32x4Reg,
         Kind::PackedConvertF32x4ToF16x4Reg => Family::PackedConvertF32x4ToF16x4Reg,
-        Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
+        Kind::PackedShiftRightArithmeticI16x8Reg { count } if count < 16 => {
             Family::PackedShiftRightArithmeticI16x8Reg
         }
-        Kind::PackedShiftLeftU32x4Reg { .. } => Family::PackedShiftLeftU32x4Reg,
-        Kind::PackedShiftRightArithmeticI32x4Reg { .. } => {
+        Kind::PackedShiftLeftI16x8Reg { count } if count < 16 => Family::PackedShiftLeftI16x8Reg,
+        Kind::PackedShiftRightLogicalI16x8Reg { count } if count < 16 => {
+            Family::PackedShiftRightLogicalI16x8Reg
+        }
+        Kind::PackedShiftLeftBytesU8x16Reg { count } if count < 16 => {
+            Family::PackedShiftLeftBytesU8x16Reg
+        }
+        Kind::PackedShiftRightBytesU8x16Reg { count } if count < 16 => {
+            Family::PackedShiftRightBytesU8x16Reg
+        }
+        Kind::PackedShiftLeftU32x4Reg { count } if count < 32 => Family::PackedShiftLeftU32x4Reg,
+        Kind::PackedShiftRightArithmeticI32x4Reg { count } if count < 32 => {
             Family::PackedShiftRightArithmeticI32x4Reg
         }
-        Kind::PackedShiftRightLogicalU32x4Reg { .. } => Family::PackedShiftRightLogicalU32x4Reg,
-        Kind::PackedShiftLeftI16x8Reg { .. } => Family::PackedShiftLeftI16x8Reg,
-        Kind::PackedShiftRightLogicalI16x8Reg { .. } => Family::PackedShiftRightLogicalI16x8Reg,
-        Kind::PackedShiftLeftU64x2Reg { .. } => Family::PackedShiftLeftU64x2Reg,
-        Kind::PackedShiftRightLogicalU64x2Reg { .. } => Family::PackedShiftRightLogicalU64x2Reg,
-        Kind::PackedShiftLeftBytesU8x16Reg { .. } => Family::PackedShiftLeftBytesU8x16Reg,
-        Kind::PackedShiftRightBytesU8x16Reg { .. } => Family::PackedShiftRightBytesU8x16Reg,
+        Kind::PackedShiftRightLogicalU32x4Reg { count } if count < 32 => {
+            Family::PackedShiftRightLogicalU32x4Reg
+        }
+        Kind::PackedShiftLeftU64x2Reg { count } if count < 64 => Family::PackedShiftLeftU64x2Reg,
+        Kind::PackedShiftRightLogicalU64x2Reg { count } if count < 64 => {
+            Family::PackedShiftRightLogicalU64x2Reg
+        }
+        Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+        | Kind::PackedShiftLeftI16x8Reg { .. }
+        | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+        | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+        | Kind::PackedShiftRightBytesU8x16Reg { .. }
+        | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+        | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+        | Kind::PackedShiftLeftU64x2Reg { .. }
+        | Kind::PackedShiftRightLogicalU64x2Reg { .. } => return Err(Error::EncodedFormMismatch),
         Kind::PackedShuffleU32x4Reg { .. } => Family::PackedShuffleU32x4Reg,
         Kind::PackedWidenU8x8ToI16x8Reg => Family::PackedWidenU8x8ToI16x8Reg,
         _ => Family::PackedNarrowI16x8ToU8x8SaturatingReg,
