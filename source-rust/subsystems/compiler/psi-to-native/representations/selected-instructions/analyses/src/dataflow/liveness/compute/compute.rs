@@ -138,10 +138,20 @@ pub fn compute_function_units_filtered(
                         }
                     }
                     for used in &instruction.implicit_uses {
-                        if unit_filter.contains(used)
-                            && let Err(pos) = live.binary_search(used)
-                        {
-                            live.insert(pos, *used);
+                        if unit_filter.contains(used) {
+                            if let Some(last_unit) = live.last() {
+                                match last_unit.cmp(used) {
+                                    std::cmp::Ordering::Less => {
+                                        live.push(*used);
+                                        continue;
+                                    }
+                                    std::cmp::Ordering::Equal => continue,
+                                    std::cmp::Ordering::Greater => {}
+                                }
+                            }
+                            if let Err(pos) = live.binary_search(used) {
+                                live.insert(pos, *used);
+                            }
                         }
                     }
                     instructions.push(UnitInstructionLiveness {

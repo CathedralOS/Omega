@@ -455,6 +455,16 @@ fn insert_sorted_unique(
     set: &mut Vec<FixedPrecoloredHomeDomainId>,
     id: FixedPrecoloredHomeDomainId,
 ) -> bool {
+    if let Some(&last_id) = set.last() {
+        match last_id.cmp(&id) {
+            std::cmp::Ordering::Less => {
+                set.push(id);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
     match set.binary_search(&id) {
         Ok(_) => false,
         Err(pos) => {

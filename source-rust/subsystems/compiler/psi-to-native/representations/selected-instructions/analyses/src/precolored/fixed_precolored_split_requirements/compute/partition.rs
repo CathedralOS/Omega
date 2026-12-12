@@ -92,9 +92,21 @@ pub(super) fn register(
             &mut next_segment_id,
             work,
         )?;
-        match closing_by_block.binary_search_by_key(&input.fragment.block, |&(block, _)| block) {
-            Ok(pos) => closing_by_block[pos].1 = closing,
-            Err(pos) => closing_by_block.insert(pos, (input.fragment.block, closing)),
+        if let Some(last_entry) = closing_by_block.last_mut() {
+            match last_entry.0.cmp(&input.fragment.block) {
+                std::cmp::Ordering::Less => closing_by_block.push((input.fragment.block, closing)),
+                std::cmp::Ordering::Equal => last_entry.1 = closing,
+                std::cmp::Ordering::Greater => {
+                    match closing_by_block
+                        .binary_search_by_key(&input.fragment.block, |&(block, _)| block)
+                    {
+                        Ok(pos) => closing_by_block[pos].1 = closing,
+                        Err(pos) => closing_by_block.insert(pos, (input.fragment.block, closing)),
+                    }
+                }
+            }
+        } else {
+            closing_by_block.push((input.fragment.block, closing));
         }
         fragments.push(derived);
     }
