@@ -1,0 +1,560 @@
+/*
+dissolve_and_slot_sharing.omg:
+1:1 Omega port of the slot-sharing planner, write-summary classification, and
+owned-copy dissolution eligibility logic in
+`instruction-selection/src/instruction_selection/selection/transport/shared_parameters.rs`:
+- `plan_slot_sharing_and_promotions` (mirrors `share` Phase 1 address promotions
+  + Phase 2 invariant canonical merging & dominated `AnchorSlot` sharing)
+- `classify_slot_unwritten` (mirrors `SlotWriteSummary::new` + `is_unwritten`)
+- `check_owned_copy_dissolvable` (mirrors `dissolve` + `copying_only` + `copy_unwritten`)
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use shared_parameters.omg as sp;
+
+public const SLOT_KIND_ADDRESS: u8 = 0u8;
+public const SLOT_KIND_WHOLE_VALUE: u8 = 1u8;
+
+public const ACCESS_ORIGIN_OTHER: u8 = 0u8;
+public const ACCESS_ORIGIN_BLOCK: u8 = 1u8;
+public const ACCESS_ORIGIN_OPERATION: u8 = 2u8;
+public const ACCESS_ORIGIN_EDGE: u8 = 3u8;
+
+public const ACCESS_ROLE_OTHER: u8 = 0u8;
+public const ACCESS_ROLE_ADDRESS_LOCAL: u8 = 1u8;
+public const ACCESS_ROLE_READ_LOCAL: u8 = 2u8;
+public const ACCESS_ROLE_WRITE_LOCAL: u8 = 3u8;
+public const ACCESS_ROLE_WRITE_PLACE_LIKE: u8 = 4u8;
+
+public const COPY_INST_LOAD_OR_STORE_OR_OFFSET: u8 = 1u8;
+public const COPY_INST_OTHER: u8 = 0u8;
+
+public data SlotLayoutInfo [copy] {
+    slot_id: u32;
+    block_index: u32;
+    byte_size: u32;
+    alignment: u16;
+    structural_type_id: u32;
+    access_kind: |sp|::StructuralAccessKind;
+    kind_discriminant: u8;
+    address_promotable: bool;
+}
+
+public data SlotRenamePair [copy] {
+    from_slot_id: u32;
+    to_slot_id: u32;
+}
+
+public data SharePlanResult [copy] {
+    promoted_slot_count: u64;
+    rename_count: u64;
+}
+
+public data MemoryAccessRow [copy] {
+    instruction_id: u32;
+    origin_kind: u8;
+    origin_id: u32;
+    role_kind: u8;
+    slot_id: u32;
+    place_id: u32;
+}
+
+public data CopyInstRow [copy] {
+    instruction_id: u32;
+    opcode_class: u8;
+}
+
+data CanonicalInvariantEntry [copy] {
+    invariant_id: u32;
+    byte_size: u32;
+    alignment: u16;
+    structural_type_id: u32;
+    access_kind: |sp|::StructuralAccessKind;
+    canonical_slot_index: u64;
+}
+
+data CanonicalLookupResult [copy] {
+    found: bool;
+    canonical_slot_index: u64;
+}
+
+machine access_kinds_equal(
+    left: |sp|::StructuralAccessKind,
+    right: |sp|::StructuralAccessKind
+) -> bool {
+    |sp|::structural_access_tag(left) == |sp|::structural_access_tag(right)
+}
+
+machine is_descriptor_access(
+    access_kind: |sp|::StructuralAccessKind
+) -> bool {
+    |sp|::structural_access_tag(access_kind) != 0u8
+}
+
+// 1:1 port of `share` Phase 1 (address promotion selection) and Phase 2
+// (canonical invariant slot merging + dominated `AnchorSlot` sharing).
+public machine plan_slot_sharing_and_promotions(
+    slots: @[SlotLayoutInfo],
+    roots: @[|sp|::RootLatticeValue],
+    reachable_blocks: @[bool],
+    dom_bits: @[u64],
+    promoted_out: @mutable [bool],
+    renames_out: @mutable [SlotRenamePair]
+) -> SharePlanResult
+    requires slots.length <= 64u64
+    requires roots.length == slots.length
+    requires promoted_out.length == slots.length
+    requires reachable_blocks.length == dom_bits.length
+{
+    let promoted_count: u64 = mark_promotions(slots, roots, promoted_out, 0u64, 0u64);
+    mutable canonical_table: [CanonicalInvariantEntry; 64];
+    let rename_count: u64 = collect_renames(
+        slots,
+        roots,
+        reachable_blocks,
+        dom_bits,
+        @promoted_out[..],
+        @mutable canonical_table[..],
+        0u64,
+        renames_out,
+        0u64,
+        0u64
+    );
+    SharePlanResult {
+        promoted_slot_count: promoted_count,
+        rename_count: rename_count
+    }
+
+    machine mark_promotions(
+        slots: @[SlotLayoutInfo],
+        roots: @[|sp|::RootLatticeValue],
+        promoted_out: @mutable [bool],
+        slot_index: u64,
+        promoted_count: u64
+    ) -> u64
+        requires slots.length <= 64u64
+        requires roots.length == slots.length && promoted_out.length == slots.length
+        requires slot_index <= slots.length && promoted_count <= slot_index
+        terminates by slots.length - slot_index
+    {
+        transition (slot_index < slots.length) {
+            false -> promoted_count,
+            true -> {
+                let slot: SlotLayoutInfo = slots[slot_index];
+                let root: |sp|::RootLatticeValue = roots[slot_index];
+                let promote: bool = slot.address_promotable && root.tag == |sp|::LATTICE_INVARIANT;
+                promoted_out[slot_index] = promote;
+                let next_count: u64 = match promote {
+                    true -> promoted_count + 1u64,
+                    false -> promoted_count
+                };
+                mark_promotions(slots, roots, promoted_out, slot_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine find_canonical_invariant(
+        table: @[CanonicalInvariantEntry],
+        table_count: u64,
+        invariant_id: u32,
+        slot: SlotLayoutInfo,
+        entry_index: u64
+    ) -> CanonicalLookupResult
+        requires table_count <= table.length && entry_index <= table_count
+        terminates by table_count - entry_index
+    {
+        transition (entry_index < table_count) {
+            false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
+            true -> {
+                let entry: CanonicalInvariantEntry = table[entry_index];
+                let matches_key: bool = entry.invariant_id == invariant_id && entry.byte_size == slot.byte_size && entry.alignment == slot.alignment
+                    && entry.structural_type_id == slot.structural_type_id && access_kinds_equal(entry.access_kind, slot.access_kind);
+                match matches_key {
+                    true -> CanonicalLookupResult {
+                            found: true,
+                            canonical_slot_index: entry.canonical_slot_index
+                        },
+                    false -> find_canonical_invariant(table, table_count, invariant_id, slot, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_renames(
+        slots: @[SlotLayoutInfo],
+        roots: @[|sp|::RootLatticeValue],
+        reachable_blocks: @[bool],
+        dom_bits: @[u64],
+        promoted: @[bool],
+        canonical_table: @mutable [CanonicalInvariantEntry],
+        canonical_count: u64,
+        renames_out: @mutable [SlotRenamePair],
+        rename_count: u64,
+        slot_index: u64
+    ) -> u64
+        requires slots.length <= 64u64
+        requires roots.length == slots.length && promoted.length == slots.length
+        requires reachable_blocks.length == dom_bits.length
+        requires canonical_count <= canonical_table.length
+        requires rename_count <= renames_out.length
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition (slot_index < slots.length) {
+            false -> rename_count,
+            true -> {
+                match promoted[slot_index] {
+                    true ->
+                        collect_renames(
+                            slots,
+                            roots,
+                            reachable_blocks,
+                            dom_bits,
+                            promoted,
+                            canonical_table,
+                            canonical_count,
+                            renames_out,
+                            rename_count,
+                            slot_index + 1u64
+                        ),
+                    false -> {
+                        let slot: SlotLayoutInfo = slots[slot_index];
+                        let root: |sp|::RootLatticeValue = roots[slot_index];
+                        match root.tag == |sp|::LATTICE_INVARIANT {
+                            true -> {
+                                let lookup: CanonicalLookupResult = find_canonical_invariant(@canonical_table[..], canonical_count, root.root_id, slot, 0u64);
+                                match lookup.found {
+                                    true -> {
+                                        let canon_idx: u64 = lookup.canonical_slot_index;
+                                        let can_merge: bool = canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant
+                                            && rename_count < renames_out.length;
+                                        let next_renames: u64 = match can_merge {
+                                            true -> {
+                                                renames_out[rename_count] = SlotRenamePair {
+                                                    from_slot_id: slot.slot_id,
+                                                    to_slot_id: slots[canon_idx].slot_id
+                                                };
+                                                rename_count + 1u64
+                                            },
+                                            false -> rename_count
+                                        };
+                                        collect_renames(
+                                            slots,
+                                            roots,
+                                            reachable_blocks,
+                                            dom_bits,
+                                            promoted,
+                                            canonical_table,
+                                            canonical_count,
+                                            renames_out,
+                                            next_renames,
+                                            slot_index + 1u64
+                                        )
+                                    },
+                                    false -> {
+                                        let next_canon: u64 = match canonical_count < canonical_table.length {
+                                            true -> {
+                                                canonical_table[canonical_count] = CanonicalInvariantEntry {
+                                                    invariant_id: root.root_id,
+                                                    byte_size: slot.byte_size,
+                                                    alignment: slot.alignment,
+                                                    structural_type_id: slot.structural_type_id,
+                                                    access_kind: slot.access_kind,
+                                                    canonical_slot_index: slot_index
+                                                };
+                                                canonical_count + 1u64
+                                            },
+                                            false -> canonical_count
+                                        };
+                                        collect_renames(
+                                            slots,
+                                            roots,
+                                            reachable_blocks,
+                                            dom_bits,
+                                            promoted,
+                                            canonical_table,
+                                            next_canon,
+                                            renames_out,
+                                            rename_count,
+                                            slot_index + 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false ->
+                                match root.tag == |sp|::LATTICE_ANCHOR {
+                                    false ->
+                                        collect_renames(
+                                            slots,
+                                            roots,
+                                            reachable_blocks,
+                                            dom_bits,
+                                            promoted,
+                                            canonical_table,
+                                            canonical_count,
+                                            renames_out,
+                                            rename_count,
+                                            slot_index + 1u64
+                                        ),
+                                    true -> {
+                                        let anchor_idx: u64 = root.root_id as u64;
+                                        let valid_anchor: bool = anchor_idx < slots.length && anchor_idx != slot_index && !promoted[anchor_idx];
+                                        let can_share_anchor: bool = match valid_anchor {
+                                            false -> false,
+                                            true -> {
+                                                let anchor: SlotLayoutInfo = slots[anchor_idx];
+                                                anchor.kind_discriminant == slot.kind_discriminant && anchor.byte_size == slot.byte_size && anchor.alignment == slot.alignment
+                                                    && anchor.structural_type_id == slot.structural_type_id && access_kinds_equal(
+                                                    anchor.access_kind,
+                                                    slot.access_kind
+                                                ) && |sp|::dominator_bitset_contains(
+                                                    reachable_blocks,
+                                                    dom_bits,
+                                                    anchor.block_index as u64,
+                                                    slot.block_index as u64
+                                                )
+                                            }
+                                        };
+                                        let next_renames: u64 = match can_share_anchor && rename_count < renames_out.length && anchor_idx < slots.length {
+                                            true -> {
+                                                renames_out[rename_count] = SlotRenamePair {
+                                                    from_slot_id: slot.slot_id,
+                                                    to_slot_id: slots[anchor_idx].slot_id
+                                                };
+                                                rename_count + 1u64
+                                            },
+                                            false -> rename_count
+                                        };
+                                        collect_renames(
+                                            slots,
+                                            roots,
+                                            reachable_blocks,
+                                            dom_bits,
+                                            promoted,
+                                            canonical_table,
+                                            canonical_count,
+                                            renames_out,
+                                            next_renames,
+                                            slot_index + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u32_slice_contains(
+    values: @[u32],
+    target: u32,
+    value_index: u64
+) -> bool
+    requires value_index <= values.length
+    terminates by values.length - value_index
+{
+    transition (value_index < values.length) {
+        false -> false,
+        true ->
+            match values[value_index] == target {
+                true -> true,
+                false -> u32_slice_contains(values, target, value_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `SlotWriteSummary::new` + `is_unwritten` / `unwritten` for a
+// `StructuralBlockParameter` slot.
+public machine classify_slot_unwritten(
+    is_block_param_slot: bool,
+    slot_id: u32,
+    owner_block_id: u32,
+    place_id: u32,
+    access_kind: |sp|::StructuralAccessKind,
+    has_direct_store64: bool,
+    dissolved_operations: @[u32],
+    memory_accesses: @[MemoryAccessRow]
+) -> bool {
+    match !is_block_param_slot || has_direct_store64 {
+        true -> false,
+        false -> check_accesses(slot_id, owner_block_id, place_id, is_descriptor_access(access_kind), dissolved_operations, memory_accesses, 0u64)
+    }
+
+    machine check_accesses(
+        slot_id: u32,
+        owner_block_id: u32,
+        place_id: u32,
+        is_descriptor: bool,
+        dissolved_operations: @[u32],
+        memory_accesses: @[MemoryAccessRow],
+        access_index: u64
+    ) -> bool
+        requires access_index <= memory_accesses.length
+        terminates by memory_accesses.length - access_index
+    {
+        transition (access_index < memory_accesses.length) {
+            false -> true,
+            true -> {
+                let row: MemoryAccessRow = memory_accesses[access_index];
+                let ok: bool = match (row.role_kind == ACCESS_ROLE_ADDRESS_LOCAL || row.role_kind == ACCESS_ROLE_READ_LOCAL) && row.slot_id == slot_id {
+                    true ->
+                        (row.origin_kind == ACCESS_ORIGIN_BLOCK && row.origin_id == owner_block_id) || (row.origin_kind == ACCESS_ORIGIN_OPERATION
+                            && u32_slice_contains(dissolved_operations, row.origin_id, 0u64)),
+                    false ->
+                        match row.role_kind == ACCESS_ROLE_WRITE_LOCAL {
+                            true -> row.slot_id != slot_id,
+                            false ->
+                                match row.role_kind == ACCESS_ROLE_WRITE_PLACE_LIKE {
+                                    true -> is_descriptor || row.place_id != place_id,
+                                    false -> true
+                                }
+                        }
+                };
+                match ok {
+                    false -> false,
+                    true -> check_accesses(slot_id, owner_block_id, place_id, is_descriptor, dissolved_operations, memory_accesses, access_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine bit_mask_u64(
+    bit_index: u64
+) -> u64 {
+    transition bit_index < 64u64 {
+        false -> 0u64,
+        true -> 1u64 << bit_index
+    }
+}
+
+machine low_bits_mask_u64(
+    bit_count: u64
+) -> u64 {
+    transition bit_count < 64u64 {
+        false -> 18446744073709551615u64,
+        true -> {
+            let shifted: u64 = 1u64 << bit_count;
+            transition shifted >= 1u64 {
+                true -> {
+                    shifted - 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// 1:1 port of `dissolve` + `copying_only` + `copy_unwritten` for an owned copy
+// from a `StructuralBlockParameter` slot.
+public machine check_owned_copy_dissolvable(
+    from_is_owned: bool,
+    from_byte_size: u32,
+    copy_byte_size: u32,
+    copy_slot_id: u32,
+    copy_operation_id: u32,
+    copy_place_id: u32,
+    range_start: u32,
+    range_end: u32,
+    copy_has_store64: bool,
+    copy_has_case_dispatch: bool,
+    from_is_unwritten: bool,
+    instructions: @[CopyInstRow],
+    memory_accesses: @[MemoryAccessRow]
+) -> bool {
+    let header_ok: bool = from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !copy_has_store64
+        && !copy_has_case_dispatch && from_is_unwritten;
+    match header_ok {
+        false -> false,
+        true -> {
+            let range_len: u64 = (range_end - range_start) as u64;
+            match range_len <= 64u64 {
+                false -> false,
+                true -> {
+                    let target_mask: u64 = low_bits_mask_u64(range_len);
+                    let seen_mask: u64 = scan_copy_insts(instructions, range_start, range_end, 0u64, 0u64, false);
+                    match seen_mask == target_mask {
+                        false -> false,
+                        true -> check_copy_accesses(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_copy_insts(
+        instructions: @[CopyInstRow],
+        range_start: u32,
+        range_end: u32,
+        inst_index: u64,
+        seen_mask: u64,
+        saw_invalid: bool
+    ) -> u64
+        requires range_start < range_end
+        requires (range_end - range_start) as u64 <= 64u64
+        requires inst_index <= instructions.length
+        terminates by instructions.length - inst_index
+    {
+        transition (saw_invalid || inst_index >= instructions.length) {
+            true ->
+                match saw_invalid {
+                    true -> 0u64,
+                    false -> seen_mask
+                },
+            false -> {
+                let row: CopyInstRow = instructions[inst_index];
+                match row.instruction_id >= range_start && row.instruction_id < range_end {
+                    false -> scan_copy_insts(instructions, range_start, range_end, inst_index + 1u64, seen_mask, false),
+                    true ->
+                        match row.opcode_class != COPY_INST_LOAD_OR_STORE_OR_OFFSET {
+                            true -> 0u64,
+                            false -> {
+                                let bit_offset: u64 = (row.instruction_id - range_start) as u64;
+                                let next_mask: u64 = seen_mask | bit_mask_u64(bit_offset);
+                                scan_copy_insts(instructions, range_start, range_end, inst_index + 1u64, next_mask, false)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_copy_accesses(
+        copy_slot_id: u32,
+        copy_operation_id: u32,
+        copy_place_id: u32,
+        range_start: u32,
+        range_end: u32,
+        memory_accesses: @[MemoryAccessRow],
+        access_index: u64
+    ) -> bool
+        requires access_index <= memory_accesses.length
+        terminates by memory_accesses.length - access_index
+    {
+        transition (access_index < memory_accesses.length) {
+            false -> true,
+            true -> {
+                let row: MemoryAccessRow = memory_accesses[access_index];
+                let ok: bool = match (row.role_kind == ACCESS_ROLE_ADDRESS_LOCAL || row.role_kind == ACCESS_ROLE_READ_LOCAL) && row.slot_id == copy_slot_id {
+                    true -> (row.origin_kind == ACCESS_ORIGIN_OPERATION && row.origin_id == copy_operation_id) || row.origin_kind == ACCESS_ORIGIN_EDGE,
+                    false ->
+                        match row.role_kind == ACCESS_ROLE_WRITE_LOCAL {
+                            true -> row.slot_id != copy_slot_id,
+                            false ->
+                                match row.role_kind == ACCESS_ROLE_WRITE_PLACE_LIKE {
+                                    true -> row.place_id != copy_place_id || (row.instruction_id >= range_start && row.instruction_id < range_end),
+                                    false -> true
+                                }
+                        }
+                };
+                match ok {
+                    false -> false,
+                    true -> check_copy_accesses(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, access_index + 1u64)
+                }
+            }
+        }
+    }
+}

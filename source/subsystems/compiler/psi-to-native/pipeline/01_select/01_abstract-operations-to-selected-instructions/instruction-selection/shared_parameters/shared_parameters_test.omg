@@ -1,3 +1,4 @@
+use dissolve_and_slot_sharing.omg as dss;
 use shared_parameters.omg as sp;
 
 public trait SharedParametersTests {
@@ -192,5 +193,192 @@ public machine test_noop_edge_clearing_and_invariance_rules()
         false,
         false,
         |sp|::RegisterOriginKind::AbiTransport
+    ));
+}
+
+public machine test_slot_sharing_plan_and_owned_copy_dissolution()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    // 5 slots across 4 blocks (dom: 0 dominates 1, 2, 3; 1 dominates 3; 2 does NOT dominate 3):
+    // - slot 0 (block 1, Address, promotable, Invariant 77) -> promoted!
+    // - slot 1 (block 1, WholeValue, 16B, Invariant 88) -> canonical for Inv 88
+    // - slot 2 (block 2, WholeValue, 16B, Invariant 88) -> renamed to slot 1
+    // - slot 3 (block 1, WholeValue, 24B, Anchor 3) -> anchor
+    // - slot 4 (block 3, WholeValue, 24B, Anchor 3) -> dominated by block 1 -> renamed to slot 3
+    let slots: [|dss|::SlotLayoutInfo; 5] = [
+        |dss|::SlotLayoutInfo {
+            slot_id: 100u32,
+            block_index: 1u32,
+            byte_size: 8u32,
+            alignment: 8u16,
+            structural_type_id: 1u32,
+            access_kind: |sp|::StructuralAccessKind::MutableBorrow,
+            kind_discriminant: |dss|::SLOT_KIND_ADDRESS,
+            address_promotable: true
+        },
+        |dss|::SlotLayoutInfo {
+            slot_id: 101u32,
+            block_index: 1u32,
+            byte_size: 16u32,
+            alignment: 8u16,
+            structural_type_id: 2u32,
+            access_kind: |sp|::StructuralAccessKind::SharedBorrow,
+            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            address_promotable: false
+        },
+        |dss|::SlotLayoutInfo {
+            slot_id: 102u32,
+            block_index: 2u32,
+            byte_size: 16u32,
+            alignment: 8u16,
+            structural_type_id: 2u32,
+            access_kind: |sp|::StructuralAccessKind::SharedBorrow,
+            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            address_promotable: false
+        },
+        |dss|::SlotLayoutInfo {
+            slot_id: 103u32,
+            block_index: 1u32,
+            byte_size: 24u32,
+            alignment: 8u16,
+            structural_type_id: 3u32,
+            access_kind: |sp|::StructuralAccessKind::Owned,
+            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            address_promotable: false
+        },
+        |dss|::SlotLayoutInfo {
+            slot_id: 104u32,
+            block_index: 3u32,
+            byte_size: 24u32,
+            alignment: 8u16,
+            structural_type_id: 3u32,
+            access_kind: |sp|::StructuralAccessKind::Owned,
+            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            address_promotable: false
+        }
+    ];
+    let roots: [|sp|::RootLatticeValue; 5] = [
+        |sp|::lattice_invariant(77u32),
+        |sp|::lattice_invariant(88u32),
+        |sp|::lattice_invariant(88u32),
+        |sp|::lattice_anchor(3u32),
+        |sp|::lattice_anchor(3u32)
+    ];
+    let reachable: [bool; 4] = [true, true, true, true];
+    // Bitsets: block 0={0}, block 1={0,1}, block 2={0,2}, block 3={0,1,3}.
+    let dom_bits: [u64; 4] = [1u64, 3u64, 5u64, 11u64];
+    mutable promoted: [bool; 5];
+    mutable renames: [|dss|::SlotRenamePair; 5];
+
+    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions(
+        @slots[..],
+        @roots[..],
+        @reachable[..],
+        @dom_bits[..],
+        @mutable promoted[..],
+        @mutable renames[..]
+    );
+    require_true(plan.promoted_slot_count == 1u64 && promoted[0u64] && !promoted[1u64]);
+    require_true(plan.rename_count == 2u64);
+    require_true(renames[0u64].from_slot_id == 102u32 && renames[0u64].to_slot_id == 101u32);
+    require_true(renames[1u64].from_slot_id == 104u32 && renames[1u64].to_slot_id == 103u32);
+
+    // Slot unwritten classification: dissolved operation AddressLocal is allowed,
+    // WritePlace rejects Owned but allows SharedBorrow descriptor.
+    let dissolved_ops: [u32; 1] = [50u32];
+    let accesses: [|dss|::MemoryAccessRow; 3] = [
+        |dss|::MemoryAccessRow {
+            instruction_id: 1u32,
+            origin_kind: |dss|::ACCESS_ORIGIN_BLOCK,
+            origin_id: 7u32,
+            role_kind: |dss|::ACCESS_ROLE_ADDRESS_LOCAL,
+            slot_id: 10u32,
+            place_id: 20u32
+        },
+        |dss|::MemoryAccessRow {
+            instruction_id: 2u32,
+            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_id: 50u32,
+            role_kind: |dss|::ACCESS_ROLE_READ_LOCAL,
+            slot_id: 10u32,
+            place_id: 20u32
+        },
+        |dss|::MemoryAccessRow {
+            instruction_id: 3u32,
+            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_id: 60u32,
+            role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE,
+            slot_id: 99u32,
+            place_id: 20u32
+        }
+    ];
+    require_true(!|dss|::classify_slot_unwritten(true, 10u32, 7u32, 20u32, |sp|::StructuralAccessKind::Owned, false, @dissolved_ops[..], @accesses[..]));
+    require_true(|dss|::classify_slot_unwritten(true, 10u32, 7u32, 20u32, |sp|::StructuralAccessKind::SharedBorrow, false, @dissolved_ops[..], @accesses[..]));
+
+    // Owned copy dissolution: range [10, 13) all pure copy insts, place write inside range -> dissolvable.
+    let copy_insts: [|dss|::CopyInstRow; 3] = [
+        |dss|::CopyInstRow {
+            instruction_id: 10u32,
+            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+        },
+        |dss|::CopyInstRow {
+            instruction_id: 11u32,
+            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+        },
+        |dss|::CopyInstRow {
+            instruction_id: 12u32,
+            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+        }
+    ];
+    let copy_accesses: [|dss|::MemoryAccessRow; 2] = [
+        |dss|::MemoryAccessRow {
+            instruction_id: 10u32,
+            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_id: 80u32,
+            role_kind: |dss|::ACCESS_ROLE_ADDRESS_LOCAL,
+            slot_id: 30u32,
+            place_id: 40u32
+        },
+        |dss|::MemoryAccessRow {
+            instruction_id: 12u32,
+            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_id: 80u32,
+            role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE,
+            slot_id: 30u32,
+            place_id: 40u32
+        }
+    ];
+    require_true(|dss|::check_owned_copy_dissolvable(
+        true,
+        16u32,
+        16u32,
+        30u32,
+        80u32,
+        40u32,
+        10u32,
+        13u32,
+        false,
+        false,
+        true,
+        @copy_insts[..],
+        @copy_accesses[..]
+    ));
+    // External write to copy_place_id outside [10, 13) rejects dissolution.
+    let bad_copy_accesses: [|dss|::MemoryAccessRow; 1] = [|dss|::MemoryAccessRow { instruction_id: 20u32, origin_kind: |dss|::ACCESS_ORIGIN_OPERATION, origin_id: 90u32, role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
+    require_true(!|dss|::check_owned_copy_dissolvable(
+        true,
+        16u32,
+        16u32,
+        30u32,
+        80u32,
+        40u32,
+        10u32,
+        13u32,
+        false,
+        false,
+        true,
+        @copy_insts[..],
+        @bad_copy_accesses[..]
     ));
 }
