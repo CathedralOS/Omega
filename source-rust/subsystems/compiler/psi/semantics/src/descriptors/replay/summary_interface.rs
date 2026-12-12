@@ -1,51 +1,101 @@
 use super::engine::{EffectObservations, Replay, ResultObservations, StorageFrame, Summary};
 use super::*;
 
-struct VisitedMachines {
+// Mark callees on discovery so cycles and converging calls share one pending
+// entry. A single pending identity covers a straight call chain.
+struct CalleeWorklist {
+    root: MachineId,
+    next: Option<MachineId>,
+    remaining: Vec<MachineId>,
     inline: [u64; 4],
-    overflow: Vec<u64>,
-    sparse: Vec<MachineId>,
+    // Store only occupied words beyond the inline range, even for sparse IDs.
+    sparse: Vec<(u64, u64)>,
 }
 
-impl VisitedMachines {
-    fn new() -> Self {
+impl CalleeWorklist {
+    fn new(root: MachineId) -> Self {
         Self {
+            root,
+            next: None,
+            remaining: Vec::new(),
             inline: [0; 4],
-            overflow: Vec::new(),
             sparse: Vec::new(),
         }
     }
 
-    fn insert(&mut self, id: MachineId) -> bool {
-        let raw = id.get();
-        if raw < 256 {
-            let word = (raw >> 6) as usize;
-            let bit = 1u64 << (raw & 63);
-            let prev = self.inline[word];
-            self.inline[word] = prev | bit;
-            (prev & bit) == 0
-        } else if raw < 4096 {
-            let word = ((raw - 256) >> 6) as usize;
-            let bit = 1u64 << (raw & 63);
-            if word >= self.overflow.len() {
-                self.overflow.resize(word + 1, 0);
-            }
-            let prev = self.overflow[word];
-            self.overflow[word] = prev | bit;
-            (prev & bit) == 0
+    fn schedule(&mut self, callee: MachineId) {
+        if callee == self.root {
+            return;
+        }
+        let word = callee.get() / 64;
+        let mask = 1u64 << (callee.get() % 64);
+        let visited = if word < self.inline.len() as u64 {
+            &mut self.inline[word as usize]
         } else {
-            match self.sparse.binary_search(&id) {
-                Ok(_) => false,
-                Err(pos) => {
-                    self.sparse.insert(pos, id);
-                    true
+            let index = match self.sparse.binary_search_by_key(&word, |&(key, _)| key) {
+                Ok(index) => index,
+                Err(index) => {
+                    self.sparse.insert(index, (word, 0));
+                    index
                 }
+            };
+            &mut self.sparse[index].1
+        };
+        if *visited & mask == 0 {
+            *visited |= mask;
+            if let Some(previous) = self.next.replace(callee) {
+                self.remaining.push(previous);
             }
         }
+    }
+
+    fn pop(&mut self) -> Option<MachineId> {
+        let next = self.next.take()?;
+        self.next = self.remaining.pop();
+        Some(next)
     }
 }
 
 impl Replay<'_> {
+    fn check_empty_interface_body(
+        &self,
+        body: &DescriptorMachine,
+        callees: &mut CalleeWorklist,
+    ) -> Option<()> {
+        if !body.unresolved_contents_writes.is_empty() {
+            return None;
+        }
+        self.validate_graph_cached(body)?;
+        for (_, call) in body.known_invocations() {
+            if call.argument_contents.iter().any(Option::is_none) {
+                return None;
+            }
+            match &call.target {
+                DescriptorInvocationTarget::Machine(callee) => callees.schedule(*callee),
+                DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                DescriptorInvocationTarget::Provider {
+                    invalidates_contents: true,
+                    ..
+                }
+                | DescriptorInvocationTarget::Public {
+                    invalidates_contents: true,
+                    ..
+                } => return None,
+                DescriptorInvocationTarget::Provider { .. } => {}
+                DescriptorInvocationTarget::Public {
+                    effects_machine,
+                    realizations,
+                    ..
+                } => {
+                    for &callee in effects_machine.iter().chain(realizations) {
+                        callees.schedule(callee);
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
     pub(crate) fn empty_interface_summary(&self, machine: &DescriptorMachine) -> Option<Summary> {
         if machine.returns.is_some() {
             return None;
@@ -59,124 +109,45 @@ impl Replay<'_> {
             else {
                 continue;
             };
-            if !self
-                .slot_kind
-                .writable_slots_indexed(&self.type_index, row.place, structural_type, access)?
-                .is_empty()
-                || self.slot_kind.may_write_indirect_contents_indexed(
-                    &self.type_index,
-                    structural_type,
-                    &StructuralArgument {
-                        place: row.place,
-                        path: Vec::new(),
-                        access,
-                    },
-                )
-            {
+            // A single writable path, known or unknown, rules out this shortcut.
+            self.slot_kind.visit_writable_paths_indexed(
+                &self.type_index,
+                structural_type,
+                access,
+                |_, _| None,
+            )?;
+            if self.slot_kind.may_write_indirect_contents_indexed(
+                &self.type_index,
+                structural_type,
+                &StructuralArgument {
+                    place: row.place,
+                    path: Vec::new(),
+                    access,
+                },
+            ) {
                 return None;
             }
         }
-        let mut pending = Vec::new();
-        let root_body = self.machine(machine.id)?;
-        if !root_body.unresolved_contents_writes.is_empty() {
-            return None;
-        }
-        self.validate_graph_cached(root_body)?;
-        for (_, call) in root_body.known_invocations() {
-            if call.argument_contents.iter().any(Option::is_none) {
-                return None;
-            }
-            match &call.target {
-                DescriptorInvocationTarget::Machine(callee) => {
-                    if *callee != machine.id {
-                        pending.push(*callee);
-                    }
-                }
-                DescriptorInvocationTarget::PrepareWorker { .. } => {}
-                DescriptorInvocationTarget::Provider {
-                    invalidates_contents: effect,
-                    ..
-                } => {
-                    if *effect {
-                        return None;
-                    }
-                }
-                DescriptorInvocationTarget::Public {
-                    effects_machine,
-                    realizations,
-                    invalidates_contents: effect,
-                    ..
-                } => {
-                    if *effect {
-                        return None;
-                    }
-                    pending.extend(
-                        effects_machine
-                            .iter()
-                            .copied()
-                            .filter(|id| *id != machine.id),
-                    );
-                    pending.extend(realizations.iter().copied().filter(|id| *id != machine.id));
-                }
-            }
-        }
-        if !pending.is_empty() {
-            let mut visited = VisitedMachines::new();
-            visited.insert(machine.id);
-            while let Some(identity) = pending.pop() {
-                if !visited.insert(identity) {
-                    continue;
-                }
-                let known = self
-                    .precomputed
-                    .and_then(|table| table.get(identity.get() as usize))
-                    .and_then(|slot| slot.get())
-                    .and_then(|entry| entry.as_deref())
-                    .or_else(|| {
-                        self.summaries
-                            .get(&identity)
-                            .and_then(|entry| entry.as_deref())
-                    });
-                if let Some(summary) = known {
-                    if summary.invalidates_contents {
-                        return None;
-                    }
-                    continue;
-                }
-                let body = self.machine(identity)?;
-                if !body.unresolved_contents_writes.is_empty() {
+
+        let mut callees = CalleeWorklist::new(machine.id);
+        self.check_empty_interface_body(machine, &mut callees)?;
+        while let Some(identity) = callees.pop() {
+            let known = self
+                .precomputed
+                .and_then(|table| table.get(identity.get() as usize))
+                .and_then(|slot| slot.get())
+                .and_then(|entry| entry.as_deref())
+                .or_else(|| {
+                    self.summaries
+                        .get(&identity)
+                        .and_then(|entry| entry.as_deref())
+                });
+            if let Some(summary) = known {
+                if summary.invalidates_contents {
                     return None;
                 }
-                self.validate_graph_cached(body)?;
-                for (_, call) in body.known_invocations() {
-                    if call.argument_contents.iter().any(Option::is_none) {
-                        return None;
-                    }
-                    match &call.target {
-                        DescriptorInvocationTarget::Machine(callee) => pending.push(*callee),
-                        DescriptorInvocationTarget::PrepareWorker { .. } => {}
-                        DescriptorInvocationTarget::Provider {
-                            invalidates_contents: effect,
-                            ..
-                        } => {
-                            if *effect {
-                                return None;
-                            }
-                        }
-                        DescriptorInvocationTarget::Public {
-                            effects_machine,
-                            realizations,
-                            invalidates_contents: effect,
-                            ..
-                        } => {
-                            if *effect {
-                                return None;
-                            }
-                            pending.extend(effects_machine);
-                            pending.extend(realizations);
-                        }
-                    }
-                }
+            } else {
+                self.check_empty_interface_body(self.machine(identity)?, &mut callees)?;
             }
         }
         Some(Summary {
@@ -195,19 +166,25 @@ impl Replay<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::VisitedMachines;
+    use super::CalleeWorklist;
     use semantic_vocabulary::MachineId;
 
     #[test]
-    fn visited_machines_tracks_inline_overflow_and_sparse_ids() {
-        let mut visited = VisitedMachines::new();
-        for raw in [1u64, 63, 64, 255, 256, 512, 4095, 4096, 1_000_000] {
-            let id = MachineId::new(raw).expect("nonzero machine id");
-            assert!(visited.insert(id), "first insert of {raw} must succeed");
-            assert!(
-                !visited.insert(id),
-                "duplicate insert of {raw} must be false"
-            );
+    fn callee_worklist_schedules_each_identity_once_across_word_boundaries() {
+        let root = MachineId::new(1_000_000).unwrap();
+        let mut callees = CalleeWorklist::new(root);
+        let identities = [1, 63, 64, 255, 256, 257, 4096, 4095, 511, 512, u64::MAX]
+            .map(|raw| MachineId::new(raw).unwrap());
+        callees.schedule(root);
+        for identity in identities {
+            callees.schedule(identity);
+            callees.schedule(identity);
         }
+        for identity in identities.into_iter().rev() {
+            assert_eq!(callees.pop(), Some(identity));
+            callees.schedule(identity);
+            callees.schedule(root);
+        }
+        assert_eq!(callees.pop(), None);
     }
 }

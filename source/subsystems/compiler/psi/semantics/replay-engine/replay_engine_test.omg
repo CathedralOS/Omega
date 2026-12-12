@@ -129,7 +129,7 @@ public machine test_machine_table_preserves_ninth_entry()
     assert_true(!zero.found);
 }
 
-public machine test_prepared_worker_dispatch_join_and_empty_interface()
+public machine test_prepared_worker_and_dispatch_join()
     satisfies PsiSemanticsReplayEngineTests::run
     crashes? Trap
 {
@@ -189,29 +189,62 @@ public machine test_prepared_worker_dispatch_join_and_empty_interface()
     assert_true(j2.mode == 2u64);
     assert_true(j2.write_mask == 0u64);
     assert_true(!j2.contents_compatible);
+}
 
-    // empty_interface_summary eligibility
-    let ei_ok: |edisp|::EmptyInterfaceInput = |edisp|::EmptyInterfaceInput {
-        has_return_type: false,
-        has_writable_param_slots: false,
-        may_write_indirect_contents: false,
+machine interface_body(
+    start: u64,
+    end: u64
+) -> |edisp|::InterfaceBody {
+    |edisp|::InterfaceBody {
         has_unresolved_contents_writes: false,
         graph_valid: true,
-        has_unknown_arg_contents: false,
-        any_callee_invalidates_contents: false
-    };
-    assert_true(|edisp|::empty_interface_eligible(ei_ok));
+        has_unknown_argument_contents: false,
+        invalidates_contents: false,
+        callee_start: start,
+        callee_end: end
+    }
+}
 
-    let ei_bad: |edisp|::EmptyInterfaceInput = |edisp|::EmptyInterfaceInput {
-        has_return_type: false,
-        has_writable_param_slots: false,
-        may_write_indirect_contents: false,
-        has_unresolved_contents_writes: false,
-        graph_valid: true,
-        has_unknown_arg_contents: false,
-        any_callee_invalidates_contents: true
-    };
-    assert_true(!|edisp|::empty_interface_eligible(ei_bad));
+public machine test_empty_interface_reachable_calls()
+    satisfies PsiSemanticsReplayEngineTests::run
+    crashes? Trap
+{
+    mutable input: |edisp|::EmptyInterfaceInput;
+    // Two arms share body 4, which calls the root. Body 5 is unreachable.
+    mutable bodies: [|edisp|::InterfaceBody; 5] = [
+        interface_body(0u64, 3u64),
+        interface_body(3u64, 4u64),
+        interface_body(4u64, 5u64),
+        interface_body(5u64, 6u64),
+        interface_body(6u64, 6u64)
+    ];
+    bodies[4u64].invalidates_contents = true;
+    mutable callees: [u64; 6] = [2u64, 3u64, 3u64, 4u64, 4u64, 1u64];
+    mutable links: [u64; 5];
+    assert_true(|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[1u64].invalidates_contents = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[1u64].invalidates_contents = false;
+    bodies[2u64].graph_valid = false;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[2u64].graph_valid = true;
+    bodies[3u64].has_unresolved_contents_writes = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[3u64].has_unresolved_contents_writes = false;
+    bodies[3u64].has_unknown_argument_contents = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[3u64].has_unknown_argument_contents = false;
+    callees[5u64] = 5u64;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    callees[5u64] = 0u64;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    callees[5u64] = 1u64;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..3u64], @callees[..], @mutable links[..]));
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..5u64], @mutable links[..]));
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..4u64]));
+    assert_true(|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    input.has_writable_param_slots = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
 }
 
 public machine test_origin_set_fast_append_and_slice_extend()
