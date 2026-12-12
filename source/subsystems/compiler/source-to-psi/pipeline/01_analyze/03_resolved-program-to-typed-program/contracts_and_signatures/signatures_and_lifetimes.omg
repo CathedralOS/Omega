@@ -205,14 +205,13 @@ machine walk_lexical_parents(
     machines: @[LexicalMachineNode],
     current_index: u32,
     out_parents: @mutable [u32],
-    count: u64,
-    fuel: u64
+    count: u64
 ) -> u64
     requires count <= out_parents.length
     ensures result <= out_parents.length
-    terminates by fuel
+    terminates by out_parents.length - count
 {
-    transition (fuel == 0u64) || (count == out_parents.length) {
+    transition count == out_parents.length {
         true -> count,
         false -> {
             let idx: u64 = current_index as u64;
@@ -228,7 +227,7 @@ machine walk_lexical_parents(
                                 true -> count,
                                 false -> {
                                     out_parents[count] = machines[p_idx].machine_symbol;
-                                    walk_lexical_parents(machines, node.lexical_parent_index, out_parents, count + 1u64, fuel - 1u64)
+                                    walk_lexical_parents(machines, node.lexical_parent_index, out_parents, count + 1u64)
                                 }
                             }
                         }
@@ -270,8 +269,7 @@ public machine collect_enclosing_lexical_chain(
 ) -> u64
     requires out_outer_to_inner.length <= 1048576u64
 {
-    let max_steps: u64 = out_outer_to_inner.length;
-    let count: u64 = walk_lexical_parents(machines, start_machine_index, out_outer_to_inner, 0u64, max_steps);
+    let count: u64 = walk_lexical_parents(machines, start_machine_index, out_outer_to_inner, 0u64);
     reverse_u32_prefix(out_outer_to_inner, 0u64, count);
     count
 }

@@ -76,14 +76,13 @@ machine step_refinement_chain(
     rows: @[RefinementParentRow],
     current_symbol: u32,
     out_chain: @mutable [u32],
-    out_count: u64,
-    fuel: u64
+    out_count: u64
 ) -> u64
     requires out_count <= out_chain.length
     ensures result <= out_chain.length
-    terminates by fuel
+    terminates by out_chain.length - out_count
 {
-    transition (fuel == 0u64) || (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
+    transition (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
         true -> out_count,
         false -> {
             let row_idx: u64 = find_refinement_row(rows, current_symbol, 0u64);
@@ -98,7 +97,7 @@ machine step_refinement_chain(
                             let row: RefinementParentRow = rows[row_idx];
                             transition row.has_parent {
                                 false -> next_count,
-                                true -> step_refinement_chain(rows, row.parent_symbol, out_chain, next_count, fuel - 1u64)
+                                true -> step_refinement_chain(rows, row.parent_symbol, out_chain, next_count)
                             }
                         }
                     }
@@ -114,8 +113,7 @@ public machine walk_refinement_ancestor_chain(
     start_symbol: u32,
     out_chain: @mutable [u32]
 ) -> u64 {
-    let max_steps: u64 = out_chain.length;
-    step_refinement_chain(rows, start_symbol, out_chain, 0u64, max_steps)
+    step_refinement_chain(rows, start_symbol, out_chain, 0u64)
 }
 
 machine policy_slice_contains(
