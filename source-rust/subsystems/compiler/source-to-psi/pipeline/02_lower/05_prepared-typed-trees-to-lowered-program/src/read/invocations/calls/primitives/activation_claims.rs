@@ -72,11 +72,6 @@ impl Program<'_> {
                 "activation claim operands belong to another application",
             ));
         }
-        let formals = typed
-            .state_signature_parameters(header)
-            .iter()
-            .map(|parameter| parameter.type_reference)
-            .collect::<Vec<_>>();
         let [argument] = call.arguments else {
             return Err(crate::reject(
                 id,
@@ -84,9 +79,11 @@ impl Program<'_> {
                 "activation claim operation needs one argument",
             ));
         };
-        let [formal] = formals.as_slice() else {
+        let mut formals = typed.state_signature_parameters(header).iter();
+        let (Some(formal_param), None) = (formals.next(), formals.next()) else {
             return Err(foreign("activation claim operation lost its formal"));
         };
+        let formal = formal_param.type_reference;
         let declared = self.result_type(id, header.return_type)?;
         let u64_scalar =
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"));
@@ -113,7 +110,7 @@ impl Program<'_> {
                 }
             }
             ActivationClaimOperation::Release => {
-                let formal_type = self.local_type(id, *formal)?;
+                let formal_type = self.local_type(id, formal)?;
                 let claim = self.expression(id, slots, *argument, Some(formal_type))?;
                 if !self.same_type(claim.result, formal_type) || declared.is_some() {
                     return Err(crate::reject(
@@ -133,7 +130,7 @@ impl Program<'_> {
             }
             ActivationClaimOperation::Bytes => {
                 return self
-                    .activation_claim_bytes(id, slots, *argument, *formal, declared, source)
+                    .activation_claim_bytes(id, slots, *argument, formal, declared, source)
                     .map(Some);
             }
         };
@@ -197,14 +194,14 @@ impl Program<'_> {
 
     /// The owned byte row that reserves a claim's whole bound.
     fn activation_backing_record(&mut self, bound: u64) -> semantic_vocabulary::StructuralTypeId {
-        let carrier = ByteSequenceCarrier::BoundedOwned { capacity: bound };
-        if let Some(row) = self
+        let insert_at = match self
             .activation_backings
-            .iter()
-            .find_map(|&(known, row)| (known == bound).then_some(row))
+            .binary_search_by_key(&bound, |&(known, _)| known)
         {
-            return row;
-        }
+            Ok(index) => return self.activation_backings[index].1,
+            Err(index) => index,
+        };
+        let carrier = ByteSequenceCarrier::BoundedOwned { capacity: bound };
         let record_type = crate::body::RecordType {
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             cleanup: None,
@@ -226,7 +223,7 @@ impl Program<'_> {
             erased: Vec::new(),
         };
         let row = self.push_record_row(record_type, source);
-        self.activation_backings.push((bound, row));
+        self.activation_backings.insert(insert_at, (bound, row));
         row
     }
 
@@ -269,21 +266,23 @@ impl Program<'_> {
             home: None,
         };
         let (lent, _) = self.lent(id, slots, argument, &borrowed, claim_type)?;
-        let ExpressionKind::Borrow { place, .. } = &lent.kind else {
+        if !matches!(lent.kind, ExpressionKind::Borrow { .. }) {
+            return Err(foreign("activation bytes did not borrow its claim"));
+        }
+        self.check_lent_actuals(id, slots, std::slice::from_ref(&lent))?;
+        let ExpressionKind::Borrow { place, .. } = lent.kind else {
             return Err(foreign("activation bytes did not borrow its claim"));
         };
-        let base = (**place).clone();
-        self.check_lent_actuals(id, slots, std::slice::from_ref(&lent))?;
         let element = {
             let reference = self.byte_view_element_type(id, result_row)?;
             let value = self.value_type(id, reference)?;
             self.storage_type(id, reference, value)?
         };
-        let regions = self.formed_loan_regions(id, slots, &base)?;
+        let regions = self.formed_loan_regions(id, slots, &place)?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::CollectionView {
-                base: Box::new(base),
+                base: place,
                 access: ReferenceAccess::Mutable,
                 element,
                 contract: None,

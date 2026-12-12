@@ -136,9 +136,15 @@ impl Program<'_> {
             .source_scope
             .supplied_type_reference(typed, schema)
             .map_err(foreign)?;
-        let stored_id = stored.scope.index_identity(typed, stored.reference);
-        let supplied_id = supplied.scope.index_identity(typed, supplied.reference);
-        let (Some(stored_id), Some(supplied_id)) = (stored_id, supplied_id) else {
+        let Some(stored_id) = stored.scope.index_identity(typed, stored.reference) else {
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "resident placement needs closed semantic types for the storage and value",
+                ),
+            ));
+        };
+        let Some(supplied_id) = supplied.scope.index_identity(typed, supplied.reference) else {
             return Err(refuse_at(
                 id,
                 Unserved::Call(
