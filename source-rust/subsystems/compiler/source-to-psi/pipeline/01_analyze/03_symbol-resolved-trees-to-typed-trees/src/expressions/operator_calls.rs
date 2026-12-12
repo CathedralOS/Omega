@@ -219,19 +219,28 @@ fn selection_for_operands_in_scope(
         if let Some(known) = known_operand
             && let Some(carrier) = program.primitive_type_reference(known)
         {
-            let narrowed = candidates
-                .iter()
-                .copied()
-                .filter(|candidate| {
-                    program
-                        .operator_parameters(candidate.operator)
-                        .get(anonymous_slot)
-                        .and_then(|param| program.primitive_type_reference(param.type_reference))
-                        == Some(carrier)
-                })
-                .collect::<Vec<_>>();
-            if narrowed.len() == 1 {
-                candidates = narrowed;
+            let mut narrowed = None;
+            let mut match_count = 0usize;
+            for &candidate in &candidates {
+                if program
+                    .operator_parameters(candidate.operator)
+                    .get(anonymous_slot)
+                    .and_then(|param| program.primitive_type_reference(param.type_reference))
+                    == Some(carrier)
+                {
+                    match_count += 1;
+                    if match_count == 1 {
+                        narrowed = Some(candidate);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if match_count == 1
+                && let Some(selected) = narrowed
+            {
+                candidates.clear();
+                candidates.push(selected);
             }
         }
     }
@@ -490,13 +499,13 @@ fn qualified_builtin_operand(
         }
         if qualified.is_none()
             && let Some(reference) = reference
-            && let Some(written) = declared_domains(program, reference)
+            && has_declared_domain(program, reference)
         {
-            qualified = Some((operand, written));
+            qualified = Some((operand, reference));
         }
         operands[position] = reference;
     }
-    let (operand, (carrier, domains)) = qualified?;
+    let (operand, reference) = qualified?;
     let span = program.expression_table.source_span(handle);
     if !crate::source_state::operator::resolve_spelling_for_operands(
         program, spelling, &operands, span,
@@ -505,6 +514,7 @@ fn qualified_builtin_operand(
     {
         return None;
     }
+    let (carrier, domains) = declared_domains(program, reference)?;
     let operator = binary.operator.display_name();
     let value = program.expression_table.display_name(operand);
     // A compound operand keeps its own grouping inside the suggested cast.
@@ -526,6 +536,29 @@ fn qualified_builtin_operand(
         .with_refusal_kind(TypingRefusalKind::OperatorQualifiedBuiltinOperand)
         .with_source_span(span),
     )
+}
+
+fn has_declared_domain(
+    program: &TypedTrees,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> bool {
+    use crate::source_state::types::{
+        DomainConstraintSubject, TypeConstraintNode, TypeReferenceNode,
+    };
+    let table = &program.type_reference_table;
+    let TypeReferenceNode::Constrained { constraints, .. } = table.type_reference(reference) else {
+        return false;
+    };
+    table.constraint_span(*constraints).is_some_and(|span| {
+        span.iter().any(|constraint| {
+            matches!(
+                constraint,
+                TypeConstraintNode::Domain(domain)
+                    if domain.subject == DomainConstraintSubject::Declared
+                        && domain.symbol.is_valid()
+            )
+        })
+    })
 }
 
 /// The carrier and the declared domains a type reference carries directly,
@@ -864,20 +897,28 @@ pub(crate) fn prepare_site(
     };
     let (selected, form) = selected;
     let target = selected.target;
-    let label = selected.label.clone();
-    let selections = program
+    let mut occurrence = None;
+    let mut match_count = 0usize;
+    for candidate in program
         .expression_table
         .authored_selection_occurrences(handle)
-        .filter(|occurrence| {
-            program
-                .authored_declaration_selections()
-                .get(*occurrence)
-                .is_some_and(|selection| {
-                    selection.kind() == Kind::Operator && selection.source_span() == span
-                })
-        })
-        .collect::<Vec<_>>();
-    let [occurrence] = selections.as_slice() else {
+    {
+        if program
+            .authored_declaration_selections()
+            .get(candidate)
+            .is_some_and(|selection| {
+                selection.kind() == Kind::Operator && selection.source_span() == span
+            })
+        {
+            match_count += 1;
+            if match_count == 1 {
+                occurrence = Some(candidate);
+            } else {
+                break;
+            }
+        }
+    }
+    let Some(occurrence) = occurrence.filter(|_| match_count == 1) else {
         return Err(
             Diagnostic::error("operator call lost its unique authored selection")
                 .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
@@ -886,13 +927,13 @@ pub(crate) fn prepare_site(
     };
     let selection = program
         .authored_declaration_selections()
-        .get(*occurrence)
+        .get(occurrence)
         .unwrap();
     match selection.target() {
         Target::LateBound(Late::CheckedOperator) => {
             program
                 .finalize_late_bound_authored_declaration_selection(
-                    *occurrence,
+                    occurrence,
                     Late::CheckedOperator,
                     target,
                 )
@@ -928,7 +969,7 @@ pub(crate) fn prepare_site(
         .expression_table
         .insert_expression_handles(operands[..form.count].iter().copied());
     let (machine_arguments, application, result_type) =
-        retain_application(program, &selected, caller, &label, span)?;
+        retain_application(program, &selected, caller, &selected.label, span)?;
     let receiver = if let Some(binder) = selected.receiver {
         let name = crate::source_state::name::Identifier::generated(program.symbols.name(binder));
         let receiver = program.expression_table.insert_name_path(
@@ -943,7 +984,7 @@ pub(crate) fn prepare_site(
         ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: Some(form.spelling),
             runtime_call: None,
-            authored_call_selection: Some(*occurrence),
+            authored_call_selection: Some(occurrence),
             authored_call_binding: selected.receiver.map(|_| {
                 crate::declaration_selection::ResolvedAuthoredCallBinding {
                     selected: target,
@@ -958,7 +999,7 @@ pub(crate) fn prepare_site(
             target_symbol: target,
             static_machine_parameter: Default::default(),
             callback_result_relation: Default::default(),
-            target: label,
+            target: selected.label,
             static_requirement_dispatch: None,
             machine_arguments: machine_arguments.into(),
             quotient_operation: None,
@@ -998,17 +1039,28 @@ fn retain_application(
     if selected.arguments.is_empty() && selected.receiver.is_none() {
         return Ok((Vec::new(), Default::default(), None));
     }
+    let has_receiver = selected.receiver.is_some();
     let mut arguments = Vec::with_capacity(selected.arguments.len());
-    let mut bindings = Vec::with_capacity(selected.arguments.len());
-    let mut substitutions = Vec::with_capacity(selected.arguments.len());
+    let mut bindings = if has_receiver {
+        Vec::new()
+    } else {
+        Vec::with_capacity(selected.arguments.len())
+    };
+    let mut substitutions = if has_receiver {
+        Vec::new()
+    } else {
+        Vec::with_capacity(selected.arguments.len())
+    };
     for argument in &selected.arguments {
         let (binding, reference) = operator_binding(program, argument, span)?;
         arguments.push(StaticMachineArgument {
             type_reference: reference,
             ..Default::default()
         });
-        substitutions.push((binding.parameter, reference));
-        bindings.push(binding);
+        if !has_receiver {
+            substitutions.push((binding.parameter, reference));
+            bindings.push(binding);
+        }
     }
     let application = program.expression_table.retain_static_machine_application(
         selected.target,
@@ -1021,7 +1073,7 @@ fn retain_application(
         .lexical_owner = caller;
     // The binder's ordinary named call carries the supplied operands. Its
     // specialization owns the requirement's parameter bindings and result.
-    if selected.receiver.is_some() {
+    if has_receiver {
         return Ok((arguments, application, None));
     }
     let result_type = selected.applied_result(program, &substitutions, span)?;

@@ -1,6 +1,7 @@
 use call_results_and_build_selections.omg as crb;
 use casts_and_domain_selections.omg as cds;
 use equality_preparation.omg as eqp;
+use operator_calls.omg as opc;
 
 public trait Stage03SelectionsTests {
     machine run()
@@ -336,4 +337,114 @@ public machine test_equality_synthesis_validation_and_finalization()
 
     let sel_conflict: [|eqp|::ExpandedSelectionRow; 1] = [|eqp|::ExpandedSelectionRow { present: true, is_operator_kind: true, span_matches: true, target_kind: |eqp|::EQ_SEL_TARGET_OTHER }];
     require_true(|eqp|::plan_expanded_equality_finalization(@sel_conflict[..]).status == |eqp|::EQ_FINALIZE_ERR_CONFLICT);
+}
+
+public machine test_operator_shift_narrowing_and_selection_precedence()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    // 1. Inline shift candidate narrowing succeeds only when exactly one candidate matches known carrier.
+    let carriers_unique: [u32; 3] = [8u32, 32u32, 64u32];
+    let n_ok: |opc|::ShiftNarrowResult = |opc|::narrow_shift_candidates_inline(@carriers_unique[..], 32u32);
+    require_true(n_ok.narrowed_to_one && n_ok.winning_index == 1u32);
+
+    let carriers_dup: [u32; 3] = [32u32, 32u32, 64u32];
+    let n_dup: |opc|::ShiftNarrowResult = |opc|::narrow_shift_candidates_inline(@carriers_dup[..], 32u32);
+    require_true(!n_dup.narrowed_to_one);
+
+    // 2. Operator selection precedence: bound + direct conflicts; WriteOnly borrow suppresses direct; unique boundary trait wins.
+    let conflict: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+        all_operands_anonymous: false,
+        is_indexed: false,
+        direct_candidate_count: 1u32,
+        bound_meaning_count: 1u32,
+        boundary_requirement_count: 0u32,
+        direct_has_write_only_borrow: false
+    };
+    require_true(|opc|::classify_operator_selection_outcome(conflict) == |opc|::OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND);
+
+    let boundary: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+        all_operands_anonymous: false,
+        is_indexed: false,
+        direct_candidate_count: 0u32,
+        bound_meaning_count: 0u32,
+        boundary_requirement_count: 1u32,
+        direct_has_write_only_borrow: false
+    };
+    require_true(|opc|::classify_operator_selection_outcome(boundary) == |opc|::OP_MEANING_BOUNDARY_TRAIT);
+
+    let write_only: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+        all_operands_anonymous: false,
+        is_indexed: true,
+        direct_candidate_count: 1u32,
+        bound_meaning_count: 0u32,
+        boundary_requirement_count: 0u32,
+        direct_has_write_only_borrow: true
+    };
+    require_true(|opc|::classify_operator_selection_outcome(write_only) == |opc|::OP_MEANING_NONE);
+}
+
+public machine test_operator_occurrence_selection_and_core_binary_routing()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let rows: [|opc|::OperatorOccurrenceRow; 3] = [
+        |opc|::OperatorOccurrenceRow {
+            is_operator_kind: false,
+            span_matches: true,
+            occurrence_id: 1u32
+        },
+        |opc|::OperatorOccurrenceRow {
+            is_operator_kind: true,
+            span_matches: false,
+            occurrence_id: 2u32
+        },
+        |opc|::OperatorOccurrenceRow {
+            is_operator_kind: true,
+            span_matches: true,
+            occurrence_id: 3u32
+        }
+    ];
+    let exact: |opc|::OperatorOccurrenceDecision = |opc|::select_unique_operator_occurrence(@rows[..], true, false);
+    require_true(exact.status == |opc|::OCC_STATUS_OK && exact.occurrence_id == 3u32);
+
+    // Without exact span match, kind fallback picks occurrence 2, while strict exact rejects.
+    let kind_only_rows: [|opc|::OperatorOccurrenceRow; 1] = [rows[1u64]];
+    let fb: |opc|::OperatorOccurrenceDecision = |opc|::select_unique_operator_occurrence(@kind_only_rows[..], true, false);
+    require_true(fb.status == |opc|::OCC_STATUS_OK && fb.occurrence_id == 2u32);
+    let strict: |opc|::OperatorOccurrenceDecision = |opc|::select_unique_operator_occurrence(@kind_only_rows[..], false, false);
+    require_true(strict.status == |opc|::OCC_STATUS_ERR_CONFLICT);
+
+    // Core binary routing: non-Exact policy arithmetic -> POLICY_OPERANDS; Exact with core signature -> CORE_INT.
+    let policy_op: |opc|::CoreBinaryInput = |opc|::CoreBinaryInput {
+        policy_is_exact: false,
+        is_bool_eq_or_ne: false,
+        both_unqualified_bool: false,
+        has_scoped_operator: false,
+        both_int_or_anon: true,
+        at_least_one_typed_int: true,
+        both_exact_policy: true,
+        op_supports_non_exact_policy: true,
+        is_shift: false,
+        is_comparison: false,
+        same_carrier: true,
+        has_core_signature: false
+    };
+    require_true(|opc|::classify_core_binary_meaning(policy_op) == |opc|::CORE_MEANING_POLICY_OPERANDS);
+
+    let core_int: |opc|::CoreBinaryInput = |opc|::CoreBinaryInput {
+        policy_is_exact: true,
+        is_bool_eq_or_ne: false,
+        both_unqualified_bool: false,
+        has_scoped_operator: false,
+        both_int_or_anon: true,
+        at_least_one_typed_int: true,
+        both_exact_policy: false,
+        op_supports_non_exact_policy: true,
+        is_shift: false,
+        is_comparison: false,
+        same_carrier: true,
+        has_core_signature: true
+    };
+    require_true(|opc|::classify_core_binary_meaning(core_int) == |opc|::CORE_MEANING_CORE_INT);
 }
