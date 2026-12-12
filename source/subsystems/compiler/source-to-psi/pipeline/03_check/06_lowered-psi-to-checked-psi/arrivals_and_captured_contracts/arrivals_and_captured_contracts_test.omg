@@ -1,0 +1,266 @@
+use arrivals.omg as arr;
+use callable_arrivals.omg as carr;
+use captured.omg as cap;
+
+public trait Stage06ArrivalsAndCapturedContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_block_invariant_admit_fast_and_sorted_paths()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let param_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 0u64, block_id: 0u64 };
+    let blk2_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 1u64, block_id: 2u64 };
+    let other_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 2u64, block_id: 0u64 };
+    let a10: |arr|::ArrivalRow = |arr|::ArrivalRow {
+        edge_id: 10u64,
+        obligation_edge_id: 10u64,
+        obligation_is_arrival: true,
+        edge_dest_block: 2u64
+    };
+    let a20: |arr|::ArrivalRow = |arr|::ArrivalRow {
+        edge_id: 20u64,
+        obligation_edge_id: 20u64,
+        obligation_is_arrival: true,
+        edge_dest_block: 2u64
+    };
+    let blank_a: |arr|::ArrivalRow = |arr|::ArrivalRow {
+        edge_id: 0u64,
+        obligation_edge_id: 0u64,
+        obligation_is_arrival: false,
+        edge_dest_block: 0u64
+    };
+
+    mutable spec: |arr|::InvariantSpec = |arr|::InvariantSpec {
+        entry_block: 1u64,
+        block_ids: [1u64, 2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        block_count: 3u64,
+        header: 2u64,
+        pred_values: [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        pred_value_count: 2u64,
+        value_origins: [
+            param_o,
+            blk2_o,
+            other_o,
+            param_o,
+            param_o,
+            param_o,
+            param_o,
+            param_o
+        ],
+        value_count: 3u64,
+        incoming_edges: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        incoming_count: 2u64,
+        arrivals: [a10, a20, blank_a, blank_a, blank_a, blank_a, blank_a, blank_a],
+        arrival_count: 2u64
+    };
+
+    // Fast path: arrivals match incoming edge order -> 0, did_sort = false.
+    let r_fast: |arr|::AdmitOutcome = |arr|::admit_invariant(@spec);
+    assert_true((r_fast.status == 0u64) && !r_fast.did_sort);
+
+    // Out-of-order arrivals still admit via sorted partition_point path.
+    spec.arrivals[0u64] = a20;
+    spec.arrivals[1u64] = a10;
+    let r_sort: |arr|::AdmitOutcome = |arr|::admit_invariant(@spec);
+    assert_true((r_sort.status == 0u64) && r_sort.did_sort);
+
+    // Fewer arrivals than incoming edges fails fast (status 3) WITHOUT sorting.
+    spec.arrival_count = 1u64;
+    let r_short: |arr|::AdmitOutcome = |arr|::admit_invariant(@spec);
+    assert_true((r_short.status == 3u64) && !r_short.did_sort);
+
+    // Duplicate arrival edge refuses (status 3).
+    spec.arrival_count = 2u64;
+    spec.arrivals[0u64] = a10;
+    spec.arrivals[1u64] = a10;
+    assert_true(|arr|::admit_invariant(@spec).status == 3u64);
+
+    // Out-of-scope value (value 3 = other_o) refuses with status 2.
+    spec.arrivals[1u64] = a20;
+    spec.pred_values[1u64] = 3u64;
+    assert_true(|arr|::admit_invariant(@spec).status == 2u64);
+
+    // Standing on entry block refuses with status 1.
+    spec.header = 1u64;
+    assert_true(|arr|::admit_invariant(@spec).status == 1u64);
+}
+
+public machine test_callable_arrival_witnesses_and_unavailable_priority()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable w0: |carr|::ArrivalWitnessSpec = |carr|::empty_witness();
+    w0.nominal_premises[0u64] = |carr|::NominalPremiseRow {
+        path_root: 50u64,
+        occ_symbol: 50u64,
+        occ_ordinal: 0u64,
+        member_span_valid: true
+    };
+    w0.nominal_count = 1u64;
+    w0.required_input_symbols[0u64] = 50u64;
+    w0.required_input_count = 1u64;
+    w0.machines[0u64] = |carr|::DischargedMachineRow {
+        is_requirement: true,
+        unproved_count: 9u64,
+        has_other_verdict_err: true,
+        has_use_err: true,
+        has_window_err: true,
+        conflict_count: 1u64
+    };
+    w0.machines[1u64] = |carr|::DischargedMachineRow {
+        is_requirement: false,
+        unproved_count: 2u64,
+        has_other_verdict_err: false,
+        has_use_err: false,
+        has_window_err: false,
+        conflict_count: 0u64
+    };
+    w0.machine_count = 2u64;
+
+    // Requirement machines are skipped; non-requirement unproved obligations accumulate.
+    let r0: |carr|::WitnessCheckOutcome = |carr|::check_witness(@w0);
+    assert_true((r0.status == 0u64) && (r0.unproved_total == 2u64));
+
+    // Nominal mismatch -> ForeignNominalMismatch (2).
+    mutable w_bad_nom: |carr|::ArrivalWitnessSpec = w0;
+    w_bad_nom.nominal_premises[0u64].path_root = 99u64;
+    assert_true(|carr|::check_witness(@w_bad_nom).status == 2u64);
+
+    // Conflict in non-requirement machine -> ConflictErr (7).
+    mutable w_conf: |carr|::ArrivalWitnessSpec = w0;
+    w_conf.machines[1u64].conflict_count = 1u64;
+    assert_true(|carr|::check_witness(@w_conf).status == 7u64);
+
+    // Empty witness list fast path.
+    let list_ok: [|carr|::ArrivalWitnessSpec; 4] = [w0, w0, w0, w0];
+    assert_true(|carr|::check_all_witnesses(@list_ok, 0u64).status == 0u64);
+    let r_sum: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses(@list_ok, 2u64);
+    assert_true((r_sum.status == 0u64) && (r_sum.unproved_total == 4u64));
+
+    // Any unavailable witness overrides accumulated unproved failures.
+    let list_err: [|carr|::ArrivalWitnessSpec; 4] = [w0, w_bad_nom, w_conf, w0];
+    let r_err: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses(@list_err, 3u64);
+    assert_true(r_err.status == 2u64);
+}
+
+public machine test_captured_header_borrow_strip_and_lazy_clone()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let m_auth: |cap|::MembershipRow = |cap|::MembershipRow {
+        root_place: 5u64,
+        is_current: true,
+        domain_id: 1u64,
+        authorizes_boundary: true
+    };
+    let m_keep: |cap|::MembershipRow = |cap|::MembershipRow {
+        root_place: 5u64,
+        is_current: true,
+        domain_id: 2u64,
+        authorizes_boundary: false
+    };
+    let p_u64: |cap|::ScalarParam = |cap|::ScalarParam { id: 1u64, scalar_type: 64u64, has_qualifications: false };
+    let p_u32: |cap|::ScalarParam = |cap|::ScalarParam { id: 2u64, scalar_type: 32u64, has_qualifications: false };
+
+    // Fast path: no captured scalars and no boundary-established result domain -> Borrowed (!cloned_header).
+    mutable spec: |cap|::CapturedHeaderSpec = |cap|::CapturedHeaderSpec {
+        has_provider_boundary: true,
+        result_place: 5u64,
+        memberships: [m_keep, m_keep, m_keep, m_keep],
+        membership_count: 1u64,
+        required_scalars: [p_u64, p_u64, p_u64, p_u64],
+        required_scalar_count: 1u64,
+        max_existing_id: 4u64,
+        captured_types: [32u64, 64u64, 0u64, 0u64],
+        captured_count: 0u64,
+        is_machine_impl: true,
+        machine_value_param_count: 0u64,
+        selected_scalars: [p_u64, p_u32, p_u64, p_u64, p_u64, p_u64, p_u64, p_u64],
+        selected_scalar_count: 1u64
+    };
+    let r_bor: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
+    assert_true((r_bor.status == 0u64) && !r_bor.cloned_header && (r_bor.kept_memberships == 1u64));
+
+    // Malformed captured application (non-machine impl or mismatched tail) fails WITHOUT cloning!
+    spec.memberships[0u64] = m_auth;
+    spec.memberships[1u64] = m_keep;
+    spec.membership_count = 2u64;
+    spec.captured_count = 2u64;
+    spec.is_machine_impl = false;
+    let r_not_mach: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
+    assert_true((r_not_mach.status == 1u64) && !r_not_mach.cloned_header);
+
+    spec.is_machine_impl = true;
+    spec.machine_value_param_count = 1u64;
+    let r_mis: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
+    assert_true((r_mis.status == 2u64) && !r_mis.cloned_header);
+
+    // Valid captured application strips the 1 authorized membership, keeps the other,
+    // and mints fresh ValueIds 5 and 6 for the 2 captured scalars.
+    spec.machine_value_param_count = 2u64;
+    spec.selected_scalar_count = 3u64;
+    let r_ok: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
+    assert_true((r_ok.status == 0u64) && r_ok.cloned_header);
+    assert_true((r_ok.kept_memberships == 1u64) && (r_ok.final_scalar_count == 3u64));
+    assert_true((r_ok.appended_count == 2u64) && (r_ok.appended_ids[0u64] == 5u64) && (r_ok.appended_ids[1u64] == 6u64));
+}
+
+public machine test_captured_header_strip_only_and_id_overflow()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let m_auth: |cap|::MembershipRow = |cap|::MembershipRow {
+        root_place: 5u64,
+        is_current: true,
+        domain_id: 1u64,
+        authorizes_boundary: true
+    };
+    let p_u64: |cap|::ScalarParam = |cap|::ScalarParam { id: 1u64, scalar_type: 64u64, has_qualifications: false };
+
+    // Zero captured scalars, 1 boundary-established membership -> clones and strips to 0.
+    mutable spec: |cap|::CapturedHeaderSpec = |cap|::CapturedHeaderSpec {
+        has_provider_boundary: true,
+        result_place: 5u64,
+        memberships: [m_auth, m_auth, m_auth, m_auth],
+        membership_count: 1u64,
+        required_scalars: [p_u64, p_u64, p_u64, p_u64],
+        required_scalar_count: 1u64,
+        max_existing_id: 1000000u64,
+        captured_types: [64u64, 0u64, 0u64, 0u64],
+        captured_count: 0u64,
+        is_machine_impl: true,
+        machine_value_param_count: 1u64,
+        selected_scalars: [p_u64, p_u64, p_u64, p_u64, p_u64, p_u64, p_u64, p_u64],
+        selected_scalar_count: 2u64
+    };
+    let r_strip: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
+    assert_true((r_strip.status == 0u64) && r_strip.cloned_header && (r_strip.kept_memberships == 0u64));
+
+    // Fresh ValueId overflow returns status 3.
+    spec.captured_count = 1u64;
+    let r_ovf: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
+    assert_true(r_ovf.status == 3u64);
+}

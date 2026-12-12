@@ -1,0 +1,215 @@
+// Port of Stage 06 `calls/callable_arrivals.rs`:
+// Canonical callable-arrival witness validation, nominal premise correspondence,
+// per-machine verdict/use/window/conflict aggregation, and unavailable-first priority.
+//
+// Status codes:
+//   0 = Ok
+//   1 = Unavailable (input witness already Err)
+//   2 = ForeignNominalMismatch
+//   3 = DischargeErr
+//   4 = NonUnprovedObligationErr
+//   5 = UseVerdictErr
+//   6 = WindowVerdictErr
+//   7 = ConflictErr
+
+public data NominalPremiseRow [copy] {
+    path_root: u64;
+    occ_symbol: u64;
+    occ_ordinal: u64;
+    member_span_valid: bool;
+}
+
+public data DischargedMachineRow [copy] {
+    is_requirement: bool;
+    unproved_count: u64;
+    has_other_verdict_err: bool;
+    has_use_err: bool;
+    has_window_err: bool;
+    conflict_count: u64;
+}
+
+public data ArrivalWitnessSpec [copy] {
+    input_err: bool;
+    nominal_premises: [NominalPremiseRow; 4];
+    nominal_count: u64;
+    required_input_symbols: [u64; 4];
+    required_input_count: u64;
+    discharge_err: bool;
+    machines: [DischargedMachineRow; 4];
+    machine_count: u64;
+}
+
+public data WitnessCheckOutcome [copy] {
+    status: u64;
+    unproved_total: u64;
+}
+
+public machine empty_witness(
+) -> ArrivalWitnessSpec
+    terminates?
+{
+    let np: NominalPremiseRow = NominalPremiseRow {
+        path_root: 0u64,
+        occ_symbol: 0u64,
+        occ_ordinal: 0u64,
+        member_span_valid: true
+    };
+    let dm: DischargedMachineRow = DischargedMachineRow {
+        is_requirement: false,
+        unproved_count: 0u64,
+        has_other_verdict_err: false,
+        has_use_err: false,
+        has_window_err: false,
+        conflict_count: 0u64
+    };
+    ArrivalWitnessSpec {
+        input_err: false,
+        nominal_premises: [np, np, np, np],
+        nominal_count: 0u64,
+        required_input_symbols: [0u64, 0u64, 0u64, 0u64],
+        required_input_count: 0u64,
+        discharge_err: false,
+        machines: [dm, dm, dm, dm],
+        machine_count: 0u64
+    }
+}
+
+machine verify_nominals_loop(
+    w: @ArrivalWitnessSpec,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < w.nominal_count) && (idx < 4u64) {
+        false -> true,
+        true -> {
+            let n: NominalPremiseRow = w.nominal_premises[idx];
+            let ord_ok: bool = (n.occ_ordinal < w.required_input_count) && (n.occ_ordinal < 4u64) && (w.required_input_symbols[n.occ_ordinal] == n.occ_symbol);
+            match (n.path_root == n.occ_symbol) && n.member_span_valid && ord_ok {
+                false -> false,
+                true ->
+                    match idx < 3u64 {
+                        true -> verify_nominals_loop(w, idx + 1u64),
+                        false -> true
+                    }
+            }
+        }
+    }
+}
+
+machine aggregate_machines_loop(
+    w: @ArrivalWitnessSpec,
+    idx: u64,
+    acc_unproved: u64
+) -> WitnessCheckOutcome
+    terminates?
+{
+    match (idx < w.machine_count) && (idx < 4u64) {
+        false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved },
+        true -> {
+            let m: DischargedMachineRow = w.machines[idx];
+            match m.is_requirement {
+                true ->
+                    match idx < 3u64 {
+                        true -> aggregate_machines_loop(w, idx + 1u64, acc_unproved),
+                        false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved }
+                    },
+                false ->
+                    match m.has_other_verdict_err {
+                        true -> WitnessCheckOutcome { status: 4u64, unproved_total: 0u64 },
+                        false ->
+                            match m.has_use_err {
+                                true -> WitnessCheckOutcome { status: 5u64, unproved_total: 0u64 },
+                                false ->
+                                    match m.has_window_err {
+                                        true -> WitnessCheckOutcome { status: 6u64, unproved_total: 0u64 },
+                                        false ->
+                                            match m.conflict_count > 0u64 {
+                                                true -> WitnessCheckOutcome { status: 7u64, unproved_total: 0u64 },
+                                                false -> {
+                                                    let next_acc: u64 = match (acc_unproved <= 1000u64) && (m.unproved_count <= 1000u64) {
+                                                        true -> acc_unproved + m.unproved_count,
+                                                        false -> 1000u64
+                                                    };
+                                                    match idx < 3u64 {
+                                                        true -> aggregate_machines_loop(w, idx + 1u64, next_acc),
+                                                        false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_witness(
+    w: @ArrivalWitnessSpec
+) -> WitnessCheckOutcome
+    terminates?
+{
+    match w.input_err {
+        true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
+        false ->
+            match verify_nominals_loop(w, 0u64) {
+                false -> WitnessCheckOutcome { status: 2u64, unproved_total: 0u64 },
+                true ->
+                    match w.discharge_err {
+                        true -> WitnessCheckOutcome { status: 3u64, unproved_total: 0u64 },
+                        false -> aggregate_machines_loop(w, 0u64, 0u64)
+                    }
+            }
+    }
+}
+
+machine check_all_loop(
+    witnesses: @[ArrivalWitnessSpec; 4],
+    count: u64,
+    idx: u64,
+    acc_unproved: u64,
+    first_err: u64
+) -> WitnessCheckOutcome
+    terminates?
+{
+    match (idx < count) && (idx < 4u64) {
+        false ->
+            match first_err != 0u64 {
+                true -> WitnessCheckOutcome { status: first_err, unproved_total: 0u64 },
+                false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved }
+            },
+        true -> {
+            let w: ArrivalWitnessSpec = witnesses[idx];
+            let res: WitnessCheckOutcome = check_witness(@w);
+            let next_err: u64 = match (first_err == 0u64) && (res.status != 0u64) {
+                true -> res.status,
+                false -> first_err
+            };
+            let next_acc: u64 = match (res.status == 0u64) && (acc_unproved <= 1000u64) && (res.unproved_total <= 1000u64) {
+                true -> acc_unproved + res.unproved_total,
+                false -> acc_unproved
+            };
+            match idx < 3u64 {
+                true -> check_all_loop(witnesses, count, idx + 1u64, next_acc, next_err),
+                false ->
+                    match next_err != 0u64 {
+                        true -> WitnessCheckOutcome { status: next_err, unproved_total: 0u64 },
+                        false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_all_witnesses(
+    witnesses: @[ArrivalWitnessSpec; 4],
+    count: u64
+) -> WitnessCheckOutcome
+    terminates?
+{
+    match count == 0u64 {
+        true -> WitnessCheckOutcome { status: 0u64, unproved_total: 0u64 },
+        false -> check_all_loop(witnesses, count, 0u64, 0u64, 0u64)
+    }
+}

@@ -1,0 +1,296 @@
+// Port of Stage 06 `control_flow/arrivals.rs`:
+// Dense block lookup, short-circuiting invariant predicate scope check,
+// in-order edge fast path + sorted exact-once arrival verification, and
+// obligation/destination consistency checks.
+//
+// ValueOrigin: 0 = MachineParameter, 1 = BlockParameter, 2 = Other
+// Status codes:
+//   0 = Ok
+//   1 = ForeignBadBlock (missing or entry block)
+//   2 = ForeignBadScope (predicate names value outside machine/header scope)
+//   3 = ForeignEdgeMismatch (incoming edge missing or duplicated)
+//   4 = ForeignMismatchedArrival (obligation kind or edge destination mismatch)
+
+public data ValueOriginRow [copy] {
+    origin_kind: u64;
+    block_id: u64;
+}
+
+public data ArrivalRow [copy] {
+    edge_id: u64;
+    obligation_edge_id: u64;
+    obligation_is_arrival: bool;
+    edge_dest_block: u64;
+}
+
+public data InvariantSpec [copy] {
+    entry_block: u64;
+    block_ids: [u64; 8];
+    block_count: u64;
+    header: u64;
+    pred_values: [u64; 8];
+    pred_value_count: u64;
+    value_origins: [ValueOriginRow; 8];
+    value_count: u64;
+    incoming_edges: [u64; 8];
+    incoming_count: u64;
+    arrivals: [ArrivalRow; 8];
+    arrival_count: u64;
+}
+
+public data AdmitOutcome [copy] {
+    status: u64;
+    did_sort: bool;
+}
+
+public machine block_exists(
+    spec: @InvariantSpec,
+    id: u64
+) -> bool
+    terminates?
+{
+    match (id > 0u64) && (id <= spec.block_count) && (id <= 8u64) {
+        false -> false,
+        true -> spec.block_ids[id - 1u64] == id
+    }
+}
+
+machine check_pred_scope_loop(
+    spec: @InvariantSpec,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.pred_value_count) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let vid: u64 = spec.pred_values[idx];
+            let ok: bool = match (vid > 0u64) && (vid <= spec.value_count) && (vid <= 8u64) {
+                false -> false,
+                true -> {
+                    let row: ValueOriginRow = spec.value_origins[vid - 1u64];
+                    match row.origin_kind == 0u64 {
+                        true -> true,
+                        false -> (row.origin_kind == 1u64) && (row.block_id == spec.header)
+                    }
+                }
+            };
+            match ok {
+                false -> false,
+                true ->
+                    match idx < 7u64 {
+                        true -> check_pred_scope_loop(spec, idx + 1u64),
+                        false -> true
+                    }
+            }
+        }
+    }
+}
+
+machine edges_eq_in_order(
+    spec: @InvariantSpec,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.incoming_count) && (idx < 8u64) {
+        false -> true,
+        true ->
+            match spec.arrivals[idx].edge_id == spec.incoming_edges[idx] {
+                false -> false,
+                true ->
+                    match idx < 7u64 {
+                        true -> edges_eq_in_order(spec, idx + 1u64),
+                        false -> true
+                    }
+            }
+    }
+}
+
+machine insert_u64_down(
+    arr: @mutable [u64; 8],
+    key: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos > 0u64) && (pos < 8u64) {
+        false -> {
+            arr[0u64] = key;
+            true
+        },
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: u64 = arr[prev_idx];
+            match prev <= key {
+                true -> {
+                    arr[pos] = key;
+                    true
+                },
+                false -> {
+                    arr[pos] = prev;
+                    insert_u64_down(arr, key, prev_idx)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    arr: @mutable [u64; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < len) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let k: u64 = arr[idx];
+            _ = insert_u64_down(arr, k, idx);
+            match idx < 7u64 {
+                true -> sort_u64_loop(arr, len, idx + 1u64),
+                false -> true
+            }
+        }
+    }
+}
+
+machine copy_arrival_edges(
+    spec: @InvariantSpec,
+    out: @mutable [u64; 8],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.arrival_count) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            out[idx] = spec.arrivals[idx].edge_id;
+            match idx < 7u64 {
+                true -> copy_arrival_edges(spec, out, idx + 1u64),
+                false -> true
+            }
+        }
+    }
+}
+
+machine partition_point_u64(
+    arr: @[u64; 8],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    match (lo >= hi) || (hi > 8u64) {
+        true -> lo,
+        false -> {
+            let diff: u64 = hi - lo;
+            let mid: u64 = lo + (diff / 2u64);
+            match mid < 8u64 {
+                false -> lo,
+                true ->
+                    match arr[mid] < target {
+                        true ->
+                            match mid < 7u64 {
+                                true -> partition_point_u64(arr, target, mid + 1u64, hi),
+                                false -> 8u64
+                            },
+                        false -> partition_point_u64(arr, target, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+machine verify_incoming_exact_once(
+    spec: @InvariantSpec,
+    sorted: @[u64; 8],
+    sorted_len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.incoming_count) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let edge: u64 = spec.incoming_edges[idx];
+            let start: u64 = partition_point_u64(sorted, edge, 0u64, sorted_len);
+            let has_first: bool = (start < sorted_len) && (start < 8u64) && (sorted[start] == edge);
+            let has_dup: bool = (start < 7u64) && (start + 1u64 < sorted_len) && (sorted[start + 1u64] == edge);
+            match has_first && !has_dup {
+                false -> false,
+                true ->
+                    match idx < 7u64 {
+                        true -> verify_incoming_exact_once(spec, sorted, sorted_len, idx + 1u64),
+                        false -> true
+                    }
+            }
+        }
+    }
+}
+
+machine verify_arrival_rows(
+    spec: @InvariantSpec,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.arrival_count) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let a: ArrivalRow = spec.arrivals[idx];
+            match a.obligation_is_arrival && (a.obligation_edge_id == a.edge_id) && (a.edge_dest_block == spec.header) {
+                false -> false,
+                true ->
+                    match idx < 7u64 {
+                        true -> verify_arrival_rows(spec, idx + 1u64),
+                        false -> true
+                    }
+            }
+        }
+    }
+}
+
+public machine admit_invariant(
+    spec: @InvariantSpec
+) -> AdmitOutcome
+    terminates?
+{
+    match !block_exists(spec, spec.header) || (spec.header == spec.entry_block) {
+        true -> AdmitOutcome { status: 1u64, did_sort: false },
+        false ->
+            match check_pred_scope_loop(spec, 0u64) {
+                false -> AdmitOutcome { status: 2u64, did_sort: false },
+                true -> {
+                    let in_order_ok: bool = (spec.arrival_count == spec.incoming_count) && edges_eq_in_order(spec, 0u64);
+                    match in_order_ok {
+                        true ->
+                            match verify_arrival_rows(spec, 0u64) {
+                                false -> AdmitOutcome { status: 4u64, did_sort: false },
+                                true -> AdmitOutcome { status: 0u64, did_sort: false }
+                            },
+                        false ->
+                            match spec.arrival_count < spec.incoming_count {
+                                // Fail fast before allocating/sorting when fewer arrivals than incoming edges.
+                                true -> AdmitOutcome { status: 3u64, did_sort: false },
+                                false -> {
+                                    mutable sorted: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                                    _ = copy_arrival_edges(spec, @mutable sorted, 0u64);
+                                    _ = sort_u64_loop(@mutable sorted, spec.arrival_count, 1u64);
+                                    match verify_incoming_exact_once(spec, @sorted, spec.arrival_count, 0u64) {
+                                        false -> AdmitOutcome { status: 3u64, did_sort: true },
+                                        true ->
+                                            match verify_arrival_rows(spec, 0u64) {
+                                                false -> AdmitOutcome { status: 4u64, did_sort: true },
+                                                true -> AdmitOutcome { status: 0u64, did_sort: true }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

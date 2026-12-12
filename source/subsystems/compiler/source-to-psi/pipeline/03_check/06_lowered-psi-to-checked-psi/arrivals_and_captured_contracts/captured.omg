@@ -1,0 +1,247 @@
+// Port of Stage 06 `calls/static_contracts/captured.rs`:
+// Checking header construction for static conformance questions with boundary-established
+// result domain stripping and captured scalar static inputs, validating captured inputs
+// BEFORE cloning the required header.
+//
+// Status codes:
+//   0 = Ok (Borrowed if !cloned_header, Owned if cloned_header)
+//   1 = FaultNotMachine (only a selected machine can supply static checking inputs)
+//   2 = FaultFormalMismatch (callback application differs from its scalar static formals)
+//   3 = FaultIdOverflow (no fresh ValueId available)
+
+public data MembershipRow [copy] {
+    root_place: u64;
+    is_current: bool;
+    domain_id: u64;
+    authorizes_boundary: bool;
+}
+
+public data ScalarParam [copy] {
+    id: u64;
+    scalar_type: u64;
+    has_qualifications: bool;
+}
+
+public data CapturedHeaderSpec [copy] {
+    has_provider_boundary: bool;
+    result_place: u64;
+    memberships: [MembershipRow; 4];
+    membership_count: u64;
+    required_scalars: [ScalarParam; 4];
+    required_scalar_count: u64;
+    max_existing_id: u64;
+    captured_types: [u64; 4];
+    captured_count: u64;
+    is_machine_impl: bool;
+    machine_value_param_count: u64;
+    selected_scalars: [ScalarParam; 8];
+    selected_scalar_count: u64;
+}
+
+public data CheckingHeaderResult [copy] {
+    status: u64;
+    cloned_header: bool;
+    kept_memberships: u64;
+    final_scalar_count: u64;
+    appended_ids: [u64; 4];
+    appended_count: u64;
+}
+
+// Single shared predicate matching boundary-established result domain rows.
+machine is_boundary_established(
+    row: MembershipRow,
+    result_place: u64
+) -> bool
+    terminates?
+{
+    row.is_current && (row.root_place == result_place) && row.authorizes_boundary
+}
+
+machine any_boundary_established_loop(
+    spec: @CapturedHeaderSpec,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.membership_count) && (idx < 4u64) {
+        false -> false,
+        true ->
+            match is_boundary_established(spec.memberships[idx], spec.result_place) {
+                true -> true,
+                false ->
+                    match idx < 3u64 {
+                        true -> any_boundary_established_loop(spec, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine count_kept_memberships_loop(
+    spec: @CapturedHeaderSpec,
+    strip: bool,
+    idx: u64,
+    kept: u64
+) -> u64
+    terminates?
+{
+    match (idx < spec.membership_count) && (idx < 4u64) {
+        false -> kept,
+        true -> {
+            let drop_row: bool = strip && is_boundary_established(spec.memberships[idx], spec.result_place);
+            let next_kept: u64 = match !drop_row && (kept < 4u64) {
+                true -> kept + 1u64,
+                false -> kept
+            };
+            match idx < 3u64 {
+                true -> count_kept_memberships_loop(spec, strip, idx + 1u64, next_kept),
+                false -> next_kept
+            }
+        }
+    }
+}
+
+machine verify_selected_tail_loop(
+    spec: @CapturedHeaderSpec,
+    ordinary: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < spec.captured_count) && (idx < 4u64) {
+        false -> true,
+        true ->
+            match (ordinary <= 4u64) && (ordinary + idx < spec.selected_scalar_count) && (ordinary + idx < 8u64) {
+                false -> false,
+                true -> {
+                    let formal: ScalarParam = spec.selected_scalars[ordinary + idx];
+                    match (formal.scalar_type == spec.captured_types[idx]) && !formal.has_qualifications {
+                        false -> false,
+                        true ->
+                            match idx < 3u64 {
+                                true -> verify_selected_tail_loop(spec, ordinary, idx + 1u64),
+                                false -> true
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine mint_captured_ids_loop(
+    captured_count: u64,
+    last_id: u64,
+    idx: u64,
+    out: @mutable [u64; 4]
+) -> u64
+    terminates?
+{
+    match (idx < captured_count) && (idx < 4u64) {
+        false -> 0u64,
+        true ->
+            match last_id < 1000000u64 {
+                false -> 3u64,
+                true -> {
+                    let next_id: u64 = last_id + 1u64;
+                    out[idx] = next_id;
+                    match idx < 3u64 {
+                        true -> mint_captured_ids_loop(captured_count, next_id, idx + 1u64, out),
+                        false -> 0u64
+                    }
+                }
+            }
+    }
+}
+
+public machine checking_header(
+    spec: @CapturedHeaderSpec
+) -> CheckingHeaderResult
+    terminates?
+{
+    let zero_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let has_established: bool = spec.has_provider_boundary && (spec.result_place != 0u64) && any_boundary_established_loop(spec, 0u64);
+    match (spec.captured_count == 0u64) && !has_established {
+        true ->
+            CheckingHeaderResult {
+                status: 0u64,
+                cloned_header: false,
+                kept_memberships: spec.membership_count,
+                final_scalar_count: spec.required_scalar_count,
+                appended_ids: zero_ids,
+                appended_count: 0u64
+            },
+        false ->
+            match spec.captured_count == 0u64 {
+                true -> {
+                    let kept: u64 = count_kept_memberships_loop(spec, true, 0u64, 0u64);
+                    CheckingHeaderResult {
+                        status: 0u64,
+                        cloned_header: true,
+                        kept_memberships: kept,
+                        final_scalar_count: spec.required_scalar_count,
+                        appended_ids: zero_ids,
+                        appended_count: 0u64
+                    }
+                },
+                false ->
+                    match spec.is_machine_impl {
+                        // Validate captured inputs BEFORE cloning the required header!
+                        false ->
+                            CheckingHeaderResult {
+                                status: 1u64,
+                                cloned_header: false,
+                                kept_memberships: 0u64,
+                                final_scalar_count: 0u64,
+                                appended_ids: zero_ids,
+                                appended_count: 0u64
+                            },
+                        true -> {
+                            let ordinary: u64 = spec.required_scalar_count;
+                            let expected_selected: u64 = match (ordinary <= 4u64) && (spec.captured_count <= 4u64) {
+                                true -> ordinary + spec.captured_count,
+                                false -> 99u64
+                            };
+                            let tail_ok: bool = (spec.machine_value_param_count == spec.captured_count) && (spec.selected_scalar_count == expected_selected)
+                                && verify_selected_tail_loop(spec, ordinary, 0u64);
+                            match tail_ok {
+                                false ->
+                                    CheckingHeaderResult {
+                                        status: 2u64,
+                                        cloned_header: false,
+                                        kept_memberships: 0u64,
+                                        final_scalar_count: 0u64,
+                                        appended_ids: zero_ids,
+                                        appended_count: 0u64
+                                    },
+                                true -> {
+                                    mutable minted: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                                    let mint_st: u64 = mint_captured_ids_loop(spec.captured_count, spec.max_existing_id, 0u64, @mutable minted);
+                                    match mint_st != 0u64 {
+                                        true ->
+                                            CheckingHeaderResult {
+                                                status: mint_st,
+                                                cloned_header: true,
+                                                kept_memberships: 0u64,
+                                                final_scalar_count: 0u64,
+                                                appended_ids: zero_ids,
+                                                appended_count: 0u64
+                                            },
+                                        false -> {
+                                            let kept: u64 = count_kept_memberships_loop(spec, has_established, 0u64, 0u64);
+                                            CheckingHeaderResult {
+                                                status: 0u64,
+                                                cloned_header: true,
+                                                kept_memberships: kept,
+                                                final_scalar_count: expected_selected,
+                                                appended_ids: minted,
+                                                appended_count: spec.captured_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
