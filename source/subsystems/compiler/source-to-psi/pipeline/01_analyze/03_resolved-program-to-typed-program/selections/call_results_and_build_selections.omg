@@ -55,7 +55,7 @@ machine scan_state_span(
 ) -> u64
     requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
     ensures result <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -81,9 +81,7 @@ public machine lookup_declared_call_return(
     state_rows: @[StateReturnRow],
     target: u32,
     target_valid: bool
-) -> CallReturnLookup
-    terminates?
-{
+) -> CallReturnLookup {
     let tidx: u64 = target as u64;
     match !target_valid || tidx >= symbols.length {
         true -> CallReturnLookup {
@@ -135,9 +133,7 @@ public data PeelTypeNode [copy] {
 public machine peel_type_reference(
     types: @[PeelTypeNode],
     root: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     walk(types, root, 0u64)
 
     machine walk(
@@ -146,7 +142,7 @@ public machine peel_type_reference(
         steps: u64
     ) -> u32
         requires steps <= types.length
-        terminates?
+        terminates by types.length - steps
     {
         transition steps < types.length {
             true -> {
@@ -184,9 +180,7 @@ public data ReceiverProbeResult [copy] {
 public machine probe_computed_receiver_chain(
     exprs: @[ReceiverExprNode],
     root: u32
-) -> ReceiverProbeResult
-    terminates?
-{
+) -> ReceiverProbeResult {
     walk(exprs, root, 0u64, 0u64)
 
     machine walk(
@@ -196,7 +190,7 @@ public machine probe_computed_receiver_chain(
         steps: u64
     ) -> ReceiverProbeResult
         requires steps <= exprs.length
-        terminates?
+        terminates by exprs.length - steps
     {
         transition steps < exprs.length {
             true -> {

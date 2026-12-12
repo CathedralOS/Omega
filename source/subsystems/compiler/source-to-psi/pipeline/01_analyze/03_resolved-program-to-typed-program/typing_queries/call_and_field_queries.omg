@@ -119,7 +119,7 @@ machine peel_constrained_carrier(
     current_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates?
+    terminates by remaining_steps
 {
     transition remaining_steps == 0u32 || (current_node as u64) >= carriers.length {
         true -> QUERY_ABSENT,
@@ -139,9 +139,7 @@ public machine validate_byte_array_literal_landing(
     string_byte_count: u64,
     carriers: @[ByteArrayCarrierNode],
     destination_node: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     match expression_is_string {
         false -> BYTE_LITERAL_NO_OP,
         true -> {
