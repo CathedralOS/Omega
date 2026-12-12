@@ -5,6 +5,7 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as tables;
 use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
@@ -19,6 +20,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use cli/standalone.omg as cli;
+use cli/standalone_core.omg as hosted;
 use cli/diagnostics.omg as diag;
 use app_test_fixtures.omg as fix;
 
@@ -181,7 +183,7 @@ machine test_g2_unsupported_and_recheck_defect(
     let rc_bad: u8 = |s2p_drv|::recheck_opt_ir(prog, ir, cs);
 
     !s1.ok && s1.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s2.ok && s2.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s3.ok && s3.err_code == |cst|::CHK_OPT_UNSUPPORTED
-        && s_ok.ok && rc_bad == |cst|::CHK_OPT_DEFECT
+        && s_ok.ok && rc_bad == |cst|::CHK_OPT_DEFECT && !cs.ok && cs.err_kind == |cst|::CHK_OPT_DEFECT
 }
 
 // --- G3: Empty Selection Identity, --disable-optimization Rollback, PreOptHistory & Protected Proof Values ---
@@ -936,6 +938,32 @@ machine test_g12_macho64_and_diags(
 
     built && pos.ok && pos.machine_arch == 12 && pos.entry_addr == 16384 && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION && !neg_sig.ok
         && neg_sig.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC && !neg_hdr.ok && neg_hdr.err_code == |cst|::CHK_OBJ_HEADER && m182.length > 10 && m195.length > 10
+}
+
+machine streamed_psi_optimization(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable providers: |tables|::ProviderTable;
+    mutable exclusions: |hosted|::ExclFacts;
+    |arena|::reset_providers(@mutable providers, 1);
+    |hosted|::reset_excl_facts(@mutable exclusions);
+    build_opt_sample_ir(program, body);
+    let branch: u8 = body.insts[12].op;
+    |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, true, body, state, @mutable exclusions));
+    |fix|::require_true(state.ok && exclusions.dirty == 1 && body.insts[12].op == branch);
+    |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == 0 && program.preopt.history_retained[1] == 1);
+
+    |hosted|::reset_excl_facts(@mutable exclusions);
+    build_opt_sample_ir(program, body);
+    |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, false, body, state, @mutable exclusions));
+    |fix|::require_true(state.ok && exclusions.dirty == 1 && body.insts[12].op == |psi|::OP_JUMP);
+    |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == |popt|::OPT_ALL_CORE);
 }
 
 machine m25_g1_all_six_psi_passes(
