@@ -278,12 +278,14 @@ machine insert_overflow_sorted(
     transition (table.overflow_len >= MAX_OVERFLOW_MACHINES) {
         true -> table,
         false -> {
-            let pos: u64 = find_overflow_insert_pos(table.overflow, 0u64, table.overflow_len, machine_id);
-            let shifted: [OverflowMachineEntry; 8] = shift_overflow_right(table.overflow, table.overflow_len, pos);
-            transition (pos < MAX_OVERFLOW_MACHINES) {
+            let entry: OverflowMachineEntry = OverflowMachineEntry { machine_id: machine_id, machine_idx: machine_idx };
+            let can_append: bool = match table.overflow_len == 0u64 {
+                true -> true,
+                false -> table.overflow[table.overflow_len - 1u64].machine_id < machine_id
+            };
+            transition (can_append) {
                 true -> {
-                    let entry: OverflowMachineEntry = OverflowMachineEntry { machine_id: machine_id, machine_idx: machine_idx };
-                    let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(shifted, pos, entry);
+                    let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(table.overflow, table.overflow_len, entry);
                     MachineIndexTable {
                         dense: table.dense,
                         dense_len: table.dense_len,
@@ -291,7 +293,22 @@ machine insert_overflow_sorted(
                         overflow_len: table.overflow_len + 1u64
                     }
                 },
-                false -> table
+                false -> {
+                    let pos: u64 = find_overflow_insert_pos(table.overflow, 0u64, table.overflow_len, machine_id);
+                    let shifted: [OverflowMachineEntry; 8] = shift_overflow_right(table.overflow, table.overflow_len, pos);
+                    transition (pos < MAX_OVERFLOW_MACHINES) {
+                        true -> {
+                            let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(shifted, pos, entry);
+                            MachineIndexTable {
+                                dense: table.dense,
+                                dense_len: table.dense_len,
+                                overflow: next_arr,
+                                overflow_len: table.overflow_len + 1u64
+                            }
+                        },
+                        false -> table
+                    }
+                }
             }
         }
     }
@@ -346,7 +363,32 @@ public machine lookup_machine_index(
                 true -> table.dense[pos],
                 false -> {
                     let hi: u64 = min_u64(table.overflow_len, MAX_OVERFLOW_MACHINES);
-                    binary_search_overflow(table.overflow, hi, 0u64, hi, machine_id)
+                    transition (hi == 0u64) {
+                        true -> MISSING_INDEX,
+                        false -> {
+                            let first: OverflowMachineEntry = table.overflow[0u64];
+                            transition (machine_id < first.machine_id) {
+                                true -> MISSING_INDEX,
+                                false -> {
+                                    transition (machine_id == first.machine_id) {
+                                        true -> first.machine_idx,
+                                        false -> {
+                                            let last: OverflowMachineEntry = table.overflow[hi - 1u64];
+                                            transition (machine_id > last.machine_id) {
+                                                true -> MISSING_INDEX,
+                                                false -> {
+                                                    transition (machine_id == last.machine_id) {
+                                                        true -> last.machine_idx,
+                                                        false -> binary_search_overflow(table.overflow, hi, 0u64, hi, machine_id)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

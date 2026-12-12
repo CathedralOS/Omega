@@ -73,11 +73,26 @@ pub struct TerminalImportPaths {
 
 impl TerminalImportPaths {
     pub fn call_path(&self, boundary: BoundaryMachineId) -> Option<Vec<MachineId>> {
-        let import = self
-            .imports
-            .binary_search_by_key(&boundary, |&(id, _)| id)
-            .ok()?;
-        let mut current = Some(self.imports[import].1);
+        let &(first, first_node) = self.imports.first()?;
+        let start_node = if boundary < first {
+            return None;
+        } else if boundary == first {
+            first_node
+        } else {
+            let &(last, last_node) = self.imports.last()?;
+            if boundary > last {
+                return None;
+            } else if boundary == last {
+                last_node
+            } else {
+                let import = self
+                    .imports
+                    .binary_search_by_key(&boundary, |&(id, _)| id)
+                    .ok()?;
+                self.imports[import].1
+            }
+        };
+        let mut current = Some(start_node);
         let mut path = Vec::new();
         while let Some(index) = current {
             let (machine, parent) = self.machines[index];
@@ -408,6 +423,9 @@ fn check_assembly_return(
 }
 
 fn sort_and_dedup_unstable<T: Ord>(values: &mut Vec<T>) {
+    if values.len() <= 1 || values.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
     if !values.is_sorted() {
         values.sort_unstable();
     }
@@ -558,7 +576,14 @@ fn check_reach(
         visited_blocks.resize(machine.blocks.len(), false);
         while let Some(block_id) = blocks.pop() {
             // The first block with this id, as `TerminalMachine::block` finds it.
-            let first = block_positions.partition_point(|(id, _)| *id < block_id);
+            let first = usize::try_from(block_id.get().saturating_sub(1))
+                .ok()
+                .filter(|&slot| {
+                    slot < block_positions.len()
+                        && block_positions[slot].0 == block_id
+                        && (slot == 0 || block_positions[slot - 1].0 < block_id)
+                })
+                .unwrap_or_else(|| block_positions.partition_point(|(id, _)| *id < block_id));
             let position = block_positions
                 .get(first)
                 .filter(|(id, _)| *id == block_id)

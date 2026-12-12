@@ -32,11 +32,16 @@ machine test_machine_table_and_retirement()
     let t1: |vm|::MachineIndexTable = |vm|::register_machine(t0, 1u64, 0u64);
     let t2: |vm|::MachineIndexTable = |vm|::register_machine(t1, 70000u64, 1u64);
     let t3: |vm|::MachineIndexTable = |vm|::register_machine(t2, 50000u64, 2u64);
-    assert_true(|vm|::lookup_machine_index(t3, 1u64) == 0u64);
-    assert_true(|vm|::lookup_machine_index(t3, 70000u64) == 1u64);
-    assert_true(|vm|::lookup_machine_index(t3, 50000u64) == 2u64);
-    assert_true(|vm|::lookup_machine_index(t3, 2u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index(t3, 70001u64) == |vm|::MISSING_INDEX);
+    // Ascending append fast path on overflow table + interior/endpoint/out-of-range lookups.
+    let t4: |vm|::MachineIndexTable = |vm|::register_machine(t3, 90000u64, 3u64);
+    assert_true(|vm|::lookup_machine_index(t4, 1u64) == 0u64);
+    assert_true(|vm|::lookup_machine_index(t4, 40000u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index(t4, 50000u64) == 2u64);
+    assert_true(|vm|::lookup_machine_index(t4, 60000u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index(t4, 70000u64) == 1u64);
+    assert_true(|vm|::lookup_machine_index(t4, 90000u64) == 3u64);
+    assert_true(|vm|::lookup_machine_index(t4, 2u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index(t4, 90001u64) == |vm|::MISSING_INDEX);
 
     let pure_info: |vm|::MachineEligibility = |vm|::MachineEligibility {
         has_structural_params: false,
