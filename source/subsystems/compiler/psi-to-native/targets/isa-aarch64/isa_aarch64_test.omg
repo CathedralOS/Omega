@@ -19,6 +19,7 @@ use byte_loops_and_ieee_float.omg as blf;
 use calls_jumps_and_memory_forms.omg as cjm;
 use packed_neon.omg as pn;
 use packed_neon_register_ops.omg as pnro;
+use packed_neon_memory_ops.omg as pnmo;
 use operations_memory.omg as opm;
 
 public data IsaAarch64Bufs {
@@ -1453,4 +1454,99 @@ machine test_operations_memory_validation_and_effects(
     );
     assert_true(ptr_ok.ok && ptr_ok.encoded_length == 4u64 && ptr_ok.read_mask == 3u8 && ptr_ok.write_mask == 0u8);
     assert_true(!|opm|::encode_selected_pointer_memory_with_footprint(true, 8u8, 24u32, 16i64, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+}
+
+machine test_packed_neon_memory_ops(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    // 1. Align-right bytes (ext) + count >= 16 rejection.
+    let align_ok: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_align_right_bytes(5u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(align_ok.ok && align_ok.next_len == 16u64 && word_at(@bufs.buf_a[..], 8u64) == (1845493792u32 | (5u32 << 11u32)));
+    assert_true(!|pnmo|::encode_packed_mem_align_right_bytes(16u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+
+    // 2. Movemask memory forms (u8x16 = 13 words, u32x4 = 11 words, u64x2 = 9 words).
+    let mm8: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_movemask(|pn|::MOVEMASK_U8X16, 0u8, 1u8, 9u8, @mutable bufs.buf_a[..]);
+    assert_true(mm8.ok && mm8.next_len == 52u64 && word_at(@bufs.buf_a[..], 48u64) == (3170893824u32 | (1u32 << 5u32)));
+    let mm32: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_movemask(|pn|::MOVEMASK_U32X4, 0u8, 1u8, 9u8, @mutable bufs.buf_a[..]);
+    assert_true(mm32.ok && mm32.next_len == 44u64 && word_at(@bufs.buf_a[..], 36u64) == 1320269824u32);
+    let mm64: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_movemask(|pn|::MOVEMASK_U64X2, 0u8, 1u8, 9u8, @mutable bufs.buf_a[..]);
+    assert_true(mm64.ok && mm64.next_len == 36u64 && word_at(@bufs.buf_a[..], 28u64) == 1323351040u32);
+
+    // 3. Ternary 4-GPR memory forms: TableLookup2, FMA f32/f64, BitSelect.
+    let tbl2: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_ternary_16(
+        |pnmo|::MEM_TERNARY_TABLE_LOOKUP_2_U8X16,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tbl2.ok && tbl2.next_len == 20u64 && word_at(@bufs.buf_a[..], 12u64) == |pn|::word_neon_rrr(1308631040u32, 0u8, 0u8, 2u8));
+    let fma64: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_ternary_16(|pnmo|::MEM_TERNARY_FMA_F64X2, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(fma64.ok && fma64.next_len == 20u64 && word_at(@bufs.buf_a[..], 0u64) == (1035993088u32 | (2u32 << 5u32)) && word_at(@bufs.buf_a[..], 12u64) == 1315097632u32);
+    let bsl: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_ternary_16(|pnmo|::MEM_TERNARY_BIT_SELECT_F32X4, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(bsl.ok && bsl.next_len == 20u64 && word_at(@bufs.buf_a[..], 12u64) == 1851923488u32);
+
+    // 4. Multi-word binary memory forms: pack/concat/widen-add/narrow-pair/udot/clmul.
+    let pack_i16: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_binary_multi(
+        |pnmo|::MEM_BINARY_PACK_I32X4_PAIR_SAT,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(pack_i16.ok && pack_i16.next_len == 20u64 && word_at(@bufs.buf_a[..], 8u64) == 241256448u32 && word_at(@bufs.buf_a[..], 12u64) == 1314998304u32);
+    let clmul: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_binary_multi(|pnmo|::MEM_BINARY_CLMUL_STEP_U64X2, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(clmul.ok && clmul.next_len == 24u64 && word_at(@bufs.buf_a[..], 16u64) == 1847729152u32);
+
+    // 5. Interleave/deinterleave 3- and 4-channel forms.
+    let deint4: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_interleave(|pnmo|::MEM_INTERLEAVE_DEINTERLEAVE_4_U8X16, 4u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(deint4.ok && deint4.next_len == 8u64 && word_at(@bufs.buf_a[..], 0u64) == (1279262720u32 | (4u32 << 5u32)));
+    let int4_8b: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_interleave(|pnmo|::MEM_INTERLEAVE_INTERLEAVE_4_U8X8, 4u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(int4_8b.ok && int4_8b.next_len == 8u64 && word_at(@bufs.buf_a[..], 4u64) == (201326592u32 | (5u32 << 5u32)));
+
+    // 6. Dot-add: DotProd v0 (5 words), ARMv8.0-A fallback v1 (10 words), mixed usdot (14 words), invalid variant rejected.
+    let sdot_hw: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_dot_add(|pnmo|::MEM_DOT_ADD_SIGNED, 0u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(sdot_hw.ok && sdot_hw.next_len == 20u64 && word_at(@bufs.buf_a[..], 12u64) == |pn|::word_neon_rrr(1317049344u32, 2u8, 0u8, 1u8));
+    let udot_fb: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_dot_add(|pnmo|::MEM_DOT_ADD_UNSIGNED, 1u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(udot_fb.ok && udot_fb.next_len == 40u64 && word_at(@bufs.buf_a[..], 32u64) == |pn|::word_neon_rrr(1319142400u32, 2u8, 2u8, 3u8));
+    let usdot: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_dot_add(
+        |pnmo|::MEM_DOT_ADD_MIXED_UNSIGNED_SIGNED,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(usdot.ok && usdot.next_len == 56u64 && word_at(@bufs.buf_a[..], 48u64) == |pn|::word_neon_rrr(1319142400u32, 2u8, 2u8, 3u8));
+    assert_true(!|pnmo|::encode_packed_mem_dot_add(|pnmo|::MEM_DOT_ADD_SIGNED, 2u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // 7. Memory shuffles: fast i16x8, general i16x8 (scratch distinctness), u32x4 (control=0x1b).
+    let shuf_fast: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_fast_i16x8(|pn|::FAST_LO_PAIR_DUP_HI, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(shuf_fast.ok && shuf_fast.next_len == 20u64);
+    let lanes: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
+    let shuf_gen: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(shuf_gen.ok && shuf_gen.next_len == 44u64);
+    assert_true(!|pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes, 0u8, 1u8, 2u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    let shuf_32: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_u32x4(27u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(shuf_32.ok && shuf_32.next_len == 16u64);
+
+    // 8. Unary memory ops & byte shifts (load-zext = 2w, abs/shifts = 3w, widen-dup = 4w, out-of-range shift rejected).
+    let zext: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_unary(|pnmo|::MEM_UNARY_LOAD_I16X4_ZEXT, 0u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(zext.ok && zext.next_len == 8u64);
+    let sra_zero: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_unary(|pnmo|::MEM_UNARY_SRA_I16X8, 0u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(sra_zero.ok && sra_zero.next_len == 12u64 && word_at(@bufs.buf_a[..], 4u64) == 3573751839u32);
+    let rsra: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_unary(|pnmo|::MEM_UNARY_ROUNDING_SRA_I32X4, 4u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(rsra.ok && rsra.next_len == 12u64 && word_at(@bufs.buf_a[..], 4u64) == (1327506432u32 | (28u32 << 16u32)));
+    assert_true(!|pnmo|::encode_packed_mem_unary(|pnmo|::MEM_UNARY_SRA_I16X8, 16u8, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    let dup_w: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_unary(|pnmo|::MEM_UNARY_WIDEN_DUP_U8X4_TO_I16X8, 0u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(dup_w.ok && dup_w.next_len == 16u64 && word_at(@bufs.buf_a[..], 4u64) == 234895360u32);
+
+    let shl_b: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shift_bytes(true, 3u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(shl_b.ok && shl_b.next_len == 16u64 && word_at(@bufs.buf_a[..], 8u64) == (1845493760u32 | (13u32 << 11u32) | (1u32 << 5u32)));
+    assert_true(!|pnmo|::encode_packed_mem_shift_bytes(false, 16u8, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
 }
