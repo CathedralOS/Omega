@@ -11,8 +11,8 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
 
-struct SourceGeometry<'a> {
-    function: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
+struct SourceGeometry<'a, 'b> {
+    function: &'a crate::instruction_selection::native_geometry::NativeFunction<'b>,
     selected_types: Vec<(
         (
             semantic_vocabulary::StructuralTypeId,
@@ -20,6 +20,59 @@ struct SourceGeometry<'a> {
         ),
         semantic_vocabulary::StructuralTypeId,
     )>,
+    instructions_by_op: Vec<(
+        OperationId,
+        &'a legalized_operations::LegalizedScalarInstruction,
+    )>,
+    stores_by_place: Vec<(
+        PlaceId,
+        &'a legalized_operations::LegalizedScalarInstruction,
+    )>,
+}
+
+impl<'a, 'b> SourceGeometry<'a, 'b> {
+    fn new(
+        function: &'a crate::instruction_selection::native_geometry::NativeFunction<'b>,
+    ) -> Self {
+        let mut instructions_by_op = Vec::new();
+        let mut stores_by_place = Vec::new();
+        for row in function.instructions() {
+            instructions_by_op.push((row.operation, row));
+            match &row.kind {
+                I::StoreStructuralField { destination, .. } => {
+                    stores_by_place.push((destination.place(), row));
+                }
+                I::StructuralByteViewFieldStore { destination, .. } => {
+                    stores_by_place.push((destination.place, row));
+                }
+                _ => {}
+            }
+        }
+        if !instructions_by_op.is_sorted_by_key(|(operation, _)| *operation) {
+            instructions_by_op.sort_unstable_by_key(|(operation, _)| *operation);
+        }
+        if !stores_by_place.is_sorted_by_key(|(place, _)| *place) {
+            stores_by_place.sort_by_key(|(place, _)| *place);
+        }
+        Self {
+            function,
+            selected_types: Vec::new(),
+            instructions_by_op,
+            stores_by_place,
+        }
+    }
+
+    #[inline]
+    fn instruction(
+        &self,
+        operation: OperationId,
+    ) -> Option<&'a legalized_operations::LegalizedScalarInstruction> {
+        let slot = self
+            .instructions_by_op
+            .binary_search_by_key(&operation, |(op, _)| *op)
+            .ok()?;
+        Some(self.instructions_by_op[slot].1)
+    }
 }
 
 #[derive(Default)]
@@ -82,20 +135,33 @@ impl OriginInventory {
     }
 
     fn validate(&self) -> Result<(), SelectedInstructionError> {
-        let mut reached = vec![false; self.coordinates.len()];
+        let node_count = self.coordinates.len();
+        if node_count == 0 {
+            return Ok(());
+        }
+        if node_count == 1 {
+            return if !self.origins.is_empty() {
+                Ok(())
+            } else {
+                Err(SelectedInstructionError::custody())
+            };
+        }
+        let mut reached = vec![false; node_count];
         for index in &self.origins {
             reached[*index] = true;
         }
-        loop {
-            let mut changed = false;
-            for (parent, child) in &self.dependencies {
-                if reached[*child] && !reached[*parent] {
-                    reached[*parent] = true;
-                    changed = true;
+        if !self.dependencies.is_empty() {
+            loop {
+                let mut changed = false;
+                for (parent, child) in &self.dependencies {
+                    if reached[*child] && !reached[*parent] {
+                        reached[*parent] = true;
+                        changed = true;
+                    }
                 }
-            }
-            if !changed {
-                break;
+                if !changed {
+                    break;
+                }
             }
         }
         if reached.iter().all(|reached| *reached) {
@@ -114,10 +180,7 @@ pub(crate) fn scalar_storage_origins(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     coordinate: &terminal_psi::StructuralArgument,
 ) -> Result<Option<Vec<ScalarStorageOrigin>>, SelectedInstructionError> {
-    let mut geometry = SourceGeometry {
-        function,
-        selected_types: Vec::new(),
-    };
+    let mut geometry = SourceGeometry::new(function);
     let mut inventory = OriginInventory::default();
     collect_calls(&mut geometry, coordinate, &mut inventory, &mut Vec::new())?;
     inventory.validate()?;
@@ -166,10 +229,19 @@ pub(crate) fn replay_memory_origins(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     accesses: &mut Vec<SelectedMemoryAccess>,
 ) -> Result<(), SelectedInstructionError> {
-    let mut geometry = SourceGeometry {
-        function: source,
-        selected_types: Vec::new(),
-    };
+    let needs_replay = accesses.iter().any(|access| {
+        matches!(
+            access.role,
+            R::ReadByteSequence { .. }
+                | R::ReadByteSpan { .. }
+                | R::ReadElementView { .. }
+                | R::ReadIndexedPrimitive { .. }
+        )
+    });
+    if !needs_replay {
+        return Ok(());
+    }
+    let mut geometry = SourceGeometry::new(source);
     let mut replayed = Vec::with_capacity(accesses.len());
     for access in accesses.iter() {
         if !matches!(
@@ -240,7 +312,7 @@ fn borrowed_argument_sources(
 }
 
 fn access_coordinates(
-    geometry: &mut SourceGeometry<'_>,
+    geometry: &mut SourceGeometry<'_, '_>,
     access: &SelectedMemoryAccess,
 ) -> Result<Vec<terminal_psi::StructuralArgument>, SelectedInstructionError> {
     let function = geometry.function;
@@ -249,9 +321,8 @@ fn access_coordinates(
     let SelectedMemoryAccessOrigin::Operation(operation) = access.origin else {
         return Ok(vec![whole(access.place)]);
     };
-    let row = function
-        .instructions()
-        .find(|row| row.operation == operation)
+    let row = geometry
+        .instruction(operation)
         .ok_or(SelectedInstructionError::custody())?;
     let coordinates = match &row.kind {
         I::ByteSequenceRead { source, .. } => vec![source.clone()],
@@ -331,7 +402,7 @@ fn access_coordinates(
 }
 
 fn byte_coordinate(
-    geometry: &mut SourceGeometry<'_>,
+    geometry: &mut SourceGeometry<'_, '_>,
     operand: &terminal_psi::control_flow::ByteSequenceOperand,
 ) -> Result<terminal_psi::StructuralArgument, SelectedInstructionError> {
     match operand {
@@ -343,7 +414,7 @@ fn byte_coordinate(
 }
 
 fn field_coordinate(
-    geometry: &mut SourceGeometry<'_>,
+    geometry: &mut SourceGeometry<'_, '_>,
     source: &terminal_psi::StructuralArgument,
     field: Option<semantic_vocabulary::StructuralFieldId>,
 ) -> Result<terminal_psi::StructuralArgument, SelectedInstructionError> {
@@ -419,7 +490,7 @@ fn field_coordinate(
 }
 
 fn collect_calls(
-    geometry: &mut SourceGeometry<'_>,
+    geometry: &mut SourceGeometry<'_, '_>,
     coordinate: &terminal_psi::StructuralArgument,
     visited: &mut OriginInventory,
     calls: &mut Vec<(OperationId, PlaceId)>,
@@ -442,9 +513,8 @@ fn collect_calls(
             producer,
             structural_type,
         } => {
-            let row = function
-                .instructions()
-                .find(|row| row.operation == producer)
+            let row = geometry
+                .instruction(producer)
                 .ok_or(SelectedInstructionError::custody())?;
             match &row.kind {
                 I::NormalizedForeignCall(call)
@@ -771,20 +841,15 @@ fn collect_calls(
                 }
                 I::EstablishZeroedStructural { .. } => visited.origin(),
                 I::EstablishStructuralLocal { .. } => {
-                    if !stored
-                        && contains_borrowed_storage(
-                            function.geometry(),
-                            structural_type,
-                            &mut Vec::new(),
-                        )
-                    {
-                        return Err(SelectedInstructionError::custody());
-                    }
-                    if !contains_borrowed_storage(
+                    let has_borrowed = contains_borrowed_storage(
                         function.geometry(),
                         structural_type,
                         &mut Vec::new(),
-                    ) {
+                    );
+                    if !stored && has_borrowed {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                    if !has_borrowed {
                         visited.origin();
                     }
                 }
@@ -892,7 +957,7 @@ fn rebased(
 }
 
 fn constructed_fields(
-    geometry: &mut SourceGeometry<'_>,
+    geometry: &mut SourceGeometry<'_, '_>,
     identity: semantic_vocabulary::StructuralTypeId,
     case: Option<semantic_vocabulary::StructuralCaseId>,
     fields: &[terminal_psi::RecordFieldInitializer],
@@ -1016,14 +1081,23 @@ fn contains_borrowed_storage(
 }
 
 fn stored_sources(
-    geometry: &mut SourceGeometry<'_>,
+    geometry: &mut SourceGeometry<'_, '_>,
     coordinate: &terminal_psi::StructuralArgument,
     visited: &mut OriginInventory,
     calls: &mut Vec<(OperationId, PlaceId)>,
 ) -> Result<bool, SelectedInstructionError> {
-    let function = geometry.function;
+    if geometry.stores_by_place.is_empty() {
+        return Ok(false);
+    }
+    let mut store_index = geometry
+        .stores_by_place
+        .partition_point(|(place, _)| *place < coordinate.place);
     let mut found = false;
-    for row in function.instructions() {
+    while store_index < geometry.stores_by_place.len()
+        && geometry.stores_by_place[store_index].0 == coordinate.place
+    {
+        let row = geometry.stores_by_place[store_index].1;
+        store_index += 1;
         let (destination, field, value) = match &row.kind {
             I::StoreStructuralField {
                 destination,
@@ -1048,9 +1122,6 @@ fn stored_sources(
             } => (destination.clone(), *field, *source),
             _ => continue,
         };
-        if destination.place != coordinate.place {
-            continue;
-        }
         let target = field_coordinate(geometry, &destination, field)?.path;
         if !terminal_semantics::structural_paths_may_overlap(&target, &coordinate.path) {
             continue;

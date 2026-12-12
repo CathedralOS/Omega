@@ -1,4 +1,5 @@
 use storage_and_arrival_inputs.omg as sa;
+use storage_origin_input.omg as soi;
 
 public trait StorageAndArrivalInputsTests {
     machine run()
@@ -136,4 +137,119 @@ public machine test_arrival_store_structural_local_and_copied_view()
         selected_view_matches_access: false
     };
     assert_true(!|sa|::validate_copied_projected_view(mut_non_affine));
+}
+
+public machine test_storage_origin_inventory_and_replay_planning()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    // Replayable memory role detection & fast-path skip check.
+    let no_replay_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_OTHER];
+    let with_replay_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_READ_BYTE_SEQUENCE];
+    assert_true(!|soi|::any_memory_access_needs_replay(@no_replay_roles[..]));
+    assert_true(|soi|::any_memory_access_needs_replay(@with_replay_roles[..]));
+    assert_true(|soi|::shape_contains_borrowed_storage(|soi|::SHAPE_REFERENCE));
+    assert_true(!|soi|::shape_contains_borrowed_storage(|soi|::SHAPE_BYTE_SEQ_BOUNDED_OWNED));
+
+    // Dependency graph:
+    //   node 0 (root) -> node 1 (normal edge) -> node 2 (storage origin)
+    //   node 0 (root) -> node 3 (scalar_width_edge! skipped during scalar origin walk)
+    //   node 0 has known scalar width 4 bytes; node 3 has unknown storage (must NOT be hit!)
+    let nodes: [|soi|::OriginNodeFacts; 4] = [
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            has_scalar_width: true,
+            scalar_width_bytes: 4u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: true,
+            is_storage_origin: true,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: true,
+            is_storage_origin: false,
+            has_unknown_storage: true,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        }
+    ];
+    let deps: [|soi|::OriginDependency; 3] = [
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 1u64,
+            child_node: 2u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 3u64,
+            is_scalar_width_edge: true
+        }
+    ];
+    mutable reached: [bool; 4] = [false, false, false, false];
+    assert_true(|soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached[..]));
+
+    // Scalar origin resolution skips edge 0 -> 3 (scalar_width_edge), finds width=4 on node 0 + source on node 2!
+    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable frontier: [bool; 4] = [false, false, false, false];
+    let ok_res: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps[..], @mutable seen[..], @mutable frontier[..]);
+    assert_true(ok_res.resolved && !ok_res.unknown_storage_hit);
+    assert_true(ok_res.width_count == 1u64 && ok_res.source_count == 1u64 && ok_res.total_width_bytes == 4u64);
+
+    // If edge 0 -> 3 is NOT a scalar_width_edge, node 3's unknown storage fails resolution!
+    let deps_unknown: [|soi|::OriginDependency; 3] = [
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 1u64,
+            child_node: 2u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 3u64,
+            is_scalar_width_edge: false
+        }
+    ];
+    let bad_res: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps_unknown[..], @mutable seen[..], @mutable frontier[..]);
+    assert_true(!bad_res.resolved && bad_res.unknown_storage_hit);
+
+    // Disconnected node without an origin fails inventory validation.
+    let bad_nodes: [|soi|::OriginNodeFacts; 2] = [
+        |soi|::OriginNodeFacts {
+            is_origin: true,
+            is_storage_origin: true,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        }
+    ];
+    mutable reached2: [bool; 2] = [false, false];
+    assert_true(!|soi|::validate_origin_inventory(@bad_nodes[..], @deps[0u64..0u64], @mutable reached2[..]));
 }
