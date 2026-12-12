@@ -90,17 +90,52 @@ public machine test_flat_signature_tables_insert_lookup_and_prefix(
     assert_check(r5.found && r5.meta.num_minors == 1u32);
     assert_check(r13.found && r13.meta.num_minors == 2u32);
 
-    // Negative lookup.
+    // Negative lookups: below first, interior gap, and above last.
+    assert_check(!|st|::st_get_constructor(@bufs.sig, 1u32).found);
     assert_check(!|st|::st_get_constructor(@bufs.sig, 9u32).found);
+    assert_check(!|st|::st_get_constructor(@bufs.sig, 19u32).found);
+    assert_check(!|st|::st_get_recursor(@bufs.sig, 2u32).found);
     assert_check(!|st|::st_get_recursor(@bufs.sig, 9u32).found);
+    assert_check(!|st|::st_get_recursor(@bufs.sig, 19u32).found);
 
-    // Prefix cut at len=10 keeps declarations < 10 (ctor 4, rec 5) and drops >= 10 (ctors 11/12, rec 13).
+    // Strictly ascending append fast path + overwrite of tail entry.
+    assert_check(|st|::st_register_constructor(
+        @mutable bufs.sig,
+        |st|::CtorMeta {
+            decl_index: 15u32,
+            inductive: 14u32,
+            constructor_index: 0u32,
+            num_params: 3u32
+        }
+    ) == |st|::ST_OK);
+    assert_check(|st|::st_register_constructor(
+        @mutable bufs.sig,
+        |st|::CtorMeta {
+            decl_index: 15u32,
+            inductive: 14u32,
+            constructor_index: 1u32,
+            num_params: 3u32
+        }
+    ) == |st|::ST_OK);
+    assert_check(|st|::st_register_recursor(@mutable bufs.sig, |st|::RecMeta { decl_index: 16u32, inductive: 14u32, num_params: 3u32, num_minors: 4u32 }) == |st|::ST_OK);
+    assert_check(|st|::st_register_recursor(@mutable bufs.sig, |st|::RecMeta { decl_index: 16u32, inductive: 14u32, num_params: 3u32, num_minors: 5u32 }) == |st|::ST_OK);
+    let c15: |st|::CtorLookup = |st|::st_get_constructor(@bufs.sig, 15u32);
+    let r16: |st|::RecLookup = |st|::st_get_recursor(@bufs.sig, 16u32);
+    assert_check(c15.found && c15.meta.constructor_index == 1u32 && bufs.sig.ctors_len == 4u64);
+    assert_check(r16.found && r16.meta.num_minors == 5u32 && bufs.sig.recs_len == 3u64);
+
+    // No-op prefix cut when all entries are already < limit (O(1) tail fast path).
+    |st|::st_prefix_in_place(@mutable bufs.sig, 18u32);
+    assert_check(bufs.sig.decl_len == 18u32 && bufs.sig.ctors_len == 4u64 && bufs.sig.recs_len == 3u64);
+
+    // Prefix cut at len=10 keeps declarations < 10 (ctor 4, rec 5) and drops >= 10.
     |st|::st_prefix_in_place(@mutable bufs.sig, 10u32);
     assert_check(bufs.sig.decl_len == 10u32);
     assert_check(bufs.sig.ctors_len == 1u64 && |st|::st_get_constructor(@bufs.sig, 4u32).found);
     assert_check(!|st|::st_get_constructor(@bufs.sig, 11u32).found);
     assert_check(bufs.sig.recs_len == 1u64 && |st|::st_get_recursor(@bufs.sig, 5u32).found);
     assert_check(!|st|::st_get_recursor(@bufs.sig, 13u32).found);
+    assert_check(!|st|::st_get_recursor(@bufs.sig, 16u32).found);
 }
 
 public machine test_assumption_closure_beyond_prefix_and_inductive_search(

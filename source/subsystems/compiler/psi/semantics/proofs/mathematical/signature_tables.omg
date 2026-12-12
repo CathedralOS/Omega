@@ -158,43 +158,76 @@ public machine st_register_constructor(
     reaches none
 {
     let len: u64 = sig.ctors_len;
-    transition len <= ST_MAX_ENTRIES {
+    transition len == 0u64 {
         true -> {
-            let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, meta.decl_index);
-            transition pos < len {
+            sig.ctors[0u64] = meta;
+            sig.ctors_len = 1u64;
+            ST_OK
+        },
+        _ -> {
+            transition len <= ST_MAX_ENTRIES {
                 true -> {
-                    transition sig.ctors[pos].decl_index == meta.decl_index {
+                    let last_idx: u64 = len - 1u64;
+                    let last_key: u32 = sig.ctors[last_idx].decl_index;
+                    transition last_key < meta.decl_index {
                         true -> {
-                            sig.ctors[pos] = meta;
-                            ST_OK
-                        },
-                        _ -> {
                             transition len < ST_MAX_ENTRIES {
                                 true -> {
-                                    st_ctor_shift_right(sig, pos, len);
-                                    sig.ctors[pos] = meta;
+                                    sig.ctors[len] = meta;
                                     sig.ctors_len = len + 1u64;
                                     ST_OK
                                 },
                                 _ -> ST_ERR_OVERFLOW
                             }
+                        },
+                        _ -> {
+                            transition last_key == meta.decl_index {
+                                true -> {
+                                    sig.ctors[last_idx] = meta;
+                                    ST_OK
+                                },
+                                _ -> {
+                                    let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, meta.decl_index);
+                                    transition pos < len {
+                                        true -> {
+                                            transition sig.ctors[pos].decl_index == meta.decl_index {
+                                                true -> {
+                                                    sig.ctors[pos] = meta;
+                                                    ST_OK
+                                                },
+                                                _ -> {
+                                                    transition len < ST_MAX_ENTRIES {
+                                                        true -> {
+                                                            st_ctor_shift_right(sig, pos, len);
+                                                            sig.ctors[pos] = meta;
+                                                            sig.ctors_len = len + 1u64;
+                                                            ST_OK
+                                                        },
+                                                        _ -> ST_ERR_OVERFLOW
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            transition len < ST_MAX_ENTRIES && pos <= len {
+                                                true -> {
+                                                    st_ctor_shift_right(sig, pos, len);
+                                                    sig.ctors[pos] = meta;
+                                                    sig.ctors_len = len + 1u64;
+                                                    ST_OK
+                                                },
+                                                _ -> ST_ERR_OVERFLOW
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
-                _ -> {
-                    transition len < ST_MAX_ENTRIES && pos <= len {
-                        true -> {
-                            st_ctor_shift_right(sig, pos, len);
-                            sig.ctors[pos] = meta;
-                            sig.ctors_len = len + 1u64;
-                            ST_OK
-                        },
-                        _ -> ST_ERR_OVERFLOW
-                    }
-                }
+                _ -> ST_ERR_OVERFLOW
             }
-        },
-        _ -> ST_ERR_OVERFLOW
+        }
     }
 }
 
@@ -211,18 +244,40 @@ public machine st_get_constructor(
         num_params: 0u32
     };
     let len: u64 = sig.ctors_len;
-    transition len <= ST_MAX_ENTRIES {
+    transition len > 0u64 && len <= ST_MAX_ENTRIES {
         true -> {
-            let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, index);
-            transition pos < len {
-                true -> {
-                    let row: CtorMeta = sig.ctors[pos];
-                    transition row.decl_index == index {
-                        true -> CtorLookup { found: true, meta: row },
-                        _ -> CtorLookup { found: false, meta: zero }
+            let first: CtorMeta = sig.ctors[0u64];
+            transition index < first.decl_index {
+                true -> CtorLookup { found: false, meta: zero },
+                _ -> {
+                    transition index == first.decl_index {
+                        true -> CtorLookup { found: true, meta: first },
+                        _ -> {
+                            let last: CtorMeta = sig.ctors[len - 1u64];
+                            transition index > last.decl_index {
+                                true -> CtorLookup { found: false, meta: zero },
+                                _ -> {
+                                    transition index == last.decl_index {
+                                        true -> CtorLookup { found: true, meta: last },
+                                        _ -> {
+                                            let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, index);
+                                            transition pos < len {
+                                                true -> {
+                                                    let row: CtorMeta = sig.ctors[pos];
+                                                    transition row.decl_index == index {
+                                                        true -> CtorLookup { found: true, meta: row },
+                                                        _ -> CtorLookup { found: false, meta: zero }
+                                                    }
+                                                },
+                                                _ -> CtorLookup { found: false, meta: zero }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                },
-                _ -> CtorLookup { found: false, meta: zero }
+                }
             }
         },
         _ -> CtorLookup { found: false, meta: zero }
@@ -290,43 +345,76 @@ public machine st_register_recursor(
     reaches none
 {
     let len: u64 = sig.recs_len;
-    transition len <= ST_MAX_ENTRIES {
+    transition len == 0u64 {
         true -> {
-            let pos: u64 = st_rec_lower_bound(sig, 0u64, len, meta.decl_index);
-            transition pos < len {
+            sig.recs[0u64] = meta;
+            sig.recs_len = 1u64;
+            ST_OK
+        },
+        _ -> {
+            transition len <= ST_MAX_ENTRIES {
                 true -> {
-                    transition sig.recs[pos].decl_index == meta.decl_index {
+                    let last_idx: u64 = len - 1u64;
+                    let last_key: u32 = sig.recs[last_idx].decl_index;
+                    transition last_key < meta.decl_index {
                         true -> {
-                            sig.recs[pos] = meta;
-                            ST_OK
-                        },
-                        _ -> {
                             transition len < ST_MAX_ENTRIES {
                                 true -> {
-                                    st_rec_shift_right(sig, pos, len);
-                                    sig.recs[pos] = meta;
+                                    sig.recs[len] = meta;
                                     sig.recs_len = len + 1u64;
                                     ST_OK
                                 },
                                 _ -> ST_ERR_OVERFLOW
                             }
+                        },
+                        _ -> {
+                            transition last_key == meta.decl_index {
+                                true -> {
+                                    sig.recs[last_idx] = meta;
+                                    ST_OK
+                                },
+                                _ -> {
+                                    let pos: u64 = st_rec_lower_bound(sig, 0u64, len, meta.decl_index);
+                                    transition pos < len {
+                                        true -> {
+                                            transition sig.recs[pos].decl_index == meta.decl_index {
+                                                true -> {
+                                                    sig.recs[pos] = meta;
+                                                    ST_OK
+                                                },
+                                                _ -> {
+                                                    transition len < ST_MAX_ENTRIES {
+                                                        true -> {
+                                                            st_rec_shift_right(sig, pos, len);
+                                                            sig.recs[pos] = meta;
+                                                            sig.recs_len = len + 1u64;
+                                                            ST_OK
+                                                        },
+                                                        _ -> ST_ERR_OVERFLOW
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            transition len < ST_MAX_ENTRIES && pos <= len {
+                                                true -> {
+                                                    st_rec_shift_right(sig, pos, len);
+                                                    sig.recs[pos] = meta;
+                                                    sig.recs_len = len + 1u64;
+                                                    ST_OK
+                                                },
+                                                _ -> ST_ERR_OVERFLOW
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
-                _ -> {
-                    transition len < ST_MAX_ENTRIES && pos <= len {
-                        true -> {
-                            st_rec_shift_right(sig, pos, len);
-                            sig.recs[pos] = meta;
-                            sig.recs_len = len + 1u64;
-                            ST_OK
-                        },
-                        _ -> ST_ERR_OVERFLOW
-                    }
-                }
+                _ -> ST_ERR_OVERFLOW
             }
-        },
-        _ -> ST_ERR_OVERFLOW
+        }
     }
 }
 
@@ -343,25 +431,92 @@ public machine st_get_recursor(
         num_minors: 0u32
     };
     let len: u64 = sig.recs_len;
-    transition len <= ST_MAX_ENTRIES {
+    transition len > 0u64 && len <= ST_MAX_ENTRIES {
         true -> {
-            let pos: u64 = st_rec_lower_bound(sig, 0u64, len, index);
-            transition pos < len {
-                true -> {
-                    let row: RecMeta = sig.recs[pos];
-                    transition row.decl_index == index {
-                        true -> RecLookup { found: true, meta: row },
-                        _ -> RecLookup { found: false, meta: zero }
+            let first: RecMeta = sig.recs[0u64];
+            transition index < first.decl_index {
+                true -> RecLookup { found: false, meta: zero },
+                _ -> {
+                    transition index == first.decl_index {
+                        true -> RecLookup { found: true, meta: first },
+                        _ -> {
+                            let last: RecMeta = sig.recs[len - 1u64];
+                            transition index > last.decl_index {
+                                true -> RecLookup { found: false, meta: zero },
+                                _ -> {
+                                    transition index == last.decl_index {
+                                        true -> RecLookup { found: true, meta: last },
+                                        _ -> {
+                                            let pos: u64 = st_rec_lower_bound(sig, 0u64, len, index);
+                                            transition pos < len {
+                                                true -> {
+                                                    let row: RecMeta = sig.recs[pos];
+                                                    transition row.decl_index == index {
+                                                        true -> RecLookup { found: true, meta: row },
+                                                        _ -> RecLookup { found: false, meta: zero }
+                                                    }
+                                                },
+                                                _ -> RecLookup { found: false, meta: zero }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                },
-                _ -> RecLookup { found: false, meta: zero }
+                }
             }
         },
         _ -> RecLookup { found: false, meta: zero }
     }
 }
 
-// Truncates `sig` to declarations `< limit` in O(log C + log R) via partition_point.
+machine st_prefix_ctors_in_place(
+    sig: @mutable FlatSignatureTables,
+    effective: u32
+)
+    reaches none
+{
+    let clen: u64 = sig.ctors_len;
+    transition clen > 0u64 && clen <= ST_MAX_ENTRIES {
+        true -> {
+            match sig.ctors[clen - 1u64].decl_index >= effective {
+                true -> {
+                    sig.ctors_len = st_ctor_lower_bound(sig, 0u64, clen, effective);
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    }
+}
+
+machine st_prefix_recs_in_place(
+    sig: @mutable FlatSignatureTables,
+    effective: u32
+)
+    reaches none
+{
+    let rlen: u64 = sig.recs_len;
+    transition rlen > 0u64 && rlen <= ST_MAX_ENTRIES {
+        true -> {
+            match sig.recs[rlen - 1u64].decl_index >= effective {
+                true -> {
+                    sig.recs_len = st_rec_lower_bound(sig, 0u64, rlen, effective);
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    }
+}
+
+// Truncates `sig` to declarations `< limit` in O(1) when already within `limit`,
+// or O(log C + log R) via partition_point otherwise.
 public machine st_prefix_in_place(
     sig: @mutable FlatSignatureTables,
     limit: u32
@@ -373,22 +528,8 @@ public machine st_prefix_in_place(
         _ -> sig.decl_len
     };
     sig.decl_len = effective;
-    let clen: u64 = sig.ctors_len;
-    match clen <= ST_MAX_ENTRIES {
-        true -> {
-            sig.ctors_len = st_ctor_lower_bound(sig, 0u64, clen, effective);
-        },
-        _ -> {
-        }
-    };
-    let rlen: u64 = sig.recs_len;
-    match rlen <= ST_MAX_ENTRIES {
-        true -> {
-            sig.recs_len = st_rec_lower_bound(sig, 0u64, rlen, effective);
-        },
-        _ -> {
-        }
-    };
+    st_prefix_ctors_in_place(sig, effective);
+    st_prefix_recs_in_place(sig, effective);
 }
 
 machine st_clear_flags(
