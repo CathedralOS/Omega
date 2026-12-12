@@ -150,3 +150,58 @@ public machine test_lookup_copied_member_deduplicates_shared_realizations()
     let miss: |ac|::CopiedMemberLookup = |ac|::lookup_copied_member(@records[0u64..2u64], 2u64, 300u64);
     assert_true(!miss.found);
 }
+
+public machine test_conformance_specialization_borrowed_probe_and_empty_args_gating()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap
+{
+    // Cache hit skips identity-key cloning and all specialization work.
+    let hit: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(true, 3u64, true, 10u64, 20u64);
+    assert_true(!hit.needs_key_clone && !hit.needs_template_arg_substitution);
+    assert_true(!hit.needs_const_expr_settlement && !hit.needs_data_app_prepare);
+
+    // Cache miss with zero template arguments skips arg substitution and data_applications::prepare_from.
+    let empty_args: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(false, 0u64, false, 10u64, 10u64);
+    assert_true(empty_args.needs_key_clone && !empty_args.needs_template_arg_substitution);
+    assert_true(!empty_args.needs_const_expr_settlement && !empty_args.needs_data_app_prepare);
+
+    // Cache miss with template arguments and type-table growth runs full pipeline.
+    let full: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(false, 2u64, true, 10u64, 14u64);
+    assert_true(full.needs_key_clone && full.needs_template_arg_substitution);
+    assert_true(full.needs_const_expr_settlement && full.needs_data_app_prepare);
+}
+
+public machine test_applied_impl_header_empty_span_skip_and_filtering()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap
+{
+    let headers: [|ac|::AppliedImplHeaderSpec; 4] = [
+        |ac|::AppliedImplHeaderSpec {
+            argument_count: 0u64,
+            has_generic_conformance_arg: false,
+            has_lifetime_args: false,
+            is_closed_arg: false
+        },
+        |ac|::AppliedImplHeaderSpec {
+            argument_count: 1u64,
+            has_generic_conformance_arg: true,
+            has_lifetime_args: false,
+            is_closed_arg: true
+        },
+        |ac|::AppliedImplHeaderSpec {
+            argument_count: 1u64,
+            has_generic_conformance_arg: true,
+            has_lifetime_args: true,
+            is_closed_arg: true
+        },
+        |ac|::AppliedImplHeaderSpec {
+            argument_count: 0u64,
+            has_generic_conformance_arg: true,
+            has_lifetime_args: false,
+            is_closed_arg: true
+        }
+    ];
+    let summary: |ac|::AppliedImplScanSummary = |ac|::count_applied_impl_target_candidates(@headers[..]);
+    assert_true(summary.skipped_empty_spans == 2u64);
+    assert_true(summary.selected_targets == 1u64);
+}

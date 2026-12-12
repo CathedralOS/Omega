@@ -308,6 +308,9 @@ pub(super) fn prepare_applied_implementation_arguments(
             .iter()
             .chain(trait_def.refines.iter())
         {
+            if parent.arguments.is_empty() {
+                continue;
+            }
             let Some(parent_def) = program.trait_definition_by_symbol(parent.symbol) else {
                 continue;
             };
@@ -323,6 +326,9 @@ pub(super) fn prepare_applied_implementation_arguments(
         }
     }
     for conformance in program.conformances() {
+        if conformance.arguments.is_empty() {
+            continue;
+        }
         let owner = conformance.symbol;
         let Some(trait_def) = program.trait_definition_by_symbol(conformance.trait_symbol) else {
             continue;
@@ -555,18 +561,23 @@ fn copy_member(
             "selected implementation argument count differs from its parameters",
         ));
     }
-    let arguments = arg_slice.to_vec();
-    let mut operands = Vec::with_capacity(parameters.len());
-    for (parameter, argument) in parameters.iter().zip(&arguments) {
-        let operand = Operand::read_after(program, parameter, argument, supplier, &operands)?;
-        if operand.is_open(program) {
-            return Err(unserved(
-                "selected implementation still has an open argument",
-            ));
+    let operands = if parameters.is_empty() {
+        Vec::new()
+    } else {
+        let arguments = arg_slice.to_vec();
+        let mut operands = Vec::with_capacity(parameters.len());
+        for (parameter, argument) in parameters.iter().zip(&arguments) {
+            let operand = Operand::read_after(program, parameter, argument, supplier, &operands)?;
+            if operand.is_open(program) {
+                return Err(unserved(
+                    "selected implementation still has an open argument",
+                ));
+            }
+            operands.push(operand);
         }
-        operands.push(operand);
-    }
-    Operand::require_nominal_callbacks(program, parameters, &operands, supplier)?;
+        Operand::require_nominal_callbacks(program, parameters, &operands, supplier)?;
+        operands
+    };
     let copied = copy_declarations(program, declared, &operands)?;
     let mut declarations = Vec::with_capacity(copied.originals.len());
     for (source, state) in &copied.originals {

@@ -844,6 +844,7 @@ fn hash_application_parts<'a>(
     hash
 }
 
+#[cfg(test)]
 fn hash_application_key(key: &ApplicationKey) -> u64 {
     hash_application_parts(key.template, key.requirement, key.arguments.iter())
 }
@@ -868,6 +869,7 @@ impl<V> ApplicationIndex<V> {
         self.entries.is_empty()
     }
 
+    #[cfg(test)]
     fn find(&self, hash: u64, key: &ApplicationKey) -> Option<usize> {
         self.find_by_parts(hash, key.template, key.requirement, key.arguments.iter())
     }
@@ -1009,21 +1011,29 @@ impl GeneratedMachines {
     fn get_or_generate_conformance(
         &mut self,
         template: SymbolHandle,
-        arguments: Vec<Identity>,
+        operands: &[typed_trees::static_operand_binding::Operand],
         generate: impl FnOnce(
             &mut mathematical_definitions::GeneratedDefinitions,
         ) -> Served<SymbolHandle>,
     ) -> Served<SymbolHandle> {
-        let key = ApplicationKey {
-            template: symbol_order(template),
-            requirement: None,
-            arguments,
-        };
-        let hash = hash_application_key(&key);
-        if let Some(index) = self.conformances.find(hash, &key) {
+        let template_order = symbol_order(template);
+        let identities = operands.iter().map(|operand| &operand.identity);
+        let hash = hash_application_parts(template_order, None, identities.clone());
+        if let Some(index) = self
+            .conformances
+            .find_by_parts(hash, template_order, None, identities)
+        {
             return Ok(self.conformances.entries[index].2);
         }
         let generated = generate(&mut self.definitions)?;
+        let key = ApplicationKey {
+            template: template_order,
+            requirement: None,
+            arguments: operands
+                .iter()
+                .map(|operand| operand.identity.clone())
+                .collect(),
+        };
         self.conformances.insert(hash, key, generated);
         Ok(generated)
     }

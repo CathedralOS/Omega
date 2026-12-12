@@ -187,3 +187,84 @@ public machine lookup_copied_member(
 {
     lookup_copied_member_loop(records, 0u64, record_count, original_machine)
 }
+
+public data ConformanceSpecWorkPlan [copy] {
+    needs_key_clone: bool;
+    needs_template_arg_substitution: bool;
+    needs_const_expr_settlement: bool;
+    needs_data_app_prepare: bool;
+}
+
+public data AppliedImplHeaderSpec [copy] {
+    argument_count: u64;
+    has_generic_conformance_arg: bool;
+    has_lifetime_args: bool;
+    is_closed_arg: bool;
+}
+
+public data AppliedImplScanSummary [copy] {
+    skipped_empty_spans: u64;
+    selected_targets: u64;
+}
+
+// 1:1 port of Stage 04 `specialize_conformance` + `get_or_generate_conformance`
+// borrowed-operand probe and empty-argument/type-growth fast-path gating.
+public machine classify_conformance_specialization_work(
+    cache_hit: bool,
+    template_arg_count: u64,
+    has_const_expression: bool,
+    type_count_before: u64,
+    type_count_after: u64
+) -> ConformanceSpecWorkPlan {
+    let run_body: bool = !cache_hit;
+    let run_args: bool = run_body && template_arg_count > 0u64;
+    ConformanceSpecWorkPlan {
+        needs_key_clone: run_body,
+        needs_template_arg_substitution: run_args,
+        needs_const_expr_settlement: run_args && has_const_expression,
+        needs_data_app_prepare: run_args && type_count_after > type_count_before
+    }
+}
+
+machine scan_applied_impl_headers_loop(
+    headers: @[AppliedImplHeaderSpec],
+    cursor: u64,
+    skipped_empty: u64,
+    selected: u64
+) -> AppliedImplScanSummary
+    requires headers.length <= 4096u64
+    requires cursor <= headers.length
+    requires skipped_empty <= cursor
+    requires selected <= cursor
+    terminates by headers.length - cursor
+{
+    transition cursor == headers.length {
+        true -> AppliedImplScanSummary {
+                skipped_empty_spans: skipped_empty,
+                selected_targets: selected
+            },
+        false -> {
+            let h: AppliedImplHeaderSpec = headers[cursor];
+            transition h.argument_count == 0u64 {
+                true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty + 1u64, selected),
+                false -> {
+                    let keep: bool = h.has_generic_conformance_arg && !h.has_lifetime_args && h.is_closed_arg;
+                    transition keep {
+                        true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected + 1u64),
+                        false -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `prepare_applied_implementation_arguments` empty-span skip
+// and closed generic conformance argument filtering.
+public machine count_applied_impl_target_candidates(
+    headers: @[AppliedImplHeaderSpec]
+) -> AppliedImplScanSummary
+    requires headers.length <= 4096u64
+{
+    scan_applied_impl_headers_loop(headers, 0u64, 0u64, 0u64)
+}
