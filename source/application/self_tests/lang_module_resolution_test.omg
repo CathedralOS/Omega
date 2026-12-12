@@ -36,6 +36,7 @@ use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/project_loader_stream.omg as pl_stm;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
@@ -603,18 +604,29 @@ machine write_pool_src(
 ) -> bool
     terminates?
 {
-    walk(pool, s, 0)
+    write_pool_at(pool, s, 0)
+}
+
+machine write_pool_at(
+    pool: @mutable |pl_pool|::ProjectPool,
+    s: @[u8],
+    base: u64
+) -> bool
+    terminates?
+{
+    walk(pool, s, base, 0)
     machine walk(
         pool: @mutable |pl_pool|::ProjectPool,
         s: @[u8],
+        base: u64,
         i: u64
     ) -> bool
         terminates?
     {
-        transition i < s.length && i < 65536 {
+        transition i < s.length && base <= |pl_pool|::POOL_CAP && i < |pl_pool|::POOL_CAP - base {
             true -> {
-                pool.buf[i] = s[i];
-                walk(pool, s, i + 1)
+                pool.buf[base + i] = s[i];
+                walk(pool, s, base, i + 1)
             },
             _ -> {
                 i == s.length
@@ -1059,6 +1071,43 @@ machine file_dependencies_span_the_project_pool()
     |fix|::require_true(|pl_pool|::file_deps_ready(@pool, 0, |pl_pool|::done_mask_set(done, last)));
     |pl_pool|::file_deps_clear(@mutable pool, last);
     |fix|::require_true(|pl_pool|::file_deps_ready(@pool, last, empty) && !|pl_pool|::file_deps_ready(@pool, 0, empty));
+}
+
+machine file_imports_survive_window_replacement(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    pool.meta_len = |pl_pool|::META_CAP;
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let rooted: [u8; 46] = "use    {omega}/core/foundation.omg as witness;";
+    let local: [u8; 20] = "use local/value.omg;";
+    let mid: u64 = base + 46;
+    let size: u64 = 66;
+    |fix|::require_true(write_pool_at(@mutable pool, @rooted[..], base) && write_pool_at(@mutable pool, @local[..], mid));
+    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog) > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, base, mid, ts, prog, @sidx));
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, mid, base + size, ts, prog, @sidx));
+    |fix|::require_true(pool.meta_len == |pl_pool|::META_CAP && pool.import_end == |pl_pool|::META_CAP + 49);
+    // Replace both imports and replay with an empty window.
+    |fix|::require_true(write_pool_at(@mutable pool, @local[..], base) && write_pool_at(@mutable pool, @rooted[..], base + 20));
+    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, 0, prog) > 0);
+    |fix|::require_true(prog.import_count == 2 && prog.proof_import_id == 1);
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.mods.imp_root_start[1], prog.mods.imp_root_len[1], "omega"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.mods.imp_rel_start[1], prog.mods.imp_rel_len[1], "core/foundation.omg"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.mods.imp_eff_alias_start[1], prog.mods.imp_eff_alias_len[1], "witness"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.mods.imp_eff_alias_start[2], prog.mods.imp_eff_alias_len[2], "value"));
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, 0, prog) > 0);
+    |fix|::require_true(prog.import_count == 0 && prog.proof_import_id == 0);
 }
 
 machine bundled_index_releases_only_the_trailing_source(

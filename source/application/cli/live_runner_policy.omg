@@ -34,6 +34,7 @@ use cli/command_spec.omg as cli_spec;
 use cli/diagnostics.omg as diag;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/project_loader_stream.omg as pl_stm;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;
@@ -3647,101 +3648,6 @@ public machine finish_all(
     }
 }
 
-public machine pol_scan_file_item(
-    pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
-    win_len: u64,
-    item_s: u64,
-    item_e: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
-) -> bool
-    requires win_len <= 229376, item_s < item_e, item_e <= 32768 + win_len
-    terminates?
-{
-    let before: u64 = prog.import_count;
-    let scanned: bool = |cli|::cli_stream_scan_item(@pool.buf[0..32768 + win_len], item_s, item_e, ts, prog);
-    transition {
-        !scanned || prog.import_count == before -> scanned,
-        saved.count < 128 -> save(pool, saved, item_s, item_e - item_s),
-        _ -> false
-    }
-    machine save(
-        pool: @mutable |pl_pool|::ProjectPool,
-        saved: @mutable |lr_hlp|::PolSavedImports,
-        item_s: u64,
-        length: u64
-    ) -> bool
-        requires saved.count < 128
-        terminates?
-    {
-        let n: u64 = saved.count;
-        let start: u64 = |lr_hlp|::pol_copy_span_to_meta(pool, item_s, length);
-        transition start < 32768 && length <= 32768 - start {
-            true -> {
-                saved.starts[n] = start;
-                saved.ends[n] = start + length;
-                saved.count = n + 1;
-                true
-            },
-            _ -> false
-        }
-    }
-}
-
-public machine pol_begin_file_batch(
-    pool: @|pl_pool|::ProjectPool,
-    saved: @|lr_hlp|::PolSavedImports,
-    pkg_id: u16,
-    path_s: u64,
-    path_l: u64,
-    win_len: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
-) -> u64
-    requires win_len <= 229376
-    terminates?
-{
-    let src: @[u8] = @pool.buf[0..32768 + win_len];
-    let fid: u64 = |cli|::cli_stream_begin_batch(src, pkg_id, 0, path_s, path_l, 32768, win_len, prog);
-    transition fid > 0 && replay(saved, src, ts, prog, 0) {
-        true -> fid,
-        _ -> 0
-    }
-    machine replay(
-        saved: @|lr_hlp|::PolSavedImports,
-        src: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        terminates?
-    {
-        transition {
-            i >= saved.count -> true,
-            i < 128 -> one(saved, src, ts, prog, i),
-            _ -> false
-        }
-    }
-    machine one(
-        saved: @|lr_hlp|::PolSavedImports,
-        src: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        requires i < 128
-        terminates?
-    {
-        let is0: u64 = saved.starts[i];
-        let ie0: u64 = saved.ends[i];
-        transition is0 < ie0 && ie0 <= src.length && |cli|::cli_stream_scan_item(src, is0, ie0, ts, prog) {
-            true -> replay(saved, src, ts, prog, i + 1),
-            _ -> false
-        }
-    }
-}
-
 public machine flush_pending(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -3815,37 +3721,34 @@ public machine clear_retry(
 }
 public machine do_refill(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @|lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     fidx: u64,
     pkg_id: u16,
     file: |fs|::File,
     tail_s: u64,
     rem: u64,
-    ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     stats: @mutable |pl_pool|::StreamPassStats
 ) -> |lr_hlp|::PolStreamStep
-    requires fidx < |loader|::MAX_LOADED_FILES, tail_s >= 32768, tail_s <= 262144, rem <= 229376, rem <= 262144 - tail_s
+    requires fidx < |loader|::MAX_LOADED_FILES, tail_s >= |pl_pool|::STREAM_BASE, tail_s <= |pl_pool|::POOL_CAP, rem <= |pl_pool|::STREAM_WIN_CAP, rem <= |pl_pool|::POOL_CAP - tail_s
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
 {
-    |lr_hlp|::shift_win_p2(pool, tail_s, rem, 0);
     mutable new_len: u64 = rem;
     mutable new_eof: bool = false;
-    let rd_ok: bool = blocks? |lr_hlp|::fill_win_p2(pool, file, rem, @mutable new_len, @mutable new_eof);
-    let nfid: u64 = match rd_ok && new_len <= 229376 {
-        true -> pol_begin_file_batch(pool, saved, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], new_len, ts, prog),
+    let rd_ok: bool = blocks? |pl_stm|::fill_source_window(pool, file, tail_s, rem, @mutable new_len, @mutable new_eof);
+    let nfid: u64 = match rd_ok && new_len <= |pl_pool|::STREAM_WIN_CAP {
+        true -> |pl_pool|::begin_file_batch(pool, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], new_len, prog),
         _ -> 0
     };
     transition {
-        !rd_ok || new_len > 229376 -> {
+        !rd_ok || new_len > |pl_pool|::STREAM_WIN_CAP -> {
             let _f: bool = |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0);
             |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,
@@ -3855,7 +3758,7 @@ public machine do_refill(
         nfid > 0 -> |lr_hlp|::PolStreamStep {
                 cont: true,
                 ok: true,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: new_len,
                 eof: new_eof,
                 fid: nfid,
@@ -3866,7 +3769,7 @@ public machine do_refill(
             |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,

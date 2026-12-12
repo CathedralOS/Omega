@@ -4220,47 +4220,6 @@ public machine is_build_entry_name(
     span_eq(src, s, l, @wb[..])
 }
 
-public machine cli_stream_begin_batch(
-    src: @[u8],
-    pkg_id: u16,
-    is_gen: u8,
-    path_s: u64,
-    path_l: u64,
-    win_s: u64,
-    win_l: u64,
-    prog: @mutable |pops|::ProgramArena
-) -> u64
-    terminates?
-{
-    |index|::begin_stream_file_batch(src, pkg_id, is_gen, path_s, path_l, win_s, win_l, prog)
-}
-
-public machine cli_stream_scan_item(
-    src: @[u8],
-    item_s: u64,
-    item_e: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
-) -> bool
-    terminates?
-{
-    transition item_s < item_e && item_e <= src.length {
-        true -> |index|::scan_stream_item(src, item_s, item_e, ts, prog),
-        _ -> false
-    }
-}
-
-public machine cli_stream_resolve_const(
-    src: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex
-)
-    terminates?
-{
-    |index|::resolve_stream_const_expr(src, ts, prog, sidx);
-}
-
 public machine cli_stream_find_item_end(
     src: @[u8],
     item_s: u64,

@@ -28,6 +28,7 @@ use cli/stream_code.omg;
 use cli/command_spec.omg as cli_spec;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/project_loader_stream.omg as pl_stm;
 use cli/cleanup_ir.omg as cln_ir;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -2036,12 +2037,12 @@ machine run_batch_p234(
     fp: @mutable [u32],
     ft: @mutable [u32]
 ) -> bool
-    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= |pl_pool|::STREAM_WIN_CAP
     blocks?
     reaches |fsauth|::FilesystemContentWrite
     terminates?
 {
-    let src_len: u64 = 32768 + win_len;
+    let src_len: u64 = |pl_pool|::STREAM_BASE + win_len;
     let fin_ok: bool = |loader|::finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, true, true);
     transition {
         !fin_ok -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
@@ -2083,7 +2084,6 @@ machine run_batch_p234(
 }
 machine refill_p2(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @|lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2114,7 +2114,7 @@ machine refill_p2(
     fp: @mutable [u32],
     ft: @mutable [u32]
 ) -> |lr_hlp|::PolStreamStep
-    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, tail_s >= 32768, tail_s <= 32768 + win_len
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= |pl_pool|::STREAM_WIN_CAP, tail_s >= |pl_pool|::STREAM_BASE, tail_s <= |pl_pool|::STREAM_BASE + win_len
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
@@ -2152,14 +2152,14 @@ machine refill_p2(
             ),
         _ -> true
     };
-    let win_end: u64 = 32768 + win_len;
+    let win_end: u64 = |pl_pool|::STREAM_BASE + win_len;
     let rem: u64 = win_end - tail_s;
-    transition fl_ok && tail_s <= 262144 && rem <= 229376 && rem <= 262144 - tail_s {
-        true -> blocks? |lr_pol|::do_refill(pool, saved, sidx, fidx, pkg_id, file, tail_s, rem, ts, prog, stats),
+    transition fl_ok && tail_s <= |pl_pool|::POOL_CAP && rem <= |pl_pool|::STREAM_WIN_CAP && rem <= |pl_pool|::POOL_CAP - tail_s {
+        true -> blocks? |lr_pol|::do_refill(pool, sidx, fidx, pkg_id, file, tail_s, rem, prog, stats),
         _ -> |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,
@@ -2169,7 +2169,6 @@ machine refill_p2(
 }
 machine push_item_p2(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2201,7 +2200,7 @@ machine push_item_p2(
     fp: @mutable [u32],
     ft: @mutable [u32]
 ) -> |lr_hlp|::PolStreamStep
-    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, item_s >= 32768, item_s < item_e, item_e <= 32768 + win_len
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= |pl_pool|::STREAM_WIN_CAP, item_s >= |pl_pool|::STREAM_BASE, item_s < item_e, item_e <= |pl_pool|::STREAM_BASE + win_len
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
@@ -2242,15 +2241,10 @@ machine push_item_p2(
         _ -> true
     };
     let cur_fid: u64 = match fl_ok && need_flush {
-        true -> |lr_pol|::pol_begin_file_batch(pool, saved, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, ts, prog),
+        true -> |pl_pool|::begin_file_batch(pool, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, prog),
         _ -> fid
     };
-    let scan_ok: bool = fl_ok && cur_fid > 0 && |lr_pol|::pol_scan_file_item(pool, saved, win_len, item_s, item_e, ts, prog);
-    match scan_ok {
-        true -> |cli|::cli_stream_resolve_const(@pool.buf[0..32768 + win_len], ts, prog, sidx),
-        _ -> {
-        }
-    };
+    let scan_ok: bool = fl_ok && cur_fid > 0 && |pl_stm|::scan_file_item(pool, win_len, item_s, item_e, ts, prog, sidx);
     transition scan_ok {
         true -> |lr_hlp|::PolStreamStep {
                 cont: true,
@@ -2272,7 +2266,7 @@ machine push_item_p2(
             |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,
@@ -2283,7 +2277,6 @@ machine push_item_p2(
 }
 machine scan_item_p2(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2315,18 +2308,17 @@ machine scan_item_p2(
     fp: @mutable [u32],
     ft: @mutable [u32]
 ) -> |lr_hlp|::PolStreamStep
-    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, item_s >= 32768, item_s < 32768 + win_len
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= |pl_pool|::STREAM_WIN_CAP, item_s >= |pl_pool|::STREAM_BASE, item_s < |pl_pool|::STREAM_BASE + win_len
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
 {
-    let win_end: u64 = 32768 + win_len;
+    let win_end: u64 = |pl_pool|::STREAM_BASE + win_len;
     let item_e_ex: u64 = |cli|::cli_stream_find_item_end(@pool.buf[0..win_end], item_s, win_end);
     transition {
-        item_e_ex == 0 && !eof && item_s > 32768 ->
+        item_e_ex == 0 && !eof && item_s > |pl_pool|::STREAM_BASE ->
             blocks? refill_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2362,7 +2354,7 @@ machine scan_item_p2(
             |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,
@@ -2372,7 +2364,6 @@ machine scan_item_p2(
         item_e_ex > item_s && item_e_ex <= win_end ->
             blocks? push_item_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2407,7 +2398,6 @@ machine scan_item_p2(
         _ ->
             blocks? push_item_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2443,7 +2433,6 @@ machine scan_item_p2(
 }
 machine item_loop_p2(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2475,28 +2464,27 @@ machine item_loop_p2(
     fp: @mutable [u32],
     ft: @mutable [u32]
 ) -> bool
-    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376, cur >= 32768, cur <= 32768 + win_len
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= |pl_pool|::STREAM_WIN_CAP, cur >= |pl_pool|::STREAM_BASE, cur <= |pl_pool|::STREAM_BASE + win_len
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
 {
-    let win_end: u64 = 32768 + win_len;
+    let win_end: u64 = |pl_pool|::STREAM_BASE + win_len;
     let item_s: u64 = |cli|::cli_stream_skip_ws(@pool.buf[0..win_end], cur, win_end);
     let done_eof: bool = item_s >= win_end && eof;
     let st: |lr_hlp|::PolStreamStep = match {
         done_eof -> |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: true,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,
                 has_items: false
             },
-        item_s >= win_end && cur > 32768 ->
+        item_s >= win_end && cur > |pl_pool|::STREAM_BASE ->
             blocks? refill_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2530,7 +2518,6 @@ machine item_loop_p2(
         item_s >= win_end ->
             blocks? refill_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2561,10 +2548,9 @@ machine item_loop_p2(
                 fp,
                 ft
             ),
-        item_s >= 32768 && item_s < win_end ->
+        item_s >= |pl_pool|::STREAM_BASE && item_s < win_end ->
             blocks? scan_item_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2599,7 +2585,7 @@ machine item_loop_p2(
         _ -> |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
-                cur: 32768,
+                cur: |pl_pool|::STREAM_BASE,
                 win_len: 0,
                 eof: true,
                 fid: 0,
@@ -2638,10 +2624,9 @@ machine item_loop_p2(
                 ft
             ),
         done_eof -> true,
-        st.cont && st.win_len <= 229376 && st.cur >= 32768 && st.cur <= 32768 + st.win_len ->
+        st.cont && st.win_len <= |pl_pool|::STREAM_WIN_CAP && st.cur >= |pl_pool|::STREAM_BASE && st.cur <= |pl_pool|::STREAM_BASE + st.win_len ->
             blocks? item_loop_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2678,7 +2663,6 @@ machine item_loop_p2(
 }
 machine start_batch_p2(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2707,17 +2691,16 @@ machine start_batch_p2(
     fp: @mutable [u32],
     ft: @mutable [u32]
 ) -> bool
-    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
+    requires fidx < |loader|::MAX_LOADED_FILES, win_len <= |pl_pool|::STREAM_WIN_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
 {
-    let fid: u64 = |lr_pol|::pol_begin_file_batch(pool, saved, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, ts, prog);
+    let fid: u64 = |pl_pool|::begin_file_batch(pool, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, prog);
     transition fid > 0 {
         true ->
             blocks? item_loop_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2727,7 +2710,7 @@ machine start_batch_p2(
                 pkg_id,
                 fhash,
                 file,
-                32768,
+                |pl_pool|::STREAM_BASE,
                 win_len,
                 eof,
                 fid,
@@ -2754,7 +2737,6 @@ machine start_batch_p2(
 }
 machine stream_file_p2(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2788,12 +2770,11 @@ machine stream_file_p2(
 {
     mutable win_len: u64 = 0;
     mutable eof: bool = false;
-    let rd_ok: bool = blocks? |lr_hlp|::fill_win_p2(pool, file, 0, @mutable win_len, @mutable eof);
-    transition rd_ok && win_len <= 229376 {
+    let rd_ok: bool = blocks? |pl_stm|::fill_source_window(pool, file, |pl_pool|::STREAM_BASE, 0, @mutable win_len, @mutable eof);
+    transition rd_ok && win_len <= |pl_pool|::STREAM_WIN_CAP {
         true ->
             blocks? start_batch_p2(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2827,7 +2808,6 @@ machine stream_file_p2(
 }
 machine do_open_file(
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2861,7 +2841,6 @@ machine do_open_file(
 {
     let ok: bool = blocks? stream_file_p2(
         pool,
-        saved,
         sidx,
         prov,
         excl_std_mask,
@@ -2894,7 +2873,6 @@ machine do_open_file(
 machine open_file_p2(
     ores: |fs|::OpenResult,
     pool: @mutable |pl_pool|::ProjectPool,
-    saved: @mutable |lr_hlp|::PolSavedImports,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
     excl_std_mask: u64,
@@ -2930,7 +2908,6 @@ machine open_file_p2(
         |fs|::OpenResult::Ok { file } ->
             blocks? do_open_file(
                 pool,
-                saved,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -2993,10 +2970,8 @@ machine run_one_file(
     let pkg_id: u16 = pool.file_pkg[fidx];
     let rel_s: u64 = pool.file_path_start[fidx];
     let rel_l: u64 = pool.file_path_len[fidx];
-    let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..32768], rel_s, rel_l);
-    let meta_before_imports: u64 = pool.meta_len;
-    mutable saved_imps: |lr_hlp|::PolSavedImports;
-    saved_imps.count = 0;
+    let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..|pl_pool|::META_CAP], rel_s, rel_l);
+    |pl_pool|::reset_file_imports(pool);
     |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
     mutable dpath: [u8; 512];
     let dlen: u64 = |loader|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
@@ -3017,7 +2992,6 @@ machine run_one_file(
             blocks? open_file_p2(
                 ores,
                 pool,
-                @mutable saved_imps,
                 sidx,
                 prov,
                 excl_std_mask,
@@ -3045,7 +3019,6 @@ machine run_one_file(
         },
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
     };
-    pool.meta_len = meta_before_imports;
     let is_scan: bool = mode == |loader|::STREAM_MODE_SCAN;
     let file_failed: bool = !ok || stats.file_fail_stage[fidx] != 0;
     transition ok || is_scan {
