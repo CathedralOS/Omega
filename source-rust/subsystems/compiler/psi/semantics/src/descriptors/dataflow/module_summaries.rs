@@ -68,7 +68,7 @@ pub(crate) struct PublishedSummary {
     pub(crate) summary: Arc<Summary>,
     /// The summaries its state analysis asked for, sorted and unique. Empty
     /// when the summary needed no state analysis.
-    pub(crate) callees: Box<[MachineId]>,
+    pub(crate) callees: Arc<[MachineId]>,
     /// How many nested calls below this one compute states, or `None` when
     /// no state analysis happens at or below it.
     pub(crate) height: Option<usize>,

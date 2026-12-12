@@ -334,8 +334,7 @@ public machine empty_interface_eligible(
     }
 }
 
-/// 1:1 Omega mirror of Rust `DescriptorDataflow` flat requested-machine frame stack
-/// (`requested_frame_starts` + `requested_machines`), avoiding per-frame nested vectors.
+// Each active state analysis appends its requests after the parent frame.
 public data RequestedFrameStackMeta [copy] {
     frame_depth: u64;
     machine_count: u64;
@@ -344,22 +343,20 @@ public data RequestedFrameStackMeta [copy] {
 public data RequestedFrameSpan [copy] {
     start_index: u64;
     end_index: u64;
-    next_meta: RequestedFrameStackMeta;
 }
 
 public machine push_requested_frame(
     frame_starts: @mutable [u64],
     meta: RequestedFrameStackMeta
-) -> RequestedFrameStackMeta {
-    match meta.frame_depth < frame_starts.length {
-        true -> {
-            frame_starts[meta.frame_depth] = meta.machine_count;
-            RequestedFrameStackMeta {
-                frame_depth: meta.frame_depth + 1u64,
-                machine_count: meta.machine_count
-            }
-        },
-        false -> meta
+) -> RequestedFrameStackMeta
+    requires meta.frame_depth < frame_starts.length
+    ensures result.frame_depth == meta.frame_depth + 1u64
+    ensures result.machine_count == meta.machine_count
+{
+    frame_starts[meta.frame_depth] = meta.machine_count;
+    RequestedFrameStackMeta {
+        frame_depth: meta.frame_depth + 1u64,
+        machine_count: meta.machine_count
     }
 }
 
@@ -367,44 +364,88 @@ public machine record_requested_machine(
     requested_machines: @mutable [u64],
     meta: RequestedFrameStackMeta,
     machine_id: u64
-) -> RequestedFrameStackMeta {
-    match meta.frame_depth > 0u64 && meta.machine_count < requested_machines.length {
-        true -> {
+) -> RequestedFrameStackMeta
+    requires machine_id != 0u64
+    requires meta.machine_count <= requested_machines.length
+    requires meta.frame_depth == 0u64 || meta.machine_count < requested_machines.length
+    ensures result.machine_count <= requested_machines.length
+    ensures result.frame_depth == meta.frame_depth
+    ensures meta.frame_depth == 0u64 || result.machine_count == meta.machine_count + 1u64
+{
+    transition meta.frame_depth == 0u64 {
+        true -> meta,
+        false -> {
             requested_machines[meta.machine_count] = machine_id;
             RequestedFrameStackMeta {
                 frame_depth: meta.frame_depth,
                 machine_count: meta.machine_count + 1u64
             }
-        },
-        false -> meta
+        }
     }
 }
 
-public machine take_top_requested_frame(
+// Compact only the active frame. The sorted, unique span remains available
+// for publication until pop_requested_frame releases the scratch space.
+public machine compact_requested_frame(
     frame_starts: @[u64],
+    requested_machines: @mutable [u64],
     meta: RequestedFrameStackMeta
-) -> RequestedFrameSpan {
-    match meta.frame_depth > 0u64 && meta.frame_depth <= frame_starts.length {
-        true -> {
-            let start_index: u64 = frame_starts[meta.frame_depth - 1u64];
-            let clamped_start: u64 = match start_index <= meta.machine_count {
-                true -> start_index,
-                false -> meta.machine_count
-            };
-            RequestedFrameSpan {
-                start_index: clamped_start,
-                end_index: meta.machine_count,
-                next_meta: RequestedFrameStackMeta { frame_depth: meta.frame_depth, machine_count: clamped_start }
+) -> RequestedFrameSpan
+    requires meta.frame_depth <= frame_starts.length
+    requires meta.machine_count <= requested_machines.length
+    ensures result.start_index <= result.end_index && result.end_index <= meta.machine_count
+{
+    transition meta.frame_depth == 0u64 {
+        true -> RequestedFrameSpan { start_index: 0u64, end_index: 0u64 },
+        false -> {
+            let start: u64 = frame_starts[meta.frame_depth - 1u64];
+            transition start < meta.machine_count {
+                false -> RequestedFrameSpan {
+                        start_index: meta.machine_count,
+                        end_index: meta.machine_count
+                    },
+                true -> {
+                    let count: u64 = compact(@mutable requested_machines[start..meta.machine_count], 0u64, 0u64);
+                    RequestedFrameSpan { start_index: start, end_index: start + count }
+                }
             }
-        },
-        false -> RequestedFrameSpan { start_index: 0u64, end_index: 0u64, next_meta: meta }
+        }
+    }
+
+    machine compact(
+        requests: @mutable [u64],
+        index: u64,
+        retained: u64
+    ) -> u64
+        requires retained <= index && index <= requests.length
+        ensures result <= requests.length
+        terminates by requests.length - index
+    {
+        transition index == requests.length || retained == requests.length {
+            true -> retained,
+            false -> {
+                let identity: u64 = requests[index];
+                let position: u64 = |sorted_keys|::insertion_position(@requests[..retained], identity);
+                transition {
+                    position == index -> compact(requests, index + 1u64, index + 1u64),
+                    position < retained && requests[position] == identity -> compact(requests, index + 1u64, retained),
+                    _ -> {
+                        |sorted_keys|::shift_and_insert(requests, position, retained, identity);
+                        compact(requests, index + 1u64, retained + 1u64)
+                    }
+                }
+            }
+        }
     }
 }
 
 public machine pop_requested_frame(
     frame_starts: @[u64],
     meta: RequestedFrameStackMeta
-) -> RequestedFrameStackMeta {
+) -> RequestedFrameStackMeta
+    ensures result.frame_depth <= meta.frame_depth
+    ensures result.machine_count <= meta.machine_count
+{
     match meta.frame_depth > 0u64 && meta.frame_depth <= frame_starts.length {
         true -> {
             let start_index: u64 = frame_starts[meta.frame_depth - 1u64];
