@@ -1,0 +1,189 @@
+//! Replay the allocator's ordered equality links. This implementation is independent
+//! of maximum cardinality search. Every result carries a directly checkable witness.
+use std::collections::VecDeque;
+
+pub(super) struct Graph {
+    pub ids: Vec<usize>,
+    links: Vec<Vec<bool>>,
+    pub edges: usize,
+}
+
+pub(super) enum Certificate {
+    Order(Vec<usize>),
+    Hole(Vec<usize>),
+}
+
+impl Graph {
+    pub fn new(ids: Vec<usize>, edges: &[(usize, usize)]) -> Self {
+        let mut links = vec![vec![false; ids.len()]; ids.len()];
+        let mut count = 0;
+        for &(left, right) in edges {
+            assert_ne!(
+                left, right,
+                "mandatory equality conflicts with interference"
+            );
+            if !links[left][right] {
+                links[left][right] = true;
+                links[right][left] = true;
+                count += 1;
+            }
+        }
+        Self {
+            ids,
+            links,
+            edges: count,
+        }
+    }
+
+    fn neighbors(&self, vertex: usize, live: &[bool]) -> Vec<usize> {
+        (0..live.len())
+            .filter(|&other| live[other] && self.links[vertex][other])
+            .collect()
+    }
+
+    // Every induced cycle through a pivot has two nonadjacent neighbors there.
+    // Removing all other neighbors leaves the rest of that cycle as a path.
+    // A shortest path in the remaining graph is induced.
+    fn shortest_hole(&self, live: &[bool]) -> Vec<usize> {
+        let mut best = Vec::new();
+        for pivot in 0..live.len() {
+            if !live[pivot] {
+                continue;
+            }
+            let neighbors = self.neighbors(pivot, live);
+            for (offset, &start) in neighbors.iter().enumerate() {
+                let mut previous = vec![usize::MAX; live.len()];
+                previous[start] = start;
+                let mut queue = VecDeque::from([start]);
+                while let Some(vertex) = queue.pop_front() {
+                    for next in self.neighbors(vertex, live) {
+                        if next == pivot || previous[next] != usize::MAX {
+                            continue;
+                        }
+                        previous[next] = vertex;
+                        if !self.links[pivot][next] {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+                for &end in &neighbors[..offset] {
+                    if self.links[start][end] || previous[end] == usize::MAX {
+                        continue;
+                    }
+                    let mut cycle = vec![pivot, end];
+                    let mut vertex = end;
+                    while vertex != start {
+                        vertex = previous[vertex];
+                        cycle.push(vertex);
+                    }
+                    if best.is_empty() || cycle.len() < best.len() {
+                        best = cycle;
+                    }
+                    if best.len() == 4 {
+                        return best;
+                    }
+                }
+            }
+        }
+        assert!(
+            !best.is_empty(),
+            "no induced cycle for nonchordal remainder"
+        );
+        best
+    }
+
+    // A hole created by identifying two non-neighbors in a chordal graph
+    // must use both of them. Otherwise the same hole existed beforehand.
+    pub fn lift(&self, cycle: &[usize], first: usize, second: usize) -> Vec<usize> {
+        let mut path = cycle.to_vec();
+        let pivot = path.iter().position(|&id| id == first).unwrap();
+        path.rotate_left(pivot);
+        let index = |id| self.ids.iter().position(|&entry| entry == id).unwrap();
+        if !self.links[index(first)][index(path[1])] {
+            path[1..].reverse();
+        }
+        path.push(second);
+        for (offset, &left) in path.iter().enumerate() {
+            for (other, &right) in path[..offset].iter().enumerate() {
+                assert_ne!(left, right);
+                assert_eq!(self.links[index(left)][index(right)], offset == other + 1);
+            }
+        }
+        path
+    }
+
+    pub fn classify(&self) -> Certificate {
+        let count = self.ids.len();
+        let mut live = vec![true; count];
+        let mut order = Vec::new();
+        while order.len() < count {
+            let Some(vertex) = (0..count).find(|&vertex| {
+                if !live[vertex] {
+                    return false;
+                }
+                let peers = self.neighbors(vertex, &live);
+                peers.iter().enumerate().all(|(offset, &left)| {
+                    peers[..offset].iter().all(|&right| self.links[left][right])
+                })
+            }) else {
+                return Certificate::Hole(self.shortest_hole(&live));
+            };
+            order.push(vertex);
+            live[vertex] = false;
+        }
+        Certificate::Order(order)
+    }
+
+    pub fn check(&self, certificate: &Certificate) -> bool {
+        let proof = match certificate {
+            Certificate::Order(order) => order,
+            Certificate::Hole(cycle) => cycle,
+        };
+        let mut rank = vec![usize::MAX; self.ids.len()];
+        for (index, &vertex) in proof.iter().enumerate() {
+            if vertex >= rank.len() || rank[vertex] != usize::MAX {
+                return false;
+            }
+            rank[vertex] = index;
+        }
+        match certificate {
+            Certificate::Hole(cycle) => {
+                cycle.len() >= 4
+                    && cycle.iter().enumerate().all(|(offset, &left)| {
+                        cycle[..offset].iter().enumerate().all(|(other, &right)| {
+                            let distance = offset - other;
+                            self.links[left][right]
+                                == (distance == 1 || distance + 1 == cycle.len())
+                        })
+                    })
+            }
+            Certificate::Order(order) => {
+                order.len() == self.ids.len()
+                    && order.iter().all(|&vertex| {
+                        let mut later = order[rank[vertex] + 1..]
+                            .iter()
+                            .copied()
+                            .filter(|&other| self.links[vertex][other]);
+                        let Some(parent) = later.next() else {
+                            return true;
+                        };
+                        later.all(|other| self.links[parent][other])
+                    })
+            }
+        }
+    }
+}
+
+#[test]
+fn path_identification_and_forged_chords() {
+    let path = Graph::new((0..5).collect(), &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    assert!(matches!(path.classify(), Certificate::Order(_)));
+    let square = Graph::new((0..4).collect(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
+    let hole = square.classify();
+    assert!(matches!(hole, Certificate::Hole(_)) && square.check(&hole));
+    assert!(!square.check(&Certificate::Order(vec![0, 1, 2, 3])));
+    assert!(!square.check(&Certificate::Hole(vec![0, 1, 0, 3])));
+    let diamond = Graph::new((0..4).collect(), &[(0, 1), (1, 2), (2, 3), (3, 0), (0, 2)]);
+    assert!(!diamond.check(&hole));
+    assert!(diamond.check(&diamond.classify()));
+}
