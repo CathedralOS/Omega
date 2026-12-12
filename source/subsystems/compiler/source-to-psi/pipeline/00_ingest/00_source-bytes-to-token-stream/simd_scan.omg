@@ -6,6 +6,7 @@ scanners in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm) via
 */
 
 use {omega}/language/core/numeric/integer.omg as int_ops;
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {system}/simd/simd.omg;
 use {system}/simd/mask.omg;
 use {system}/simd/u8x16.omg;
@@ -346,6 +347,60 @@ machine test_nonzero_mask16(
     (|mask|::to_bitmask_u8x16(@eq0) & 65535u64) ^ 65535u64
 }
 
+// Both lookup callers supply low nibbles. On machines without SSSE3,
+// select the same sixteen table entries with bounded scalar indices.
+machine lookup_nibbles(
+    table: @|simd|::Lanes<u8, 16>,
+    indices: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+        true -> |u8x16|::shuffle_bytes(table, indices),
+        _ -> {
+            mutable output: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+            gather(table, indices, @mutable output, 0u64);
+            output
+        }
+    }
+
+    machine gather(
+        table: @|simd|::Lanes<u8, 16>,
+        indices: @|simd|::Lanes<u8, 16>,
+        output: @mutable |simd|::Lanes<u8, 16>,
+        lane: u64
+    )
+        requires lane <= 16u64
+        terminates by 16u64 - lane
+    {
+        transition lane < 16u64 {
+            true -> {
+                let index: u64 = (indices.values[lane] as u64) % 16u64;
+                output.values[lane] = table.values[index];
+                gather(table, indices, output, lane + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Concatenate the tail of this chunk with the head of the next.
+// The two zero-filling shifts occupy disjoint lanes.
+machine lookahead<const Offset: u64, const Remaining: u64>(
+    current: @|simd|::Lanes<u8, 16>,
+    following: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+    requires Offset < 16u64, Remaining < 16u64, Remaining == 16u64 - Offset
+{
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+        true -> |u8x16|::ext::<Offset>(current, following),
+        _ -> {
+            let low: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<Offset>(current);
+            let high: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<Remaining>(following);
+            |u8x16|::bit_or(@low, @high)
+        }
+    }
+}
+
 machine classify_16(
     v: @|simd|::Lanes<u8, 16>
 ) -> ChunkMasks16 {
@@ -368,12 +423,12 @@ machine classify_16(
     let lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @mask0f);
     let hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@hi_raw, @mask0f);
 
-    let t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @lo);
-    let t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @hi);
+    let t1_lo: |simd|::Lanes<u8, 16> = lookup_nibbles(@lo1, @lo);
+    let t1_hi: |simd|::Lanes<u8, 16> = lookup_nibbles(@hi1, @hi);
     let c1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@t1_lo, @t1_hi);
 
-    let t2_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo2, @lo);
-    let t2_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi2, @hi);
+    let t2_lo: |simd|::Lanes<u8, 16> = lookup_nibbles(@lo2, @lo);
+    let t2_hi: |simd|::Lanes<u8, 16> = lookup_nibbles(@hi2, @hi);
     let c2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@t2_lo, @t2_hi);
 
     // Bit 7 of `c1` is directly `AMP_BITS` (`0x80`), so `to_bitmask_u8x16` extracts it with 0 compares.
@@ -560,8 +615,8 @@ machine operator_classes(
     let high_table: |simd|::Lanes<u8, 16> = |u8x16|::load(high);
     let nibble: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
     let index: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @nibble);
-    let low_values: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@low_table, @index);
-    let high_values: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@high_table, @index);
+    let low_values: |simd|::Lanes<u8, 16> = lookup_nibbles(@low_table, @index);
+    let high_values: |simd|::Lanes<u8, 16> = lookup_nibbles(@high_table, @index);
     let row_mask: |simd|::Lanes<u8, 16> = |u8x16|::splat(240u8);
     let row: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @row_mask);
     let low_row: |mask|::Mask<u8, 16> = eq_byte(@row, 32u8);
@@ -591,8 +646,8 @@ machine operator_masks16(
     next_digits: u64
 ) -> OperatorMasks {
     let first: |simd|::Lanes<u8, 16> = operator_classes(current, @OP_FIRST_LOW, @OP_FIRST_HIGH, 128u8);
-    let second: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(current_second, following_second);
-    let third: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(current_second, following_second);
+    let second: |simd|::Lanes<u8, 16> = lookahead::<1u64, 15u64>(current_second, following_second);
+    let third: |simd|::Lanes<u8, 16> = lookahead::<2u64, 14u64>(current_second, following_second);
     let pair_class: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@first, @second);
     let range_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
     let shift_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(8u8);
@@ -603,7 +658,7 @@ machine operator_masks16(
     let shifts: u64 = test_nonzero_mask16(@pair_class, @shift_class, @zero);
     let third_equals: u64 = test_nonzero_mask16(@third, @equals_class, @zero);
     let third_policy: u64 = test_nonzero_mask16(@third, @policy_class, @zero);
-    let next: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(current, following);
+    let next: |simd|::Lanes<u8, 16> = lookahead::<1u64, 15u64>(current, following);
     let slash: |mask|::Mask<u8, 16> = eq_byte(current, 47u8);
     let next_slash: |mask|::Mask<u8, 16> = eq_byte(@next, 47u8);
     let next_star: |mask|::Mask<u8, 16> = eq_byte(@next, 42u8);

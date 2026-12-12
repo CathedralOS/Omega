@@ -1,5 +1,7 @@
 # Measuring instruction selection in encoded bytes
 
+The [follow-up run](placement_measurements.md) describes the current trace format and independent placement proofs. This page preserves the first baseline.
+
 A fast instruction can be larger than two slow ones. A minimum under the [latency reference](dag_oracle.rs) therefore cannot answer how often the selected graph has minimum encoded size.
 
 Compare the production extraction plan and an independent demand search on the same saturated graph. Measure both with the target encoder under the same fixed register convention. Charge one instruction per demanded class, including a shared class only once. Keep root multiplicity in the input. Track emitted copies and the final decision to retain the original region separately.

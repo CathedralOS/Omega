@@ -9,3 +9,58 @@ Keep application builds and generated cases separate. Never count a generated ca
 Use six independent arithmetic slots drawn from wrapping addition, subtraction, multiplication, bitwise AND, OR and XOR. Feed the result into a fork with shift or product alternatives, rejoin it and reuse an earlier value. Vary which intermediates escape and whether the result is needed in multiple destinations. Count each combination once before structural deduplication. Vary neither register names nor arbitrary literals to inflate the total.
 
 Keep the existing million-graph, coverage, optimality and excess-byte thresholds for each architecture. Check the generated program's demanded results independently. Record the full input count, distinct keys, keys with alternatives, search skips, misses and semantic mismatches. No application-wide result follows from the generated cases alone.
+
+## Qualification method
+
+The selector had two avoidable costs. A subtraction by a small constant could keep a longer two-register sequence when the instruction count, latency and peak pressure tied. On x86-64 the selector now prefers the shorter immediate form for a tie when every other operation keeps its kind. A group of overlapping result moves could also save every input before attempting a single output. The scheduler now orders the reads and defers a conflicting write to a temporary when it cannot proceed. The ordinary compiler does no oracle search.
+
+`DAGBYTES2` extends the [first trace format](byte_measurements.md) by appending a slash and a comma-prefixed list of cutoffs to the proposal. Each external alternative records the index of the first output that may reuse its home. An unclobbering pure region with no demanded outputs has an empty plan and graph, encoded as `empty/ empty`. Older records remain readable. Missing information cannot authorize a placement.
+
+The independent solver charges shared computations once, accounts for every demanded output and retains the original sequence as a complete fallback. The relaxed number assumes freely placeable outputs. If neither observed sequence reaches that bound, the verifier looks for a legal order or proves a lower bound on unavoidable copies. For example, if two independent outputs each need a different input that could overlap either destination, at least one read must be saved before the first write. A proof of a mandatory copy only closes the comparison when a legal sequence attains the new bound. Other cases stay unresolved.
+
+The same graph and fallback cost can occur with different lifetimes. Score each visit against its own minimum. Count the key once at the largest excess, using the smaller minimum for tied excesses. If any visit remains unresolved the entire key remains unresolved. Uncaptured visits each count as an additional unresolved key. This makes the coverage estimate conservative.
+
+## Reproduction
+
+Run the exhaustive test on a Linux test VM inside the heavy job wrapper. The test first checks the two targets separately. Setting `OMEGA_DAG_ENFORCE` requires the complete matrix, a million distinct graphs with alternatives per target and the coverage, optimality and excess gates on both unique keys and visits.
+
+```bash
+timeout 1800 env OMEGA_DAG_CASES=1492992 OMEGA_DAG_ENFORCE=1 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::generated_scalar_matrix -- --nocapture < /dev/null
+```
+
+For application replay use the [capture and replay commands](byte_measurements.md) on the non-negative manifests declaring both Linux architectures under `samples/programs/algorithms` and `samples/programs/arithmetic`. Give each build its own directory, allow 230 seconds per sample build and set `OMEGA_DAG_TRACES` to all 66 trace paths separated by the host path separator. Leave the generated-matrix environment variables unset for this run. Compare the published Linux binaries against `omega run --target linux_x86_64` on the same manifests with closed stdin. Use QEMU user mode for Arm64 on an x86-64 host.
+
+## Observed results
+
+The matrix cleared the three percentage gates on both architectures. Every generated graph had at least two alternatives in at least one class. The production optimizer changed every generated region. The independent reference and selected instruction evaluator agreed on all 16 inputs per case, eight fixed and eight seeded, for 23,887,872 input checks per architecture. This exercises a deliberately bounded arithmetic family. It does not estimate the distribution of production workloads.
+
+| Generated scalar regions | x86-64 | Arm64 |
+| --- | ---: | ---: |
+| Distinct keys | 1,492,992 | 1,492,992 |
+| Independently solved | 1,492,992 | 1,492,992 |
+| Retained at minimum | 1,492,992 | 1,492,992 |
+| Input bytes | 90,699,264 | 65,691,648 |
+| Retained and minimum bytes | 71,663,616 | 52,406,784 |
+| Excess bytes | 0 | 0 |
+
+All 33 sample manifests completed for both targets, including `dutch_flag`. These smaller counts stand separately from the million-graph gate. Of the 293 and 297 distinct proposal graphs, 31 and 29 respectively exposed more than one choice. A region key also includes the fallback cost. The figures therefore include simple cases.
+
+| Algorithm and arithmetic applications | Linux x86-64 | Linux Arm64 |
+| --- | ---: | ---: |
+| Visits | 3,419 | 3,409 |
+| Distinct region keys | 327 | 324 |
+| Solved at minimum | 327 | 324 |
+| Uncaptured or unproved | 0 | 0 |
+| Minimum bytes across unique keys | 2,771 | 2,592 |
+| Input bytes across visits | 20,412 | 22,272 |
+| Retained bytes across visits | 17,401 | 19,060 |
+| Excess bytes across visits | 0 | 0 |
+| Summed traced build time | 156.523 s | 124.874 s |
+
+`recursive_sum` exposed a shared internal literal that prevented a shorter subtraction. Matching all original producers reduced that region from 15 to 13 bytes. In `modular_exponentiation`, reconstructing an already known literal removed a preservation move. The x86-64 region fell from 17 to 16 bytes. The verifier charges the cheaper of preserving the input and constructing the literal when proving the minimum.
+
+The final 66 binaries matched Psi on exit status, stdout and stderr. All eight manifests with stdout fixtures matched the expected text after newline normalization. No sampled region grew. The Windows host produced the traces and ran Psi. Linux x86-64 executed the binaries directly or via QEMU for Arm64. The timings include other host activity and cannot isolate instrumentation overhead. The [earlier paired measurement](byte_measurements.md) covers the preceding revision only.
+
+The matrix and sample captures used the selector at `677b2e296aac`. The full Omega compiler application exceeded 450 seconds on Linux x86-64 cross-compilation before a complete trace could be collected. The application pair remains unqualified and contributes no graphs to either workload. No standard library sweep, complete bootstrap sweep or six-host qualification is implied.
+
+These are encoded costs for available alternatives under fixed low-register assignments. The results do not establish whole-binary minimality, instruction catalog completeness, lossless fact transport or exhaustive correctness. A zero excess score cannot detect alternatives that never reached the graph.
