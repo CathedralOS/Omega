@@ -138,9 +138,9 @@ pub(crate) fn provision(
             alignment,
         });
     }
-    let mut symbol_at = |name: &str, offset: u64, size: u64| -> Result<_, Diagnostic> {
+    let mut symbol_at = |name: String, offset: u64, size: u64| -> Result<_, Diagnostic> {
         Ok(object.layout.symbols.insert(SymbolPlan {
-            name: name.into(),
+            name,
             section: SymbolSection::Section(SectionKind::Bss),
             offset: usize::try_from(offset).map_err(|_| invalid())?,
             size: usize::try_from(size).map_err(|_| invalid())?,
@@ -148,21 +148,25 @@ pub(crate) fn provision(
         }))
     };
     let scratch = symbol_at(
-        "omega_hosted_saved_continuation",
+        "omega_hosted_saved_continuation".into(),
         partitions.saved_continuation_offset,
         16,
     )?;
-    let stack_top = symbol_at("omega_hosted_stack_top", partitions.allocation_offset, 0)?;
+    let stack_top = symbol_at(
+        "omega_hosted_stack_top".into(),
+        partitions.allocation_offset,
+        0,
+    )?;
     let mut private_ram = Vec::with_capacity(placements.len());
     let mut observation_headers = Vec::with_capacity(placements.len());
     for (index, placement) in placements.iter().enumerate() {
         private_ram.push(symbol_at(
-            &format!("omega_hosted_private_entry_ram_{index}"),
+            format!("omega_hosted_private_entry_ram_{index}"),
             placement.offset,
             placement.header_offset - placement.offset,
         )?);
         observation_headers.push(symbol_at(
-            &format!("omega_hosted_private_ram_observation_header_{index}"),
+            format!("omega_hosted_private_ram_observation_header_{index}"),
             placement.header_offset,
             placement.end - placement.header_offset,
         )?);

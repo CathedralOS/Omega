@@ -66,19 +66,16 @@ machine spans_strictly_sorted_loop(
     spans: @[PortWriteSpan],
     index: u64
 ) -> bool
+    requires index >= 1u64
     requires index <= spans.length
     terminates by spans.length - index
 {
     match index >= spans.length {
         true -> true,
         false ->
-            match index == 0u64 {
-                true -> spans_strictly_sorted_loop(spans, index + 1u64),
-                false ->
-                    match spans[index - 1u64].instruction_id < spans[index].instruction_id {
-                        false -> false,
-                        true -> spans_strictly_sorted_loop(spans, index + 1u64)
-                    }
+            match spans[index - 1u64].instruction_id < spans[index].instruction_id {
+                false -> false,
+                true -> spans_strictly_sorted_loop(spans, index + 1u64)
             }
     }
 }
@@ -87,33 +84,43 @@ machine binary_search_span_loop(
     spans: @[PortWriteSpan],
     instruction_id: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> SearchResult
-    requires lo <= hi
-    requires hi <= spans.length
-    terminates by hi - lo
+    requires lo <= spans.length
+    requires span <= spans.length - lo
+    terminates by span
 {
-    match lo >= hi {
+    match span == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
         false -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let cur: u64 = spans[mid].instruction_id;
-            match cur == instruction_id {
-                true -> SearchResult { found: true, index: mid },
-                false ->
-                    match cur < instruction_id {
-                        true ->
-                            match hi - (mid + 1u64) < hi - lo {
-                                true -> binary_search_span_loop(spans, instruction_id, mid + 1u64, hi),
-                                false -> SearchResult { found: false, index: 0u64 }
-                            },
-                        false ->
-                            match mid - lo < hi - lo {
-                                true -> binary_search_span_loop(spans, instruction_id, lo, mid),
-                                false -> SearchResult { found: false, index: 0u64 }
+            let half: u64 = span >> 1u64;
+            match half < span && half < spans.length - lo {
+                false -> SearchResult { found: false, index: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match mid < spans.length && rem >= 1u64 {
+                        false -> SearchResult { found: false, index: 0u64 },
+                        true -> {
+                            let cur: u64 = spans[mid].instruction_id;
+                            match cur == instruction_id {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match cur < instruction_id {
+                                        true -> {
+                                            let right_lo: u64 = mid + 1u64;
+                                            let right_span: u64 = rem - 1u64;
+                                            match right_lo <= spans.length && right_span <= spans.length - right_lo && right_span < span {
+                                                true -> binary_search_span_loop(spans, instruction_id, right_lo, right_span),
+                                                false -> SearchResult { found: false, index: 0u64 }
+                                            }
+                                        },
+                                        false -> binary_search_span_loop(spans, instruction_id, lo, half)
+                                    }
                             }
+                        }
                     }
+                }
             }
         }
     }
@@ -207,6 +214,7 @@ machine sort_effects_loop(
     index: u64
 )
     requires count <= rows.length
+    requires index >= 1u64
     requires index <= count
     terminates by count - index
 {
@@ -215,8 +223,14 @@ machine sort_effects_loop(
         },
         false -> {
             let key: PlacedPortEffect = rows[index];
-            let pos: u64 = insert_effect_shift(rows, index, key);
-            rows[pos] = key;
+            match key.operation_ordinal < rows[index - 1u64].operation_ordinal {
+                true -> {
+                    let pos: u64 = insert_effect_shift(rows, index, key);
+                    rows[pos] = key;
+                },
+                false -> {
+                }
+            };
             sort_effects_loop(rows, count, index + 1u64)
         }
     }
@@ -228,19 +242,16 @@ machine ordinals_strictly_increasing_loop(
     index: u64
 ) -> bool
     requires count <= rows.length
+    requires index >= 1u64
     requires index <= count
     terminates by count - index
 {
     match index >= count {
         true -> true,
         false ->
-            match index == 0u64 {
-                true -> ordinals_strictly_increasing_loop(rows, count, index + 1u64),
-                false ->
-                    match rows[index - 1u64].operation_ordinal < rows[index].operation_ordinal {
-                        false -> false,
-                        true -> ordinals_strictly_increasing_loop(rows, count, index + 1u64)
-                    }
+            match rows[index - 1u64].operation_ordinal < rows[index].operation_ordinal {
+                false -> false,
+                true -> ordinals_strictly_increasing_loop(rows, count, index + 1u64)
             }
     }
 }
@@ -252,7 +263,11 @@ public machine validate_and_place_port_effects(
     sorted_spans: @[PortWriteSpan],
     out_effects: @mutable [PlacedPortEffect]
 ) -> PortEffectsResult {
-    match !spans_strictly_sorted_loop(sorted_spans, 0u64) {
+    let spans_sorted: bool = match sorted_spans.length <= 1u64 {
+        true -> true,
+        false -> spans_strictly_sorted_loop(sorted_spans, 1u64)
+    };
+    match !spans_sorted {
         true -> PortEffectsResult { status: ERR_DUPLICATE_SPAN, count: 0u64 },
         false ->
             match out_effects.length < origins.length {
@@ -264,13 +279,21 @@ public machine validate_and_place_port_effects(
                         false ->
                             match origins.length != sorted_spans.length {
                                 true -> PortEffectsResult { status: ERR_UNOWNED_SPAN, count: 0u64 },
-                                false -> {
-                                    sort_effects_loop(out_effects, origins.length, 0u64);
-                                    match !ordinals_strictly_increasing_loop(out_effects, origins.length, 0u64) {
-                                        true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
-                                        false -> PortEffectsResult { status: STATUS_OK, count: origins.length }
+                                false ->
+                                    match origins.length <= 1u64 {
+                                        true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
+                                        false ->
+                                            match ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
+                                                true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
+                                                false -> {
+                                                    sort_effects_loop(out_effects, origins.length, 1u64);
+                                                    match !ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
+                                                        true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
+                                                        false -> PortEffectsResult { status: STATUS_OK, count: origins.length }
+                                                    }
+                                                }
+                                            }
                                     }
-                                }
                             }
                     }
                 }
