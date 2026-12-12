@@ -1061,3 +1061,144 @@ public machine lookup_csr_block_refinement(
         }
     }
 }
+
+machine scan_edge_binding_param_loop(
+    binding_params: @[u32],
+    binding_ranges: @[OptionalInterval],
+    binding_end: u64,
+    target_param: u32,
+    scan_index: u64
+) -> OptionalInterval
+    requires binding_end <= binding_params.length && binding_end <= binding_ranges.length && scan_index <= binding_end
+    terminates by binding_end - scan_index
+{
+    transition scan_index >= binding_end {
+        true -> OptionalInterval {
+                present: false,
+                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+            },
+        false ->
+            match binding_params[scan_index] == target_param {
+                true -> binding_ranges[scan_index],
+                false -> scan_edge_binding_param_loop(binding_params, binding_ranges, binding_end, target_param, scan_index + 1u64)
+            }
+    }
+}
+
+// Mirrors flat parallel `edge_binding_ranges` lookup in `join_block_entry`:
+// checks the expected parameter slot `binding_start + param_position` in O(1)
+// before falling back to scanning `binding_start..binding_end`.
+public machine lookup_flat_edge_binding_range(
+    binding_params: @[u32],
+    binding_ranges: @[OptionalInterval],
+    binding_start: u64,
+    binding_end: u64,
+    param_position: u64,
+    target_param: u32
+) -> OptionalInterval
+    requires binding_start <= binding_end && binding_end <= binding_params.length && binding_end <= binding_ranges.length
+{
+    let span_length: u64 = binding_end - binding_start;
+    match param_position < span_length {
+        true -> {
+            let direct_slot: u64 = binding_start + param_position;
+            match binding_params[direct_slot] == target_param {
+                true -> binding_ranges[direct_slot],
+                false -> scan_edge_binding_param_loop(binding_params, binding_ranges, binding_end, target_param, binding_start)
+            }
+        },
+        false -> scan_edge_binding_param_loop(binding_params, binding_ranges, binding_end, target_param, binding_start)
+    }
+}
+
+// Mirrors 2-inline `InlineRefinements` in `scoped_ranges.rs`: stores 0, 1, or 2
+// `(value_id, interval)` pairs inline with zero heap spill and detects changes.
+public data InlineRefinementSlot [copy] {
+    entry_count: u8;
+    first_entry: RefinementEntry;
+    second_entry: RefinementEntry;
+    spilled: bool;
+}
+
+public data InlineReplaceOutcome [copy] {
+    slot: InlineRefinementSlot;
+    changed: bool;
+}
+
+machine refinement_entry_equal(
+    left_entry: RefinementEntry,
+    right_entry: RefinementEntry
+) -> bool {
+    left_entry.value_id == right_entry.value_id && left_entry.interval.min_value == right_entry.interval.min_value && left_entry.interval.max_value == right_entry.interval.max_value
+}
+
+public machine replace_inline_refinement_slot(
+    current: InlineRefinementSlot,
+    next_entries: @[RefinementEntry],
+    next_count: u64
+) -> InlineReplaceOutcome
+    requires next_count <= next_entries.length
+{
+    let empty_entry: RefinementEntry = RefinementEntry {
+        value_id: 0u32,
+        interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    match next_count == 0u64 {
+        true -> {
+            let changed: bool = current.spilled || current.entry_count != 0u8;
+            InlineReplaceOutcome {
+                slot: InlineRefinementSlot {
+                    entry_count: 0u8,
+                    first_entry: empty_entry,
+                    second_entry: empty_entry,
+                    spilled: false
+                },
+                changed: changed
+            }
+        },
+        false ->
+            match next_count == 1u64 {
+                true -> {
+                    let first: RefinementEntry = next_entries[0u64];
+                    let same: bool = !current.spilled && current.entry_count == 1u8 && refinement_entry_equal(current.first_entry, first);
+                    InlineReplaceOutcome {
+                        slot: InlineRefinementSlot {
+                            entry_count: 1u8,
+                            first_entry: first,
+                            second_entry: empty_entry,
+                            spilled: false
+                        },
+                        changed: !same
+                    }
+                },
+                false ->
+                    match next_count == 2u64 {
+                        true -> {
+                            let first: RefinementEntry = next_entries[0u64];
+                            let second: RefinementEntry = next_entries[1u64];
+                            let same: bool = !current.spilled && current.entry_count == 2u8 && refinement_entry_equal(current.first_entry, first)
+                                && refinement_entry_equal(current.second_entry, second);
+                            InlineReplaceOutcome {
+                                slot: InlineRefinementSlot {
+                                    entry_count: 2u8,
+                                    first_entry: first,
+                                    second_entry: second,
+                                    spilled: false
+                                },
+                                changed: !same
+                            }
+                        },
+                        false ->
+                            InlineReplaceOutcome {
+                                slot: InlineRefinementSlot {
+                                    entry_count: 2u8,
+                                    first_entry: next_entries[0u64],
+                                    second_entry: next_entries[1u64],
+                                    spilled: true
+                                },
+                                changed: true
+                            }
+                    }
+            }
+    }
+}

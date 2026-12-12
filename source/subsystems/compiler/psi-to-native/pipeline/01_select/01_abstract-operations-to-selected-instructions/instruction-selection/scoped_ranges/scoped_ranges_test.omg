@@ -245,3 +245,77 @@ public machine test_csr_block_refinement_lookup_and_skip_gates()
     require_true(b2_hit.present && b2_hit.interval.min_value == 4i64 && b2_hit.interval.max_value == 8i64);
     require_true(!oob_miss.present);
 }
+
+public machine test_flat_edge_binding_ranges_and_inline_refinements()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // 1. Flat parallel edge_binding_ranges: O(1) direct-slot hit, fallback scan hit, and miss.
+    let binding_params: [u32; 4] = [10u32, 20u32, 30u32, 10u32];
+    let binding_ranges: [|sr|::OptionalInterval; 4] = [
+        |sr|::OptionalInterval {
+            present: true,
+            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 5i64 }
+        },
+        |sr|::OptionalInterval {
+            present: true,
+            interval: |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 }
+        },
+        |sr|::OptionalInterval {
+            present: false,
+            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+        },
+        |sr|::OptionalInterval {
+            present: true,
+            interval: |sr|::ClosedInterval { min_value: 1i64, max_value: 9i64 }
+        }
+    ];
+    let direct_hit: |sr|::OptionalInterval = |sr|::lookup_flat_edge_binding_range(@binding_params[..], @binding_ranges[..], 0u64, 2u64, 1u64, 20u32);
+    require_true(direct_hit.present && direct_hit.interval.min_value == 10i64 && direct_hit.interval.max_value == 20i64);
+
+    // Reordered edge [2..4]: param 10 is at relative offset 1 when param_position is 0 -> fallback finds it.
+    let fallback_hit: |sr|::OptionalInterval = |sr|::lookup_flat_edge_binding_range(@binding_params[..], @binding_ranges[..], 2u64, 4u64, 0u64, 10u32);
+    require_true(fallback_hit.present && fallback_hit.interval.min_value == 1i64 && fallback_hit.interval.max_value == 9i64);
+
+    // Missing range on binding 30 -> not present.
+    let unset_hit: |sr|::OptionalInterval = |sr|::lookup_flat_edge_binding_range(@binding_params[..], @binding_ranges[..], 2u64, 4u64, 0u64, 30u32);
+    require_true(!unset_hit.present);
+
+    // 2. InlineRefinementSlot: 0 -> 1 -> unchanged -> 2 -> unchanged -> spill (3) -> clear (0).
+    let zero_entry: |sr|::RefinementEntry = |sr|::RefinementEntry {
+        value_id: 0u32,
+        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    let e0: |sr|::InlineRefinementSlot = |sr|::InlineRefinementSlot {
+        entry_count: 0u8,
+        first_entry: zero_entry,
+        second_entry: zero_entry,
+        spilled: false
+    };
+    let entries: [|sr|::RefinementEntry; 3] = [
+        |sr|::RefinementEntry {
+            value_id: 2u32,
+            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 7i64 }
+        },
+        |sr|::RefinementEntry {
+            value_id: 5u32,
+            interval: |sr|::ClosedInterval { min_value: 1i64, max_value: 15i64 }
+        },
+        |sr|::RefinementEntry {
+            value_id: 9u32,
+            interval: |sr|::ClosedInterval { min_value: 4i64, max_value: 8i64 }
+        }
+    ];
+    let r1: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(e0, @entries[..], 1u64);
+    require_true(r1.changed && !r1.slot.spilled && r1.slot.entry_count == 1u8 && r1.slot.first_entry.value_id == 2u32);
+    let r1_same: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r1.slot, @entries[..], 1u64);
+    require_true(!r1_same.changed && !r1_same.slot.spilled && r1_same.slot.entry_count == 1u8);
+    let r2: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r1.slot, @entries[..], 2u64);
+    require_true(r2.changed && !r2.slot.spilled && r2.slot.entry_count == 2u8 && r2.slot.second_entry.value_id == 5u32);
+    let r2_same: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r2.slot, @entries[..], 2u64);
+    require_true(!r2_same.changed);
+    let r3: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r2.slot, @entries[..], 3u64);
+    require_true(r3.changed && r3.slot.spilled);
+    let r0: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r3.slot, @entries[..], 0u64);
+    require_true(r0.changed && !r0.slot.spilled && r0.slot.entry_count == 0u8);
+}
