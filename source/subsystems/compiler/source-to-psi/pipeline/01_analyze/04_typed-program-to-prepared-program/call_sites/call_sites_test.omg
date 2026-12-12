@@ -275,3 +275,24 @@ public machine test_single_buffer_runtime_argument_entry()
     assert_true(rewritten.synthesized_name_count == 1u64);
     assert_true(merged[0u64] == 300u64 && merged[1u64] == 22u64 && merged[2u64] == 500u64 && merged[3u64] == 600u64);
 }
+
+public machine test_generic_runtime_contract_prefilter_for_finite_families()
+    satisfies Stage04CallSitesTests::run
+    crashes? Trap
+{
+    let non_generic_contracts: [|sites|::RuntimeCallableContractSummary; 2] = [
+        |sites|::RuntimeCallableContractSummary { is_valid: true, type_parameter_count: 0u64 },
+        |sites|::RuntimeCallableContractSummary { is_valid: false, type_parameter_count: 2u64 }
+    ];
+    let with_generic_contract: [|sites|::RuntimeCallableContractSummary; 2] = [
+        |sites|::RuntimeCallableContractSummary { is_valid: true, type_parameter_count: 0u64 },
+        |sites|::RuntimeCallableContractSummary { is_valid: true, type_parameter_count: 1u64 }
+    ];
+
+    assert_true(!|sites|::has_generic_runtime_callable_contract(@non_generic_contracts[..]));
+    assert_true(|sites|::has_generic_runtime_callable_contract(@with_generic_contract[..]));
+
+    assert_true(!|sites|::can_contract_be_finite_family(non_generic_contracts[0u64]));
+    assert_true(!|sites|::can_contract_be_finite_family(non_generic_contracts[1u64]));
+    assert_true(|sites|::can_contract_be_finite_family(with_generic_contract[1u64]));
+}

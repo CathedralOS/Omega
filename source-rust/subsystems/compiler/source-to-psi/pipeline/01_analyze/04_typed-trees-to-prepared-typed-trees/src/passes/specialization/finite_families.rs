@@ -79,6 +79,16 @@ pub(super) fn specialize_machine_value(
     let Some(contract) = callable_contract_of(&program.type_reference_table, carrier) else {
         return Ok(false);
     };
+    if !program.runtime_callable_contracts.is_valid(contract)
+        || program
+            .runtime_callable_contracts
+            .get(contract)
+            .signature
+            .type_parameters
+            .is_empty()
+    {
+        return Ok(false);
+    }
     let Ok(Some(family)) = program.finite_callable_family(contract) else {
         return Ok(false);
     };
@@ -247,7 +257,10 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             .runtime_callable_contracts
             .iter()
             .skip(visited)
-            .filter_map(|(handle, _)| {
+            .filter_map(|(handle, contract)| {
+                if contract.signature.type_parameters.is_empty() {
+                    return None;
+                }
                 program
                     .finite_callable_family(handle)
                     .ok()
