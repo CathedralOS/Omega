@@ -192,12 +192,15 @@ public data CompilerState {
     v_visible: [u8; 48];
     v_mutable: [u8; 48];
     v_access: [u8; 48];
+    v_origin: [u64; 48];
     v_count: u64;
     op_k: [u64; 64];
     op_a: [u64; 64];
     op_b: [u64; 64];
     op_c: [u64; 64];
     op_sp: u64;
+    arg_origin: [u64; 3072];
+    arg_explicit: [u8; 3072];
     blk_k: [u64; 32];
     blk_p1: [u64; 32];
     blk_p2: [u64; 32];
@@ -216,6 +219,8 @@ public data CompilerState {
     pending_nested: u64;
     last_expr_kind: u64;
     last_record: u64;
+    last_origin: u64;
+    last_explicit: u8;
 }
 
 // --- Error & buffer primitives ---
@@ -1733,6 +1738,109 @@ public machine constrain_parameter(
     }
 }
 
+// The completed arguments of every open call stay live until that call
+// closes. Index by operator frame and argument position. op_b is the
+// initialized prefix, so popping and reusing a frame cannot revive a loan.
+public machine retain_argument(
+    st: @mutable CompilerState,
+    frame: u64,
+    position: u64,
+    record: u64
+)
+    requires frame < MAX_OPS
+{
+    transition {
+        record < MAX_DATAS && st.last_origin >= MAX_VARS -> set_err(st, ERR_UNSUPPORTED),
+        position < MAX_VARS -> save(st, frame, position, record),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+
+    machine save(
+        st: @mutable CompilerState,
+        frame: u64,
+        position: u64,
+        record: u64
+    )
+        requires frame < MAX_OPS, position < MAX_VARS
+    {
+        let slot: u64 = frame * MAX_VARS + position;
+        st.arg_origin[slot] = MAX_VARS;
+        match record < MAX_DATAS {
+            true -> {
+                st.arg_origin[slot] = st.last_origin;
+                st.arg_explicit[slot] = st.last_explicit;
+                check_open_calls(st, frame, position, record, frame + 1);
+            },
+            _ -> {
+            }
+        };
+    }
+}
+
+machine check_open_calls(
+    st: @mutable CompilerState,
+    frame: u64,
+    position: u64,
+    record: u64,
+    depth: u64
+)
+    requires frame < MAX_OPS, position < MAX_VARS, depth <= MAX_OPS
+    terminates by depth
+{
+    transition depth > 0 {
+        true -> {
+            let prior: u64 = depth - 1;
+            match st.op_k[prior] == OPK_CALL {
+                true -> check_prior_arguments(st, frame, position, record, prior, 0),
+                _ -> {
+                }
+            };
+            check_open_calls(st, frame, position, record, prior)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_prior_arguments(
+    st: @mutable CompilerState,
+    frame: u64,
+    position: u64,
+    record: u64,
+    prior: u64,
+    index: u64
+)
+    requires frame < MAX_OPS, position < MAX_VARS, prior < MAX_OPS, index <= MAX_VARS
+    terminates by MAX_VARS - index
+{
+    transition index < st.op_b[prior] && index < MAX_VARS {
+        true -> {
+            let slot: u64 = prior * MAX_VARS + index;
+            match st.arg_origin[slot] == st.last_origin {
+                true -> {
+                    // An explicit mutable borrow is exclusive even when
+                    // passed to a reader. A forwarded reference can be
+                    // reborrowed twice only if both formals are readers.
+                    match st.last_explicit == 1 || st.arg_explicit[slot] == 1 {
+                        true -> set_err(st, ERR_CHECKING),
+                        _ -> {
+                            let first: u64 = st.op_a[prior];
+                            let second: u64 = st.op_a[frame];
+                            constrain_parameter(st, first, index, SHARED, record);
+                            constrain_parameter(st, second, position, SHARED, record);
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            check_prior_arguments(st, frame, position, record, prior, index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
 machine add_fixup(
     st: @mutable CompilerState,
     patch_pos: u64,
@@ -1850,6 +1958,7 @@ machine register_binding(
     st.v_visible[idx] = visible;
     st.v_mutable[idx] = writable;
     st.v_access[idx] = access;
+    st.v_origin[idx] = idx;
     st.v_count = idx + 1;
 }
 
@@ -1869,6 +1978,13 @@ public machine finish_binding(
     )
         requires idx < MAX_VARS
     {
+        match st.v_dtype[idx] < MAX_DATAS && st.v_access[idx] != OWNED {
+            true -> {
+                st.v_origin[idx] = st.last_origin;
+            },
+            _ -> {
+            }
+        };
         st.v_visible[idx] = 1;
     }
 }

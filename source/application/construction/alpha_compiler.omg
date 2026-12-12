@@ -398,6 +398,12 @@ machine emit_borrow_plain(
         }
     };
     emit_borrow_var(st, vi);
+    st.last_origin = st.v_origin[vi];
+    let forced: u8 = match exclusive {
+        true -> 1,
+        _ -> 0
+    };
+    st.last_explicit = forced;
     set_operand(st, record, exclusive);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -867,6 +873,8 @@ machine expr_var_access(
     let kind: u64 = st.v_kind[vi];
     let dtype: u64 = st.v_dtype[vi];
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
+    st.last_origin = st.v_origin[vi];
+    st.last_explicit = 0;
     set_operand(st, dtype, exclusive);
     transition {
         // An owned record occupies its frame slot. A reader needs the
@@ -1453,6 +1461,7 @@ machine expr_end_call(
         _ -> |acor|::SHARED
     };
     |acor|::constrain_parameter(st, fn_idx, argc, restriction, record);
+    |acor|::retain_argument(st, idx, argc, record);
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition st.tok_kind == |acor|::TK_COMMA {
@@ -2192,6 +2201,15 @@ machine compile_var_stmt(
             compile_expr(st);
             let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
             check_initializer(st, exclusive, kind, dtype);
+            // A conditional reassignment can leave either origin live.
+            // Decline a later record argument if its origin is ambiguous.
+            match dtype < |acor|::MAX_DATAS && st.v_origin[vi] != st.last_origin {
+                true -> {
+                    st.v_origin[vi] = |acor|::MAX_VARS;
+                },
+                _ -> {
+                }
+            };
             |acor|::emit_slot_addr(st, 1, off);
             |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
             |acor|::expect(st, |acor|::TK_SEMI);

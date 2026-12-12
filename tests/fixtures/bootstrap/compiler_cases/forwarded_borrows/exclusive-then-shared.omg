@@ -1,0 +1,12 @@
+data Cell { value: u8; }
+
+machine change(left: @mutable Cell, right: @Cell) -> u8 {
+    left.value = 7;
+    right.value
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    change(@mutable cell, @cell)
+}

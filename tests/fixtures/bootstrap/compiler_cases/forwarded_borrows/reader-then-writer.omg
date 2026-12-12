@@ -1,0 +1,12 @@
+data Cell { value: u8; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    change_second(cell, @mutable cell)
+}
+
+machine change_second(left: @Cell, right: @mutable Cell) -> u8 {
+    right.value = 7;
+    left.value
+}
