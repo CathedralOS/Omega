@@ -1,0 +1,2008 @@
+// Physical leaf, discriminator, repetition, and opaque-region recipes for
+// borrowed structural storage transferred across a host boundary.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/borrowed_storage.rs` 1:1.
+
+use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use vocabulary.omg as voc;
+use aggregate_layout.omg as agg;
+use terminal_layout.omg as tl;
+
+// Iterative DFS step bound (total, 0 `terminates?`).
+const DFS_STEP_LIMIT: u64 = 8192u64;
+
+// Iterative DFS frame kinds.
+const FRAME_ENTER_TYPE: u8 = 0u8;
+const FRAME_RECORD_FIELDS: u8 = 1u8;
+const FRAME_SUM_COMMON: u8 = 2u8;
+const FRAME_SUM_CASES: u8 = 3u8;
+const FRAME_SUM_CASE_FIELDS: u8 = 4u8;
+const FRAME_POP_PATH: u8 = 5u8;
+const FRAME_POP_ARRAY: u8 = 6u8;
+const FRAME_EXIT_TYPE: u8 = 7u8;
+
+public data StoragePathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data StorageRepetition [copy] {
+    path_position: u64;
+    length: u64;
+    byte_stride: u32;
+}
+
+public data BorrowedFieldRecipe [copy] {
+    path_start: u64;
+    path_len: u64;
+    rep_start: u64;
+    rep_len: u64;
+    byte_offset: u32;
+    logical_scalar: |tl|::ScalarSpec;
+    stored_scalar: |tl|::ScalarSpec;
+}
+
+public data BorrowedCaseTag [copy] {
+    case_id: u64;
+    native_tag: u64;
+}
+
+public data BorrowedDiscriminatorRecipe [copy] {
+    path_start: u64;
+    path_len: u64;
+    rep_start: u64;
+    rep_len: u64;
+    type_id: u64;
+    tag_byte_offset: u32;
+    tag_byte_size: u8;
+    tag_start: u64;
+    tag_len: u64;
+}
+
+public data BorrowedOpaqueRecipe [copy] {
+    path_start: u64;
+    path_len: u64;
+    rep_start: u64;
+    rep_len: u64;
+    byte_offset: u32;
+    byte_size: u32;
+}
+
+public data BorrowedStorageSummary [copy] {
+    ok: bool;
+    root_type_id: u64;
+    byte_size: u32;
+    alignment: u16;
+    field_count: u64;
+    discriminator_count: u64;
+    case_tag_count: u64;
+    opaque_count: u64;
+    path_pool_used: u64;
+    rep_pool_used: u64;
+}
+
+data DfsFrame [copy] {
+    kind: u8;
+    type_idx: u64;
+    offset: u32;
+    has_stride: bool;
+    stride: u32;
+    cursor: u32;
+    // Member/case iteration bounds & packed-layout pool indices.
+    cur_idx: u64;
+    end_idx: u64;
+    packed_pos: u64;
+    packed_end: u64;
+    // Saved sum pool watermark on EXIT_TYPE; case range base for SUM_CASES.
+    aux_a: u64;
+    aux_b: u64;
+}
+
+data EmitCounts [copy] {
+    fields: u64;
+    discs: u64;
+    tags: u64;
+    opaques: u64;
+    paths: u64;
+    reps: u64;
+}
+
+machine bounded_add_u64(
+    a: u64,
+    b: u64,
+    limit: u64
+) -> u64
+    requires b <= limit && a <= limit - b
+    ensures result <= limit
+{
+    a + b
+}
+
+machine fail_summary(
+) -> BorrowedStorageSummary {
+    BorrowedStorageSummary {
+        ok: false,
+        root_type_id: 0u64,
+        byte_size: 0u32,
+        alignment: 0u16,
+        field_count: 0u64,
+        discriminator_count: 0u64,
+        case_tag_count: 0u64,
+        opaque_count: 0u64,
+        path_pool_used: 0u64,
+        rep_pool_used: 0u64
+    }
+}
+
+machine copy_paths(
+    src: @[StoragePathSegment],
+    len: u64,
+    dst: @mutable [StoragePathSegment],
+    dst_pos: u64
+) -> bool
+    requires len <= src.length && dst_pos <= dst.length
+{
+    transition len <= dst.length - dst_pos {
+        true -> {
+            walk(src, len, dst, dst_pos, 0u64);
+            true
+        },
+        _ -> false
+    }
+
+    machine done() {
+    }
+
+    machine walk(
+        s: @[StoragePathSegment],
+        n: u64,
+        d: @mutable [StoragePathSegment],
+        base: u64,
+        i: u64
+    )
+        requires n <= s.length && base <= d.length && n <= d.length - base && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                d[base + i] = s[i];
+                walk(s, n, d, base, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+}
+
+machine copy_reps(
+    src: @[StorageRepetition],
+    len: u64,
+    dst: @mutable [StorageRepetition],
+    dst_pos: u64
+) -> bool
+    requires len <= src.length && dst_pos <= dst.length
+{
+    transition len <= dst.length - dst_pos {
+        true -> {
+            walk(src, len, dst, dst_pos, 0u64);
+            true
+        },
+        _ -> false
+    }
+
+    machine done() {
+    }
+
+    machine walk(
+        s: @[StorageRepetition],
+        n: u64,
+        d: @mutable [StorageRepetition],
+        base: u64,
+        i: u64
+    )
+        requires n <= s.length && base <= d.length && n <= d.length - base && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                d[base + i] = s[i];
+                walk(s, n, d, base, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+}
+
+machine init_active(
+    active: @mutable [bool],
+    n: u64,
+    i: u64
+)
+    requires n <= active.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            active[i] = false;
+            init_active(active, n, i + 1u64)
+        },
+        _ -> done()
+    }
+
+    machine done() {
+    }
+}
+
+data SumPrepResult [copy] {
+    ok: bool;
+    hdr: |agg|::ConventionalSumLayoutHeader;
+    common_packed_start: u64;
+    common_packed_end: u64;
+    case_packed_start: u64;
+    case_packed_end: u64;
+    case_range_start: u64;
+    case_range_len: u64;
+    next_pool_sp: u64;
+    next_range_sp: u64;
+}
+
+machine collect_resolved_fields(
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    owner_id: u64,
+    fi: u64,
+    fend: u64,
+    out_shapes: @mutable [|voc|::ValueShape],
+    pos: u64
+) -> |tl|::OptU64Idx
+    requires fi <= fend && fend <= fields.length && pos <= out_shapes.length
+    terminates by fend - fi
+{
+    transition fi < fend {
+        true -> {
+            let f: |tl|::StructuralFieldDecl = fields[fi];
+            transition f.erased {
+                true -> collect_resolved_fields(resolved, fields, owner_id, fi + 1u64, fend, out_shapes, pos),
+                _ -> {
+                    transition pos < out_shapes.length {
+                        true -> {
+                            let fr: |tl|::ShapeResult = |tl|::field_shape_from_resolved(resolved, f, owner_id);
+                            transition fr.error == |tl|::LAYOUT_OK {
+                                true -> {
+                                    out_shapes[pos] = fr.shape;
+                                    collect_resolved_fields(resolved, fields, owner_id, fi + 1u64, fend, out_shapes, pos + 1u64)
+                                },
+                                _ -> |tl|::OptU64Idx { some: false, value: 0u64 }
+                            }
+                        },
+                        _ -> |tl|::OptU64Idx { some: false, value: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> |tl|::OptU64Idx { some: true, value: pos }
+    }
+}
+
+machine collect_resolved_cases(
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    owner_id: u64,
+    ci: u64,
+    cend: u64,
+    out_idx: u64,
+    out_shapes: @mutable [|voc|::ValueShape],
+    pos: u64,
+    out_ranges: @mutable [|geom|::U64SliceRange]
+) -> |tl|::OptU64Idx
+    requires ci <= cend && cend <= cases.length && pos <= out_shapes.length && out_idx <= out_ranges.length
+    terminates by cend - ci
+{
+    transition ci < cend {
+        true -> {
+            transition out_idx < out_ranges.length {
+                true -> {
+                    let c: |tl|::StructuralCaseDecl = cases[ci];
+                    let fs: u64 = c.field_start;
+                    let fl: u64 = c.field_len;
+                    transition fs <= fields.length && fl <= fields.length - fs {
+                        true -> {
+                            let r: |tl|::OptU64Idx = collect_resolved_fields(resolved, fields, owner_id, fs, fs + fl, out_shapes, pos);
+                            transition r.some && r.value >= pos && r.value <= out_shapes.length {
+                                true -> {
+                                    out_ranges[out_idx] = |geom|::U64SliceRange { start: pos, len: r.value - pos };
+                                    collect_resolved_cases(resolved, fields, cases, owner_id, ci + 1u64, cend, out_idx + 1u64, out_shapes, r.value, out_ranges)
+                                },
+                                _ -> |tl|::OptU64Idx { some: false, value: 0u64 }
+                            }
+                        },
+                        _ -> |tl|::OptU64Idx { some: false, value: 0u64 }
+                    }
+                },
+                _ -> |tl|::OptU64Idx { some: false, value: 0u64 }
+            }
+        },
+        _ -> |tl|::OptU64Idx { some: true, value: pos }
+    }
+}
+
+machine copy_packed(
+    src: @[|agg|::PackedFieldLayout],
+    len: u64,
+    dst: @mutable [|agg|::PackedFieldLayout],
+    base: u64,
+    i: u64
+)
+    requires len <= src.length && base <= dst.length && len <= dst.length - base && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            dst[base + i] = src[i];
+            copy_packed(src, len, dst, base, i + 1u64)
+        },
+        _ -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine copy_ranges_shifted(
+    src: @[|geom|::U64SliceRange],
+    len: u64,
+    shift: u64,
+    dst: @mutable [|geom|::U64SliceRange],
+    base: u64,
+    i: u64
+)
+    requires len <= src.length && base <= dst.length && len <= dst.length - base && i <= len && shift <= 64u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let r: |geom|::U64SliceRange = src[i];
+            let st: u64 = match r.start <= 64u64 {
+                true -> r.start + shift,
+                _ -> 64u64
+            };
+            dst[base + i] = |geom|::U64SliceRange { start: st, len: r.len };
+            copy_ranges_shifted(src, len, shift, dst, base, i + 1u64)
+        },
+        _ -> done()
+    }
+
+    machine done() {
+    }
+}
+
+// Compute packed sum field layout into the DFS sum pools.
+// Rejects zero-sentinel sums (only `SUM_DISC_TAGGED` produces a host discriminator recipe).
+machine prepare_sum_layout(
+    decl: |tl|::StructuralDecl,
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    packed_pool: @mutable [|agg|::PackedFieldLayout],
+    pool_sp: u64,
+    range_pool: @mutable [|geom|::U64SliceRange],
+    range_sp: u64
+) -> SumPrepResult
+    requires pool_sp <= packed_pool.length && range_sp <= range_pool.length
+{
+    let fail_hdr: |agg|::ConventionalSumLayoutHeader = |agg|::ConventionalSumLayoutHeader {
+        error: |agg|::AGG_LAYOUT_ERR_INCONSISTENT_GEOMETRY,
+        shape: |voc|::shape_integer(0u32, 0u16),
+        tag_byte_offset: 0u32,
+        tag_shape: |voc|::shape_integer(0u32, 0u16),
+        payload_byte_offset: 0u32,
+        common_count: 0u64,
+        case_count: 0u64,
+        total_case_fields: 0u64,
+        discriminant: |geom|::SUM_DISC_TAGGED,
+        has_case_tag_values: false
+    };
+    let fail: SumPrepResult = SumPrepResult {
+        ok: false,
+        hdr: fail_hdr,
+        common_packed_start: 0u64,
+        common_packed_end: 0u64,
+        case_packed_start: 0u64,
+        case_packed_end: 0u64,
+        case_range_start: 0u64,
+        case_range_len: 0u64,
+        next_pool_sp: pool_sp,
+        next_range_sp: range_sp
+    };
+    let cstart: u64 = decl.case_start;
+    let clen: u64 = decl.case_len;
+    let fstart: u64 = decl.field_start;
+    let flen: u64 = match decl.shape_kind == |tl|::SHAPE_SUM {
+        true -> 0u64,
+        _ -> decl.field_len
+    };
+    transition clen > 0u64 && clen <= 16u64 && cstart <= cases.length && clen <= cases.length - cstart && fstart <= fields.length && flen <= fields.length - fstart {
+        true -> {
+            mutable common_sh: [|voc|::ValueShape; 16];
+            mutable case_sh: [|voc|::ValueShape; 32];
+            mutable case_rng: [|geom|::U64SliceRange; 16];
+            let cr: |tl|::OptU64Idx = collect_resolved_fields(resolved, fields, decl.type_id, fstart, fstart + flen, @mutable common_sh[..], 0u64);
+            let pr: |tl|::OptU64Idx = collect_resolved_cases(
+                resolved,
+                fields,
+                cases,
+                decl.type_id,
+                cstart,
+                cstart + clen,
+                0u64,
+                @mutable case_sh[..],
+                0u64,
+                @mutable case_rng[..]
+            );
+            let ccnt: u64 = cr.value;
+            let pcnt: u64 = pr.value;
+            transition cr.some && pr.some && ccnt <= 16u64 && pcnt <= 32u64 {
+                true -> {
+                    // Reject zero-sentinel sums (they use sentinel payloads, not tagged discriminants).
+                    let is_zs: bool = decl.shape_kind != |tl|::SHAPE_TARGET_SUM && ccnt == 0u64 && clen == 2u64 && case_rng[0u64].len == 0u64
+                        && case_rng[1u64].len == 1u64 && decl.zero_sentinel_eligible;
+                    transition is_zs {
+                        true -> fail,
+                        _ -> {
+                            mutable sc_common: [|geom|::StorageGeometry; 16];
+                            mutable sc_case: [|geom|::StorageGeometry; 32];
+                            mutable off_common: [u64; 16];
+                            mutable off_case: [u64; 32];
+                            mutable out_cf: [|agg|::PackedFieldLayout; 16];
+                            mutable out_pf: [|agg|::PackedFieldLayout; 32];
+                            mutable out_cr: [|geom|::U64SliceRange; 16];
+                            let hdr: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+                                @common_sh[0u64..ccnt],
+                                @case_rng[0u64..clen],
+                                @case_sh[0u64..pcnt],
+                                @mutable sc_common[..],
+                                @mutable sc_case[..],
+                                @mutable off_common[..],
+                                @mutable out_cr[..],
+                                @mutable off_case[..],
+                                @mutable out_cf[..],
+                                @mutable out_pf[..]
+                            );
+                            transition hdr.error == |agg|::AGG_LAYOUT_OK && hdr.discriminant == |geom|::SUM_DISC_TAGGED && ccnt <= packed_pool.length - pool_sp
+                                    && pcnt <= packed_pool.length - (pool_sp + ccnt) && clen <= range_pool.length - range_sp && pool_sp <= 64u64
+                                    && ccnt <= 64u64 - pool_sp {
+                                true -> {
+                                    let common_start: u64 = pool_sp;
+                                    let case_start: u64 = pool_sp + ccnt;
+                                    let next_pool: u64 = case_start + pcnt;
+                                    copy_packed(@out_cf[..], ccnt, packed_pool, common_start, 0u64);
+                                    copy_packed(@out_pf[..], pcnt, packed_pool, case_start, 0u64);
+                                    copy_ranges_shifted(@out_cr[..], clen, case_start, range_pool, range_sp, 0u64);
+                                    SumPrepResult {
+                                        ok: true,
+                                        hdr: hdr,
+                                        common_packed_start: common_start,
+                                        common_packed_end: case_start,
+                                        case_packed_start: case_start,
+                                        case_packed_end: next_pool,
+                                        case_range_start: range_sp,
+                                        case_range_len: clen,
+                                        next_pool_sp: next_pool,
+                                        next_range_sp: range_sp + clen
+                                    }
+                                },
+                                _ -> fail
+                            }
+                        }
+                    }
+                },
+                _ -> fail
+            }
+        },
+        _ -> fail
+    }
+}
+
+machine emit_case_tags(
+    cases: @[|tl|::StructuralCaseDecl],
+    cstart: u64,
+    clen: u64,
+    out_tags: @mutable [BorrowedCaseTag],
+    tag_base: u64,
+    i: u64
+)
+    requires cstart <= cases.length && clen <= cases.length - cstart && tag_base <= out_tags.length && clen <= out_tags.length - tag_base && i <= clen
+    terminates by clen - i
+{
+    transition i < clen {
+        true -> {
+            out_tags[tag_base + i] = BorrowedCaseTag { case_id: cases[cstart + i].case_id, native_tag: i };
+            emit_case_tags(cases, cstart, clen, out_tags, tag_base, i + 1u64)
+        },
+        _ -> done()
+    }
+
+    machine done() {
+    }
+}
+
+// Collect host-transferable physical leaves, sum discriminators, and opaque
+// regions for `root_idx` into caller-provided output slices.
+public machine collect_borrowed_storage(
+    decls: @[|tl|::StructuralDecl],
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    root_idx: u64,
+    active_scratch: @mutable [bool],
+    out_fields: @mutable [BorrowedFieldRecipe],
+    out_discs: @mutable [BorrowedDiscriminatorRecipe],
+    out_tags: @mutable [BorrowedCaseTag],
+    out_opaques: @mutable [BorrowedOpaqueRecipe],
+    out_paths: @mutable [StoragePathSegment],
+    out_reps: @mutable [StorageRepetition]
+) -> BorrowedStorageSummary
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length
+{
+    transition root_idx < decls.length {
+        true -> {
+            let root_res: |tl|::ShapeResult = resolved[root_idx];
+            transition root_res.error == |tl|::LAYOUT_OK {
+                true -> {
+                    init_active(active_scratch, decls.length, 0u64);
+                    mutable frames: [DfsFrame; 32];
+                    mutable path_stack: [StoragePathSegment; 32];
+                    mutable rep_stack: [StorageRepetition; 16];
+                    mutable packed_pool: [|agg|::PackedFieldLayout; 64];
+                    mutable range_pool: [|geom|::U64SliceRange; 32];
+                    frames[0u64] = DfsFrame {
+                        kind: FRAME_ENTER_TYPE,
+                        type_idx: root_idx,
+                        offset: 0u32,
+                        has_stride: false,
+                        stride: 0u32,
+                        cursor: 0u32,
+                        cur_idx: 0u64,
+                        end_idx: 0u64,
+                        packed_pos: 0u64,
+                        packed_end: 0u64,
+                        aux_a: 0u64,
+                        aux_b: 0u64
+                    };
+                    let init_cnt: EmitCounts = EmitCounts {
+                        fields: 0u64,
+                        discs: 0u64,
+                        tags: 0u64,
+                        opaques: 0u64,
+                        paths: 0u64,
+                        reps: 0u64
+                    };
+                    run_dfs(
+                        decls,
+                        resolved,
+                        fields,
+                        cases,
+                        root_idx,
+                        root_res.shape,
+                        active_scratch,
+                        @mutable frames[..],
+                        1u64,
+                        @mutable path_stack[..],
+                        0u64,
+                        @mutable rep_stack[..],
+                        0u64,
+                        @mutable packed_pool[..],
+                        0u64,
+                        @mutable range_pool[..],
+                        0u64,
+                        out_fields,
+                        out_discs,
+                        out_tags,
+                        out_opaques,
+                        out_paths,
+                        out_reps,
+                        init_cnt,
+                        DFS_STEP_LIMIT
+                    )
+                },
+                _ -> fail_summary()
+            }
+        },
+        _ -> fail_summary()
+    }
+
+    machine run_dfs(
+        ds: @[|tl|::StructuralDecl],
+        res: @[|tl|::ShapeResult],
+        fs: @[|tl|::StructuralFieldDecl],
+        cs: @[|tl|::StructuralCaseDecl],
+        r_idx: u64,
+        r_shape: |voc|::ValueShape,
+        active: @mutable [bool],
+        frames: @mutable [DfsFrame],
+        fsp: u64,
+        pstack: @mutable [StoragePathSegment],
+        plen: u64,
+        rstack: @mutable [StorageRepetition],
+        rlen: u64,
+        ppool: @mutable [|agg|::PackedFieldLayout],
+        psp: u64,
+        rpool: @mutable [|geom|::U64SliceRange],
+        rsp: u64,
+        out_f: @mutable [BorrowedFieldRecipe],
+        out_d: @mutable [BorrowedDiscriminatorRecipe],
+        out_t: @mutable [BorrowedCaseTag],
+        out_o: @mutable [BorrowedOpaqueRecipe],
+        out_p: @mutable [StoragePathSegment],
+        out_r: @mutable [StorageRepetition],
+        cnt: EmitCounts,
+        fuel: u64
+    ) -> BorrowedStorageSummary
+        requires r_idx < ds.length
+            && ds.length <= res.length
+            && ds.length <= active.length
+            && fsp <= frames.length
+            && plen <= pstack.length
+            && rlen <= rstack.length
+            && psp <= ppool.length
+            && rsp <= rpool.length
+            && cnt.fields <= out_f.length
+            && cnt.discs <= out_d.length
+            && cnt.tags <= out_t.length
+            && cnt.opaques <= out_o.length
+            && cnt.paths <= out_p.length
+            && cnt.reps <= out_r.length
+        terminates by fuel
+    {
+        transition {
+            fsp == 0u64 ->
+                BorrowedStorageSummary {
+                    ok: true,
+                    root_type_id: ds[r_idx].type_id,
+                    byte_size: r_shape.byte_size,
+                    alignment: r_shape.alignment,
+                    field_count: cnt.fields,
+                    discriminator_count: cnt.discs,
+                    case_tag_count: cnt.tags,
+                    opaque_count: cnt.opaques,
+                    path_pool_used: cnt.paths,
+                    rep_pool_used: cnt.reps
+                },
+            fuel == 0u64 -> fail_summary(),
+            _ -> {
+                let top_idx: u64 = fsp - 1u64;
+                let fr: DfsFrame = frames[top_idx];
+                transition {
+                    fr.kind == FRAME_EXIT_TYPE -> {
+                        let saved_psp: u64 = fr.aux_a;
+                        let saved_rsp: u64 = fr.aux_b;
+                        transition fr.type_idx < ds.length && saved_psp <= ppool.length && saved_rsp <= rpool.length {
+                            true -> {
+                                active[fr.type_idx] = false;
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    saved_psp,
+                                    rpool,
+                                    saved_rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    fuel - 1u64
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    fr.kind == FRAME_POP_PATH -> {
+                        transition plen > 0u64 {
+                            true ->
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx,
+                                    pstack,
+                                    plen - 1u64,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    fuel - 1u64
+                                ),
+                            _ -> fail_summary()
+                        }
+                    },
+                    fr.kind == FRAME_POP_ARRAY -> {
+                        transition plen > 0u64 && rlen > 0u64 {
+                            true ->
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx,
+                                    pstack,
+                                    plen - 1u64,
+                                    rstack,
+                                    rlen - 1u64,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    fuel - 1u64
+                                ),
+                            _ -> fail_summary()
+                        }
+                    },
+                    fr.kind == FRAME_ENTER_TYPE ->
+                        step_enter_type(
+                            ds,
+                            res,
+                            fs,
+                            cs,
+                            r_idx,
+                            r_shape,
+                            active,
+                            frames,
+                            top_idx,
+                            fr,
+                            pstack,
+                            plen,
+                            rstack,
+                            rlen,
+                            ppool,
+                            psp,
+                            rpool,
+                            rsp,
+                            out_f,
+                            out_d,
+                            out_t,
+                            out_o,
+                            out_p,
+                            out_r,
+                            cnt,
+                            fuel - 1u64
+                        ),
+                    fr.kind == FRAME_RECORD_FIELDS ->
+                        step_member_frame(
+                            ds,
+                            res,
+                            fs,
+                            cs,
+                            r_idx,
+                            r_shape,
+                            active,
+                            frames,
+                            top_idx,
+                            fr,
+                            false,
+                            pstack,
+                            plen,
+                            rstack,
+                            rlen,
+                            ppool,
+                            psp,
+                            rpool,
+                            rsp,
+                            out_f,
+                            out_d,
+                            out_t,
+                            out_o,
+                            out_p,
+                            out_r,
+                            cnt,
+                            fuel - 1u64
+                        ),
+                    fr.kind == FRAME_SUM_COMMON || fr.kind == FRAME_SUM_CASE_FIELDS ->
+                        step_member_frame(
+                            ds,
+                            res,
+                            fs,
+                            cs,
+                            r_idx,
+                            r_shape,
+                            active,
+                            frames,
+                            top_idx,
+                            fr,
+                            true,
+                            pstack,
+                            plen,
+                            rstack,
+                            rlen,
+                            ppool,
+                            psp,
+                            rpool,
+                            rsp,
+                            out_f,
+                            out_d,
+                            out_t,
+                            out_o,
+                            out_p,
+                            out_r,
+                            cnt,
+                            fuel - 1u64
+                        ),
+                    fr.kind == FRAME_SUM_CASES ->
+                        step_sum_cases(
+                            ds,
+                            res,
+                            fs,
+                            cs,
+                            r_idx,
+                            r_shape,
+                            active,
+                            frames,
+                            top_idx,
+                            fr,
+                            pstack,
+                            plen,
+                            rstack,
+                            rlen,
+                            ppool,
+                            psp,
+                            rpool,
+                            rsp,
+                            out_f,
+                            out_d,
+                            out_t,
+                            out_o,
+                            out_p,
+                            out_r,
+                            cnt,
+                            fuel - 1u64
+                        ),
+                    _ -> fail_summary()
+                }
+            }
+        }
+    }
+
+    machine step_enter_type(
+        ds: @[|tl|::StructuralDecl],
+        res: @[|tl|::ShapeResult],
+        fs: @[|tl|::StructuralFieldDecl],
+        cs: @[|tl|::StructuralCaseDecl],
+        r_idx: u64,
+        r_shape: |voc|::ValueShape,
+        active: @mutable [bool],
+        frames: @mutable [DfsFrame],
+        top_idx: u64,
+        fr: DfsFrame,
+        pstack: @mutable [StoragePathSegment],
+        plen: u64,
+        rstack: @mutable [StorageRepetition],
+        rlen: u64,
+        ppool: @mutable [|agg|::PackedFieldLayout],
+        psp: u64,
+        rpool: @mutable [|geom|::U64SliceRange],
+        rsp: u64,
+        out_f: @mutable [BorrowedFieldRecipe],
+        out_d: @mutable [BorrowedDiscriminatorRecipe],
+        out_t: @mutable [BorrowedCaseTag],
+        out_o: @mutable [BorrowedOpaqueRecipe],
+        out_p: @mutable [StoragePathSegment],
+        out_r: @mutable [StorageRepetition],
+        cnt: EmitCounts,
+        next_fuel: u64
+    ) -> BorrowedStorageSummary
+        requires r_idx < ds.length
+            && ds.length <= res.length
+            && ds.length <= active.length
+            && top_idx < frames.length
+            && plen <= pstack.length
+            && rlen <= rstack.length
+            && psp <= ppool.length
+            && rsp <= rpool.length
+            && cnt.fields <= out_f.length
+            && cnt.discs <= out_d.length
+            && cnt.tags <= out_t.length
+            && cnt.opaques <= out_o.length
+            && cnt.paths <= out_p.length
+            && cnt.reps <= out_r.length
+    {
+        transition fr.type_idx < ds.length && !active[fr.type_idx] {
+            true -> {
+                let d: |tl|::StructuralDecl = ds[fr.type_idx];
+                transition {
+                    d.shape_kind == |tl|::SHAPE_TYPE_PARAM || d.shape_kind == |tl|::SHAPE_OPAQUE || d.shape_kind == |tl|::SHAPE_BORROWING_OPAQUE ->
+                        fail_summary(),
+                    d.shape_kind == |tl|::SHAPE_PRIMITIVE_SCALAR || d.shape_kind == |tl|::SHAPE_ATOMIC_CELL -> {
+                        let p_ok: bool = copy_paths(@pstack[..], plen, out_p, cnt.paths);
+                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
+                        transition p_ok && r_ok && cnt.fields < out_f.length && plen <= out_p.length - cnt.paths && rlen <= out_r.length - cnt.reps {
+                            true -> {
+                                out_f[cnt.fields] = BorrowedFieldRecipe {
+                                    path_start: cnt.paths,
+                                    path_len: plen,
+                                    rep_start: cnt.reps,
+                                    rep_len: rlen,
+                                    byte_offset: fr.offset,
+                                    logical_scalar: d.scalar,
+                                    stored_scalar: d.scalar
+                                };
+                                let ncnt: EmitCounts = EmitCounts {
+                                    fields: cnt.fields + 1u64,
+                                    discs: cnt.discs,
+                                    tags: cnt.tags,
+                                    opaques: cnt.opaques,
+                                    paths: cnt.paths + plen,
+                                    reps: cnt.reps + rlen
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    ncnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    d.shape_kind == |tl|::SHAPE_REFERENCE || d.shape_kind == |tl|::SHAPE_BYTE_SEQUENCE || d.shape_kind == |tl|::SHAPE_ELEMENT_VIEW -> {
+                        let sr: |tl|::ShapeResult = res[fr.type_idx];
+                        let p_ok: bool = copy_paths(@pstack[..], plen, out_p, cnt.paths);
+                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
+                        transition sr.error == |tl|::LAYOUT_OK && p_ok && r_ok && cnt.opaques < out_o.length && plen <= out_p.length - cnt.paths
+                                && rlen <= out_r.length - cnt.reps {
+                            true -> {
+                                out_o[cnt.opaques] = BorrowedOpaqueRecipe {
+                                    path_start: cnt.paths,
+                                    path_len: plen,
+                                    rep_start: cnt.reps,
+                                    rep_len: rlen,
+                                    byte_offset: fr.offset,
+                                    byte_size: sr.shape.byte_size
+                                };
+                                let ncnt: EmitCounts = EmitCounts {
+                                    fields: cnt.fields,
+                                    discs: cnt.discs,
+                                    tags: cnt.tags,
+                                    opaques: cnt.opaques + 1u64,
+                                    paths: cnt.paths + plen,
+                                    reps: cnt.reps + rlen
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    ncnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    d.shape_kind == |tl|::SHAPE_RECORD -> {
+                        let fstart: u64 = d.field_start;
+                        let flen: u64 = d.field_len;
+                        transition frames.length >= 2u64 && top_idx <= frames.length - 2u64 && fstart <= fs.length && flen <= fs.length - fstart {
+                            true -> {
+                                active[fr.type_idx] = true;
+                                frames[top_idx] = DfsFrame {
+                                    kind: FRAME_EXIT_TYPE,
+                                    type_idx: fr.type_idx,
+                                    offset: 0u32,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: 0u64,
+                                    end_idx: 0u64,
+                                    packed_pos: 0u64,
+                                    packed_end: 0u64,
+                                    aux_a: psp,
+                                    aux_b: rsp
+                                };
+                                frames[top_idx + 1u64] = DfsFrame {
+                                    kind: FRAME_RECORD_FIELDS,
+                                    type_idx: fr.type_idx,
+                                    offset: fr.offset,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: fstart,
+                                    end_idx: fstart + flen,
+                                    packed_pos: 0u64,
+                                    packed_end: 0u64,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 2u64,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    d.shape_kind == |tl|::SHAPE_FIXED_ARRAY -> {
+                        let elem_idx: u64 = d.referent_idx;
+                        transition d.array_extent_kind == |tl|::EXTENT_LITERAL && elem_idx < ds.length && frames.length >= 3u64 && top_idx <= frames.length - 3u64
+                                && plen < pstack.length && rlen < rstack.length {
+                            true -> {
+                                let elem_res: |tl|::ShapeResult = res[elem_idx];
+                                let auto_st: |voc|::OptU32 = |tl|::checked_align_up_u32(elem_res.shape.byte_size, elem_res.shape.alignment as u32);
+                                let stride_ok: bool = elem_res.error == |tl|::LAYOUT_OK && (fr.has_stride || auto_st.some);
+                                transition stride_ok {
+                                    true -> {
+                                        let stride: u32 = match fr.has_stride {
+                                            true -> fr.stride,
+                                            _ -> auto_st.value
+                                        };
+                                        active[fr.type_idx] = true;
+                                        rstack[rlen] = StorageRepetition {
+                                            path_position: plen,
+                                            length: d.array_len,
+                                            byte_stride: stride
+                                        };
+                                        pstack[plen] = StoragePathSegment { kind: |tl|::PATH_SEG_FIXED_INDEX, value: 0u64 };
+                                        frames[top_idx] = DfsFrame {
+                                            kind: FRAME_EXIT_TYPE,
+                                            type_idx: fr.type_idx,
+                                            offset: 0u32,
+                                            has_stride: false,
+                                            stride: 0u32,
+                                            cursor: 0u32,
+                                            cur_idx: 0u64,
+                                            end_idx: 0u64,
+                                            packed_pos: 0u64,
+                                            packed_end: 0u64,
+                                            aux_a: psp,
+                                            aux_b: rsp
+                                        };
+                                        frames[top_idx + 1u64] = DfsFrame {
+                                            kind: FRAME_POP_ARRAY,
+                                            type_idx: 0u64,
+                                            offset: 0u32,
+                                            has_stride: false,
+                                            stride: 0u32,
+                                            cursor: 0u32,
+                                            cur_idx: 0u64,
+                                            end_idx: 0u64,
+                                            packed_pos: 0u64,
+                                            packed_end: 0u64,
+                                            aux_a: 0u64,
+                                            aux_b: 0u64
+                                        };
+                                        frames[top_idx + 2u64] = DfsFrame {
+                                            kind: FRAME_ENTER_TYPE,
+                                            type_idx: d.referent_idx,
+                                            offset: fr.offset,
+                                            has_stride: false,
+                                            stride: 0u32,
+                                            cursor: 0u32,
+                                            cur_idx: 0u64,
+                                            end_idx: 0u64,
+                                            packed_pos: 0u64,
+                                            packed_end: 0u64,
+                                            aux_a: 0u64,
+                                            aux_b: 0u64
+                                        };
+                                        run_dfs(
+                                            ds,
+                                            res,
+                                            fs,
+                                            cs,
+                                            r_idx,
+                                            r_shape,
+                                            active,
+                                            frames,
+                                            top_idx + 3u64,
+                                            pstack,
+                                            plen + 1u64,
+                                            rstack,
+                                            rlen + 1u64,
+                                            ppool,
+                                            psp,
+                                            rpool,
+                                            rsp,
+                                            out_f,
+                                            out_d,
+                                            out_t,
+                                            out_o,
+                                            out_p,
+                                            out_r,
+                                            cnt,
+                                            next_fuel
+                                        )
+                                    },
+                                    _ -> fail_summary()
+                                }
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    d.shape_kind == |tl|::SHAPE_SUM || d.shape_kind == |tl|::SHAPE_MIXED || d.shape_kind == |tl|::SHAPE_TARGET_SUM -> {
+                        let prep: SumPrepResult = prepare_sum_layout(d, res, fs, cs, ppool, psp, rpool, rsp);
+                        let cstart: u64 = d.case_start;
+                        let clen: u64 = d.case_len;
+                        let fstart: u64 = d.field_start;
+                        let flen: u64 = match d.shape_kind == |tl|::SHAPE_SUM {
+                            true -> 0u64,
+                            _ -> d.field_len
+                        };
+                        let p_ok: bool = copy_paths(@pstack[..], plen, out_p, cnt.paths);
+                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
+                        let cr_start: u64 = prep.case_range_start;
+                        let cr_len: u64 = prep.case_range_len;
+                        transition prep.ok && p_ok && r_ok && frames.length >= 3u64 && top_idx <= frames.length - 3u64 && cnt.discs < out_d.length
+                                && clen <= out_t.length - cnt.tags && cstart <= cs.length && clen <= cs.length - cstart && fstart <= fs.length
+                                && flen <= fs.length - fstart && plen <= out_p.length - cnt.paths && rlen <= out_r.length - cnt.reps && fr.offset <= 4294967295u32 - prep.hdr.tag_byte_offset
+                                && prep.hdr.tag_shape.byte_size <= 255u32 && prep.next_pool_sp <= ppool.length && prep.next_range_sp <= rpool.length
+                                && cr_start <= rpool.length && cr_len <= rpool.length - cr_start {
+                            true -> {
+                                emit_case_tags(cs, cstart, clen, out_t, cnt.tags, 0u64);
+                                out_d[cnt.discs] = BorrowedDiscriminatorRecipe {
+                                    path_start: cnt.paths,
+                                    path_len: plen,
+                                    rep_start: cnt.reps,
+                                    rep_len: rlen,
+                                    type_id: d.type_id,
+                                    tag_byte_offset: fr.offset + prep.hdr.tag_byte_offset,
+                                    tag_byte_size: prep.hdr.tag_shape.byte_size as u8,
+                                    tag_start: cnt.tags,
+                                    tag_len: clen
+                                };
+                                let ncnt: EmitCounts = EmitCounts {
+                                    fields: cnt.fields,
+                                    discs: cnt.discs + 1u64,
+                                    tags: cnt.tags + clen,
+                                    opaques: cnt.opaques,
+                                    paths: cnt.paths + plen,
+                                    reps: cnt.reps + rlen
+                                };
+                                active[fr.type_idx] = true;
+                                frames[top_idx] = DfsFrame {
+                                    kind: FRAME_EXIT_TYPE,
+                                    type_idx: fr.type_idx,
+                                    offset: 0u32,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: 0u64,
+                                    end_idx: 0u64,
+                                    packed_pos: 0u64,
+                                    packed_end: 0u64,
+                                    aux_a: psp,
+                                    aux_b: rsp
+                                };
+                                frames[top_idx + 1u64] = DfsFrame {
+                                    kind: FRAME_SUM_CASES,
+                                    type_idx: fr.type_idx,
+                                    offset: fr.offset,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: cstart,
+                                    end_idx: cstart + clen,
+                                    packed_pos: cr_start,
+                                    packed_end: cr_start + cr_len,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                frames[top_idx + 2u64] = DfsFrame {
+                                    kind: FRAME_SUM_COMMON,
+                                    type_idx: fr.type_idx,
+                                    offset: fr.offset,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: fstart,
+                                    end_idx: fstart + flen,
+                                    packed_pos: prep.common_packed_start,
+                                    packed_end: prep.common_packed_end,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 3u64,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    prep.next_pool_sp,
+                                    rpool,
+                                    prep.next_range_sp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    ncnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    _ -> fail_summary()
+                }
+            },
+            _ -> fail_summary()
+        }
+    }
+
+    machine step_sum_cases(
+        ds: @[|tl|::StructuralDecl],
+        res: @[|tl|::ShapeResult],
+        fs: @[|tl|::StructuralFieldDecl],
+        cs: @[|tl|::StructuralCaseDecl],
+        r_idx: u64,
+        r_shape: |voc|::ValueShape,
+        active: @mutable [bool],
+        frames: @mutable [DfsFrame],
+        top_idx: u64,
+        fr: DfsFrame,
+        pstack: @mutable [StoragePathSegment],
+        plen: u64,
+        rstack: @mutable [StorageRepetition],
+        rlen: u64,
+        ppool: @mutable [|agg|::PackedFieldLayout],
+        psp: u64,
+        rpool: @mutable [|geom|::U64SliceRange],
+        rsp: u64,
+        out_f: @mutable [BorrowedFieldRecipe],
+        out_d: @mutable [BorrowedDiscriminatorRecipe],
+        out_t: @mutable [BorrowedCaseTag],
+        out_o: @mutable [BorrowedOpaqueRecipe],
+        out_p: @mutable [StoragePathSegment],
+        out_r: @mutable [StorageRepetition],
+        cnt: EmitCounts,
+        next_fuel: u64
+    ) -> BorrowedStorageSummary
+        requires r_idx < ds.length
+            && ds.length <= res.length
+            && ds.length <= active.length
+            && top_idx < frames.length
+            && plen <= pstack.length
+            && rlen <= rstack.length
+            && psp <= ppool.length
+            && rsp <= rpool.length
+            && cnt.fields <= out_f.length
+            && cnt.discs <= out_d.length
+            && cnt.tags <= out_t.length
+            && cnt.opaques <= out_o.length
+            && cnt.paths <= out_p.length
+            && cnt.reps <= out_r.length
+    {
+        transition fr.cur_idx < fr.end_idx {
+            true -> {
+                transition fr.cur_idx < cs.length && fr.packed_pos < fr.packed_end && fr.packed_pos < rpool.length && frames.length >= 3u64 && top_idx <= frames.length - 3u64
+                        && plen < pstack.length {
+                    true -> {
+                        let c: |tl|::StructuralCaseDecl = cs[fr.cur_idx];
+                        let rng: |geom|::U64SliceRange = rpool[fr.packed_pos];
+                        let fstart: u64 = c.field_start;
+                        let flen: u64 = c.field_len;
+                        let rstart: u64 = rng.start;
+                        let rcnt: u64 = rng.len;
+                        transition fstart <= fs.length && flen <= fs.length - fstart && rstart <= ppool.length && rcnt <= ppool.length - rstart {
+                            true -> {
+                                pstack[plen] = StoragePathSegment { kind: |tl|::PATH_SEG_CASE, value: c.case_id };
+                                frames[top_idx] = DfsFrame {
+                                    kind: FRAME_SUM_CASES,
+                                    type_idx: fr.type_idx,
+                                    offset: fr.offset,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: fr.cur_idx + 1u64,
+                                    end_idx: fr.end_idx,
+                                    packed_pos: fr.packed_pos + 1u64,
+                                    packed_end: fr.packed_end,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                frames[top_idx + 1u64] = DfsFrame {
+                                    kind: FRAME_POP_PATH,
+                                    type_idx: 0u64,
+                                    offset: 0u32,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: 0u64,
+                                    end_idx: 0u64,
+                                    packed_pos: 0u64,
+                                    packed_end: 0u64,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                frames[top_idx + 2u64] = DfsFrame {
+                                    kind: FRAME_SUM_CASE_FIELDS,
+                                    type_idx: fr.type_idx,
+                                    offset: fr.offset,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: fstart,
+                                    end_idx: fstart + flen,
+                                    packed_pos: rstart,
+                                    packed_end: rstart + rcnt,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 3u64,
+                                    pstack,
+                                    plen + 1u64,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    _ -> fail_summary()
+                }
+            },
+            _ ->
+                run_dfs(
+                    ds,
+                    res,
+                    fs,
+                    cs,
+                    r_idx,
+                    r_shape,
+                    active,
+                    frames,
+                    top_idx,
+                    pstack,
+                    plen,
+                    rstack,
+                    rlen,
+                    ppool,
+                    psp,
+                    rpool,
+                    rsp,
+                    out_f,
+                    out_d,
+                    out_t,
+                    out_o,
+                    out_p,
+                    out_r,
+                    cnt,
+                    next_fuel
+                )
+        }
+    }
+
+    machine step_member_frame(
+        ds: @[|tl|::StructuralDecl],
+        res: @[|tl|::ShapeResult],
+        fs: @[|tl|::StructuralFieldDecl],
+        cs: @[|tl|::StructuralCaseDecl],
+        r_idx: u64,
+        r_shape: |voc|::ValueShape,
+        active: @mutable [bool],
+        frames: @mutable [DfsFrame],
+        top_idx: u64,
+        fr: DfsFrame,
+        is_packed: bool,
+        pstack: @mutable [StoragePathSegment],
+        plen: u64,
+        rstack: @mutable [StorageRepetition],
+        rlen: u64,
+        ppool: @mutable [|agg|::PackedFieldLayout],
+        psp: u64,
+        rpool: @mutable [|geom|::U64SliceRange],
+        rsp: u64,
+        out_f: @mutable [BorrowedFieldRecipe],
+        out_d: @mutable [BorrowedDiscriminatorRecipe],
+        out_t: @mutable [BorrowedCaseTag],
+        out_o: @mutable [BorrowedOpaqueRecipe],
+        out_p: @mutable [StoragePathSegment],
+        out_r: @mutable [StorageRepetition],
+        cnt: EmitCounts,
+        next_fuel: u64
+    ) -> BorrowedStorageSummary
+        requires r_idx < ds.length
+            && ds.length <= res.length
+            && ds.length <= active.length
+            && top_idx < frames.length
+            && plen <= pstack.length
+            && rlen <= rstack.length
+            && psp <= ppool.length
+            && rsp <= rpool.length
+            && cnt.fields <= out_f.length
+            && cnt.discs <= out_d.length
+            && cnt.tags <= out_t.length
+            && cnt.opaques <= out_o.length
+            && cnt.paths <= out_p.length
+            && cnt.reps <= out_r.length
+    {
+        transition fr.cur_idx < fr.end_idx {
+            true -> {
+                transition fr.cur_idx < fs.length {
+                    true -> {
+                        let f: |tl|::StructuralFieldDecl = fs[fr.cur_idx];
+                        transition f.erased {
+                            true -> {
+                                frames[top_idx] = DfsFrame {
+                                    kind: fr.kind,
+                                    type_idx: fr.type_idx,
+                                    offset: fr.offset,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: fr.cursor,
+                                    cur_idx: fr.cur_idx + 1u64,
+                                    end_idx: fr.end_idx,
+                                    packed_pos: fr.packed_pos,
+                                    packed_end: fr.packed_end,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 1u64,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> {
+                                transition f.kind == |tl|::FIELD_KIND_ERASED {
+                                    true -> {
+                                        let next_ppos: u64 = match is_packed && fr.packed_pos < fr.packed_end {
+                                            true -> fr.packed_pos + 1u64,
+                                            _ -> fr.packed_pos
+                                        };
+                                        frames[top_idx] = DfsFrame {
+                                            kind: fr.kind,
+                                            type_idx: fr.type_idx,
+                                            offset: fr.offset,
+                                            has_stride: false,
+                                            stride: 0u32,
+                                            cursor: fr.cursor,
+                                            cur_idx: fr.cur_idx + 1u64,
+                                            end_idx: fr.end_idx,
+                                            packed_pos: next_ppos,
+                                            packed_end: fr.packed_end,
+                                            aux_a: 0u64,
+                                            aux_b: 0u64
+                                        };
+                                        run_dfs(
+                                            ds,
+                                            res,
+                                            fs,
+                                            cs,
+                                            r_idx,
+                                            r_shape,
+                                            active,
+                                            frames,
+                                            top_idx + 1u64,
+                                            pstack,
+                                            plen,
+                                            rstack,
+                                            rlen,
+                                            ppool,
+                                            psp,
+                                            rpool,
+                                            rsp,
+                                            out_f,
+                                            out_d,
+                                            out_t,
+                                            out_o,
+                                            out_p,
+                                            out_r,
+                                            cnt,
+                                            next_fuel
+                                        )
+                                    },
+                                    _ ->
+                                        emit_or_descend_field(
+                                            ds,
+                                            res,
+                                            fs,
+                                            cs,
+                                            r_idx,
+                                            r_shape,
+                                            active,
+                                            frames,
+                                            top_idx,
+                                            fr,
+                                            f,
+                                            is_packed,
+                                            pstack,
+                                            plen,
+                                            rstack,
+                                            rlen,
+                                            ppool,
+                                            psp,
+                                            rpool,
+                                            rsp,
+                                            out_f,
+                                            out_d,
+                                            out_t,
+                                            out_o,
+                                            out_p,
+                                            out_r,
+                                            cnt,
+                                            next_fuel
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> fail_summary()
+                }
+            },
+            _ ->
+                run_dfs(
+                    ds,
+                    res,
+                    fs,
+                    cs,
+                    r_idx,
+                    r_shape,
+                    active,
+                    frames,
+                    top_idx,
+                    pstack,
+                    plen,
+                    rstack,
+                    rlen,
+                    ppool,
+                    psp,
+                    rpool,
+                    rsp,
+                    out_f,
+                    out_d,
+                    out_t,
+                    out_o,
+                    out_p,
+                    out_r,
+                    cnt,
+                    next_fuel
+                )
+        }
+    }
+
+    machine emit_or_descend_field(
+        ds: @[|tl|::StructuralDecl],
+        res: @[|tl|::ShapeResult],
+        fs: @[|tl|::StructuralFieldDecl],
+        cs: @[|tl|::StructuralCaseDecl],
+        r_idx: u64,
+        r_shape: |voc|::ValueShape,
+        active: @mutable [bool],
+        frames: @mutable [DfsFrame],
+        top_idx: u64,
+        fr: DfsFrame,
+        f: |tl|::StructuralFieldDecl,
+        is_packed: bool,
+        pstack: @mutable [StoragePathSegment],
+        plen: u64,
+        rstack: @mutable [StorageRepetition],
+        rlen: u64,
+        ppool: @mutable [|agg|::PackedFieldLayout],
+        psp: u64,
+        rpool: @mutable [|geom|::U64SliceRange],
+        rsp: u64,
+        out_f: @mutable [BorrowedFieldRecipe],
+        out_d: @mutable [BorrowedDiscriminatorRecipe],
+        out_t: @mutable [BorrowedCaseTag],
+        out_o: @mutable [BorrowedOpaqueRecipe],
+        out_p: @mutable [StoragePathSegment],
+        out_r: @mutable [StorageRepetition],
+        cnt: EmitCounts,
+        next_fuel: u64
+    ) -> BorrowedStorageSummary
+        requires r_idx < ds.length
+            && ds.length <= res.length
+            && ds.length <= active.length
+            && top_idx < frames.length
+            && plen <= pstack.length
+            && rlen <= rstack.length
+            && psp <= ppool.length
+            && rsp <= rpool.length
+            && cnt.fields <= out_f.length
+            && cnt.discs <= out_d.length
+            && cnt.tags <= out_t.length
+            && cnt.opaques <= out_o.length
+            && cnt.paths <= out_p.length
+            && cnt.reps <= out_r.length
+            && fr.cur_idx < fr.end_idx
+    {
+        let pl: |tl|::NativeFieldPlacementResult = match is_packed {
+            true -> packed_field_placement(ppool, fr.packed_pos, fr.packed_end, f),
+            _ -> |tl|::field_placement(ds, res, f, fr.type_idx, fr.cursor)
+        };
+        let next_cursor_ok: bool = is_packed || f.storage_kind != |tl|::FIELD_STORAGE_NONE || pl.byte_offset <= 4294967295u32 - pl.shape.byte_size;
+        transition pl.error == |tl|::LAYOUT_OK && next_cursor_ok && fr.offset <= 4294967295u32 - pl.byte_offset && plen < pstack.length {
+            true -> {
+                let start: u32 = fr.offset + pl.byte_offset;
+                let next_cursor: u32 = match !is_packed && f.storage_kind == |tl|::FIELD_STORAGE_NONE {
+                    true -> pl.byte_offset + pl.shape.byte_size,
+                    _ -> fr.cursor
+                };
+                let next_ppos: u64 = match is_packed && fr.packed_pos < fr.packed_end {
+                    true -> fr.packed_pos + 1u64,
+                    _ -> fr.packed_pos
+                };
+                frames[top_idx] = DfsFrame {
+                    kind: fr.kind,
+                    type_idx: fr.type_idx,
+                    offset: fr.offset,
+                    has_stride: false,
+                    stride: 0u32,
+                    cursor: next_cursor,
+                    cur_idx: fr.cur_idx + 1u64,
+                    end_idx: fr.end_idx,
+                    packed_pos: next_ppos,
+                    packed_end: fr.packed_end,
+                    aux_a: 0u64,
+                    aux_b: 0u64
+                };
+                pstack[plen] = StoragePathSegment { kind: |tl|::PATH_SEG_FIELD, value: f.field_id };
+                let child_plen: u64 = plen + 1u64;
+                let cpaths: u64 = cnt.paths;
+                let creps: u64 = cnt.reps;
+                transition {
+                    f.kind == |tl|::FIELD_KIND_SCALAR || f.kind == |tl|::FIELD_KIND_ATOMIC -> {
+                        let stored: |tl|::ScalarSpec = match f.storage_kind == |tl|::FIELD_STORAGE_ENCODED_SCALAR {
+                            true -> f.stored_scalar,
+                            _ -> f.scalar
+                        };
+                        let p_ok: bool = copy_paths(@pstack[..], child_plen, out_p, cpaths);
+                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, creps);
+                        transition p_ok && r_ok && cnt.fields < out_f.length && child_plen <= out_p.length && cpaths <= out_p.length - child_plen
+                                && creps <= out_r.length && rlen <= out_r.length - creps {
+                            true -> {
+                                out_f[cnt.fields] = BorrowedFieldRecipe {
+                                    path_start: cpaths,
+                                    path_len: child_plen,
+                                    rep_start: creps,
+                                    rep_len: rlen,
+                                    byte_offset: start,
+                                    logical_scalar: f.scalar,
+                                    stored_scalar: stored
+                                };
+                                let ncnt: EmitCounts = EmitCounts {
+                                    fields: cnt.fields + 1u64,
+                                    discs: cnt.discs,
+                                    tags: cnt.tags,
+                                    opaques: cnt.opaques,
+                                    paths: bounded_add_u64(cpaths, child_plen, out_p.length),
+                                    reps: creps + rlen
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 1u64,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    ncnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    f.kind == |tl|::FIELD_KIND_STRUCTURAL -> {
+                        transition frames.length >= 3u64 && top_idx <= frames.length - 3u64 {
+                            true -> {
+                                frames[top_idx + 1u64] = DfsFrame {
+                                    kind: FRAME_POP_PATH,
+                                    type_idx: 0u64,
+                                    offset: 0u32,
+                                    has_stride: false,
+                                    stride: 0u32,
+                                    cursor: 0u32,
+                                    cur_idx: 0u64,
+                                    end_idx: 0u64,
+                                    packed_pos: 0u64,
+                                    packed_end: 0u64,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                frames[top_idx + 2u64] = DfsFrame {
+                                    kind: FRAME_ENTER_TYPE,
+                                    type_idx: f.nested_type_idx,
+                                    offset: start,
+                                    has_stride: pl.has_element_stride,
+                                    stride: pl.element_stride,
+                                    cursor: 0u32,
+                                    cur_idx: 0u64,
+                                    end_idx: 0u64,
+                                    packed_pos: 0u64,
+                                    packed_end: 0u64,
+                                    aux_a: 0u64,
+                                    aux_b: 0u64
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 3u64,
+                                    pstack,
+                                    child_plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    cnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    f.kind == |tl|::FIELD_KIND_BYTE_SEQ -> {
+                        let p_ok: bool = copy_paths(@pstack[..], child_plen, out_p, cpaths);
+                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, creps);
+                        transition p_ok && r_ok && cnt.opaques < out_o.length && child_plen <= out_p.length && cpaths <= out_p.length - child_plen
+                                && creps <= out_r.length && rlen <= out_r.length - creps {
+                            true -> {
+                                out_o[cnt.opaques] = BorrowedOpaqueRecipe {
+                                    path_start: cpaths,
+                                    path_len: child_plen,
+                                    rep_start: creps,
+                                    rep_len: rlen,
+                                    byte_offset: start,
+                                    byte_size: pl.shape.byte_size
+                                };
+                                let ncnt: EmitCounts = EmitCounts {
+                                    fields: cnt.fields,
+                                    discs: cnt.discs,
+                                    tags: cnt.tags,
+                                    opaques: cnt.opaques + 1u64,
+                                    paths: bounded_add_u64(cpaths, child_plen, out_p.length),
+                                    reps: creps + rlen
+                                };
+                                run_dfs(
+                                    ds,
+                                    res,
+                                    fs,
+                                    cs,
+                                    r_idx,
+                                    r_shape,
+                                    active,
+                                    frames,
+                                    top_idx + 1u64,
+                                    pstack,
+                                    plen,
+                                    rstack,
+                                    rlen,
+                                    ppool,
+                                    psp,
+                                    rpool,
+                                    rsp,
+                                    out_f,
+                                    out_d,
+                                    out_t,
+                                    out_o,
+                                    out_p,
+                                    out_r,
+                                    ncnt,
+                                    next_fuel
+                                )
+                            },
+                            _ -> fail_summary()
+                        }
+                    },
+                    _ -> fail_summary()
+                }
+            },
+            _ -> fail_summary()
+        }
+    }
+
+    machine packed_field_placement(
+        ppool: @[|agg|::PackedFieldLayout],
+        ppos: u64,
+        pend: u64,
+        f: |tl|::StructuralFieldDecl
+    ) -> |tl|::NativeFieldPlacementResult {
+        let fail: |tl|::NativeFieldPlacementResult = |tl|::NativeFieldPlacementResult {
+            error: |tl|::LAYOUT_ERR_INVALID_GEOMETRY,
+            shape: |voc|::shape_integer(0u32, 0u16),
+            byte_offset: 0u32,
+            has_element_stride: false,
+            element_stride: 0u32
+        };
+        transition ppos < pend && ppos < ppool.length {
+            true -> {
+                let slot: |agg|::PackedFieldLayout = ppool[ppos];
+                let storage_ok: bool = f.storage_kind == |tl|::FIELD_STORAGE_NONE || (f.storage_kind == |tl|::FIELD_STORAGE_DIRECT && f.byte_offset == (slot.byte_offset as u64));
+                transition storage_ok {
+                    true ->
+                        |tl|::NativeFieldPlacementResult {
+                            error: |tl|::LAYOUT_OK,
+                            shape: slot.shape,
+                            byte_offset: slot.byte_offset,
+                            has_element_stride: false,
+                            element_stride: 0u32
+                        },
+                    _ -> fail
+                }
+            },
+            _ -> fail
+        }
+    }
+}
