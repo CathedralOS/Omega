@@ -106,6 +106,88 @@ public machine add_v(
     |psi|::push_val(ir, |psi|::Val { kind: kind, type_id: ty, def_inst: nxt, src_tok: 0 }, 0)
 }
 
+machine signed_integer_float_conversion(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    // Each signed/unsigned pair has identical payload bits. Check the exact
+    // binary64 representations of -42 vs 214 and both narrow sign boundaries.
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_I8, 214, 13854479828675198976u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_U8, 214, 4641733472191250432u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_I16, 32768, 13898108450065350656u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_U16, 32768, 4674736413210574848u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_I32, 2147483648u64, 13970166044103278592u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_U32, 2147483648u64, 4746794007248502784u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_I64, 18446744073709551615u64, 13830554455654793216u64));
+    require_true(convert(prog, ir, cs, module, state, |psi|::TY_I8, 127, 4638637247447433216u64));
+
+    machine convert(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        module: @mutable |pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        source_type: u16,
+        payload: u64,
+        expected_bits: u64
+    ) -> bool {
+        reset_clean(prog, ir, cs, module, 1, |psi|::TY_U64);
+        let integer: u64 = add_c(ir, source_type, payload);
+        let converted: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F64);
+        _ = |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_FCVT,
+                type_id: |psi|::TY_F64,
+                dst: converted,
+                arg0: integer,
+                arg1: 0,
+                imm: |psi|::FCVT_I2F << 4,
+                src_tok: 0
+            },
+            0
+        );
+        let bits: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
+        _ = |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_FCVT,
+                type_id: |psi|::TY_U64,
+                dst: bits,
+                arg0: converted,
+                arg1: 0,
+                imm: |psi|::FCVT_TO_BITS << 4,
+                src_tok: 0
+            },
+            0
+        );
+        let terminal: u64 = |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_RETURN,
+                type_id: |psi|::TY_U64,
+                dst: 0,
+                arg0: bits,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0
+        );
+        _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+        module.entry_machine_id = 1;
+        let published: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module);
+        let observed: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+        published && observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == expected_bits
+    }
+}
+
 machine run_host_io_check(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,

@@ -228,6 +228,43 @@ machine test_fl_zii(
     s1 && lower_plain(@lt_fl_zii[..], prog, mono, d1, ts, ir) && ir.ok
 }
 
+machine lower_named_float_operations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let signed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value) }";
+    require_true(|index|::scan_file(signed, ts, prog) && lower_plain(signed, prog, mono, 1, ts, ir) && ir.ok && ir.inst_count == 3 && ir.insts[2].op == |psi|::OP_FCVT
+        && ir.insts[2].imm == (|psi|::FCVT_I2F << 4) && ir.insts[2].type_id == |psi|::TY_F64 && ir.insts[2].arg0 == ir.insts[1].dst);
+    let unsigned: @[u8] = "use {omega}/language/core/float/float_operations.omg; machine convert(value: u32) -> f64 { |float_operations|::F64::from_u32(value) }";
+    require_true(|index|::scan_file(unsigned, ts, prog) && lower_plain(unsigned, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCVT);
+    let fused: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64, addend: f64) -> f64 { |fp|::F64::fused_multiply_add(left, right, addend) }";
+    require_true(|index|::scan_file(fused, ts, prog) && lower_plain(fused, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_FFMA
+        && ir.insts[4].imm == ir.insts[3].dst);
+    let separate: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64, addend: f64) -> f64 { |fp|::F64::multiply_then_add(left, right, addend) }";
+    require_true(|index|::scan_file(separate, ts, prog) && lower_plain(separate, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_FMUL
+        && ir.insts[5].op == |psi|::OP_FADD && ir.insts[5].arg0 == ir.insts[4].dst && ir.insts[5].arg1 == ir.insts[3].dst);
+    let wrong_type: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u32) -> f64 { |fp|::F64::from_i32(value) }";
+    require_true(|index|::scan_file(wrong_type, ts, prog) && !lower_plain(wrong_type, prog, mono, 1, ts, ir));
+    let wrong_file: @[u8] = "use {omega}/language/core/math/math.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value) }";
+    require_true(|index|::scan_file(wrong_file, ts, prog) && !lower_plain(wrong_file, prog, mono, 1, ts, ir));
+    let extra: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value, value) }";
+    require_true(|index|::scan_file(extra, ts, prog) && !lower_plain(extra, prog, mono, 1, ts, ir));
+    let unsupported: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u64) -> f64 { |fp|::F64::from_u64(value) }";
+    require_true(|index|::scan_file(unsupported, ts, prog) && !lower_plain(unsupported, prog, mono, 1, ts, ir));
+    let minimum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value, value) }";
+    require_true(|index|::scan_file(minimum, ts, prog) && !lower_plain(minimum, prog, mono, 1, ts, ir));
+    let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
+    require_true(|index|::scan_file(square_root, ts, prog) && !lower_plain(square_root, prog, mono, 1, ts, ir));
+    let directed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::fused_multiply_add_toward_zero(value, value, value) }";
+    require_true(|index|::scan_file(directed, ts, prog) && !lower_plain(directed, prog, mono, 1, ts, ir));
+}
+
 machine lower_named_fixed_record_layout(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
