@@ -814,8 +814,17 @@ impl OperationRecordTable {
 
     fn record(&self, key: OperationRecordKey, entry: RecordedOperationRecord) {
         let mut entries = self.entries.borrow_mut();
-        if let Err(index) = entries.binary_search_by_key(&key, |(stored_key, _)| *stored_key) {
-            entries.insert(index, (key, entry));
+        match entries.last() {
+            None => entries.push((key, entry)),
+            Some((last_key, _)) if *last_key < key => entries.push((key, entry)),
+            Some((last_key, _)) if *last_key == key => {}
+            Some(_) => {
+                if let Err(index) =
+                    entries.binary_search_by_key(&key, |(stored_key, _)| *stored_key)
+                {
+                    entries.insert(index, (key, entry));
+                }
+            }
         }
     }
 }

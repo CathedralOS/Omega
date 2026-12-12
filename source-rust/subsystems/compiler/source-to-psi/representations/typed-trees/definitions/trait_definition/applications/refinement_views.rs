@@ -117,8 +117,10 @@ impl<'program> AppliedTraitScope<'program> {
                     .filter(|text| !text.is_empty())
             })
             .collect::<Option<Vec<_>>>()?;
-        if identities.len() > 1 {
-            identities.sort();
+        if identities.len() > 1 && !identities.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !identities.is_sorted() {
+                identities.sort();
+            }
             identities.dedup();
         }
         Some(identities)
@@ -221,7 +223,22 @@ impl TypedTrees {
                 {
                     let wider =
                         self.refinement_service_keys(&base, requirement.service_reach_row)?;
-                    if !narrowed.iter().all(|id| wider.binary_search(id).is_ok()) {
+                    let mut wider_rest = wider.as_slice();
+                    let mut is_subset = narrowed.len() <= wider_rest.len();
+                    if is_subset {
+                        for (index, id) in narrowed.iter().enumerate() {
+                            if wider_rest.len() < narrowed.len() - index {
+                                is_subset = false;
+                                break;
+                            }
+                            let Ok(offset) = wider_rest.binary_search(id) else {
+                                is_subset = false;
+                                break;
+                            };
+                            wider_rest = &wider_rest[offset + 1..];
+                        }
+                    }
+                    if !is_subset {
                         return Err(format!(
                             "refinement clause adds a service outside the declared ceiling of `{}::{}`",
                             base.declaration.name, requirement.name
@@ -259,8 +276,10 @@ impl TypedTrees {
                 Ok(())
             })?;
         }
-        if services.len() > 1 {
-            services.sort_unstable();
+        if services.len() > 1 && !services.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !services.is_sorted() {
+                services.sort_unstable();
+            }
             services.dedup();
         }
         Ok(services)

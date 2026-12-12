@@ -7,8 +7,10 @@ pub struct AuthoredSelectionExclusions {
 
 impl From<Vec<AuthoredDeclarationSelectionOccurrenceId>> for AuthoredSelectionExclusions {
     fn from(mut occurrences: Vec<AuthoredDeclarationSelectionOccurrenceId>) -> Self {
-        if occurrences.len() > 1 {
-            occurrences.sort_unstable();
+        if occurrences.len() > 1 && !occurrences.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !occurrences.is_sorted() {
+                occurrences.sort_unstable();
+            }
             occurrences.dedup();
         }
         Self {
@@ -19,7 +21,25 @@ impl From<Vec<AuthoredDeclarationSelectionOccurrenceId>> for AuthoredSelectionEx
 
 impl AuthoredSelectionExclusions {
     pub fn contains(&self, occurrence: AuthoredDeclarationSelectionOccurrenceId) -> bool {
-        self.occurrences.binary_search(&occurrence).is_ok()
+        let Some((&first, rest)) = self.occurrences.split_first() else {
+            return false;
+        };
+        if occurrence < first {
+            return false;
+        }
+        if occurrence == first {
+            return true;
+        }
+        let Some(&last) = rest.last() else {
+            return false;
+        };
+        if occurrence > last {
+            return false;
+        }
+        if occurrence == last {
+            return true;
+        }
+        rest.binary_search(&occurrence).is_ok()
     }
 
     pub fn into_occurrences(self) -> Vec<AuthoredDeclarationSelectionOccurrenceId> {

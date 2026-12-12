@@ -132,8 +132,10 @@ where
         if unconditional {
             clauses.push(DeclaredContractClause { kind, fact: None });
         } else {
-            if routes.len() > 1 {
-                routes.sort();
+            if routes.len() > 1 && !routes.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !routes.is_sorted() {
+                    routes.sort();
+                }
                 routes.dedup();
             }
             clauses.extend(routes.into_iter().map(|fact| DeclaredContractClause {
@@ -142,7 +144,7 @@ where
             }));
         }
     }
-    if clauses.len() > 1 {
+    if clauses.len() > 1 && !clauses.is_sorted() {
         clauses.sort();
     }
     Ok(clauses)
