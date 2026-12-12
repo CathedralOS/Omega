@@ -312,8 +312,9 @@ pub(super) fn may_any_machine_spin(
             by_id.get(&id).copied()
         }
     };
-    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); count];
-    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+    let mut caller_counts = vec![0usize; count];
+    let mut callee_counts = vec![0usize; count];
     for (caller_slot, machine) in machines.iter().enumerate() {
         for block in &machine.blocks {
             for op in &block.operations {
@@ -322,8 +323,9 @@ pub(super) fn may_any_machine_spin(
                         super::super::selected::SelectedCall::resolve(call.callee, boundary)
                     && let Some(callee_slot) = slot_of(callee_id)
                 {
-                    callers[callee_slot].push(caller_slot);
-                    callees[caller_slot].push(callee_slot);
+                    raw_edges.push((caller_slot, callee_slot));
+                    caller_counts[callee_slot] += 1;
+                    callee_counts[caller_slot] += 1;
                 }
             }
             if let Terminator::InvokeNoNormal {
@@ -331,8 +333,9 @@ pub(super) fn may_any_machine_spin(
             } = block.terminator
                 && let Some(callee_slot) = slot_of(callee_id)
             {
-                callers[callee_slot].push(caller_slot);
-                callees[caller_slot].push(callee_slot);
+                raw_edges.push((caller_slot, callee_slot));
+                caller_counts[callee_slot] += 1;
+                callee_counts[caller_slot] += 1;
             }
             for (_, actions) in block.terminator.cleanup_rosters() {
                 for action in actions {
@@ -340,12 +343,36 @@ pub(super) fn may_any_machine_spin(
                         action
                         && let Some(callee_slot) = slot_of(invocation.cleanup_machine)
                     {
-                        callers[callee_slot].push(caller_slot);
-                        callees[caller_slot].push(callee_slot);
+                        raw_edges.push((caller_slot, callee_slot));
+                        caller_counts[callee_slot] += 1;
+                        callee_counts[caller_slot] += 1;
                     }
                 }
             }
         }
+    }
+    let edge_count = raw_edges.len();
+    let mut caller_offsets = Vec::with_capacity(count + 1);
+    let mut callee_offsets = Vec::with_capacity(count + 1);
+    let mut caller_running = 0usize;
+    let mut callee_running = 0usize;
+    for slot in 0..count {
+        caller_offsets.push(caller_running);
+        caller_running += caller_counts[slot];
+        callee_offsets.push(callee_running);
+        callee_running += callee_counts[slot];
+    }
+    caller_offsets.push(caller_running);
+    callee_offsets.push(callee_running);
+    let mut caller_slots = vec![0usize; edge_count];
+    let mut callee_slots = vec![0usize; edge_count];
+    let mut caller_cursors = caller_offsets[..count].to_vec();
+    let mut callee_cursors = callee_offsets[..count].to_vec();
+    for (caller_slot, callee_slot) in raw_edges {
+        caller_slots[caller_cursors[callee_slot]] = caller_slot;
+        caller_cursors[callee_slot] += 1;
+        callee_slots[callee_cursors[caller_slot]] = callee_slot;
+        callee_cursors[caller_slot] += 1;
     }
     let mut can_observe_or_callback = vec![false; count];
     let mut queue: Vec<usize> = Vec::new();
@@ -356,7 +383,9 @@ pub(super) fn may_any_machine_spin(
         }
     }
     while let Some(callee_slot) = queue.pop() {
-        for &caller_slot in &callers[callee_slot] {
+        for &caller_slot in
+            &caller_slots[caller_offsets[callee_slot]..caller_offsets[callee_slot + 1]]
+        {
             if has_backedge[caller_slot] {
                 return true;
             }
@@ -370,11 +399,10 @@ pub(super) fn may_any_machine_spin(
     // into a non-Terminates callee with a backedge (e.g. `spin_if_zero(cell.load())`)
     // can also form an atomic-dependent spin.
     let mut forward_seen = vec![false; count];
-    let mut forward_queue: Vec<usize> = (0..count)
-        .filter(|&slot| can_observe_or_callback[slot])
-        .collect();
-    while let Some(slot) = forward_queue.pop() {
-        for &callee_slot in &callees[slot] {
+    queue.clear();
+    queue.extend((0..count).filter(|&slot| can_observe_or_callback[slot]));
+    while let Some(slot) = queue.pop() {
+        for &callee_slot in &callee_slots[callee_offsets[slot]..callee_offsets[slot + 1]] {
             if has_backedge[callee_slot]
                 && machines[callee_slot].contract.termination
                     != semantic_vocabulary::Termination::Terminates
@@ -383,7 +411,7 @@ pub(super) fn may_any_machine_spin(
             }
             if !forward_seen[callee_slot] {
                 forward_seen[callee_slot] = true;
-                forward_queue.push(callee_slot);
+                queue.push(callee_slot);
             }
         }
     }
@@ -396,12 +424,12 @@ pub(super) fn may_any_machine_spin(
             continue;
         }
         color[start] = 1;
-        stack.push((start, 0));
-        while let Some((node, edge_idx)) = stack.last_mut() {
+        stack.push((start, callee_offsets[start]));
+        while let Some((node, edge_cursor)) = stack.last_mut() {
             let current = *node;
-            if *edge_idx < callees[current].len() {
-                let next = callees[current][*edge_idx];
-                *edge_idx += 1;
+            if *edge_cursor < callee_offsets[current + 1] {
+                let next = callee_slots[*edge_cursor];
+                *edge_cursor += 1;
                 if !can_observe_or_callback[next] {
                     continue;
                 }
@@ -410,7 +438,7 @@ pub(super) fn may_any_machine_spin(
                 }
                 if color[next] == 0 {
                     color[next] = 1;
-                    stack.push((next, 0));
+                    stack.push((next, callee_offsets[next]));
                 }
             } else {
                 color[current] = 2;

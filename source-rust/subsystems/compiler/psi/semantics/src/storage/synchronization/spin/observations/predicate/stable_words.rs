@@ -84,8 +84,10 @@ impl<K: Eq> StableWords<K> {
                     points.push(next);
                 }
             }
-            points.sort_unstable();
-            points.dedup();
+            if points.len() > 1 && points.windows(2).any(|pair| pair[0] >= pair[1]) {
+                points.sort_unstable();
+                points.dedup();
+            }
             let mut uniform = None;
             for value in points {
                 for &(node, test, pivot) in &tests {

@@ -80,21 +80,44 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
         nodes.push(&edge.before);
         nodes.push(&edge.after);
     }
-    nodes.sort_unstable();
-    nodes.dedup();
+    if nodes.len() > 1 && nodes.windows(2).any(|pair| pair[0] >= pair[1]) {
+        nodes.sort_unstable();
+        nodes.dedup();
+    }
 
     let node_count = nodes.len();
     let node_index = |r: &R| nodes.binary_search(&r).expect("node indexed");
-    // Precompute symmetric conflict adjacency once per unique pair `(i < j)`
-    // instead of evaluating `conflicts_with` twice per `(edge, node)` pair.
-    let mut conflicts: Vec<Vec<usize>> = (0..node_count).map(|i| vec![i]).collect();
-    for i in 0..node_count {
-        for j in (i + 1)..node_count {
-            if nodes[i].conflicts_with(nodes[j]) {
-                conflicts[i].push(j);
-                conflicts[j].push(i);
+    // Precompute symmetric conflict adjacency into a flat CSR once per unique
+    // pair `(i < j)` instead of allocating `node_count` separate Vecs.
+    let mut conflict_pairs: Vec<(usize, usize)> = Vec::new();
+    let mut conflict_degrees = vec![1usize; node_count];
+    for left_index in 0..node_count {
+        for right_index in (left_index + 1)..node_count {
+            if nodes[left_index].conflicts_with(nodes[right_index]) {
+                conflict_pairs.push((left_index, right_index));
+                conflict_degrees[left_index] += 1;
+                conflict_degrees[right_index] += 1;
             }
         }
+    }
+    let mut conflict_offsets = Vec::with_capacity(node_count + 1);
+    let mut conflict_running = 0usize;
+    for &degree in &conflict_degrees {
+        conflict_offsets.push(conflict_running);
+        conflict_running += degree;
+    }
+    conflict_offsets.push(conflict_running);
+    let mut conflict_slots = vec![0usize; conflict_running];
+    let mut conflict_cursors = conflict_offsets[..node_count].to_vec();
+    for node in 0..node_count {
+        conflict_slots[conflict_cursors[node]] = node;
+        conflict_cursors[node] += 1;
+    }
+    for (left_index, right_index) in conflict_pairs {
+        conflict_slots[conflict_cursors[left_index]] = right_index;
+        conflict_cursors[left_index] += 1;
+        conflict_slots[conflict_cursors[right_index]] = left_index;
+        conflict_cursors[right_index] += 1;
     }
 
     let mut edge_uv: Vec<(usize, usize)> = Vec::with_capacity(edges.len());
@@ -104,7 +127,7 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
         let u = node_index(&edge.before);
         let v = node_index(&edge.after);
         edge_uv.push((u, v));
-        let fanout = conflicts[v].len();
+        let fanout = conflict_offsets[v + 1] - conflict_offsets[v];
         offsets[u + 1] += fanout;
         total_edges += fanout;
     }
@@ -118,7 +141,7 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
         targets.resize(total_edges, first_site);
     }
     for (edge, &(u, v)) in edges.iter().zip(&edge_uv) {
-        for &w in &conflicts[v] {
+        for &w in &conflict_slots[conflict_offsets[v]..conflict_offsets[v + 1]] {
             targets[cursor[u]] = (w, edge.machine, edge.operation);
             cursor[u] += 1;
         }
@@ -285,12 +308,16 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
     participants: &[ParticipantProtocol],
 ) -> Option<PrivateWaitFailure> {
     let mut enabled: Vec<SignalId> = initial_signals.to_vec();
-    enabled.sort_unstable();
-    enabled.dedup();
+    if enabled.len() > 1 && enabled.windows(2).any(|pair| pair[0] >= pair[1]) {
+        enabled.sort_unstable();
+        enabled.dedup();
+    }
 
     let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
-    pool_caps.sort_unstable_by_key(|(id, _)| *id);
-    pool_caps.dedup_by_key(|(id, _)| *id);
+    if pool_caps.len() > 1 && pool_caps.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        pool_caps.sort_unstable_by_key(|(id, _)| *id);
+        pool_caps.dedup_by_key(|(id, _)| *id);
+    }
     let mut available: Vec<(PoolId, usize)> = pool_caps.clone();
 
     let mut pc = vec![0usize; participants.len()];
@@ -301,7 +328,9 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
             while let Some(step) = participant.steps.get(pc[idx]) {
                 match step {
                     ProtocolStep::EnableSignal(signal) => {
-                        if let Err(pos) = enabled.binary_search(signal) {
+                        if enabled.last().is_none_or(|last| last < signal) {
+                            enabled.push(*signal);
+                        } else if let Err(pos) = enabled.binary_search(signal) {
                             enabled.insert(pos, *signal);
                         }
                         pc[idx] += 1;
@@ -426,8 +455,10 @@ fn check_capacity_interleaving(
     participants: &[ParticipantProtocol],
 ) -> Option<PrivateWaitFailure> {
     let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
-    pool_caps.sort_unstable_by_key(|(id, _)| *id);
-    pool_caps.dedup_by_key(|(id, _)| *id);
+    if pool_caps.len() > 1 && pool_caps.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        pool_caps.sort_unstable_by_key(|(id, _)| *id);
+        pool_caps.dedup_by_key(|(id, _)| *id);
+    }
     check_capacity_interleaving_sorted(&pool_caps, participants)
 }
 

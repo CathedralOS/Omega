@@ -86,7 +86,7 @@ impl<K: Ord, V> Facts<K, V> {
 impl<K: Ord, V> FromIterator<(K, V)> for Facts<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(rows: I) -> Self {
         let mut ordered: Vec<_> = rows.into_iter().collect();
-        if ordered.len() > 1 {
+        if ordered.len() > 1 && !ordered.is_sorted_by(|a, b| a.0 <= b.0) {
             ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         }
         Self(ordered)

@@ -1325,3 +1325,176 @@ public machine check_protocol_composition(
             }
     }
 }
+
+public data CsrLockTargetRow [copy] {
+    target_node: u64;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+machine lock_csr_dfs_loop(
+    node_count: u64,
+    target_offsets: @[u64],
+    target_rows: @[CsrLockTargetRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    stack_len: u64,
+    remaining_steps: u64
+) -> SyncFailure
+    requires node_count < target_offsets.length && stack_node.length == stack_cursor.length && stack_len <= stack_node.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || stack_len == 0u64 {
+        true -> failure_ok(),
+        false -> {
+            let top_slot: u64 = stack_len - 1u64;
+            let current_node: u64 = stack_node[top_slot];
+            let edge_cursor: u64 = stack_cursor[top_slot];
+            match current_node < node_count {
+                false -> lock_csr_dfs_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, top_slot, remaining_steps - 1u64),
+                true -> {
+                    let end_cursor: u64 = target_offsets[current_node + 1u64];
+                    match edge_cursor < end_cursor && edge_cursor < target_rows.length {
+                        false -> {
+                            match current_node < color.length {
+                                true -> {
+                                    color[current_node] = 2u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            lock_csr_dfs_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, top_slot, remaining_steps - 1u64)
+                        },
+                        true -> {
+                            stack_cursor[top_slot] = edge_cursor + 1u64;
+                            let target_row: CsrLockTargetRow = target_rows[edge_cursor];
+                            let next_node: u64 = target_row.target_node;
+                            match next_node < node_count && next_node < color.length {
+                                false ->
+                                    lock_csr_dfs_loop(
+                                        node_count,
+                                        target_offsets,
+                                        target_rows,
+                                        color,
+                                        stack_node,
+                                        stack_cursor,
+                                        stack_len,
+                                        remaining_steps - 1u64
+                                    ),
+                                true -> {
+                                    let next_color: u64 = color[next_node];
+                                    match next_color == 1u64 {
+                                        true ->
+                                            SyncFailure {
+                                                cause: CAUSE_LOCK_ORDER_CYCLE,
+                                                machine_id: target_row.machine_id,
+                                                operation_id: target_row.operation_id
+                                            },
+                                        false ->
+                                            match next_color == 0u64 && stack_len < stack_node.length {
+                                                true -> {
+                                                    color[next_node] = 1u64;
+                                                    stack_node[stack_len] = next_node;
+                                                    stack_cursor[stack_len] = target_offsets[next_node];
+                                                    lock_csr_dfs_loop(
+                                                        node_count,
+                                                        target_offsets,
+                                                        target_rows,
+                                                        color,
+                                                        stack_node,
+                                                        stack_cursor,
+                                                        stack_len + 1u64,
+                                                        remaining_steps - 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    lock_csr_dfs_loop(
+                                                        node_count,
+                                                        target_offsets,
+                                                        target_rows,
+                                                        color,
+                                                        stack_node,
+                                                        stack_cursor,
+                                                        stack_len,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lock_csr_roots_loop(
+    node_count: u64,
+    target_offsets: @[u64],
+    target_rows: @[CsrLockTargetRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    start_node: u64
+) -> SyncFailure
+    requires start_node <= node_count && node_count < target_offsets.length && stack_node.length == stack_cursor.length
+    terminates by node_count - start_node
+{
+    match start_node == node_count {
+        true -> failure_ok(),
+        false ->
+            match start_node < color.length && stack_node.length > 0u64 {
+                false -> failure_ok(),
+                true ->
+                    match color[start_node] != 0u64 {
+                        true -> lock_csr_roots_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, start_node + 1u64),
+                        false -> {
+                            color[start_node] = 1u64;
+                            stack_node[0u64] = start_node;
+                            stack_cursor[0u64] = target_offsets[start_node];
+                            let step_budget: u64 = saturating_add(node_count, target_rows.length);
+                            let dfs_result: SyncFailure = lock_csr_dfs_loop(
+                                node_count,
+                                target_offsets,
+                                target_rows,
+                                color,
+                                stack_node,
+                                stack_cursor,
+                                1u64,
+                                step_budget
+                            );
+                            match dfs_result.cause != CAUSE_OK {
+                                true -> dfs_result,
+                                false -> lock_csr_roots_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, start_node + 1u64)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine check_lock_order_acyclic_csr(
+    node_count: u64,
+    target_offsets: @[u64],
+    target_rows: @[CsrLockTargetRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64]
+) -> SyncFailure
+    requires stack_node.length == stack_cursor.length
+{
+    match node_count == 0u64 || target_rows.length == 0u64 {
+        true -> failure_ok(),
+        false ->
+            match node_count < target_offsets.length && node_count <= color.length && stack_node.length > 0u64 {
+                false -> failure_ok(),
+                true -> {
+                    clear_u64_loop(color, 0u64);
+                    lock_csr_roots_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, 0u64)
+                }
+            }
+    }
+}
