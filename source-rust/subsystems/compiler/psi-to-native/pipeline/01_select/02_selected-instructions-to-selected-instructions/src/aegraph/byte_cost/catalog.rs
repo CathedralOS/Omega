@@ -3,6 +3,8 @@
 use super::*;
 use selected_instructions::MachineSemanticKind;
 
+mod shifted;
+
 fn hosted_targets() -> [(&'static str, NativeTarget); 6] {
     [
         ("linux_x86_64", NativeTarget::linux_x64()),
