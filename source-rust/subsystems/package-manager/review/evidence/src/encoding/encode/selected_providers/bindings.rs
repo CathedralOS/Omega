@@ -1,4 +1,4 @@
-// Canonical encoding for selected provider binding mechanisms and table-field storage correspondence (tag 0 is permanently retired).
+// Canonical encoding for selected provider binding mechanisms and table-field storage correspondence.
 
 use super::{Encoder, PackageReviewEncodingError};
 use crate::encoding::encode::values::{
@@ -34,7 +34,7 @@ pub(in crate::encoding) fn binding(
             selector,
             producer,
         } => {
-            encoder.tag("function_field", 8);
+            encoder.tag("function_field", 7);
             encoder.string_field("target", target)?;
             encoder.field("table", |encoder| {
                 let table = &selector.table;
@@ -86,7 +86,7 @@ pub(in crate::encoding) fn binding(
             encoder.field_by("producer", producer, encode_producer)?;
         }
         PackagePolicyProviderBinding::Syscall { number, evaluated } => {
-            encoder.tag("syscall", 1);
+            encoder.tag("syscall", 0);
             encoder.i64_field("number", *number)?;
             encoder.field("evaluated", |encoder| {
                 encoder.option(evaluated.as_ref(), |encoder, evaluated| {
@@ -96,11 +96,11 @@ pub(in crate::encoding) fn binding(
             })?;
         }
         PackagePolicyProviderBinding::CompilerIntrinsic { machine } => {
-            encoder.tag("compiler_intrinsic", 2);
+            encoder.tag("compiler_intrinsic", 1);
             encoder.field("machine", |encoder| encoder.string(machine))?;
         }
         PackagePolicyProviderBinding::VtableSlot { index } => {
-            encoder.tag("vtable_slot", 3);
+            encoder.tag("vtable_slot", 2);
             encoder.i64_field("index", *index)?;
         }
         PackagePolicyProviderBinding::VtableField {
@@ -109,7 +109,7 @@ pub(in crate::encoding) fn binding(
             table_declaration,
             storage,
         } => {
-            encoder.tag("vtable_field", 4);
+            encoder.tag("vtable_field", 3);
             encoder.field("table", |encoder| encoder.string(table))?;
             encoder.field("field", |encoder| encoder.string(field))?;
             encoder.field_by("table_declaration", table_declaration, encode_nominal)?;
@@ -121,7 +121,7 @@ pub(in crate::encoding) fn binding(
             table_declaration,
             storage,
         } => {
-            encoder.tag("table_function", 5);
+            encoder.tag("table_function", 4);
             encoder.field("table", |encoder| encoder.string(table))?;
             encoder.field("field", |encoder| encoder.string(field))?;
             encoder.field_by("table_declaration", table_declaration, encode_nominal)?;
@@ -131,7 +131,7 @@ pub(in crate::encoding) fn binding(
             machine_identity,
             machine_package_identity,
         } => {
-            encoder.tag("checked_adapter", 6);
+            encoder.tag("checked_adapter", 5);
             encoder.string_field("machine_identity", machine_identity)?;
             encoder.optional_package_identity_field(
                 "machine_package_identity",
@@ -143,7 +143,7 @@ pub(in crate::encoding) fn binding(
             locator,
             producer,
         } => {
-            encoder.tag("import", 7);
+            encoder.tag("import", 6);
             encoder.field("target", |encoder| encoder.string(target))?;
             encoder.field("locator", |encoder| encode_locator(encoder, locator))?;
             encoder.field("producer", |encoder| encode_producer(encoder, producer))?;

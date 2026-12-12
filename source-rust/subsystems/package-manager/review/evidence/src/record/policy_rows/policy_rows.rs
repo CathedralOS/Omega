@@ -1,18 +1,15 @@
 // Complete, inert comparison rows (`PackagePolicyRow` and `PackagePolicyRowKind`).
 //
-// `PACKAGE_POLICY_ROW_VERSION` (version 12) is independent of legacy review rows
-// and of the complete baseline grammar; builtin-function slots returned to
-// their published numbers after three fences were briefly inserted mid-table in
-// version 8, so version 8 rows must be re-reviewed rather than decoded.
-// `tag_and_name` pairs each `PackagePolicyRowKind` with its persisted byte tag
-// and authored spelling in one table so wire and text representations cannot
-// drift.
+// `PACKAGE_POLICY_ROW_VERSION` is the single current comparison row
+// schema version. `tag_and_name` pairs each `PackagePolicyRowKind` with its
+// persisted byte tag and authored spelling in one table so wire and text
+// representations cannot drift.
 
 use crate::record::accessors::field_projection_accessors;
 mod limits;
 pub use limits::{PackagePolicyRowLimits, PackagePolicyRowUsage};
 
-pub const PACKAGE_POLICY_ROW_VERSION: u16 = 12;
+pub const PACKAGE_POLICY_ROW_VERSION: u16 = crate::encoding::PACKAGE_POLICY_BASELINE_VERSION;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackagePolicyRowKind {
@@ -86,12 +83,12 @@ impl PackagePolicyRowKind {
             Self::SemanticDependency => (20, "semantic_dependency"),
             Self::SymbolicBoundaryDemand => (21, "symbolic_boundary_demand"),
             Self::RestrictedBuildRequest => (22, "restricted_build_request"),
-            Self::ServiceAudit => (24, "service_audit"),
-            Self::NativeBinding => (25, "native_binding"),
-            Self::ComponentAssumption => (26, "component_assumption"),
-            Self::PublicTypeAlias => (27, "public_type_alias"),
-            Self::DomainIssuance => (28, "domain_issuance"),
-            Self::PublicMathematicalDefinition => (29, "public_mathematical_definition"),
+            Self::ServiceAudit => (23, "service_audit"),
+            Self::NativeBinding => (24, "native_binding"),
+            Self::ComponentAssumption => (25, "component_assumption"),
+            Self::PublicTypeAlias => (26, "public_type_alias"),
+            Self::DomainIssuance => (27, "domain_issuance"),
+            Self::PublicMathematicalDefinition => (28, "public_mathematical_definition"),
         }
     }
 

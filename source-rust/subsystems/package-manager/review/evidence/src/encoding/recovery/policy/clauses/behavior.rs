@@ -11,11 +11,11 @@ pub(in crate::encoding::recovery) fn projected_parameter<S>(
     let parameter = reader.u32()?;
     let path = reader.sequence(1, |reader| {
         Ok(super::tag!(reader => {
-            1 => Step::Field(reader.string()?),
-            2 => Step::FixedIndex(reader.u64()?),
-            3 => Step::Case(reader.string()?),
-            4 => Step::Referent,
-            5 => Step::Element,
+            0 => Step::Field(reader.string()?),
+            1 => Step::FixedIndex(reader.u64()?),
+            2 => Step::Case(reader.string()?),
+            3 => Step::Referent,
+            4 => Step::Element,
         }))
     })?;
     Ok(semantic_vocabulary::SynchronousInvocation::ProjectedParameter { parameter, path })

@@ -19,8 +19,8 @@ pub(in crate::encoding::recovery) fn primitive_type(
             let carrier = FixedInteger::new(sign, reader.u64()?).ok_or(Error::InvalidValue)?;
             Primitive::Integer(carrier)
         },
-        11 => Primitive::Addr,
-        13 => Primitive::UnboundedInteger(if reader.boolean()? {
+        4 => Primitive::Addr,
+        5 => Primitive::UnboundedInteger(if reader.boolean()? {
             IntegerSign::Signed
         } else {
             IntegerSign::Unsigned
@@ -112,7 +112,7 @@ mod tests {
         for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
             let primitive = PackageReviewPrimitiveType::UnboundedInteger(sign);
             let bytes = encode(primitive);
-            assert_eq!(bytes, [13, u8::from(sign == IntegerSign::Signed)]);
+            assert_eq!(bytes, [5, u8::from(sign == IntegerSign::Signed)]);
             assert_eq!(recover(&bytes), Ok(primitive));
         }
         for primitive in [
@@ -142,7 +142,7 @@ mod tests {
         invalid = bytes;
         invalid.push(0);
         assert_eq!(recover(&invalid), Err(Error::TrailingBytes));
-        for tag in [4, 5, 6, 7, 8, 9, 10, 12, 255] {
+        for tag in [6, 7, 8, 9, 10, 11, 12, 13, 255] {
             assert_eq!(recover(&[tag]), Err(Error::InvalidTag));
         }
     }
@@ -192,13 +192,13 @@ mod tests {
 
     #[test]
     fn integer_width_evidence_rejects_previous_policy_versions() {
-        use crate::encoding::{CALLABLE_POLICY_MAGIC, PACKAGE_POLICY_BASELINE_MAGIC};
+        use crate::encoding::{
+            CALLABLE_POLICY_MAGIC, PACKAGE_POLICY_BASELINE_MAGIC, PACKAGE_POLICY_BASELINE_VERSION,
+        };
         use crate::record::{PackagePolicyBaseline, PackagePolicyCallables};
 
         let mut callable_header = CALLABLE_POLICY_MAGIC.to_vec();
-        callable_header.extend_from_slice(
-            &(crate::encoding::CALLABLE_POLICY_WITH_NOMINAL_SERVICES - 1).to_le_bytes(),
-        );
+        callable_header.extend_from_slice(&(PACKAGE_POLICY_BASELINE_VERSION - 1).to_le_bytes());
         assert_eq!(
             PackagePolicyCallables::recover_canonical(
                 &callable_header,
@@ -207,9 +207,7 @@ mod tests {
             Err(Error::UnsupportedVersion)
         );
         let mut baseline_header = PACKAGE_POLICY_BASELINE_MAGIC.to_vec();
-        baseline_header.extend_from_slice(
-            &(crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS - 1).to_le_bytes(),
-        );
+        baseline_header.extend_from_slice(&(PACKAGE_POLICY_BASELINE_VERSION - 1).to_le_bytes());
         assert_eq!(
             PackagePolicyBaseline::recover_canonical(
                 &baseline_header,

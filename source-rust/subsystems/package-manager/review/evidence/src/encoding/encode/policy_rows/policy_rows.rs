@@ -71,21 +71,6 @@ pub(crate) fn runtime_permission_rows(
     builder.finish().map(|(rows, _)| rows)
 }
 
-fn restricted_request_schema(request: &crate::record::PackagePolicyRestrictedBuildRequest) -> u16 {
-    match request.operation {
-        build_consent::RestrictedBuildOperation::ProgramLaunch(_) => {
-            crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH
-        }
-        build_consent::RestrictedBuildOperation::ReceiveDatagram { .. } => {
-            crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
-        }
-        build_consent::RestrictedBuildOperation::SendDatagram { .. } => {
-            crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
-        }
-        _ => crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS,
-    }
-}
-
 pub fn restricted_build_request_acceptance_text(
     package: PackageKeyIdentity,
     target: target::TargetProfile,
@@ -97,13 +82,10 @@ pub fn restricted_build_request_acceptance_text(
             encoder,
             package,
             target,
-            (
-                PackagePolicyRowKind::RestrictedBuildRequest,
-                restricted_request_schema(&request),
-            ),
+            PackagePolicyRowKind::RestrictedBuildRequest,
             true,
             true,
-            &|encoder| baseline::request(encoder, &request, restricted_request_schema(&request)),
+            &|encoder| baseline::request(encoder, &request),
         )
     })
 }
@@ -114,9 +96,7 @@ pub fn restricted_build_request_payload(
     request: &build_consent::RestrictedBuildRequest,
 ) -> Result<String, PackageReviewEncodingError> {
     let request = crate::record::PackagePolicyRestrictedBuildRequest::from(request);
-    canonical_request_text(|encoder| {
-        baseline::request(encoder, &request, restricted_request_schema(&request))
-    })
+    canonical_request_text(|encoder| baseline::request(encoder, &request))
 }
 
 fn canonical_request_text(

@@ -29,9 +29,6 @@ pub(in crate::encoding::recovery) fn service(
 ) -> Result<crate::record::PackageReviewServiceIdentity, Error> {
     let tag = reader.byte()?;
     if tag == 2 {
-        if !reader.applied_services {
-            return Err(Error::InvalidIdentity);
-        }
         return Ok(crate::record::PackageReviewServiceIdentity {
             declaration: nominal(reader)?,
             application: Some(type_identity(reader)?),
@@ -55,9 +52,6 @@ pub(in crate::encoding::recovery) fn provider_receiver(
 > {
     let tag = reader.byte()?;
     if tag == 2 {
-        if !reader.applied_providers {
-            return Err(Error::InvalidIdentity);
-        }
         return Ok((nominal(reader)?, Some(type_identity(reader)?)));
     }
     Ok((

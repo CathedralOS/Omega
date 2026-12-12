@@ -3,7 +3,7 @@
 // - `validate_acceptance_rows_stream`: schema-version gate, framing pre-check, strict `(kind, key_id)` order
 // - `match_occurrences_to_packages`: cached `current_identity` cursor avoiding redundant key hashing on Product+Build pairs
 
-public const CURRENT_ACCEPTANCE_SCHEMA: u64 = 9u64;
+public const CURRENT_ACCEPTANCE_SCHEMA: u64 = 80u64;
 public const MIN_ACCEPTANCE_ROW_TEXT_BYTES: u64 = 22u64; // "row x\nkey x\nmeaning 0\n".len()
 public const ACCEPTANCE_ROW_OWNED_BYTES: u64 = 64u64;
 

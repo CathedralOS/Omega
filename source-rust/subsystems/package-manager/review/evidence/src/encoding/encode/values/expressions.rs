@@ -38,7 +38,6 @@ pub(crate) fn encode_contract_operator_meaning(
 }
 
 // Canonical encoding for contract expression bodies across literals, constructors, references, casts, and calls.
-// Call-target tag `3` is retired (the former receiver collection views) and must never be reused.
 
 fn encode_contract_expression_body(
     encoder: &mut Encoder,
@@ -308,7 +307,7 @@ fn encode_contract_expression_body(
                         })?;
                     }
                     PackageReviewContractCallTarget::ProofView { name } => {
-                        encoder.tag("proof_view", 4);
+                        encoder.tag("proof_view", 3);
                         encoder.field("name", |encoder| encoder.string(name))?;
                     }
                 };

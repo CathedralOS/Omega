@@ -142,7 +142,7 @@ public machine test_policy_row_predicates_and_subject_check(
     assert_true(|pa|::check_acceptance_subject(header, root, |ssel|::TARGET_WINDOWS_X86_64) == |pa|::ACCEPT_ERR_SUBJECT_MISMATCH);
 
     mutable old_header: |pa|::TerminalPermissionAcceptanceHeader = header;
-    old_header.schema_version = 11u16;
+    old_header.schema_version = 12u16;
     assert_true(|pa|::check_acceptance_subject(old_header, root, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_ERR_OBSOLETE_SCHEMA);
 }
 
@@ -449,9 +449,9 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
             supplier_commitment_id: 55u64
         }
     ];
-    assert_true(|bv|::validate_semantic_dependencies(12u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_OK);
-    // Schema too old for carried type -> rejected.
-    assert_true(|bv|::validate_semantic_dependencies(7u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_CARRIED_TYPE_VERSION_OR_OWNER);
+    assert_true(|bv|::validate_semantic_dependencies(|bv|::PACKAGE_POLICY_BASELINE_VERSION, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_OK);
+    // A previous schema is rejected before checking dependencies.
+    assert_true(|bv|::validate_semantic_dependencies(79u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_UNSUPPORTED_VERSION);
 
     // Carried types disagreeing on supplier commitment -> rejected.
     let deps_bad_supplier: [|bv|::SemanticDependencyRow; 2] = [
@@ -467,7 +467,7 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
             supplier_commitment_id: 99u64
         }
     ];
-    assert_true(|bv|::validate_semantic_dependencies(12u16, 7u64, @callables[..], @deps_bad_supplier[..]) == |bv|::BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH);
+    assert_true(|bv|::validate_semantic_dependencies(|bv|::PACKAGE_POLICY_BASELINE_VERSION, 7u64, @callables[..], @deps_bad_supplier[..]) == |bv|::BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH);
 
     // Symbolic demand against local boundary operator.
     let ops: [|bv|::BoundaryOperatorSummary; 1] = [|bv|::BoundaryOperatorSummary { operator_id: 500u64, is_boundary: true, type_param_start: 2u64, type_param_len: 1u64 }];

@@ -1,35 +1,18 @@
 // Exact service-schema terminal permission encoding under one aggregate writer budget.
 
 use super::{
-    encoder::Encoder, public_api::type_parameter as encode_type_parameter,
-    selected_providers::encode_service_method, values::identity::encode_nominal,
+    encoder::{Encoder, encode_canonical_component},
+    public_api::type_parameter as encode_type_parameter,
+    selected_providers::encode_service_method,
+    values::identity::encode_nominal,
 };
 use crate::encoding::encode::values::identity::encode_service;
-use crate::encoding::{
-    PACKAGE_TERMINAL_PERMISSION_POLICY_VERSION, PackageReviewEncodingError,
-    TERMINAL_PERMISSION_POLICY_MAGIC,
-};
+use crate::encoding::{PackageReviewEncodingError, TERMINAL_PERMISSION_POLICY_MAGIC};
 use crate::record::{PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions};
 use semantic_vocabulary::TerminalAuthorityClass;
 
 impl PackagePolicyTerminalPermissions {
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>, PackageReviewEncodingError> {
-        if self.has_network_authority() {
-            return Encoder::policy_bytes(
-                TERMINAL_PERMISSION_POLICY_MAGIC,
-                PACKAGE_TERMINAL_PERMISSION_POLICY_VERSION,
-                self,
-                policy,
-            );
-        }
-        Encoder::versioned_policy_bytes(
-            TERMINAL_PERMISSION_POLICY_MAGIC,
-            crate::encoding::TERMINAL_POLICY_WITH_NOMINAL_SERVICES,
-            crate::encoding::TERMINAL_POLICY_WITH_APPLIED_SERVICES,
-            self,
-            policy,
-        )
-    }
+    encode_canonical_component!(TERMINAL_PERMISSION_POLICY_MAGIC, policy,);
 }
 
 pub(super) fn policy(

@@ -90,8 +90,7 @@ fn package_review_retains_the_build_grant_for_a_private_provider() {
         review_evidence::encoding::PackagePolicyMembershipError::MalformedIdentity
     );
 
-    // Old locks name the slot or plan. They must still round-trip after a Build
-    // can also name a particular application of a provider.
+    // Every grant shape uses the same schema, including applied providers.
     let mut providers = recovered.selected_providers;
     for grant in [
         PackageReviewProviderGrantSelectorKind::ProviderSlot,
@@ -104,9 +103,12 @@ fn package_review_retains_the_build_grant_for_a_private_provider() {
             PackagePolicySelectedProviders::recover_canonical(&bytes, Default::default()).unwrap(),
             providers
         );
-        // A new application must never be accepted as a version 27 grant, or vice versa.
         let header = b"OMEGA-SELECTED-PROVIDER-POLICY\0".len();
-        bytes[header] = if bytes[header] == 27 { 28 } else { 27 };
+        assert_eq!(
+            &bytes[header..header + 2],
+            &review_evidence::encoding::PACKAGE_POLICY_BASELINE_VERSION.to_le_bytes()
+        );
+        bytes[header..header + 2].copy_from_slice(&36u16.to_le_bytes());
         assert!(
             PackagePolicySelectedProviders::recover_canonical(&bytes, Default::default()).is_err()
         );

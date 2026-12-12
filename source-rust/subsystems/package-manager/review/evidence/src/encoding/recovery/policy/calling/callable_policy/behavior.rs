@@ -99,7 +99,7 @@ pub(in crate::encoding::recovery) fn termination(
                     profile: nominal(reader)?,
                     subject: super::super::tag!(reader => {
                         0 => PackageReviewProgressSubject::Declaration(nominal(reader)?),
-                        2 => PackageReviewProgressSubject::Parameter(reader.u32()?),
+                        1 => PackageReviewProgressSubject::Parameter(reader.u32()?),
                     }),
                     projections: reader.sequence(41, nominal)?,
                     establishment_routes: reader.sequence(83, |reader| {

@@ -42,6 +42,11 @@ pub(in crate::encoding) fn framed_policy(
     encoder: &mut Encoder,
     value: &PackagePolicyBaseline,
 ) -> Result<(), PackageReviewEncodingError> {
+    if value.schema_version != crate::encoding::PACKAGE_POLICY_BASELINE_VERSION {
+        return Err(PackageReviewEncodingError::new(
+            "unsupported package policy baseline version",
+        ));
+    }
     encoder.fixed_bytes_field("binary_format", PACKAGE_POLICY_BASELINE_MAGIC)?;
     encoder.u16_field("baseline_schema", value.schema_version)?;
     encoder.record("package_policy", |encoder| policy(encoder, value))
@@ -51,18 +56,10 @@ pub(in crate::encoding) fn policy(
     encoder: &mut Encoder,
     value: &PackagePolicyBaseline,
 ) -> Result<(), PackageReviewEncodingError> {
-    encoder.applied_services =
-        value.schema_version >= crate::encoding::BASELINE_WITH_APPLIED_SERVICES;
-    encoder.applied_providers =
-        value.schema_version >= crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS;
     encoder.package_identity_field("package", value.package)?;
     encoder.string_field("target", value.target.identity().as_str())?;
-    encoder.field("public_api", |encoder| {
-        public_api::public_api(encoder, &value.public_api, value.schema_version)
-    })?;
-    encoder.field("callables", |encoder| {
-        callable_policy::policy(encoder, &value.callables, value.schema_version)
-    })?;
+    encoder.field_by("public_api", &value.public_api, public_api::public_api)?;
+    encoder.field_by("callables", &value.callables, callable_policy::policy)?;
     encoder.field_by(
         "selected_providers",
         &value.selected_providers,
@@ -101,11 +98,11 @@ pub(in crate::encoding) fn policy(
         &value.boundary_applications,
         applications,
     )?;
-    encoder.field("restricted_build_requests", |encoder| {
-        encoder.sequence(&value.restricted_build_requests, |encoder, row| {
-            request(encoder, row, value.schema_version)
-        })
-    })?;
+    encoder.sequence_field(
+        "restricted_build_requests",
+        &value.restricted_build_requests,
+        request,
+    )?;
     encoder.field("service_audits", |encoder| {
         encoder.sequence(&value.service_audits, encode_service)
     })?;
@@ -364,7 +361,6 @@ pub(super) fn operation(operation: &PackagePolicyRestrictedBuildOperation) -> (&
 pub(super) fn request(
     encoder: &mut Encoder,
     request: &PackagePolicyRestrictedBuildRequest,
-    schema: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field("operation", |encoder| {
         let (name, tag) = operation(&request.operation);
@@ -385,11 +381,9 @@ pub(super) fn request(
     if let Some(peer) = request.operation.datagram_peer() {
         encoder.string_field("peer", &peer.address().to_string())?;
         encoder.u32_field("max_datagram_bytes", u32::from(peer.max_datagram_bytes()))?;
-        if schema >= crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY {
-            encoder.field("physical_authority", |encoder| {
-                terminal_permissions::physical_classes(encoder, peer.physical_authority())
-            })?;
-        }
+        encoder.field("physical_authority", |encoder| {
+            terminal_permissions::physical_classes(encoder, peer.physical_authority())
+        })?;
     }
     encoder.sequence_field("read_grants", &request.read_grants, grant)?;
     encoder.sequence_field("write_grants", &request.write_grants, grant)?;

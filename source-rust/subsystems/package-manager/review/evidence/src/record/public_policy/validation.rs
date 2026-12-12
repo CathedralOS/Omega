@@ -43,18 +43,16 @@ impl PackagePolicyPublicApi {
             inputs.parameters = definition.parameter_types.len();
             expressions::expression(&definition.body, &inputs, 0)?;
         }
-        if let Some(aliases) = &self.type_aliases {
-            roots(aliases, package, |alias| &alias.identity)?;
-            for alias in aliases {
-                let scope = scope(&alias.type_parameters, alias.lifetime_parameter_count);
-                signatures::parameters(&scope, 0)?;
-                signatures::evidence_parameters(
-                    &alias.type_parameters,
-                    &alias.conformance_bounds,
-                    &scope,
-                )?;
-                value_type(&alias.expansion)?;
-            }
+        roots(&self.type_aliases, package, |alias| &alias.identity)?;
+        for alias in &self.type_aliases {
+            let scope = scope(&alias.type_parameters, alias.lifetime_parameter_count);
+            signatures::parameters(&scope, 0)?;
+            signatures::evidence_parameters(
+                &alias.type_parameters,
+                &alias.conformance_bounds,
+                &scope,
+            )?;
+            value_type(&alias.expansion)?;
         }
         ordered_by(&self.operators, |a, b| a.coordinate.cmp(&b.coordinate))?;
         for value in &self.operators {
@@ -199,7 +197,7 @@ mod constant_dependency_tests {
             propositions: Vec::new(),
             operators: Vec::new(),
             data: Vec::new(),
-            type_aliases: None,
+            type_aliases: Vec::new(),
             mathematical_definitions: Vec::new(),
             consts: vec![PackageReviewConstShape {
                 identity: PackageReviewNominalIdentity {

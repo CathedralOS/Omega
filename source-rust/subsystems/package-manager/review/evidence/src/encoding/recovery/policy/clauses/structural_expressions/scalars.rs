@@ -72,15 +72,15 @@ pub(in crate::encoding::recovery) fn scalar_expression(
             8 => Expression::Boolean(reader.boxed(boolean_expression)?),
             9 => Expression::Float32Literal(reader.u32()?),
             10 => Expression::Float64Literal(reader.u64()?),
-            14 => Expression::RepresentationView {
+            11 => Expression::RepresentationView {
                 primitive_type: primitive_type(reader)?,
                 operand: reader.boxed(scalar_expression)?,
             },
-            15 => Expression::StructuralParameterByteLength {
+            12 => Expression::StructuralParameterByteLength {
                 parameter_position: reader.u32()?,
                 path: structural_path(reader)?,
             },
-            16 => Expression::StructuralParameterIndexedRead {
+            13 => Expression::StructuralParameterIndexedRead {
                 parameter_position: reader.u32()?,
                 path: structural_path(reader)?,
                 index: reader.boxed(scalar_expression)?,

@@ -92,7 +92,7 @@ fn objective_c(count_binder: u32) -> PackagePolicyTraitShape {
                 is_mutable: false,
             }],
             native_callback_parameters: Vec::new(),
-            structural_parameter_positions: Some(vec![0]),
+            structural_parameter_positions: vec![0],
             return_type: Some(type_identity(U64)),
             contracts: vec![
                 requires(Operator::Greater, count(), integer("0")),
@@ -121,7 +121,7 @@ fn api(shape: PackagePolicyTraitShape) -> PackagePolicyPublicApi {
         consts: Vec::new(),
         operators: Vec::new(),
         data: Vec::new(),
-        type_aliases: None,
+        type_aliases: Vec::new(),
         mathematical_definitions: Vec::new(),
     }
 }

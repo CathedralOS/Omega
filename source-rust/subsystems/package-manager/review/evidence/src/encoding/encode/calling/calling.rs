@@ -12,9 +12,7 @@ use crate::encoding::encode::representation::encode_opaque_representation_fields
 use crate::encoding::encode::values::conformance_policy;
 use crate::encoding::encode::values::encode_physical;
 use crate::encoding::encode::values::identity::{encode_nominal, encode_selection_owner};
-use crate::encoding::{
-    CALLING_POLICY_MAGIC, PACKAGE_CALLING_POLICY_VERSION, PackageReviewEncodingError,
-};
+use crate::encoding::{CALLING_POLICY_MAGIC, PackageReviewEncodingError};
 use crate::record::{
     PackagePolicyCallingOpaqueUse, PackagePolicyCallingPlan, PackagePolicyNativeParameterOrigin,
     PackageReviewOpaqueRepresentationApplicationOrigin,
@@ -30,11 +28,7 @@ fn ordinal(encoder: &mut Encoder, ordinal: &u32) -> Result<(), PackageReviewEnco
 // Canonical encoding for calling-policy applications and declaration ABIs.
 
 impl PackagePolicyCallingPlan {
-    encode_canonical_component!(
-        CALLING_POLICY_MAGIC,
-        PACKAGE_CALLING_POLICY_VERSION,
-        encode_application
-    );
+    encode_canonical_component!(CALLING_POLICY_MAGIC, encode_application);
 }
 
 pub(crate) fn encode_application(

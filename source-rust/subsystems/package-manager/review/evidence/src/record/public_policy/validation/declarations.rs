@@ -113,9 +113,7 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
         if requirement.service_reach_is_installation_bound && requirement.service_reach.is_none() {
             return Err("installation-bound public requirement has no declared service limit");
         }
-        let positions = requirement
-            .structural_parameter_positions()
-            .unwrap_or_default();
+        let positions = requirement.structural_parameter_positions();
         ordered(positions)?;
         if positions
             .last()
@@ -287,14 +285,6 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
         return Err("bodyless public domain retains predicate facts");
     }
     match &value.requirements {
-        PackageReviewDomainRequirements::Legacy(legacy) => {
-            if let Some(atoms) = legacy {
-                ordered(atoms)?;
-                for atom in atoms {
-                    atom.validate_resolved()?;
-                }
-            }
-        }
         PackageReviewDomainRequirements::Inherited(atoms)
         | PackageReviewDomainRequirements::Alias(atoms) => {
             if matches!(
@@ -590,7 +580,7 @@ mod tests {
             conformance_bounds: vec![],
             parameters: vec![],
             return_type: None,
-            structural_parameter_positions: None,
+            structural_parameter_positions: vec![],
             returned_borrow_origins: vec![],
             parameter_qualification_preconditions: vec![],
             contracts: vec![],
@@ -609,7 +599,7 @@ mod tests {
             propositions: vec![],
             consts: vec![],
             data: vec![],
-            type_aliases: Some(vec![]),
+            type_aliases: vec![],
             mathematical_definitions: vec![],
             domains: vec![],
             operators: vec![],

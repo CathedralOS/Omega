@@ -528,16 +528,23 @@ public machine test_acceptance_row_schema_and_ordering()
         r0
     ];
 
-    // Valid schema 9 succeeds with exact owned_bytes = 3 * 64 + 120 = 312.
-    let ok_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream(9u64, 120u64, @good_rows, 3u64, 16u64, 1024u64);
+    // The current schema succeeds with exact owned_bytes = 3 * 64 + 120 = 312.
+    let ok_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream(
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        120u64,
+        @good_rows,
+        3u64,
+        16u64,
+        1024u64
+    );
     assert_true(ok_res.status == |lab|::TEXT_OK);
     assert_true(ok_res.row_count == 3u64 && ok_res.owned_bytes == 312u64);
 
-    // Superseded schema version 8 rejected.
-    assert_true(|lab|::validate_acceptance_rows_stream(8u64, 120u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_UNSUPPORTED_VERSION);
+    // Superseded schema version 12 rejected.
+    assert_true(|lab|::validate_acceptance_rows_stream(12u64, 120u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_UNSUPPORTED_VERSION);
 
     // Framing pre-check rejects when text_len < row_count * 22.
-    assert_true(|lab|::validate_acceptance_rows_stream(9u64, 40u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|lab|::validate_acceptance_rows_stream(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 40u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
 
     // Retired row kind (>= 9) rejected.
     let retired_rows: [|lab|::AcceptanceStreamRow; 16] = [
@@ -563,7 +570,7 @@ public machine test_acceptance_row_schema_and_ordering()
         r0,
         r0
     ];
-    assert_true(|lab|::validate_acceptance_rows_stream(9u64, 60u64, @retired_rows, 1u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|lab|::validate_acceptance_rows_stream(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 60u64, @retired_rows, 1u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
 
     // Unordered rows rejected.
     let unordered_rows: [|lab|::AcceptanceStreamRow; 16] = [
@@ -584,7 +591,7 @@ public machine test_acceptance_row_schema_and_ordering()
         r0,
         r0
     ];
-    assert_true(|lab|::validate_acceptance_rows_stream(9u64, 100u64, @unordered_rows, 2u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|lab|::validate_acceptance_rows_stream(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 100u64, @unordered_rows, 2u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
 }
 
 public machine test_lock_budget_and_cached_occurrence_writer()

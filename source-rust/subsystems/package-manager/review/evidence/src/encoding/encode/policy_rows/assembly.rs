@@ -26,7 +26,7 @@ pub(super) fn count(policy: &PackagePolicyBaseline) -> Result<usize, PackageRevi
         api.consts.len(),
         api.operators.len(),
         api.data.len(),
-        api.type_aliases.as_deref().map_or(0, <[_]>::len),
+        api.type_aliases.len(),
         api.mathematical_definitions.len(),
         policy.callables.callables.len(),
         policy.terminal_permissions.services.len(),
@@ -155,6 +155,9 @@ pub(super) fn project(
         service_audits,
         component_assumptions,
     } = policy;
+    if *schema_version != crate::encoding::PACKAGE_POLICY_BASELINE_VERSION {
+        return Err(rejected("unsupported package policy baseline version"));
+    }
     builder.push(
         PackagePolicyRowKind::Header,
         false,
@@ -165,7 +168,7 @@ pub(super) fn project(
             encoder.string_field("target", target.identity().as_str())
         },
     )?;
-    declarations::project(builder, public_api, *schema_version)?;
+    declarations::project(builder, public_api)?;
     for service in service_audits {
         builder.push(
             PackagePolicyRowKind::ServiceAudit,
@@ -188,32 +191,23 @@ pub(super) fn project(
                 | PackageReviewCallableSupply::ExternalRealization
         );
         let audit = callable.supply == PackageReviewCallableSupply::ExternalRealization;
-        let schema = callable.minimum_reach_schema().min(*schema_version);
-        builder.push_versioned(
-            (PackagePolicyRowKind::Callable, schema),
+        builder.push(
+            PackagePolicyRowKind::Callable,
             initial,
             audit,
             |encoder| {
                 encode_nominal(encoder, &callable.identity)?;
                 values::identity::encode_target_context(encoder, &callable.target_context)
             },
-            |encoder| callable_policy::encode_callable(encoder, callable, schema),
+            |encoder| callable_policy::encode_callable(encoder, callable),
         )?;
     }
     let PackagePolicyBoundaryApplications {
         demands,
         realizations,
     } = boundary_applications;
-    let provider_schema = if selected_providers.has_application_grants() {
-        crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS
-    } else {
-        crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-    };
-    builder.push_versioned(
-        (
-            PackagePolicyRowKind::SelectedProviderAssociation,
-            provider_schema,
-        ),
+    builder.push(
+        PackagePolicyRowKind::SelectedProviderAssociation,
         false,
         false,
         |_| Ok(()),
@@ -240,16 +234,8 @@ pub(super) fn project(
     components::terminal(builder, terminal_permissions)?;
     components::representation(builder, representation)?;
     for native in native_bindings {
-        let schema = match &native.application {
-            crate::record::PackagePolicyNativeApplication::UnusedGeneric { .. } => {
-                crate::encoding::BASELINE_WITH_UNUSED_GENERIC_IMPORTS
-            }
-            crate::record::PackagePolicyNativeApplication::Concrete(_) => {
-                crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-            }
-        };
-        builder.push_versioned(
-            (PackagePolicyRowKind::NativeBinding, schema),
+        builder.push(
+            PackagePolicyRowKind::NativeBinding,
             true,
             true,
             |encoder| {
@@ -311,11 +297,8 @@ pub(super) fn project(
             ..
         } = dependency
         {
-            builder.push_versioned(
-                (
-                    PackagePolicyRowKind::SemanticDependency,
-                    crate::encoding::BASELINE_WITH_CARRIED_TYPES,
-                ),
+            builder.push(
+                PackagePolicyRowKind::SemanticDependency,
                 false,
                 false,
                 |encoder| baseline::carried_type_key(encoder, nominal),
@@ -334,9 +317,8 @@ pub(super) fn project(
     for (ordinal, request) in restricted_build_requests.iter().enumerate() {
         let ordinal = u64::try_from(ordinal)
             .map_err(|_| rejected("restricted build request ordinal overflows"))?;
-        let schema = super::restricted_request_schema(request).min(*schema_version);
-        builder.push_versioned(
-            (PackagePolicyRowKind::RestrictedBuildRequest, schema),
+        builder.push(
+            PackagePolicyRowKind::RestrictedBuildRequest,
             true,
             true,
             |encoder| {
@@ -345,7 +327,7 @@ pub(super) fn project(
                 encoder.u64(ordinal);
                 Ok(())
             },
-            |encoder| baseline::request(encoder, request, schema),
+            |encoder| baseline::request(encoder, request),
         )?;
     }
     Ok(())

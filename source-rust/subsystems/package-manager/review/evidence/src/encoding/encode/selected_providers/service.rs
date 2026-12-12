@@ -20,9 +20,9 @@ pub(in crate::encoding) fn encode_membership(
         // Bare projections are the established normal-result format. An
         // input begins with its source ordinal before the same projections.
         let input = match membership.subject {
-            service_surface::ServiceMembershipSubject::Input(index) => Some(("input", 4, index)),
+            service_surface::ServiceMembershipSubject::Input(index) => Some(("input", 3, index)),
             service_surface::ServiceMembershipSubject::NormalInput(index) => {
-                Some(("normal_input", 5, index))
+                Some(("normal_input", 4, index))
             }
             service_surface::ServiceMembershipSubject::NormalResult => None,
         };
@@ -36,15 +36,15 @@ pub(in crate::encoding) fn encode_membership(
             }
             match &membership.path[ordinal - prefix] {
                 ServiceMembershipProjection::Field(identity) => {
-                    encoder.tag("field", 1);
+                    encoder.tag("field", 0);
                     encoder.string_field("identity", identity)
                 }
                 ServiceMembershipProjection::Case(identity) => {
-                    encoder.tag("case", 2);
+                    encoder.tag("case", 1);
                     encoder.string_field("identity", identity)
                 }
                 ServiceMembershipProjection::FixedIndex(index) => {
-                    encoder.tag("fixed_index", 3);
+                    encoder.tag("fixed_index", 2);
                     encoder.u64_field("index", *index)
                 }
             }
@@ -140,17 +140,17 @@ pub(in crate::encoding::encode) fn method(
             &method.synchronous_invocations,
             |encoder, entry| match entry {
                 ServiceSynchronousInvocation::Parameter(position) => {
-                    encoder.tag("parameter", 1);
+                    encoder.tag("parameter", 0);
                     encoder.u32_field("position", *position)
                 }
                 ServiceSynchronousInvocation::ProjectedParameter { parameter, path } => {
-                    encoder.tag("projected_parameter", 3);
+                    encoder.tag("projected_parameter", 2);
                     crate::encoding::encode::values::effects::encode_invocation_path(
                         encoder, *parameter, path,
                     )
                 }
                 ServiceSynchronousInvocation::Service(name) => {
-                    encoder.tag("service", 2);
+                    encoder.tag("service", 1);
                     encoder.string_field("name", name)
                 }
             },
@@ -169,7 +169,7 @@ pub(in crate::encoding::encode) fn method(
             encoder.field("subject", |encoder| {
                 match premise.subject {
                     ServiceProgressSubject::Parameter(position) => {
-                        encoder.tag("parameter", 1);
+                        encoder.tag("parameter", 0);
                         encoder.field("position", |encoder| encoder.usize(position))?;
                     }
                 };

@@ -1,6 +1,5 @@
 // Canonical receipt-free external-supply policy encoding, independent of review rows.
 // Enclosing privately constructed baselines validate `validated_value` inputs before encoding.
-// Tag `0` on external bindings carried the retired string-backed import row; recovery rejects it by name and no policy produces it again.
 
 use super::declarations::encode_operator_coordinate;
 use super::identity::encode_nominal;
@@ -8,10 +7,7 @@ use crate::encoding::encode::callable_policy::encode_callable_conformance;
 use crate::encoding::encode::declarations::{encode_conformance_bound, encode_type_identity};
 use crate::encoding::encode::encoder::{Encoder, encode_canonical_component};
 use crate::encoding::encode::public_api::type_parameter;
-use crate::encoding::{
-    EXTERNAL_SUPPLY_POLICY_MAGIC, PACKAGE_EXTERNAL_SUPPLY_POLICY_VERSION,
-    PackageReviewEncodingError,
-};
+use crate::encoding::{EXTERNAL_SUPPLY_POLICY_MAGIC, PackageReviewEncodingError};
 use crate::record::{
     PackagePolicyEvaluatedBindingProducer, PackagePolicyExternalBinding,
     PackagePolicyExternalCallableSignature, PackagePolicyExternalExecutableSupply,
@@ -19,11 +15,7 @@ use crate::record::{
 };
 
 impl PackagePolicyExternalExecutableSupply {
-    encode_canonical_component!(
-        EXTERNAL_SUPPLY_POLICY_MAGIC,
-        PACKAGE_EXTERNAL_SUPPLY_POLICY_VERSION,
-        policy,
-    );
+    encode_canonical_component!(EXTERNAL_SUPPLY_POLICY_MAGIC, policy,);
 }
 
 pub(in crate::encoding::encode) fn policy(
@@ -48,20 +40,20 @@ pub(in crate::encoding::encode) fn validated_value(
     encoder.field("binding", |encoder| {
         match &supply.binding {
             PackagePolicyExternalBinding::Syscall { number } => {
-                encoder.tag("syscall", 1);
+                encoder.tag("syscall", 0);
                 encoder.i64_field("number", *number)?;
             }
-            PackagePolicyExternalBinding::CompilerIntrinsic => encoder.tag("compiler_intrinsic", 2),
+            PackagePolicyExternalBinding::CompilerIntrinsic => encoder.tag("compiler_intrinsic", 1),
             PackagePolicyExternalBinding::VtableSlot { index } => {
-                encoder.tag("vtable_slot", 3);
+                encoder.tag("vtable_slot", 2);
                 encoder.i64_field("index", *index)?;
             }
             PackagePolicyExternalBinding::VtableField { field } => {
-                encoder.tag("vtable_field", 4);
+                encoder.tag("vtable_field", 3);
                 encoder.field("field", |encoder| encoder.string(field))?;
             }
             PackagePolicyExternalBinding::TableFunction { field } => {
-                encoder.tag("table_function", 5);
+                encoder.tag("table_function", 4);
                 encoder.field("field", |encoder| encoder.string(field))?;
             }
             PackagePolicyExternalBinding::NormalizedImport {
@@ -69,7 +61,7 @@ pub(in crate::encoding::encode) fn validated_value(
                 locator,
                 producer,
             } => {
-                encoder.tag("normalized_import", 6);
+                encoder.tag("normalized_import", 5);
                 encoder.field("target", |encoder| encode_target(encoder, target))?;
                 encoder.field("locator", |encoder| encode_locator(encoder, locator))?;
                 encoder.field("producer", |encoder| encode_producer(encoder, producer))?;
@@ -79,7 +71,7 @@ pub(in crate::encoding::encode) fn validated_value(
                 number,
                 producer,
             } => {
-                encoder.tag("normalized_syscall", 7);
+                encoder.tag("normalized_syscall", 6);
                 encoder.field("target", |encoder| encode_target(encoder, target))?;
                 encoder.i64_field("number", *number)?;
                 encoder.field("producer", |encoder| encode_producer(encoder, producer))?;

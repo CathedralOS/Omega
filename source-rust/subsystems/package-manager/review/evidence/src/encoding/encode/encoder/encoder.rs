@@ -9,10 +9,6 @@ mod scalars;
 pub(in crate::encoding) mod text;
 
 pub(crate) struct Encoder<'text> {
-    pub(in crate::encoding) applied_services: bool,
-    pub(in crate::encoding) encoded_applied_service: bool,
-    pub(in crate::encoding) applied_providers: bool,
-    pub(in crate::encoding) encoded_applied_provider: bool,
     output: Vec<u8>,
     text: Option<text::Writer<'text>>,
     membership: Option<&'text mut dyn super::membership::Observer>,
@@ -30,10 +26,6 @@ pub(crate) struct Encoder<'text> {
 impl<'text> Encoder<'text> {
     pub(crate) fn bounded(maximum_bytes: usize) -> Self {
         Self {
-            applied_services: true,
-            encoded_applied_service: false,
-            applied_providers: true,
-            encoded_applied_provider: false,
             output: Vec::new(),
             text: None,
             membership: None,
@@ -60,31 +52,14 @@ impl<'text> Encoder<'text> {
 
     pub(crate) fn policy_bytes<T>(
         magic: &[u8],
-        version: u16,
-        row: &T,
-        policy: impl Fn(&mut Self, &T) -> Result<(), PackageReviewEncodingError>,
-    ) -> Result<Vec<u8>, PackageReviewEncodingError> {
-        Self::versioned_policy_bytes(magic, version, version, row, policy)
-    }
-
-    /// Select the oldest exact format for the contents in the same encoder pass.
-    pub(crate) fn versioned_policy_bytes<T>(
-        magic: &[u8],
-        nominal_version: u16,
-        applied_version: u16,
         row: &T,
         policy: impl Fn(&mut Self, &T) -> Result<(), PackageReviewEncodingError>,
     ) -> Result<Vec<u8>, PackageReviewEncodingError> {
         let mut encoder = Self::policy_bounded(4 * 1024 * 1024);
         encoder.fixed_bytes(magic);
-        encoder.u16(nominal_version);
+        encoder.u16(crate::encoding::PACKAGE_POLICY_BASELINE_VERSION);
         policy(&mut encoder, row)?;
-        let has_applied_service = encoder.encoded_applied_service;
-        let mut bytes = encoder.finish()?;
-        if has_applied_service {
-            bytes[magic.len()..magic.len() + 2].copy_from_slice(&applied_version.to_le_bytes());
-        }
-        Ok(bytes)
+        encoder.finish()
     }
 
     #[cfg(any(test, feature = "full-policy-recovery"))]
@@ -355,11 +330,11 @@ impl FieldPayload for Result<(), PackageReviewEncodingError> {
 }
 
 macro_rules! encode_canonical_component {
-    ($magic:expr, $version:expr, $policy:expr $(,)?) => {
+    ($magic:expr, $policy:expr $(,)?) => {
         pub fn canonical_bytes(
             &self,
         ) -> Result<Vec<u8>, crate::encoding::PackageReviewEncodingError> {
-            crate::encoding::encode::encoder::Encoder::policy_bytes($magic, $version, self, $policy)
+            crate::encoding::encode::encoder::Encoder::policy_bytes($magic, self, $policy)
         }
     };
 }

@@ -7,7 +7,7 @@
 
 public const TAG_COMPARISON_CONTEXT: u64 = 1u64;
 public const VERSION_COMPARISON_CONTEXT: u64 = 4u64;
-public const PACKAGE_POLICY_ROW_VERSION: u64 = 1u64;
+public const PACKAGE_POLICY_ROW_VERSION: u64 = 80u64;
 
 public const TAG_PACKAGE_CHANGE: u64 = 2u64;
 public const VERSION_PACKAGE_CHANGE: u64 = 3u64;

@@ -1,5 +1,4 @@
 // Bounded recovery for external executable supply policies, callable signatures, and foreign locators.
-// External-binding tag `0` carried the retired string-backed import row; recovery rejects it as `RetiredVocabulary` rather than reinterpreting two authored strings as a physical locator.
 
 use super::{
     Error, PackagePolicyRecoveryLimits,
@@ -9,7 +8,7 @@ use super::{
     reader::Reader,
     signatures::conformance_bound,
 };
-use crate::encoding::{EXTERNAL_SUPPLY_POLICY_MAGIC, PACKAGE_EXTERNAL_SUPPLY_POLICY_VERSION};
+use crate::encoding::EXTERNAL_SUPPLY_POLICY_MAGIC;
 use crate::record::{
     PackagePolicyEvaluatedBindingProducer, PackagePolicyExternalBinding,
     PackagePolicyExternalCallableSignature, PackagePolicyExternalExecutableSupply,
@@ -18,11 +17,7 @@ use crate::record::{
 };
 
 impl PackagePolicyExternalExecutableSupply {
-    super::recover_canonical_component!(
-        EXTERNAL_SUPPLY_POLICY_MAGIC,
-        PACKAGE_EXTERNAL_SUPPLY_POLICY_VERSION,
-        policy,
-    );
+    super::recover_canonical_component!(EXTERNAL_SUPPLY_POLICY_MAGIC, policy,);
 }
 
 pub(in crate::encoding::recovery) fn policy(
@@ -76,26 +71,25 @@ pub(in crate::encoding::recovery) fn binding(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyExternalBinding, Error> {
     Ok(super::tag!(reader => {
-        0 => return Err(Error::RetiredVocabulary),
-        1 => PackagePolicyExternalBinding::Syscall {
+        0 => PackagePolicyExternalBinding::Syscall {
             number: reader.i64()?,
         },
-        2 => PackagePolicyExternalBinding::CompilerIntrinsic,
-        3 => PackagePolicyExternalBinding::VtableSlot {
+        1 => PackagePolicyExternalBinding::CompilerIntrinsic,
+        2 => PackagePolicyExternalBinding::VtableSlot {
             index: reader.i64()?,
         },
-        4 => PackagePolicyExternalBinding::VtableField {
+        3 => PackagePolicyExternalBinding::VtableField {
             field: reader.string()?,
         },
-        5 => PackagePolicyExternalBinding::TableFunction {
+        4 => PackagePolicyExternalBinding::TableFunction {
             field: reader.string()?,
         },
-        6 => PackagePolicyExternalBinding::NormalizedImport {
+        5 => PackagePolicyExternalBinding::NormalizedImport {
             target: target(reader)?,
             locator: locator(reader)?,
             producer: producer(reader)?,
         },
-        7 => PackagePolicyExternalBinding::NormalizedSyscall {
+        6 => PackagePolicyExternalBinding::NormalizedSyscall {
             target: target(reader)?,
             number: reader.i64()?,
             producer: producer(reader)?,
@@ -203,8 +197,9 @@ mod codec_tests {
 
             let mut old_version = bytes;
             let offset = EXTERNAL_SUPPLY_POLICY_MAGIC.len();
-            old_version[offset..offset + 2]
-                .copy_from_slice(&(PACKAGE_EXTERNAL_SUPPLY_POLICY_VERSION - 1).to_le_bytes());
+            old_version[offset..offset + 2].copy_from_slice(
+                &(crate::encoding::PACKAGE_POLICY_BASELINE_VERSION - 1).to_le_bytes(),
+            );
             assert!(matches!(
                 PackagePolicyExternalExecutableSupply::recover_canonical(
                     &old_version,

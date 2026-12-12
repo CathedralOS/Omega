@@ -4,8 +4,7 @@ use super::super::{
     callable_policy::{crash_route, termination},
     declarations::{
         encode_conformance_bound, encode_data_member, encode_data_properties,
-        encode_domain_alias_atom, encode_domain_establishment_route, encode_trait_parent,
-        encode_type_identity,
+        encode_domain_establishment_route, encode_trait_parent, encode_type_identity,
     },
     values::{
         contracts::{encode_callable_contract, encode_contract_fact},
@@ -77,7 +76,6 @@ pub(in crate::encoding::encode) fn type_alias(
 pub(in crate::encoding::encode) fn trait_shape(
     encoder: &mut Encoder,
     shape: &PackagePolicyTraitShape,
-    baseline_schema: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field_by("identity", &shape.identity, encode_nominal)?;
     encoder.boolean_field("is_boundary", shape.is_boundary)?;
@@ -119,34 +117,24 @@ pub(in crate::encoding::encode) fn trait_shape(
                 requirement.return_type.as_ref(),
                 lifetimes
             );
-            let positions = requirement.structural_parameter_positions();
-            if positions.is_some()
-                != (baseline_schema >= crate::encoding::BASELINE_WITH_STRUCTURAL_PARAMETERS)
-            {
-                return Err(PackageReviewEncodingError::new(
-                    "public requirement structural parameters disagree with its policy version",
-                ));
-            }
-            if let Some(positions) = positions {
-                encoder.sequence_field(
-                    "structural_parameter_positions",
-                    positions,
-                    |encoder, position| {
-                        encoder.u32(*position);
-                        Ok(())
-                    },
-                )?;
-            }
+            encoder.sequence_field(
+                "structural_parameter_positions",
+                requirement.structural_parameter_positions(),
+                |encoder, position| {
+                    encoder.u32(*position);
+                    Ok(())
+                },
+            )?;
             encode_callable_behavior_tail!(encoder, requirement, optional)?;
             encoder.u64_field(
                 "admitted_same_stack_bytes",
                 requirement.admitted_same_stack_bytes,
             )?;
-            encoder.field("returned_borrow_origins", |encoder| {
-                encoder.sequence(&requirement.returned_borrow_origins, |encoder, origin| {
-                    encode_returned_borrow_origin(encoder, origin, baseline_schema)
-                })
-            })?;
+            encoder.sequence_field(
+                "returned_borrow_origins",
+                &requirement.returned_borrow_origins,
+                encode_returned_borrow_origin,
+            )?;
             encoder.field("parameter_qualification_preconditions", |encoder| {
                 encoder.sequence(
                     &requirement.parameter_qualification_preconditions,
@@ -171,26 +159,20 @@ pub(in crate::encoding::encode) fn trait_shape(
 fn encode_returned_borrow_origin(
     encoder: &mut Encoder,
     origin: &crate::record::PackageReviewReturnedBorrowOrigin,
-    version: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     use crate::record::PackageReviewBorrowOrigin;
     use terminal_psi::{BoundaryLifetimeDependency, StructuralAccess};
     match &origin.origin {
         PackageReviewBorrowOrigin::Parameter { index } => {
-            encoder.tag_field("origin", "parameter", 1)?;
+            encoder.tag_field("origin", "parameter", 0)?;
             encoder.u32_field("parameter_index", *index)
         }
         PackageReviewBorrowOrigin::Invocation { carrier } => {
-            encoder.tag_field("origin", "invocation", 2)?;
+            encoder.tag_field("origin", "invocation", 1)?;
             encoder.field_by("carrier", carrier, encode_type_identity)
         }
         PackageReviewBorrowOrigin::Projected(group) => {
-            if version < crate::encoding::BASELINE_WITH_PROJECTED_BORROWS {
-                return Err(PackageReviewEncodingError::new(
-                    "projected returned borrow requires a newer policy version",
-                ));
-            }
-            encoder.tag_field("origin", "projected", 3)?;
+            encoder.tag_field("origin", "projected", 2)?;
             encoder.sequence_field("inputs", &group.inputs, |encoder, input| {
                 let (index, access) = match input {
                     BoundaryLifetimeDependency::Referent {
@@ -279,7 +261,6 @@ pub(in crate::encoding) fn conformance_shape(
 pub(in crate::encoding::encode) fn domain_shape(
     encoder: &mut Encoder,
     shape: &PackagePolicyDomainShape,
-    version: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field_by("identity", &shape.identity, encode_nominal)?;
     encoder.sequence_field("type_parameters", &shape.type_parameters, type_parameter)?;
@@ -297,27 +278,20 @@ pub(in crate::encoding::encode) fn domain_shape(
     encoder.field("predicate_facts", |encoder| {
         encoder.sequence(&shape.predicate_facts, encode_contract_fact)
     })?;
-    let requirements = shape
-        .requirements_for_version(version)
-        .map_err(PackageReviewEncodingError::new)?;
-    match requirements {
-        PackageReviewDomainRequirements::Legacy(declarations) => {
-            encoder.field("alias_expansion", |encoder| {
-                encoder.option(declarations.as_deref(), |encoder, atoms| {
-                    encoder.sequence_field("atoms", atoms, encode_domain_alias_atom)
-                })
-            })?;
-        }
+    match &shape.requirements {
         PackageReviewDomainRequirements::Inherited(atoms)
         | PackageReviewDomainRequirements::Alias(atoms) => {
             encoder.field("domain_requirements", |encoder| {
-                if matches!(requirements, PackageReviewDomainRequirements::Alias(_)) {
-                    encoder.tag("alias", 3);
+                if matches!(
+                    shape.requirements,
+                    PackageReviewDomainRequirements::Alias(_)
+                ) {
+                    encoder.tag("alias", 2);
                 } else if atoms.is_empty() {
                     encoder.tag("none", 0);
                     return Ok(());
                 } else {
-                    encoder.tag("inherited", 2);
+                    encoder.tag("inherited", 1);
                 }
                 encoder.sequence_field("atoms", atoms, |encoder, atom| {
                     encoder.field_by("declaration", &atom.declaration, encode_nominal)?;
@@ -325,10 +299,7 @@ pub(in crate::encoding::encode) fn domain_shape(
                         encoder.sequence(&atom.arguments, Encoder::static_argument)
                     })?;
                     encode_domain_issuance(encoder, atom.issuance.as_deref())?;
-                    if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
-                        encode_domain_access_plan(encoder, atom.access_plan.as_ref())?;
-                    }
-                    Ok(())
+                    encode_domain_access_plan(encoder, atom.access_plan.as_ref())
                 })
             })?;
         }
@@ -359,13 +330,8 @@ pub(in crate::encoding::encode) fn domain_shape(
         })
     })?;
     encode_domain_issuance(encoder, shape.issuance.as_deref())?;
-    if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
-        encode_domain_access_plan(encoder, shape.access_plan.as_ref())?;
-    }
-    if version >= crate::encoding::BASELINE_WITH_DOMAIN_USES {
-        encode_domain_uses(encoder, &shape.uses)?;
-    }
-    Ok(())
+    encode_domain_access_plan(encoder, shape.access_plan.as_ref())?;
+    encode_domain_uses(encoder, &shape.uses)
 }
 
 pub(in crate::encoding::encode) fn domain_issuance_row(
@@ -375,7 +341,6 @@ pub(in crate::encoding::encode) fn domain_issuance_row(
     encoder.field_by("domain", &shape.identity, encode_nominal)?;
     encode_domain_issuance(encoder, shape.issuance.as_deref())?;
     let restricted_atoms: Vec<_> = match &shape.requirements {
-        PackageReviewDomainRequirements::Legacy(_) => Vec::new(),
         PackageReviewDomainRequirements::Inherited(atoms)
         | PackageReviewDomainRequirements::Alias(atoms) => atoms
             .iter()

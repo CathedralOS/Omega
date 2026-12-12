@@ -39,10 +39,6 @@ pub(crate) fn encode_callable_contract(
             encoder.field("binding", |encoder| encoder.string(binding))
         })
     })?;
-    // Reserve the absent lane marker so existing fact-only reviews keep their bytes.
-    encoder.field("evidence_lane_position", |encoder| {
-        encoder.option::<u32>(None, |_, _| unreachable!())
-    })?;
     encoder.field_by("fact", &contract.fact, encode_contract_fact)
 }
 
@@ -107,7 +103,7 @@ pub(crate) fn encode_proposition_application(
                         encoder.field_by("identity", identity, encode_type_identity)?;
                     }
                     PackageReviewPropositionBinderValue::Machine(identity) => {
-                        encoder.tag("machine", 4);
+                        encoder.tag("machine", 3);
                         encoder.field("identity", |encoder| encode_nominal(encoder, identity))?;
                     }
                     PackageReviewPropositionBinderValue::GenericBinder(position) => {
@@ -126,11 +122,5 @@ pub(crate) fn encode_proposition_application(
     })?;
     encoder.field("arguments", |encoder| {
         encoder.sequence(&application.arguments, encode_contract_expression)
-    })?;
-    encoder.field("evidence", |encoder| {
-        // Preserve the fact-only wire tag; witness-bearing applications are retired.
-        encoder.tag("fact_only", 0);
-        Ok(())
-    })?;
-    Ok(())
+    })
 }
