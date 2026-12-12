@@ -222,16 +222,13 @@ impl SourceSyntax {
             });
             units.push(Some(entry.unit));
         }
-        let parsed = super::SourceInput(loaded.into_iter().collect()).append_reusing_arcs_eager(
-            &mut self.trees,
-            timings,
-            units,
-        )?;
+        let mut parsed = super::SourceInput(loaded.into_iter().collect())
+            .append_reusing_arcs_eager(&mut self.trees, timings, units)?;
         let relocated: Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)> = parsed
             .sources
-            .span_or_empty(parsed.batch)
-            .iter()
-            .map(|unit| (unit.source_id, unit.root_items.clone()))
+            .span_mut_or_empty(parsed.batch)
+            .iter_mut()
+            .map(|unit| (unit.source_id, std::mem::take(&mut unit.root_items)))
             .collect();
         for (source_id, handles) in &relocated {
             if let Some(file) = self.files.iter_mut().find(|file| file.id == *source_id) {
@@ -285,7 +282,7 @@ impl SourceSyntax {
         &mut self,
         files: &crate::source_inputs::SourceMap,
     ) -> Result<Vec<(SourceId, SourceItems)>, Vec<Diagnostic>> {
-        let mut seen = Vec::with_capacity(self.files.len());
+        let mut seen: Vec<usize> = Vec::with_capacity(self.files.len());
         let mut items = Vec::with_capacity(self.files.len());
         for unit in self.files.drain(..) {
             let selected = files.get(unit.id).filter(|file| {
@@ -295,12 +292,26 @@ impl SourceSyntax {
                     && file.dependency_scope == unit.scope
                     && Some(file.origin) == unit.origin
             });
-            let inserted = match seen.binary_search(&unit.id.0) {
-                Ok(_) => false,
-                Err(index) => {
-                    seen.insert(index, unit.id.0);
-                    true
+            let inserted = if let Some(&last) = seen.last() {
+                match last.cmp(&unit.id.0) {
+                    std::cmp::Ordering::Less => {
+                        seen.push(unit.id.0);
+                        true
+                    }
+                    std::cmp::Ordering::Equal => false,
+                    std::cmp::Ordering::Greater => {
+                        match seen[..seen.len() - 1].binary_search(&unit.id.0) {
+                            Ok(_) => false,
+                            Err(index) => {
+                                seen.insert(index, unit.id.0);
+                                true
+                            }
+                        }
+                    }
                 }
+            } else {
+                seen.push(unit.id.0);
+                true
             };
             if selected.is_none() || !inserted {
                 return Err(vec![
@@ -336,6 +347,9 @@ impl SourceSyntax {
         files: &crate::source_inputs::SourceMap,
         items: &mut [(SourceId, SourceItems)],
     ) -> Result<(), Vec<Diagnostic>> {
+        if items.len() <= 1 {
+            return Ok(());
+        }
         let mut keyed = Vec::with_capacity(items.len());
         for (position, (id, _)) in items.iter().enumerate() {
             let file = files.get(*id).ok_or_else(|| {
@@ -348,7 +362,10 @@ impl SourceSyntax {
             // is ordered by its path, which also separates two packages'
             // files of one name when neither package has an identity.
             let name = file.logical_filename().unwrap_or_default();
-            keyed.push((file.package_identity, name, file.path.clone(), position));
+            keyed.push((file.package_identity, name, file.path.as_path(), position));
+        }
+        if keyed.is_sorted() {
+            return Ok(());
         }
         keyed.sort_unstable();
         if keyed
@@ -360,7 +377,7 @@ impl SourceSyntax {
         }
         let mut sorted: Vec<_> = keyed
             .iter()
-            .map(|(_, _, _, position)| items[*position].clone())
+            .map(|(_, _, _, position)| std::mem::take(&mut items[*position]))
             .collect();
         self.canonicalize_tree_roots(files, &sorted)?;
         items.swap_with_slice(&mut sorted);
@@ -379,49 +396,63 @@ impl SourceSyntax {
             .enumerate()
             .map(|(rank, (id, _))| (id.0, rank))
             .collect();
-        ranks.sort_unstable();
+        if ranks.len() > 1 && !ranks.is_sorted() {
+            ranks.sort_unstable();
+        }
         let rank_of = |source: SourceId| {
             ranks
                 .binary_search_by_key(&source.0, |(id, _)| *id)
                 .map_or(usize::MAX, |found| ranks[found].1)
         };
 
+        let mut deferred_ids: Vec<usize> = self.deferred.iter().map(|unit| unit.id.0).collect();
+        if deferred_ids.len() > 1 && !deferred_ids.is_sorted() {
+            deferred_ids.sort_unstable();
+        }
         // Each root item's file rank, looked up by its handle. An item no
         // parsed file lists keeps its place after the files' items.
         // Skip deferred units whose handles belong to their standalone syntax trees.
         let mut item_ranks: Vec<((u32, u32), usize)> = sorted
             .iter()
             .enumerate()
-            .filter(|(_, (id, _))| self.deferred_unit(*id).is_none())
+            .filter(|(_, (id, _))| deferred_ids.binary_search(&id.0).is_err())
             .flat_map(|(rank, (_, file))| {
                 file.handles
                     .iter()
                     .map(move |handle| ((handle.generation(), handle.arena_index()), rank))
             })
             .collect();
-        item_ranks.sort_unstable();
+        if item_ranks.len() > 1 && !item_ranks.is_sorted() {
+            item_ranks.sort_unstable();
+        }
         let roots = &mut self.trees.roots;
-        roots.items.sort_by_cached_key(|handle| {
-            item_ranks
-                .binary_search_by_key(&(handle.generation(), handle.arena_index()), |row| row.0)
-                .map_or(usize::MAX, |found| item_ranks[found].1)
-        });
-        let tables = &self.trees.tables;
-        roots.mathematical_definitions.sort_by_cached_key(|handle| {
-            rank_of(
-                tables
-                    .items
-                    .mathematical_definition(*handle)
-                    .name
-                    .source_span()
-                    .source_id,
-            )
-        });
-        roots
-            .constant_extent_probes
-            .sort_by_cached_key(|(expression, _)| {
-                rank_of(tables.expressions.source_span(*expression).source_id)
+        if roots.items.len() > 1 {
+            roots.items.sort_by_cached_key(|handle| {
+                item_ranks
+                    .binary_search_by_key(&(handle.generation(), handle.arena_index()), |row| row.0)
+                    .map_or(usize::MAX, |found| item_ranks[found].1)
             });
+        }
+        let tables = &self.trees.tables;
+        if roots.mathematical_definitions.len() > 1 {
+            roots.mathematical_definitions.sort_by_cached_key(|handle| {
+                rank_of(
+                    tables
+                        .items
+                        .mathematical_definition(*handle)
+                        .name
+                        .source_span()
+                        .source_id,
+                )
+            });
+        }
+        if roots.constant_extent_probes.len() > 1 {
+            roots
+                .constant_extent_probes
+                .sort_by_cached_key(|(expression, _)| {
+                    rank_of(tables.expressions.source_span(*expression).source_id)
+                });
+        }
         Ok(())
     }
 
@@ -564,6 +595,55 @@ pub struct ParsedSourceBatch {
     pub sources: Arena<ParsedSourceSummary>,
     pub batch: HandleSpan<ParsedSourceSummary>,
 }
+fn format_import_path(
+    syntax: &SyntaxTrees,
+    components: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+) -> String {
+    let members = syntax.items.identifier_path_members(components);
+    let total_len: usize = members
+        .iter()
+        .map(|name| name.as_str(syntax).len())
+        .sum::<usize>()
+        + members.len().saturating_sub(1)
+        + 4;
+    let mut path = String::with_capacity(total_len);
+    for (member_index, name) in members.iter().enumerate() {
+        if member_index > 0 {
+            path.push('/');
+        }
+        path.push_str(name.as_str(syntax));
+    }
+    path.push_str(".omg");
+    path
+}
+
+fn project_imports(
+    unit_root_items: &[syntax_trees::item::ItemHandle],
+    import_root_range: &std::ops::Range<usize>,
+    syntax: &SyntaxTrees,
+) -> Vec<SourceImport> {
+    unit_root_items[import_root_range.clone()]
+        .iter()
+        .enumerate()
+        .filter_map(|(offset, handle)| match syntax.root_item(*handle) {
+            Item::Use(import) => Some(SourceImport {
+                ordinal: import_root_range.start + offset,
+                span: import.span.span,
+                target: SourceImportTarget {
+                    root: import
+                        .root
+                        .as_ref()
+                        .map(|name| name.as_str(syntax).to_owned()),
+                    path: format_import_path(syntax, import.components),
+                    alias: import.alias.as_str(syntax).to_owned(),
+                },
+                qualifiers: import.qualifiers.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 impl ParsedSourceSummary {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn project_unit(
@@ -576,36 +656,7 @@ impl ParsedSourceSummary {
         import_root_range: &std::ops::Range<usize>,
         syntax: &SyntaxTrees,
     ) -> Self {
-        let imports = unit_root_items[import_root_range.clone()]
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, handle)| match syntax.root_item(*handle) {
-                Item::Use(import) => {
-                    let mut path = syntax
-                        .items
-                        .identifier_path_members(import.components)
-                        .iter()
-                        .map(|name| name.as_str(syntax))
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    path.push_str(".omg");
-                    Some(SourceImport {
-                        ordinal: import_root_range.start + offset,
-                        span: import.span.span,
-                        target: SourceImportTarget {
-                            root: import
-                                .root
-                                .as_ref()
-                                .map(|name| name.as_str(syntax).to_owned()),
-                            path,
-                            alias: import.alias.as_str(syntax).to_owned(),
-                        },
-                        qualifiers: import.qualifiers.clone(),
-                    })
-                }
-                _ => None,
-            })
-            .collect();
+        let imports = project_imports(unit_root_items, import_root_range, syntax);
         let mut root_items = SourceItems {
             handles: unit_root_items.to_vec(),
             ..Default::default()
@@ -760,36 +811,7 @@ impl RetainedSourceParse {
         }
         let unit = self.parsed_unit().ok()?;
         let syntax = &unit.syntax;
-        let imports = unit.root_items[unit.import_root_range.clone()]
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, handle)| match syntax.root_item(*handle) {
-                Item::Use(import) => {
-                    let mut path = syntax
-                        .items
-                        .identifier_path_members(import.components)
-                        .iter()
-                        .map(|name| name.as_str(syntax))
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    path.push_str(".omg");
-                    Some(SourceImport {
-                        ordinal: unit.import_root_range.start + offset,
-                        span: import.span.span,
-                        target: SourceImportTarget {
-                            root: import
-                                .root
-                                .as_ref()
-                                .map(|name| name.as_str(syntax).to_owned()),
-                            path,
-                            alias: import.alias.as_str(syntax).to_owned(),
-                        },
-                        qualifiers: import.qualifiers.clone(),
-                    })
-                }
-                _ => None,
-            })
-            .collect();
+        let imports = project_imports(&unit.root_items, &unit.import_root_range, syntax);
         let mut build_machines = Vec::new();
         let mut build_data = false;
         let mut free_machines = Vec::new();

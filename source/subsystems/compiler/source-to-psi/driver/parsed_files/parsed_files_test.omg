@@ -1,0 +1,85 @@
+use parsed_files.omg as files_mod;
+
+public trait CompilerDriverParsedFilesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_import_qualifier_scope_classification()
+    satisfies CompilerDriverParsedFilesTests::run
+    crashes? Trap
+{
+    let desc_in_body: [|files_mod|::FileQualifierSummary; 1] = [|files_mod|::FileQualifierSummary { role: |files_mod|::QUALIFIER_ROLE_DESCRIPTION, in_machine_body: true }];
+    let code_outside_body: [|files_mod|::FileQualifierSummary; 1] = [|files_mod|::FileQualifierSummary { role: |files_mod|::QUALIFIER_ROLE_CODE, in_machine_body: false }];
+
+    // Local (no root) description does not import into Build, but root-qualified does
+    require_true(!|files_mod|::import_requires_build_binding(desc_in_body[0u64..1u64]));
+    require_true(!|files_mod|::import_used_in_scope(false, desc_in_body[0u64..1u64], |files_mod|::SCOPE_BUILD));
+    require_true(|files_mod|::import_used_in_scope(true, desc_in_body[0u64..1u64], |files_mod|::SCOPE_BUILD));
+    require_true(|files_mod|::import_used_in_scope(false, desc_in_body[0u64..1u64], |files_mod|::SCOPE_PRODUCT));
+    require_true(!|files_mod|::import_used_in_declaration_query(false, desc_in_body[0u64..1u64], |files_mod|::SCOPE_PRODUCT));
+
+    require_true(|files_mod|::import_requires_build_binding(code_outside_body[0u64..1u64]));
+    require_true(|files_mod|::import_used_in_declaration_query(false, code_outside_body[0u64..1u64], |files_mod|::SCOPE_PRODUCT));
+}
+
+public machine test_take_selected_files_and_canonical_order()
+    satisfies CompilerDriverParsedFilesTests::run
+    crashes? Trap
+{
+    let files: [|files_mod|::ParsedFileOccurrence; 3] = [
+        |files_mod|::ParsedFileOccurrence {
+            source_id: 10u64,
+            matches_selected_metadata: true,
+            has_package_identity: true,
+            package_identity_id: 2u64,
+            logical_name_id: 50u64,
+            path_id: 500u64
+        },
+        |files_mod|::ParsedFileOccurrence {
+            source_id: 20u64,
+            matches_selected_metadata: true,
+            has_package_identity: false,
+            package_identity_id: 0u64,
+            logical_name_id: 10u64,
+            path_id: 100u64
+        },
+        |files_mod|::ParsedFileOccurrence {
+            source_id: 30u64,
+            matches_selected_metadata: true,
+            has_package_identity: true,
+            package_identity_id: 1u64,
+            logical_name_id: 60u64,
+            path_id: 600u64
+        }
+    ];
+    mutable order: |files_mod|::CanonicalFileOrder;
+    let status: u8 = |files_mod|::take_and_canonicalize_selected_files(files[0u64..3u64], 3u64, @mutable order);
+    require_true(status == |files_mod|::TAKE_SELECTED_OK && order.count == 3u64);
+    // None package (20) < pkg 1 (30) < pkg 2 (10)
+    require_true(order.ordered_source_ids[0u64] == 20u64);
+    require_true(order.ordered_source_ids[1u64] == 30u64);
+    require_true(order.ordered_source_ids[2u64] == 10u64);
+
+    // Missing selected source count refuses
+    require_true(|files_mod|::take_and_canonicalize_selected_files(files[0u64..3u64], 4u64, @mutable order) == |files_mod|::TAKE_SELECTED_MISSING_SOURCE);
+
+    // Duplicate source_id refuses
+    let dup_files: [|files_mod|::ParsedFileOccurrence; 2] = [files[0u64], files[0u64]];
+    require_true(|files_mod|::take_and_canonicalize_selected_files(dup_files[0u64..2u64], 2u64, @mutable order) == |files_mod|::TAKE_SELECTED_MISMATCH_OR_DUPLICATE);
+}
