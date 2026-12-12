@@ -303,12 +303,16 @@ pub fn validate_parent_memberships(
             });
         }
     }
-    if actual.len() > 1 {
-        actual.sort();
+    if actual.len() > 1 && !actual.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !actual.is_sorted() {
+            actual.sort();
+        }
         actual.dedup();
     }
-    if expected.len() > 1 {
-        expected.sort();
+    if expected.len() > 1 && !expected.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !expected.is_sorted() {
+            expected.sort();
+        }
         expected.dedup();
     }
     if actual != expected {
@@ -502,10 +506,10 @@ pub fn validate_memberships(
             }
         }
     }
-    if whole.len() > 1 {
+    if whole.len() > 1 && !whole.is_sorted() {
         whole.sort();
     }
-    if projected.len() > 1 {
+    if projected.len() > 1 && !projected.is_sorted() {
         projected.sort();
     }
     if whole != result.qualifications || projected != result.projected_qualifications {

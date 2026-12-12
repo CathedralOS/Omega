@@ -125,3 +125,42 @@ public machine test_arrivals_and_nominal_retirement()
     assert_true(!|ar|::normal_return_retires_frontier(6u64, 2u64, 6u64));
     assert_true(!|ar|::normal_return_retires_frontier(6u64, 0u64, 2u64));
 }
+
+public machine test_producer_index_and_sorted_frontier_retention()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+{
+    let producer_entries: [|fp|::ProducerOperationEntry; 4] = [
+        |fp|::ProducerOperationEntry { operation_id: 10u64, block_id: 1u64, ordinal: 0u64 },
+        |fp|::ProducerOperationEntry { operation_id: 25u64, block_id: 1u64, ordinal: 3u64 },
+        |fp|::ProducerOperationEntry { operation_id: 40u64, block_id: 2u64, ordinal: 1u64 },
+        |fp|::ProducerOperationEntry { operation_id: 99u64, block_id: 3u64, ordinal: 2u64 }
+    ];
+    let hit_mid: |fp|::ProducerLookupResult = |fp|::find_producer_operation(@producer_entries[..], 4u64, 40u64);
+    assert_true(hit_mid.found && hit_mid.entry_index == 2u64 && hit_mid.block_id == 2u64 && hit_mid.ordinal == 1u64);
+    let hit_first: |fp|::ProducerLookupResult = |fp|::find_producer_operation(@producer_entries[..], 4u64, 10u64);
+    assert_true(hit_first.found && hit_first.entry_index == 0u64);
+    let miss_between: |fp|::ProducerLookupResult = |fp|::find_producer_operation(@producer_entries[..], 4u64, 30u64);
+    assert_true(!miss_between.found && miss_between.entry_index == 2u64);
+
+    let empty_claim: |fp|::FrontierClaimEntry = |fp|::FrontierClaimEntry { claim_id: 0u64, place_id: 0u64, path_tag: 0u64 };
+    mutable frontier: [|fp|::FrontierClaimEntry; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
+    let c20: |fp|::FrontierClaimEntry = |fp|::FrontierClaimEntry { claim_id: 20u64, place_id: 2u64, path_tag: 7u64 };
+    let c10: |fp|::FrontierClaimEntry = |fp|::FrontierClaimEntry { claim_id: 10u64, place_id: 1u64, path_tag: 5u64 };
+    let c30: |fp|::FrontierClaimEntry = |fp|::FrontierClaimEntry { claim_id: 30u64, place_id: 3u64, path_tag: 9u64 };
+    let c20_conflict: |fp|::FrontierClaimEntry = |fp|::FrontierClaimEntry { claim_id: 20u64, place_id: 99u64, path_tag: 7u64 };
+
+    let o1: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], 0u64, c20);
+    assert_true(o1.status == |fp|::RETAIN_STATUS_OK && o1.frontier_count == 1u64 && o1.entry_index == 0u64);
+    let o2: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], o1.frontier_count, c10);
+    assert_true(o2.status == |fp|::RETAIN_STATUS_OK && o2.frontier_count == 2u64 && o2.entry_index == 0u64);
+    let o3: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], o2.frontier_count, c30);
+    assert_true(o3.status == |fp|::RETAIN_STATUS_OK && o3.frontier_count == 3u64 && o3.entry_index == 2u64);
+    // Identical duplicate succeeds without growing frontier
+    let o4: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], o3.frontier_count, c20);
+    assert_true(o4.status == |fp|::RETAIN_STATUS_OK && o4.frontier_count == 3u64 && o4.entry_index == 1u64);
+    // Conflicting storage for same claim_id is refused
+    let o5: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], o4.frontier_count, c20_conflict);
+    assert_true(o5.status == |fp|::RETAIN_STATUS_AMBIGUOUS_STORAGE && o5.frontier_count == 3u64);
+    assert_true(frontier[0u64].claim_id == 10u64 && frontier[1u64].claim_id == 20u64 && frontier[2u64].claim_id == 30u64);
+}

@@ -83,18 +83,31 @@ fn retain_claim(
     frontier: &mut Vec<ClaimLocation>,
     claim: ClaimLocation,
 ) -> Result<(), &'static str> {
-    if let Some(previous) = frontier
-        .iter()
-        .find(|previous| previous.identity == claim.identity)
-    {
-        if previous != &claim {
-            return Err("nominal retirement claim has ambiguous current storage");
+    if let Some(last_claim) = frontier.last() {
+        match last_claim.identity.cmp(&claim.identity) {
+            std::cmp::Ordering::Less => {
+                frontier.push(claim);
+                return Ok(());
+            }
+            std::cmp::Ordering::Equal => {
+                if *last_claim != claim {
+                    return Err("nominal retirement claim has ambiguous current storage");
+                }
+                return Ok(());
+            }
+            std::cmp::Ordering::Greater => {}
         }
     } else {
         frontier.push(claim);
-        if frontier.len() > 1 {
-            frontier.sort_unstable_by_key(|claim| claim.identity);
+        return Ok(());
+    }
+    match frontier.binary_search_by_key(&claim.identity, |existing| existing.identity) {
+        Ok(existing_index) => {
+            if frontier[existing_index] != claim {
+                return Err("nominal retirement claim has ambiguous current storage");
+            }
         }
+        Err(insert_index) => frontier.insert(insert_index, claim),
     }
     Ok(())
 }
@@ -448,7 +461,7 @@ fn entry_claim_is_retired(
         let mut normal = false;
         while let Some((block, mut frontier)) = pending.pop() {
             traversal.visit()?;
-            if frontier.len() > 1 {
+            if frontier.len() > 1 && !frontier.is_sorted_by_key(|claim| claim.identity) {
                 frontier.sort_unstable_by_key(|claim| claim.identity);
             }
             if let Some((_, previous)) = entered.iter().find(|(candidate, _)| *candidate == block) {
