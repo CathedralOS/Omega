@@ -55,15 +55,17 @@ pub(crate) fn finite_reach(
         if row.0 as usize > typed.service_reach_rows.len() {
             return Err(foreign(context, "callable has a stale service ceiling row"));
         }
-        if active.contains(&row) {
-            return Err(foreign(
-                context,
-                "callable has a cyclic service ceiling row",
-            ));
-        }
-        active.push(row);
         match typed.service_reach_rows.abstract_bound(row) {
-            Some(bound) => row = bound,
+            Some(bound) => {
+                if active.contains(&row) {
+                    return Err(foreign(
+                        context,
+                        "callable has a cyclic service ceiling row",
+                    ));
+                }
+                active.push(row);
+                row = bound;
+            }
             None => return service_closure(typed, context, typed.service_reach_rows.services(row)),
         }
     }
@@ -75,7 +77,10 @@ pub(in crate::read) fn invocations(
     authored: arena::RootRows<'_, AuthoredInvocation>,
     parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
 ) -> Checked<Vec<Invocation>> {
-    let mut targets = Vec::new();
+    if authored.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut targets = Vec::with_capacity(authored.len());
     for invocation in authored {
         let target = match invocation.target {
             AuthoredInvocationTarget::Parameter { ordinal, symbol }
@@ -157,8 +162,10 @@ pub(in crate::read) fn invocations(
         };
         targets.push(target);
     }
-    targets.sort();
-    targets.dedup();
+    if targets.len() > 1 {
+        targets.sort();
+        targets.dedup();
+    }
     Ok(targets)
 }
 
@@ -204,6 +211,9 @@ pub(crate) fn static_callback_boolean_bounds(
                     match cause {
                         crate::source_state::signature::CrashCause::Trap => authored_trap = true,
                         crate::source_state::signature::CrashCause::Abort => authored_abort = true,
+                    }
+                    if authored_trap && authored_abort {
+                        break;
                     }
                 }
             }

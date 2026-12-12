@@ -13,13 +13,24 @@ pub(super) fn record_roster_coverage(
     roster: &[crate::source_state::expression::TableMatchField],
     waives_rest: bool,
 ) -> Checked<()> {
+    if fields.is_empty() && roster.is_empty() {
+        return Ok(());
+    }
     let mut declared = fields.to_vec();
-    declared.sort_unstable_by_key(|field| (field.generation(), field.arena_index()));
-    if declared.windows(2).any(|fields| fields[0] == fields[1]) {
-        return Err(foreign(
-            id,
-            "record pattern over ambiguous field declarations",
-        ));
+    if declared.len() > 1 {
+        declared.sort_unstable_by_key(|field| (field.generation(), field.arena_index()));
+        if declared.windows(2).any(|fields| fields[0] == fields[1]) {
+            return Err(foreign(
+                id,
+                "record pattern over ambiguous field declarations",
+            ));
+        }
+    }
+    if roster.is_empty() {
+        if !waives_rest && !declared.is_empty() {
+            return Err(reject_unpositioned(id, "record pattern that omits a field"));
+        }
+        return Ok(());
     }
     let mut used = vec![false; declared.len()];
     for row in roster {

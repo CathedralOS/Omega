@@ -68,113 +68,141 @@ impl Program<'_> {
         if self.is_family_theorem(machine) {
             return Ok(false);
         }
-        let signature =
-            terminal_check_tables::row(&self.signatures, id, id, Construct::Machine)?.clone();
-        let takes_borrow = !signature.borrowed.is_empty()
-            || signature
-                .parameters
-                .iter()
-                .any(|parameter| self.value_has_borrowed_leaf(*parameter));
-        if signature.result.is_some_and(|result| {
-            self.value_has_borrowed_leaf(result)
-                && !summary.all_result_lifetimes_derived_from_inputs
-                && (takes_borrow || !self.value_borrowed_leaves_are_shared_byte_views(result))
-        }) {
-            return Ok(false);
-        }
-        // A bodyless requirement invalidates all mutable arguments. The root
-        // must check this callee under its declared inputs. Keep any narrower
-        // write frame on the root body. A witness needing its field precision
-        // can still be judged with the concrete callee.
-        let mutable = signature
-            .borrowed
-            .iter()
-            .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable);
-        if mutable
-            && (summaries.mutable_stubs.is_none()
-                || summary.fixed_root_body.is_none()
-                || self.rigid
-                || crate::is_generic_template(self.typed, machine)
-                || signature.borrowed.iter().any(|formal| {
-                    formal.access != language_core::ReferenceAccess::Shared
-                        && !signature
-                            .parameters
-                            .get(formal.position)
-                            .is_some_and(|value| {
-                                self.writable_referent_is_loan_free(*value, formal.referent)
-                            })
-                }))
-        {
-            return Ok(false);
-        }
-        if matches!(signature.crashes, CrashCeiling::Inferred)
-            && !summary.crash_routes.iter().all(|bucket| {
-                bucket
-                    .alternatives
+        let (reaches_inferred, invokes_inferred, root_witness_signature) = {
+            let signature =
+                terminal_check_tables::row(&self.signatures, id, id, Construct::Machine)?;
+            let takes_borrow = !signature.borrowed.is_empty()
+                || signature
+                    .parameters
                     .iter()
-                    .all(|guard| matches!(guard, terminal_psi::CrashRouteGuard::Truth))
-            })
-        {
-            return Ok(false);
-        }
-        if matches!(signature.termination, Termination::Silent)
-            && matches!(
-                &summary.envelope.termination,
-                TerminalCallableTermination::Terminates { premises } if !premises.is_empty()
-            )
-        {
-            return Ok(false);
-        }
-
-        if mutable && let Some(used) = &summaries.mutable_stubs {
-            used.store(true, std::sync::atomic::Ordering::Relaxed);
-            if !summary.fixed_inputs_and_full_write_ceiling
-                && let Some(body) = summary.fixed_root_body
-            {
-                self.root_witness_callees.push((
-                    id,
-                    body,
-                    signature.clone(),
-                    summary.fixed_root_write_frame.clone().flatten(),
-                ));
+                    .any(|parameter| self.value_has_borrowed_leaf(*parameter));
+            if signature.result.is_some_and(|result| {
+                self.value_has_borrowed_leaf(result)
+                    && !summary.all_result_lifetimes_derived_from_inputs
+                    && (takes_borrow || !self.value_borrowed_leaves_are_shared_byte_views(result))
+            }) {
+                return Ok(false);
             }
-        }
-        let summary_reaches = if matches!(signature.reaches, crate::Ceiling::Inferred) {
-            let mut reaches = summary
-                .envelope
-                .service_reach
+            // A bodyless requirement invalidates all mutable arguments. The root
+            // must check this callee under its declared inputs. Keep any narrower
+            // write frame on the root body. A witness needing its field precision
+            // can still be judged with the concrete callee.
+            let mutable = signature
+                .borrowed
                 .iter()
-                .map(|source| self.applied_source_service(id, *source))
-                .collect::<Checked<Vec<_>>>()?;
-            reaches.sort_unstable();
-            reaches.dedup();
+                .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable);
+            if mutable
+                && (summaries.mutable_stubs.is_none()
+                    || summary.fixed_root_body.is_none()
+                    || self.rigid
+                    || crate::is_generic_template(self.typed, machine)
+                    || signature.borrowed.iter().any(|formal| {
+                        formal.access != language_core::ReferenceAccess::Shared
+                            && !signature
+                                .parameters
+                                .get(formal.position)
+                                .is_some_and(|value| {
+                                    self.writable_referent_is_loan_free(*value, formal.referent)
+                                })
+                    }))
+            {
+                return Ok(false);
+            }
+            if matches!(signature.crashes, CrashCeiling::Inferred)
+                && !summary.crash_routes.iter().all(|bucket| {
+                    bucket
+                        .alternatives
+                        .iter()
+                        .all(|guard| matches!(guard, terminal_psi::CrashRouteGuard::Truth))
+                })
+            {
+                return Ok(false);
+            }
+            if matches!(signature.termination, Termination::Silent)
+                && matches!(
+                    &summary.envelope.termination,
+                    TerminalCallableTermination::Terminates { premises } if !premises.is_empty()
+                )
+            {
+                return Ok(false);
+            }
+            let root_witness_signature = if mutable && let Some(used) = &summaries.mutable_stubs {
+                used.store(true, std::sync::atomic::Ordering::Relaxed);
+                if !summary.fixed_inputs_and_full_write_ceiling
+                    && let Some(body) = summary.fixed_root_body
+                {
+                    Some((body, signature.clone()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            (
+                matches!(signature.reaches, crate::Ceiling::Inferred),
+                matches!(signature.invokes, crate::Ceiling::Inferred),
+                root_witness_signature,
+            )
+        };
+        if let Some((body, signature)) = root_witness_signature {
+            self.root_witness_callees.push((
+                id,
+                body,
+                signature,
+                summary.fixed_root_write_frame.clone().flatten(),
+            ));
+        }
+        let summary_reaches = if reaches_inferred {
+            let mut reaches = if summary.envelope.service_reach.is_empty() {
+                Vec::new()
+            } else {
+                summary
+                    .envelope
+                    .service_reach
+                    .iter()
+                    .map(|source| self.applied_source_service(id, *source))
+                    .collect::<Checked<Vec<_>>>()?
+            };
+            if reaches.len() > 1 {
+                reaches.sort_unstable();
+                reaches.dedup();
+            }
             Some(reaches)
         } else {
             None
         };
-        let summary_invokes = if matches!(signature.invokes, crate::Ceiling::Inferred) {
-            let mut entries = summary
-                .envelope
-                .invocations
-                .iter()
-                .filter_map(|entry| match entry {
-                    Invocation::Service(service) => Some(*service),
-                    Invocation::Parameter(_) | Invocation::ProjectedParameter { .. } => None,
-                })
-                .map(|source| self.applied_source_service(id, source))
-                .collect::<Checked<Vec<_>>>()?;
-            entries.sort_unstable();
-            entries.dedup();
+        let summary_invokes = if invokes_inferred {
+            let mut entries = if summary.envelope.invocations.is_empty() {
+                Vec::new()
+            } else {
+                summary
+                    .envelope
+                    .invocations
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        Invocation::Service(service) => Some(*service),
+                        Invocation::Parameter(_) | Invocation::ProjectedParameter { .. } => None,
+                    })
+                    .map(|source| self.applied_source_service(id, source))
+                    .collect::<Checked<Vec<_>>>()?
+            };
+            if entries.len() > 1 {
+                entries.sort_unstable();
+                entries.dedup();
+            }
             Some(entries)
         } else {
             None
         };
 
-        let existing_policy = self
-            .declared_envelope_policies
-            .get(id)
-            .and_then(Option::as_ref)
-            .cloned();
+        let existing_policy = (summary_reaches.is_none() || summary_invokes.is_none())
+            .then(|| {
+                self.declared_envelope_policies
+                    .get(id)
+                    .and_then(Option::as_ref)
+                    .cloned()
+            })
+            .flatten();
         let policy_reach = if summary_reaches.is_some() {
             Some(summary.envelope.service_reach.clone())
         } else if let Some(policy) = &existing_policy {
