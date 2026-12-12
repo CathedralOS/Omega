@@ -132,13 +132,43 @@ pub(super) struct Use<'a> {
     pub(super) arguments: &'a [Expression],
 }
 
+#[derive(Default)]
+enum SlotSelections {
+    #[default]
+    Empty,
+    One(FormalSelection),
+    Many(Vec<FormalSelection>),
+}
+
+impl SlotSelections {
+    fn from_vec(mut items: Vec<FormalSelection>) -> Self {
+        match items.len() {
+            0 => Self::Empty,
+            1 => Self::One(items.pop().expect("len == 1")),
+            _ => Self::Many(items),
+        }
+    }
+
+    fn as_slice(&self) -> &[FormalSelection] {
+        match self {
+            Self::Empty => &[],
+            Self::One(item) => std::slice::from_ref(item),
+            Self::Many(items) => items.as_slice(),
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::Empty;
+    }
+}
+
 pub(super) struct CallCollector<'a> {
     pub(super) services: Vec<ServiceReachId>,
     pub(super) sites: Vec<Use<'a>>,
     // Which caller parameters supplied the value now in each slot: one, or
     // each formal a `match` joined there. Empty when another value may be
     // there.
-    parameters: Vec<Vec<FormalSelection>>,
+    parameters: Vec<SlotSelections>,
     records: &'a IdTable<semantic_vocabulary::StructuralTypeId, RecordType>,
 }
 
@@ -152,7 +182,7 @@ impl<'a> CallCollector<'a> {
         let mut collector = Self {
             services: Vec::new(),
             sites: Vec::new(),
-            parameters: vec![Vec::new(); body.slots.len()],
+            parameters: Vec::new(),
             records,
         };
         for (slot, ty) in signature.parameters.iter().enumerate() {
@@ -161,9 +191,14 @@ impl<'a> CallCollector<'a> {
                 ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(_), _)
                     | ValueType::Record(..)
             ) && let Some(position) = signature.runtime_parameter_position(slot)
-                && let Some(binding) = collector.parameters.get_mut(slot)
+                && slot < body.slots.len()
             {
-                binding.push(FormalSelection {
+                if collector.parameters.is_empty() {
+                    collector
+                        .parameters
+                        .resize_with(body.slots.len(), SlotSelections::default);
+                }
+                collector.parameters[slot] = SlotSelections::One(FormalSelection {
                     position: u32::try_from(position)
                         .map_err(|_| foreign(id, "invocation parameter coordinate overflow"))?,
                     path: Vec::new(),
@@ -186,11 +221,13 @@ impl<'a> CallCollector<'a> {
                     value,
                     ..
                 } => {
-                    let parameter = collector.parameters(value);
-                    *collector
-                        .parameters
-                        .get_mut(*slot)
-                        .ok_or_else(|| foreign(id, "binding names no body slot"))? = parameter;
+                    if *slot >= body.slots.len() {
+                        return Err(foreign(id, "binding names no body slot"));
+                    }
+                    if !collector.parameters.is_empty() {
+                        let parameter = SlotSelections::from_vec(collector.parameters(value));
+                        collector.parameters[*slot] = parameter;
+                    }
                 }
                 _ => {}
             }
@@ -203,10 +240,17 @@ impl<'a> CallCollector<'a> {
     /// and a named machine is no formal: invoking it enters only what its
     /// callable type permits.
     pub(super) fn parameters(&self, expression: &Expression) -> Vec<FormalSelection> {
+        if self.parameters.is_empty() {
+            return Vec::new();
+        }
         let mut found = Vec::new();
         if self.traced(expression, &mut found) {
-            found.sort_unstable();
-            found.dedup();
+            if found.len() > 1 {
+                if !found.is_sorted() {
+                    found.sort_unstable();
+                }
+                found.dedup();
+            }
             found
         } else {
             Vec::new()
@@ -319,8 +363,8 @@ impl<'a> CallCollector<'a> {
             E::MachineValue { .. } => true,
             E::Requalify(value) => self.traced(value, found),
             _ => match Self::slot(expression).and_then(|slot| self.parameters.get(slot)) {
-                Some(parameters) if !parameters.is_empty() => {
-                    found.extend_from_slice(parameters);
+                Some(parameters) if !parameters.as_slice().is_empty() => {
+                    found.extend_from_slice(parameters.as_slice());
                     true
                 }
                 _ => false,
