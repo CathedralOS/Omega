@@ -25,16 +25,16 @@ public machine test_alias_index_and_unknown_ancestor()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap
 {
-    // Dependent root (0) always redirects
-    assert_true(|al|::may_redirect_for_root(0u64, 0u64, false, false));
-    // Independent with direct fields (2): whole or plain field does not redirect; Referent / UnknownContents does
-    assert_true(!|al|::may_redirect_for_root(2u64, 0u64, false, false));
-    assert_true(!|al|::may_redirect_for_root(2u64, 2u64, false, false));
-    assert_true(|al|::may_redirect_for_root(2u64, 2u64, true, false));
-    assert_true(|al|::may_redirect_for_root(2u64, 2u64, false, true));
-    // Independent without direct fields (1): whole doesn't redirect, any non-empty path does
-    assert_true(!|al|::may_redirect_for_root(1u64, 0u64, false, false));
-    assert_true(|al|::may_redirect_for_root(1u64, 1u64, false, false));
+    mutable missing: |al|::RootStorage;
+    assert_true(|al|::may_redirect_for_root(missing, 0u64, false, false));
+    let fields: |al|::RootStorage = |al|::RootStorage::DirectFields;
+    let reference: |al|::RootStorage = |al|::RootStorage::DirectRoot;
+    assert_true(!|al|::may_redirect_for_root(fields, 0u64, false, false));
+    assert_true(!|al|::may_redirect_for_root(fields, 2u64, false, false));
+    assert_true(|al|::may_redirect_for_root(fields, 2u64, true, false));
+    assert_true(|al|::may_redirect_for_root(fields, 2u64, false, true));
+    assert_true(!|al|::may_redirect_for_root(reference, 0u64, false, false));
+    assert_true(|al|::may_redirect_for_root(reference, 1u64, false, false));
 
     let unknown: [u64; 1] = [4u64];
     assert_true(!|al|::has_unknown_ancestor(0u64, true, @unknown[..0u64]));
@@ -43,6 +43,28 @@ public machine test_alias_index_and_unknown_ancestor()
     assert_true(!|al|::has_unknown_ancestor(2u64, true, @unknown[..]));
     assert_true(!|al|::has_unknown_ancestor(3u64, true, @unknown[..]));
     assert_true(|al|::has_unknown_ancestor(4u64, true, @unknown[..]));
+}
+
+public machine test_initial_alias_lookup_handles_out_of_order_places()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|al|::RootAlias; 6];
+    let fields: |al|::RootStorage = |al|::RootStorage::DirectFields;
+    let reference: |al|::RootStorage = |al|::RootStorage::DirectRoot;
+    let dependent: |al|::RootStorage = |al|::RootStorage::Dependent;
+    mutable count: u64 = |al|::index_root(@mutable rows[..], 0u64, 3u64, fields);
+    count = |al|::index_root(@mutable rows[..], count, 1u64, reference);
+    count = |al|::index_root(@mutable rows[..], count, 4u64, dependent);
+    count = |al|::index_root(@mutable rows[..], count, 2u64, fields);
+    count = |al|::index_root(@mutable rows[..], count, 2u64, fields);
+    count = |al|::index_root(@mutable rows[..], count, 0u64, fields);
+    assert_true(count == 3u64);
+    assert_true(|al|::root_storage(@rows[..count], 3u64) == fields);
+    assert_true(|al|::root_storage(@rows[..count], 1u64) == reference);
+    assert_true(|al|::root_storage(@rows[..count], 2u64) == fields);
+    assert_true(|al|::root_storage(@rows[..count], 4u64) == dependent);
+    assert_true(|al|::root_storage(@rows[..count], 0u64) == dependent);
 }
 
 public machine test_resolved_coordinates_retain_their_handles()

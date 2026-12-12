@@ -13,45 +13,63 @@ pub(crate) struct Slots {
     pub(super) unknown_projected_roots: Arc<Vec<PlaceId>>,
 }
 
+/// Missing roots conservatively redirect, including the whole place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RootStorage {
+    #[default]
+    Dependent,
+    DirectRoot,
+    DirectFields,
+}
+
+impl RootStorage {
+    fn may_redirect(self, path: &[DescriptorPathSegment]) -> bool {
+        match self {
+            Self::Dependent => true,
+            Self::DirectRoot => !path.is_empty(),
+            Self::DirectFields => {
+                matches!(path.last(), Some(DescriptorPathSegment::UnknownContents))
+                    || path.contains(&DescriptorPathSegment::Referent)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct AliasIndex {
-    // Sorted independent roots. The flag includes direct projections when
-    // the root itself cannot redirect them through a reference or view.
-    pub(super) independent: Arc<[(PlaceId, bool)]>,
+    /// Strictly sorted by place. Dependent roots have no row.
+    pub(super) independent: Arc<[(PlaceId, RootStorage)]>,
     pub(super) indirect: Arc<Vec<DescriptorLocation>>,
 }
 
 impl AliasIndex {
-    #[inline]
-    pub(super) fn root_indep(&self, root: PlaceId) -> Option<bool> {
-        self.independent
+    fn root_storage(independent: &[(PlaceId, RootStorage)], root: PlaceId) -> RootStorage {
+        independent
             .binary_search_by_key(&root, |row| row.0)
-            .ok()
-            .map(|index| self.independent[index].1)
-    }
-
-    #[inline]
-    pub(super) fn may_redirect_for_root(
-        root_indep: Option<bool>,
-        location: &DescriptorLocation,
-    ) -> bool {
-        let Some(direct_fields) = root_indep else {
-            return true;
-        };
-        !location.path.is_empty()
-            && (!direct_fields
-                || location
-                    .path
-                    .iter()
-                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
-                || matches!(
-                    location.path.last(),
-                    Some(DescriptorPathSegment::UnknownContents)
-                ))
+            .map_or(RootStorage::Dependent, |index| independent[index].1)
     }
 
     pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
-        Self::may_redirect_for_root(self.root_indep(location.root), location)
+        Self::root_storage(&self.independent, location.root).may_redirect(&location.path)
+    }
+
+    /// Sorted batches group paths by place. Search once per root while leaving
+    /// the indirect keys free for an in-place merge.
+    fn cached_redirect_check(
+        independent: &[(PlaceId, RootStorage)],
+    ) -> impl FnMut(&DescriptorLocation) -> bool + '_ {
+        let mut cached = None;
+        move |location| {
+            let storage = match cached {
+                Some((root, storage)) if root == location.root => storage,
+                _ => {
+                    let storage = Self::root_storage(independent, location.root);
+                    cached = Some((location.root, storage));
+                    storage
+                }
+            };
+            storage.may_redirect(&location.path)
+        }
     }
 
     fn insert_indirect(&mut self, location: &DescriptorLocation) {
@@ -68,20 +86,12 @@ impl AliasIndex {
     /// in a single O(M + N) pass, leaving `self.indirect` untouched without cloning
     /// when every redirecting key is already present.
     fn insert_indirect_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
-        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let mut may_redirect = Self::cached_redirect_check(&self.independent);
         let existing = self.indirect.as_slice();
         let mut cursor = 0usize;
         let mut missing: Vec<&DescriptorLocation> = Vec::new();
         for (location, _) in entries {
-            let root_indep = match last_root {
-                Some((prev_root, indep)) if prev_root == location.root => indep,
-                _ => {
-                    let indep = self.root_indep(location.root);
-                    last_root = Some((location.root, indep));
-                    indep
-                }
-            };
-            if !Self::may_redirect_for_root(root_indep, location) {
+            if !may_redirect(location) {
                 continue;
             }
             if cursor < existing.len() && existing[cursor] < *location {
@@ -139,18 +149,7 @@ impl AliasIndex {
             return;
         }
         let existing = self.indirect.as_slice();
-        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
-        let mut root_may_redirect = |location: &DescriptorLocation| {
-            let root_indep = match last_root {
-                Some((prev_root, indep)) if prev_root == location.root => indep,
-                _ => {
-                    let indep = self.root_indep(location.root);
-                    last_root = Some((location.root, indep));
-                    indep
-                }
-            };
-            Self::may_redirect_for_root(root_indep, location)
-        };
+        let mut may_redirect = Self::cached_redirect_check(&self.independent);
         // Fast read-only check: most call returns update existing slots without
         // removing or adding any indirect key.
         let mut changed = false;
@@ -175,7 +174,7 @@ impl AliasIndex {
                         ei += 1;
                     }
                     std::cmp::Ordering::Greater => {
-                        if root_may_redirect(rk) {
+                        if may_redirect(rk) {
                             changed = true;
                             break;
                         }
@@ -195,7 +194,7 @@ impl AliasIndex {
                         {
                             active_prefixes.pop();
                         }
-                        if !active_prefixes.is_empty() && !root_may_redirect(rk) {
+                        if !active_prefixes.is_empty() && !may_redirect(rk) {
                             changed = true;
                             break;
                         }
@@ -221,7 +220,7 @@ impl AliasIndex {
             }
             if !changed {
                 for (rk, _) in &entries[ri..] {
-                    if root_may_redirect(rk) {
+                    if may_redirect(rk) {
                         changed = true;
                         break;
                     }
@@ -233,22 +232,6 @@ impl AliasIndex {
         }
         // Rebuild the sorted indirect key vector in one O(M + N) merge.
         let mut active_prefixes: Vec<&DescriptorLocation> = Vec::new();
-        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
-        let independent = &self.independent;
-        let mut may_redirect = |location: &DescriptorLocation| {
-            let root_indep = match last_root {
-                Some((prev_root, indep)) if prev_root == location.root => indep,
-                _ => {
-                    let indep = independent
-                        .binary_search_by_key(&location.root, |row| row.0)
-                        .ok()
-                        .map(|index| independent[index].1);
-                    last_root = Some((location.root, indep));
-                    indep
-                }
-            };
-            Self::may_redirect_for_root(root_indep, location)
-        };
         let mut merged = Vec::with_capacity(self.indirect.len());
         if let Some(owned) = Arc::get_mut(&mut self.indirect) {
             let old = std::mem::take(owned);
@@ -1652,11 +1635,8 @@ mod tests {
         indirect.dedup();
         AliasIndex {
             independent: Arc::from([
-                // Place 1: independent with direct fields (only Referent/UnknownContents redirect)
-                (PlaceId::new(1).expect("p1"), true),
-                // Place 2: independent without direct fields (all non-empty paths redirect)
-                (PlaceId::new(2).expect("p2"), false),
-                // Place 3: not in independent -> whole + all paths redirect
+                (PlaceId::new(1).expect("p1"), RootStorage::DirectFields),
+                (PlaceId::new(2).expect("p2"), RootStorage::DirectRoot),
             ]),
             indirect: Arc::new(indirect),
         }

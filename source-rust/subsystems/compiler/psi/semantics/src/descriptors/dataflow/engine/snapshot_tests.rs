@@ -1,3 +1,4 @@
+use super::state::RootStorage;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +21,10 @@ fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
     let written = vec![nested.clone(), field.clone(), location(3)];
     let mut slots = Slots {
         alias_index: Some(AliasIndex {
-            independent: Arc::from([(root.root, true), (location(3).root, true)]),
+            independent: Arc::from([
+                (root.root, RootStorage::DirectFields),
+                (location(3).root, RootStorage::DirectFields),
+            ]),
             indirect: Arc::default(),
         }),
         ..Default::default()
@@ -669,6 +673,59 @@ fn slot_coordinates_move_the_local_path_or_the_projected_carrier() {
 }
 
 #[test]
+fn initial_alias_lookup_handles_out_of_order_places() {
+    let scalar = scalar_type(1);
+    let array = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: scalar.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+        ..scalar_type(2)
+    };
+    let reference = reference_type(3, scalar.id, StructuralAccess::SharedBorrow);
+    let places = [3, 1, 4, 2].map(|number| DescriptorPlace {
+        producer: None,
+        place: location(number).root,
+        definition: if number == 4 {
+            DescriptorDefinition::Arrival {
+                access: StructuralAccess::SharedBorrow,
+            }
+        } else {
+            DescriptorDefinition::Local
+        },
+    });
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        places.into(),
+        BTreeMap::from([
+            (location(1).root, reference.id),
+            (location(2).root, scalar.id),
+            (location(3).root, array.id),
+            (location(4).root, scalar.id),
+        ]),
+        BTreeSet::new(),
+    );
+    let types = [scalar, array, reference];
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::References,
+    );
+    let state = dataflow.initial(&machine).unwrap();
+    let slots = &state.slots;
+    assert!(slots.is_direct_storage(&location(3)));
+    assert!(slots.is_direct_storage(&location(1)));
+    assert!(slots.is_direct_storage(&location(2)));
+    assert!(!slots.is_direct_storage(&location(4)));
+    let mut element = location(3);
+    element.path.push(DescriptorPathSegment::FixedIndex(1));
+    assert!(slots.is_direct_storage(&element));
+    let mut referent = location(1);
+    referent.path.push(DescriptorPathSegment::Referent);
+    assert!(!slots.is_direct_storage(&referent));
+}
+
+#[test]
 fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
     let root = location(1);
     let machine = bare_machine(
@@ -693,7 +750,7 @@ fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
         Some(std::borrow::Cow::Owned(resolved)) if resolved == root
     ));
     state.slots_mut().alias_index = Some(AliasIndex {
-        independent: Arc::from([(root.root, true)]),
+        independent: Arc::from([(root.root, RootStorage::DirectFields)]),
         indirect: Arc::default(),
     });
     let mut child = root;
@@ -728,7 +785,7 @@ fn access_reads_stop_at_the_nearest_stored_slot_even_when_unknown() {
     leaf.path.push(DescriptorPathSegment::FixedIndex(3));
     let mut state = State::default();
     state.slots_mut().alias_index = Some(AliasIndex {
-        independent: Arc::from([(root.root, true)]),
+        independent: Arc::from([(root.root, RootStorage::DirectFields)]),
         indirect: Arc::default(),
     });
     let incoming = |source| Some(OriginSet::singleton(Origin::Incoming(location(source))));
