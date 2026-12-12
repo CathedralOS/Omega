@@ -797,7 +797,7 @@ public machine resolve_indexed_field(
         // An extent awaiting selection may have an index-time placeholder of one.
         st.fixed_layout = st.fixed_layout && ce.fixed;
         let d: u64 = st.depth;
-        transition ce.ok && ce.val <= 1048576 {
+        transition ce.ok {
             true -> do_push_arr(es, el, ce.val, d, st),
             _ -> FieldPeelStepRes { done: true, next_s: 0, next_l: 0, ty: 0 }
         }
@@ -1041,11 +1041,7 @@ public machine resolve_indexed_field(
                 let wk: u8 = st.kind[idx];
                 let warg: u64 = st.arg[idx];
                 let next_ty: u16 = match wk {
-                    1 ->
-                        match warg <= 1048576 {
-                            true -> intern_arr(prog, cur_ty, warg),
-                            _ -> 0
-                        },
+                    1 -> intern_arr(prog, cur_ty, warg),
                     2 -> intern_sl(prog, cur_ty, (warg & 255) as u8),
                     3 -> intern_br(prog, cur_ty, (warg & 255) as u8),
                     4 -> intern_qual_te(src, prog, cur_ty, warg, max_did),
@@ -1163,14 +1159,15 @@ public machine resolve_indexed_field(
         ety: u16,
         cnt: u64
     ) -> u16
-        requires (ety as u64) < |arena|::MAX_TYPES, cnt <= 1048576
+        requires (ety as u64) < |arena|::MAX_TYPES
     {
         let te: |ptab|::TypeEntry = prog.types[ety as u64];
         let al: u64 = match te.align == 0 {
             true -> 1,
             _ -> te.align
         };
-        let stride: u64 = |arena|::align_up(te.byte_size, al);
+        let element: |icor|::BytePlacement = |icor|::place_bytes(te.byte_size, al, 0);
+        let stride: u64 = element.end;
         let lfl: u8 = match cnt == 0 {
             true -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
             _ ->
@@ -1179,7 +1176,7 @@ public machine resolve_indexed_field(
                     _ -> 0
                 }
         };
-        transition stride <= 1048576 {
+        transition element.ok && (cnt == 0 || stride <= 18446744073709551615u64 / cnt) {
             true ->
                 |arena|::intern_type(
                     prog,
@@ -1193,7 +1190,7 @@ public machine resolve_indexed_field(
                         decl_id: 0,
                         array_len: cnt,
                         bit_width: 0,
-                        byte_size: stride * cnt,
+                        byte_size: stride *% cnt,
                         align: al
                     }
                 ),

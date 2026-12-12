@@ -4744,7 +4744,7 @@ machine layout_one_field(
     let m: |ptab|::Member = prog.members[slot];
     mutable wrappers: |icor|::FieldWrapStack;
     let fty: u16 = |ilay|::resolve_indexed_field(src, prog, m.type_start, m.type_len, did, @mutable wrappers);
-    transition fty > 0 && (fty as u64) < |arena|::MAX_TYPES && cur_off <= 4000000 {
+    transition fty > 0 && (fty as u64) < |arena|::MAX_TYPES {
         true -> {
             mutable field: |icor|::FieldLayoutStep = place_f(prog, slot, fty, cur_off, max_al);
             match wrappers.fixed_layout || (prog.member_flags[slot] & |arena|::MEMBER_ERASED) != 0 {
@@ -4782,7 +4782,7 @@ machine layout_one_field(
         cur_off: u64,
         max_al: u64
     ) -> |icor|::FieldLayoutStep
-        requires slot < |arena|::MAX_MEMBERS, (fty as u64) < |arena|::MAX_TYPES, cur_off <= 4000000
+        requires slot < |arena|::MAX_MEMBERS, (fty as u64) < |arena|::MAX_TYPES
         terminates?
     {
         let te: |ptab|::TypeEntry = prog.types[fty as u64];
@@ -4842,7 +4842,7 @@ machine layout_one_field(
         cur_off: u64,
         max_al: u64
     ) -> |icor|::FieldLayoutStep
-        requires slot < |arena|::MAX_MEMBERS, cur_off <= 4000000
+        requires slot < |arena|::MAX_MEMBERS
         terminates?
     {
         let fal: u64 = match te.align == 0 {
@@ -4854,22 +4854,15 @@ machine layout_one_field(
             true -> 1,
             _ -> 0
         };
-        let aligned: u64 = |arena|::align_up(cur_off, fal);
+        let placement: |icor|::BytePlacement = |icor|::place_bytes(cur_off, fal, fsz);
+        let field_position: u64 = prog.members[slot].type_start;
         let next_al: u64 = match fal > max_al {
             true -> fal,
             _ -> max_al
         };
-        transition aligned <= 4000000 && fsz <= 4000000 {
-            true -> write_f(prog, slot, fty, aligned, aligned + fsz, next_al, fsz, te.layout_flags, is_nev, te.copy_kind),
-            _ -> |icor|::FieldLayoutStep {
-                    ok: false,
-                    next_off: 0,
-                    next_al: 1,
-                    leaf_bytes: 0,
-                    layout_flags: 0,
-                    has_never: 0,
-                    copy_kind: 0
-                }
+        transition placement.ok {
+            true -> write_f(prog, slot, fty, placement.offset, placement.end, next_al, fsz, te.layout_flags, is_nev, te.copy_kind),
+            _ -> fail_f(prog, field_position)
         }
     }
     machine write_f(
@@ -4986,10 +4979,16 @@ machine layout_one_variant(
         requires v_slot < |arena|::MAX_VARIANTS
         terminates?
     {
-        prog.variants[v_slot].payload_size = |arena|::align_up(cur_off, max_al);
-        prog.variants[v_slot].payload_align = max_al;
-        prog.variants[v_slot].uninhabited = uninh;
-        |icor|::VariantLayoutRes { ok: true, any_noncopy: anc, any_linear: aln }
+        let payload: |icor|::BytePlacement = |icor|::place_bytes(cur_off, max_al, 0);
+        transition payload.ok {
+            true -> {
+                prog.variants[v_slot].payload_size = payload.end;
+                prog.variants[v_slot].payload_align = max_al;
+                prog.variants[v_slot].uninhabited = uninh;
+                |icor|::VariantLayoutRes { ok: true, any_noncopy: anc, any_linear: aln }
+            },
+            _ -> |icor|::VariantLayoutRes { ok: false, any_noncopy: 0, any_linear: 0 }
+        }
     }
 }
 
@@ -5114,88 +5113,66 @@ machine layout_one_sum(
             true -> 1,
             _ -> max_al
         };
-        let p_base: u64 = |arena|::align_up(1, eff_al);
+        let payload: |icor|::BytePlacement = |icor|::place_bytes(1, eff_al, max_sz);
+        let extent: |icor|::BytePlacement = |icor|::place_bytes(payload.end, eff_al, 0);
+        let declaration_position: u64 = prog.decls[did].name_start;
         let total: u64 = match max_sz == 0 {
             true -> 1,
-            _ ->
-                match p_base <= 64 && max_sz <= 1000000 {
-                    true -> |arena|::align_up(p_base + max_sz, eff_al),
-                    _ -> 1
-                }
+            _ -> extent.end
         };
-        let eff_ck: u8 = match is_lin_decl || aln != 0 {
-            true -> |arena|::COPY_LINEAR,
-            _ ->
-                match is_copy_decl {
-                    true -> |arena|::COPY_COPY,
-                    _ -> |arena|::COPY_AFFINE
-                }
-        };
-        rebase_all(
-            prog,
-            fv,
-            vc,
-            0,
-            match p_base <= 64 {
-                true -> p_base,
-                _ -> 1
-            }
-        );
-        prog.decls[did].byte_size = total;
-        prog.decls[did].align = eff_al;
-        prog.decls[did].copy_kind = eff_ck;
-        let tfl: u8 = match any_inh == 0 {
-            true -> |arena|::TYF_NEVER,
-            _ -> 0
-        };
-        let tid: u16 = |arena|::intern_type(
-            prog,
-            |ptab|::TypeEntry {
-                kind: |arena|::TYK_SUM,
-                flags: tfl,
-                layout_flags: 0,
-                copy_kind: eff_ck,
-                lifetime_id: 0,
-                elem_ty: 0,
-                decl_id: did,
-                array_len: 0,
-                bit_width: 0,
-                byte_size: total,
-                align: eff_al
-            }
-        );
-        tid > 0
+        transition payload.ok && extent.ok && rebase_all(prog, fv, vc, 0, payload.offset) {
+            true -> {
+                let eff_ck: u8 = match is_lin_decl || aln != 0 {
+                    true -> |arena|::COPY_LINEAR,
+                    _ ->
+                        match is_copy_decl {
+                            true -> |arena|::COPY_COPY,
+                            _ -> |arena|::COPY_AFFINE
+                        }
+                };
+                prog.decls[did].byte_size = total;
+                prog.decls[did].align = eff_al;
+                prog.decls[did].copy_kind = eff_ck;
+                let tfl: u8 = match any_inh == 0 {
+                    true -> |arena|::TYF_NEVER,
+                    _ -> 0
+                };
+                let tid: u16 = |arena|::intern_type(
+                    prog,
+                    |ptab|::TypeEntry {
+                        kind: |arena|::TYK_SUM,
+                        flags: tfl,
+                        layout_flags: 0,
+                        copy_kind: eff_ck,
+                        lifetime_id: 0,
+                        elem_ty: 0,
+                        decl_id: did,
+                        array_len: 0,
+                        bit_width: 0,
+                        byte_size: total,
+                        align: eff_al
+                    }
+                );
+                tid > 0
+            },
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_ADDR_BOUND_OVERFLOW, declaration_position)
+        }
     }
     machine rebase_all(
         prog: @mutable |pops|::ProgramArena,
-        fv: u64,
-        vc: u64,
-        k: u64,
-        p_base: u64
-    )
-        requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, p_base <= 64
-        terminates?
+        first: u64,
+        count: u64,
+        index: u64,
+        payload_offset: u64
+    ) -> bool
+        requires first <= |arena|::MAX_VARIANTS, count <= 64, first + count <= |arena|::MAX_VARIANTS, index <= count
+        terminates by count - index
     {
-        transition k < vc && fv + k < |arena|::MAX_VARIANTS {
-            true -> step_rb(prog, fv, vc, k, fv + k, p_base),
-            _ -> {
-            }
-        }
-    }
-    machine step_rb(
-        prog: @mutable |pops|::ProgramArena,
-        fv: u64,
-        vc: u64,
-        k: u64,
-        v_slot: u64,
-        p_base: u64
-    )
-        requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, k < vc, v_slot < |arena|::MAX_VARIANTS, p_base <= 64
-        terminates?
-    {
-        |icor|::rebase_variant_fields(prog, v_slot, p_base);
         transition {
-            _ -> rebase_all(prog, fv, vc, k + 1, p_base)
+            index >= count -> true,
+            first + index < |arena|::MAX_VARIANTS && |icor|::rebase_variant_fields(prog, first + index, payload_offset) ->
+                rebase_all(prog, first, count, index + 1, payload_offset),
+            _ -> false
         }
     }
 }
@@ -5275,12 +5252,9 @@ public machine layout_one_data(
             true -> 1,
             _ -> 0
         };
-        let n_sum: u64 = match leaf_sum <= 100000000 && st.leaf_bytes <= 100000000 {
-            true -> leaf_sum + st.leaf_bytes,
-            _ -> leaf_sum
-        };
+        let n_sum: u64 = leaf_sum +% st.leaf_bytes;
         let n_lfl: u8 = acc_lfl & st.layout_flags;
-        transition st.ok {
+        transition st.ok && n_sum >= leaf_sum {
             true -> walk(src, prog, did, fm, mc, k + 1, st.next_off, st.next_al, n_sum, n_lfl, n_nev, n_nc, n_ln),
             _ -> false
         }
@@ -5323,54 +5297,61 @@ public machine layout_one_data(
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let total: u64 = |arena|::align_up(cur_off, max_al);
-        let eff_ck: u8 = match is_lin_decl || aln != 0 {
-            true -> |arena|::COPY_LINEAR,
-            _ ->
-                match is_copy_decl {
-                    true -> |arena|::COPY_COPY,
-                    _ -> |arena|::COPY_AFFINE
-                }
-        };
-        let has_inv: bool = prog.decls[did].contract_count > 0 || prog.decls[did].req_count > 0;
-        let no_pad: bool = leaf_sum == total && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
-        let all_bits: bool = !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
-        let final_lfl: u8 = (
-            match no_pad {
-                true -> |arena|::TYF_NO_PADDING,
-                _ -> 0
-            }
-        ) | (
-            match all_bits {
-                true -> |arena|::TYF_ALL_BITS_VALID,
-                _ -> 0
-            }
-        );
-        prog.decls[did].byte_size = total;
-        prog.decls[did].align = max_al;
-        prog.decls[did].copy_kind = eff_ck;
-        let tfl: u8 = match has_nev != 0 {
-            true -> |arena|::TYF_NEVER,
-            _ -> 0
-        };
-        let tid: u16 = |arena|::intern_type(
-            prog,
-            |ptab|::TypeEntry {
-                kind: |arena|::TYK_RECORD,
-                flags: tfl,
-                layout_flags: final_lfl,
-                copy_kind: eff_ck,
-                lifetime_id: 0,
-                elem_ty: 0,
-                decl_id: did,
-                array_len: 0,
-                bit_width: 0,
-                byte_size: total,
-                align: max_al
-            }
-        );
-        prog.fixed_data_layout[did] = tid > 0 && (acc_lfl & FIELD_LAYOUT_FIXED) != 0;
-        tid > 0
+        let extent: |icor|::BytePlacement = |icor|::place_bytes(cur_off, max_al, 0);
+        let declaration_position: u64 = prog.decls[did].name_start;
+        transition extent.ok {
+            true -> {
+                let total: u64 = extent.end;
+                let eff_ck: u8 = match is_lin_decl || aln != 0 {
+                    true -> |arena|::COPY_LINEAR,
+                    _ ->
+                        match is_copy_decl {
+                            true -> |arena|::COPY_COPY,
+                            _ -> |arena|::COPY_AFFINE
+                        }
+                };
+                let has_inv: bool = prog.decls[did].contract_count > 0 || prog.decls[did].req_count > 0;
+                let no_pad: bool = leaf_sum == total && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
+                let all_bits: bool = !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
+                let final_lfl: u8 = (
+                    match no_pad {
+                        true -> |arena|::TYF_NO_PADDING,
+                        _ -> 0
+                    }
+                ) | (
+                    match all_bits {
+                        true -> |arena|::TYF_ALL_BITS_VALID,
+                        _ -> 0
+                    }
+                );
+                prog.decls[did].byte_size = total;
+                prog.decls[did].align = max_al;
+                prog.decls[did].copy_kind = eff_ck;
+                let tfl: u8 = match has_nev != 0 {
+                    true -> |arena|::TYF_NEVER,
+                    _ -> 0
+                };
+                let tid: u16 = |arena|::intern_type(
+                    prog,
+                    |ptab|::TypeEntry {
+                        kind: |arena|::TYK_RECORD,
+                        flags: tfl,
+                        layout_flags: final_lfl,
+                        copy_kind: eff_ck,
+                        lifetime_id: 0,
+                        elem_ty: 0,
+                        decl_id: did,
+                        array_len: 0,
+                        bit_width: 0,
+                        byte_size: total,
+                        align: max_al
+                    }
+                );
+                prog.fixed_data_layout[did] = tid > 0 && (acc_lfl & FIELD_LAYOUT_FIXED) != 0;
+                tid > 0
+            },
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_ADDR_BOUND_OVERFLOW, declaration_position)
+        }
     }
 }
 
