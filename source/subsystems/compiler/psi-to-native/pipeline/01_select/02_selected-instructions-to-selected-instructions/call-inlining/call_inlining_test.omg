@@ -1,6 +1,7 @@
 use inlining_policy.omg as ip;
 use baseline_simd_and_provenance.omg as bsp;
 use cfg_cleanup.omg as cfg;
+use call_inlining_eligibility.omg as elig;
 
 public trait CallInliningTests {
     machine run()
@@ -414,4 +415,144 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     // Settlement block preserves dead transfer instructions.
     let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, true);
     require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
+}
+
+public machine test_eligibility_incoming_slots_and_byte_literal_budget()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Incoming stack-argument slot matching.
+    mutable slots: [|elig|::OutgoingArgumentSlotRow; 16];
+    slots[0] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 5,
+        argument_index: 0,
+        role: |elig|::OUTGOING_ROLE_ARGUMENT,
+        abi_stack_byte_offset: 16,
+        byte_size: 16
+    };
+    slots[1] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 5,
+        argument_index: 1,
+        role: |elig|::OUTGOING_ROLE_RETURN,
+        abi_stack_byte_offset: 16,
+        byte_size: 16
+    };
+    // Exact match inside slot 0: abi_offset=20, byte_offset=4 -> rel=4, resolved=8.
+    let m_ok: |elig|::IncomingSlotMatchResult = |elig|::match_incoming_slot(@slots, 2, 20, 4);
+    require_true(m_ok.matched && m_ok.slot_index == 0 && m_ok.resolved_offset == 8);
+    // Out-of-bounds offset refused.
+    require_true(!|elig|::match_incoming_slot(@slots, 2, 20, 16).matched);
+    // Overlapping Argument slot -> ambiguous -> refused.
+    mutable dup_slots: [|elig|::OutgoingArgumentSlotRow; 16] = slots;
+    dup_slots[1].role = |elig|::OUTGOING_ROLE_ARGUMENT;
+    require_true(!|elig|::match_incoming_slot(@dup_slots, 2, 20, 4).matched);
+
+    // 2. Byte-literal growth budgets (SIMD vs scalar).
+    require_true(|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 16, true));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 17, true));
+    require_true(|elig|::evaluate_byte_literal_growth_budget(0, 48, 4, 21, false));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 48, 4, 22, false));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget(1, 16, 1, 1, true));
+
+    // 3. Caller site & outgoing aliasing checks.
+    mutable site: |elig|::CallerSiteEligibilityInput;
+    site.is_body_call = true;
+    site.call_is_authored = true;
+    site.owner_is_operation = true;
+    site.callee_outgoing_count = 2;
+    site.callee_outgoing_slots[0] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 9,
+        argument_index: 0,
+        role: |elig|::OUTGOING_ROLE_ARGUMENT,
+        abi_stack_byte_offset: 0,
+        byte_size: 8
+    };
+    site.callee_outgoing_slots[1] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 9,
+        argument_index: 1,
+        role: |elig|::OUTGOING_ROLE_ARGUMENT,
+        abi_stack_byte_offset: 8,
+        byte_size: 8
+    };
+    require_true(|elig|::check_caller_site_and_outgoing_aliasing(@site));
+
+    // Shared call_op with callee outgoing slots is refused.
+    mutable shared_bad: |elig|::CallerSiteEligibilityInput = site;
+    shared_bad.shared_call_op = true;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@shared_bad));
+
+    // Two distinct outgoing invocation sites in callee are refused.
+    mutable two_sites: |elig|::CallerSiteEligibilityInput = site;
+    two_sites.callee_outgoing_slots[1].invocation_site_id = 10;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@two_sites));
+}
+
+public machine test_eligibility_joins_demotion_and_safety()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Multi-predecessor join strategies.
+    mutable join_in: |elig|::MultiPredJoinInput;
+    join_in.pred_count = 2;
+    join_in.callee_inst_count = 64;
+    join_in.callee_block_count = 6;
+    join_in.has_frame_load_store_rows = true;
+    join_in.copy_class_id = 1;
+    join_in.param_count = 2;
+    join_in.param_classes[0] = 1;
+    join_in.param_classes[1] = 1;
+    join_in.param_can_copy[0] = true;
+    join_in.param_can_copy[1] = true;
+    join_in.remaining_slot_budget = 64;
+
+    // Register-only multi-pred join uses shared register (zero extra slot bytes).
+    let reg_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy(@join_in);
+    require_true(reg_join.strategy == |elig|::JOIN_STRATEGY_SHARED_REGISTER && reg_join.extra_slot_bytes == 0);
+
+    // Structural-case payload join allocates 8B/param frame slots when acyclic.
+    mutable case_join_in: |elig|::MultiPredJoinInput = join_in;
+    case_join_in.has_case_payload = true;
+    let slot_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy(@case_join_in);
+    require_true(slot_join.strategy == |elig|::JOIN_STRATEGY_FRAME_SLOT && slot_join.extra_slot_bytes == 16 && slot_join.remaining_slot_budget == 48);
+
+    // Structural-case payload join inside a cycle is refused (never spill loop-header param).
+    case_join_in.block_in_cycle = true;
+    require_true(|elig|::check_multi_pred_join_strategy(@case_join_in).strategy == |elig|::JOIN_STRATEGY_REFUSED);
+
+    // 2. Demoted tail-call unique constraint matching.
+    mutable demote: |elig|::DemotedTailCallInput;
+    demote.tail_target_is_machine = true;
+    demote.tail_target_machine_id = 40;
+    demote.callee_machine_id = 20;
+    demote.all_tail_operands_use_fixed_view = true;
+    demote.caller_call_kind = |elig|::CALL_KIND_SCALAR;
+    demote.call_def_count = 1;
+    demote.call_def_is_fixed_def = true;
+    demote.candidate_constraint_count = 2;
+    demote.candidate_constraint_matches[0] = false;
+    demote.candidate_constraint_matches[1] = true;
+    demote.candidate_constraint_keys[1] = 77;
+    let dm_ok: |elig|::DemotedTailCallResult = |elig|::check_demoted_tail_call_match(@demote);
+    require_true(dm_ok.admitted && dm_ok.matched_constraint_key == 77);
+    // Ambiguous second match -> refused.
+    demote.candidate_constraint_matches[0] = true;
+    require_true(!|elig|::check_demoted_tail_call_match(@demote).admitted);
+
+    // 3. Instruction inline safety & value copy capability.
+    mutable empty_out: [|elig|::OutgoingArgumentSlotRow; 16];
+    mutable inst_in: |elig|::InlineSafetyInstructionInput;
+    inst_in.image_ref_kind = |elig|::IMAGE_REF_BYTE_LITERAL;
+    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    inst_in.image_ref_kind = |elig|::IMAGE_REF_FUNCTION_SCOPED;
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+
+    mutable caps: |elig|::CopyEnvCaps;
+    caps.gp_copy_class = 1;
+    caps.has_f64_bits_pair = true;
+    caps.f64_class = 3;
+    caps.has_copy_256 = true;
+    caps.copy_256_class = 5;
+    require_true(|elig|::can_copy_value(@caps, |elig|::SCALAR_FLOAT64, 3));
+    require_true(|elig|::can_copy_value(@caps, |elig|::SCALAR_INTEGER, 5));
+    require_true(!|elig|::can_copy_value(@caps, |elig|::SCALAR_FLOAT32, 3));
 }
