@@ -541,12 +541,13 @@ fn project_root<Publisher>(
             )?;
         }
     }
-    let mut calling_positions_by_commitment = std::collections::BTreeMap::<_, Vec<usize>>::new();
-    for (position, application) in calling.iter().enumerate() {
-        calling_positions_by_commitment
-            .entry(application.commitment)
-            .or_default()
-            .push(position);
+    let mut calling_positions_by_commitment: Vec<([u8; 32], usize)> = calling
+        .iter()
+        .enumerate()
+        .map(|(position, application)| (application.commitment, position))
+        .collect();
+    if !calling_positions_by_commitment.is_sorted_by_key(|&(commitment, _)| commitment) {
+        calling_positions_by_commitment.sort_unstable_by_key(|&(commitment, _)| commitment);
     }
     for callback in artifact
         .semantic_module()
@@ -579,16 +580,17 @@ fn project_root<Publisher>(
                         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
                 ]
             })?;
-            let bucket = calling_positions_by_commitment
-                .entry(application.commitment)
-                .or_default();
-            let exists = bucket
+            let first = calling_positions_by_commitment
+                .partition_point(|&(commitment, _)| commitment < application.commitment);
+            let exists = calling_positions_by_commitment[first..]
                 .iter()
-                .any(|&position| calling[position] == application);
+                .take_while(|&&(commitment, _)| commitment == application.commitment)
+                .any(|&(_, position)| calling[position] == application);
             if !exists {
                 let position = calling.len();
+                let commitment = application.commitment;
                 calling.push(application);
-                bucket.push(position);
+                calling_positions_by_commitment.insert(first, (commitment, position));
             }
         }
     }

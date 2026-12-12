@@ -8,6 +8,7 @@ public trait AdmitTargetSupplyTests {
 machine assert_true(
     condition: bool
 )
+    ensures condition
     crashes? Trap
 {
     transition condition {
@@ -221,4 +222,73 @@ machine test_composition_mode_and_primitive_dedup()
     ];
     assert_true(|target_supply_rules|::count_newly_joined_primitive_leaves(direct_keys, 1u64, primitive_keys, 4u64) == 2u64);
     assert_true(|target_supply_rules|::count_newly_joined_primitive_leaves(direct_keys, 1u64, primitive_keys, 0u64) == 0u64);
+}
+
+machine test_flat_direct_leaf_set_and_calling_commitment_index()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    mutable leaf_set: [|target_supply_rules|::DirectLeafKey; 8] = zero_value::<[|target_supply_rules|::DirectLeafKey; 8]>();
+    mutable leaf_count: u64 = 0u64;
+    let k1: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 10u64,
+        callable_identity_hash: 1u64
+    };
+    let k2: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 20u64,
+        callable_identity_hash: 2u64
+    };
+    let k3: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 10u64,
+        callable_identity_hash: 5u64
+    };
+    let missing: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 15u64,
+        callable_identity_hash: 3u64
+    };
+
+    // Unsorted insertions maintain sorted order and reject duplicates.
+    assert_true(|target_supply_rules|::insert_sorted_direct_leaf_key(@mutable leaf_set[..], @mutable leaf_count, k2));
+    assert_true(|target_supply_rules|::insert_sorted_direct_leaf_key(@mutable leaf_set[..], @mutable leaf_count, k1));
+    assert_true(|target_supply_rules|::insert_sorted_direct_leaf_key(@mutable leaf_set[..], @mutable leaf_count, k3));
+    assert_true(!|target_supply_rules|::insert_sorted_direct_leaf_key(@mutable leaf_set[..], @mutable leaf_count, k2));
+    assert_true(leaf_count == 3u64);
+    assert_true(|target_supply_rules|::contains_sorted_direct_leaf_key(@leaf_set[..], leaf_count, k1));
+    assert_true(|target_supply_rules|::contains_sorted_direct_leaf_key(@leaf_set[..], leaf_count, k2));
+    assert_true(|target_supply_rules|::contains_sorted_direct_leaf_key(@leaf_set[..], leaf_count, k3));
+    assert_true(!|target_supply_rules|::contains_sorted_direct_leaf_key(@leaf_set[..], leaf_count, missing));
+
+    // Flat calling commitment bucket index keeps distinct rows with colliding commitment hashes
+    // and deduplicates exact matches.
+    mutable rows: [|target_supply_rules|::CallingApplicationRow; 8] = zero_value::<[|target_supply_rules|::CallingApplicationRow; 8]>();
+    mutable index: [|target_supply_rules|::CommitmentPositionEntry; 8] = zero_value::<[|target_supply_rules|::CommitmentPositionEntry; 8]>();
+    mutable row_count: u64 = 0u64;
+    let r_hi: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 1u64,
+        commitment_hash: 500u64,
+        promise_hash: 10u64,
+        target_id: 1u64
+    };
+    let r_lo_a: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 2u64,
+        commitment_hash: 100u64,
+        promise_hash: 20u64,
+        target_id: 1u64
+    };
+    let r_lo_b: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 3u64,
+        commitment_hash: 100u64,
+        promise_hash: 21u64,
+        target_id: 1u64
+    };
+
+    assert_true(|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable index[..], r_hi));
+    assert_true(|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable index[..], r_lo_a));
+    assert_true(|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable index[..], r_lo_b));
+    assert_true(!|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable index[..], r_lo_a));
+    assert_true(!|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable index[..], r_hi));
+    assert_true(row_count == 3u64);
+    assert_true(index[0u64].commitment_hash == 100u64);
+    assert_true(index[1u64].commitment_hash == 100u64);
+    assert_true(index[2u64].commitment_hash == 500u64);
 }

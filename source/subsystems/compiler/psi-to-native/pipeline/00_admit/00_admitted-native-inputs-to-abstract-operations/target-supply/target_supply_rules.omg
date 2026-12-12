@@ -302,3 +302,306 @@ public machine count_newly_joined_primitive_leaves(
         }
     }
 }
+
+public data CommitmentPositionEntry [copy] {
+    commitment_hash: u64;
+    position: u64;
+}
+
+// Lexicographic comparison for flat sorted `DirectLeafKey` sets (-1, 0, +1).
+public machine direct_leaf_key_cmp(
+    left: DirectLeafKey,
+    right: DirectLeafKey
+) -> i8 {
+    match left.declaration_identity_hash < right.declaration_identity_hash {
+        true -> -1i8,
+        false ->
+            match left.declaration_identity_hash > right.declaration_identity_hash {
+                true -> 1i8,
+                false ->
+                    match left.callable_identity_hash < right.callable_identity_hash {
+                        true -> -1i8,
+                        false ->
+                            match left.callable_identity_hash > right.callable_identity_hash {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+// O(log N) binary search over a sorted `DirectLeafKey` slice.
+public machine contains_sorted_direct_leaf_key(
+    keys: @[DirectLeafKey],
+    count: u64,
+    needle: DirectLeafKey
+) -> bool {
+    match count <= keys.length {
+        true -> bsearch(keys, needle, 0u64, count),
+        false -> false
+    }
+
+    machine bsearch(
+        keys: @[DirectLeafKey],
+        needle: DirectLeafKey,
+        low_index: u64,
+        high_index: u64
+    ) -> bool
+        requires low_index <= high_index && high_index <= keys.length
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending
+    {
+        transition low_index < high_index {
+            false -> false,
+            true -> {
+                let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let ord: i8 = direct_leaf_key_cmp(keys[middle_index], needle);
+                match ord == 0i8 {
+                    true -> true,
+                    false ->
+                        match ord < 0i8 {
+                            true -> {
+                                let next_low: u64 = middle_index + 1u64;
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> bsearch(keys, needle, next_low, high_index),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match middle_index - low_index < high_index - low_index {
+                                    true -> bsearch(keys, needle, low_index, middle_index),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Inserts `needle` into a flat sorted `DirectLeafKey` buffer if absent (returns true iff newly inserted),
+// mirroring `known_direct_leaf_keys` in `plan_realization.rs` with an O(1) tail-push fast path.
+public machine insert_sorted_direct_leaf_key(
+    keys: @mutable [DirectLeafKey],
+    count: @mutable u64,
+    needle: DirectLeafKey
+) -> bool {
+    let n: u64 = $count;
+    match n > keys.length {
+        true -> false,
+        false ->
+            match n == 0u64 {
+                true ->
+                    match keys.length > 0u64 {
+                        true -> {
+                            keys[0u64] = needle;
+                            $count = 1u64;
+                            true
+                        },
+                        false -> false
+                    },
+                false -> {
+                    let last_ord: i8 = direct_leaf_key_cmp(keys[n - 1u64], needle);
+                    match last_ord < 0i8 {
+                        true ->
+                            match n < keys.length {
+                                true -> {
+                                    keys[n] = needle;
+                                    $count = n + 1u64;
+                                    true
+                                },
+                                false -> false
+                            },
+                        false -> {
+                            let pos: u64 = lower_bound(@keys[..], needle, 0u64, n);
+                            let exists: bool = match pos < n {
+                                true -> direct_leaf_key_cmp(keys[pos], needle) == 0i8,
+                                false -> false
+                            };
+                            match exists {
+                                true -> false,
+                                false ->
+                                    match n < keys.length && pos <= n {
+                                        true -> {
+                                            shift_right(keys, n, pos);
+                                            keys[pos] = needle;
+                                            $count = n + 1u64;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine lower_bound(
+        keys: @[DirectLeafKey],
+        needle: DirectLeafKey,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= keys.length
+        ensures result <= high_index
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending
+    {
+        transition low_index < high_index {
+            false -> low_index,
+            true -> {
+                let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match direct_leaf_key_cmp(keys[middle_index], needle) < 0i8 {
+                    true -> {
+                        let next_low: u64 = middle_index + 1u64;
+                        match next_low <= high_index && high_index - next_low < high_index - low_index {
+                            true -> lower_bound(keys, needle, next_low, high_index),
+                            false -> high_index
+                        }
+                    },
+                    false ->
+                        match middle_index - low_index < high_index - low_index {
+                            true -> lower_bound(keys, needle, low_index, middle_index),
+                            false -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        keys: @mutable [DirectLeafKey],
+        slot_index: u64,
+        stop: u64
+    )
+        requires stop <= slot_index && slot_index < keys.length
+        terminates by (slot_index - stop) -> |nat|::Nat::Descending
+    {
+        transition slot_index > stop {
+            false -> {
+            },
+            true -> {
+                keys[slot_index] = keys[slot_index - 1u64];
+                shift_right(keys, slot_index - 1u64, stop)
+            }
+        }
+    }
+}
+
+// Flat sorted commitment-bucket deduplication mirroring `calling_positions_by_commitment`
+// in `published_application.rs`: finds the partition point for `incoming.commitment_hash`,
+// checks equal-commitment entries for exact row equality, and appends + inserts if new.
+public machine admit_calling_application_by_commitment(
+    rows: @mutable [CallingApplicationRow],
+    row_count: @mutable u64,
+    index: @mutable [CommitmentPositionEntry],
+    incoming: CallingApplicationRow
+) -> bool {
+    let n: u64 = $row_count;
+    match n > rows.length || n > index.length {
+        true -> false,
+        false -> {
+            let first: u64 = partition_point_commitment(@index[..], incoming.commitment_hash, 0u64, n);
+            let exists: bool = bucket_contains(@rows[..], @index[..], n, incoming, first);
+            match exists {
+                true -> false,
+                false ->
+                    match n < rows.length && n < index.length && first <= n {
+                        true -> {
+                            shift_index_right(index, n, first);
+                            rows[n] = incoming;
+                            index[first] = CommitmentPositionEntry { commitment_hash: incoming.commitment_hash, position: n };
+                            $row_count = n + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+        }
+    }
+
+    machine partition_point_commitment(
+        entries: @[CommitmentPositionEntry],
+        target_commitment: u64,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= entries.length
+        ensures result <= high_index
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending
+    {
+        transition low_index < high_index {
+            false -> low_index,
+            true -> {
+                let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match entries[middle_index].commitment_hash < target_commitment {
+                    true -> {
+                        let next_low: u64 = middle_index + 1u64;
+                        match next_low <= high_index && high_index - next_low < high_index - low_index {
+                            true -> partition_point_commitment(entries, target_commitment, next_low, high_index),
+                            false -> high_index
+                        }
+                    },
+                    false ->
+                        match middle_index - low_index < high_index - low_index {
+                            true -> partition_point_commitment(entries, target_commitment, low_index, middle_index),
+                            false -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine bucket_contains(
+        rows: @[CallingApplicationRow],
+        entries: @[CommitmentPositionEntry],
+        n: u64,
+        incoming: CallingApplicationRow,
+        entry_index: u64
+    ) -> bool
+        requires n <= rows.length && n <= entries.length && entry_index <= n
+        terminates by (n - entry_index) -> |nat|::Nat::Descending
+    {
+        transition entry_index < n {
+            false -> false,
+            true -> {
+                let entry: CommitmentPositionEntry = entries[entry_index];
+                match entry.commitment_hash != incoming.commitment_hash {
+                    true -> false,
+                    false -> {
+                        let same_row: bool = match entry.position < n {
+                            true -> {
+                                let row: CallingApplicationRow = rows[entry.position];
+                                row.abi_hash == incoming.abi_hash && row.commitment_hash == incoming.commitment_hash && row.promise_hash == incoming.promise_hash
+                                    && row.target_id == incoming.target_id
+                            },
+                            false -> false
+                        };
+                        match same_row {
+                            true -> true,
+                            false -> bucket_contains(rows, entries, n, incoming, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_index_right(
+        entries: @mutable [CommitmentPositionEntry],
+        slot_index: u64,
+        stop: u64
+    )
+        requires stop <= slot_index && slot_index < entries.length
+        terminates by (slot_index - stop) -> |nat|::Nat::Descending
+    {
+        transition slot_index > stop {
+            false -> {
+            },
+            true -> {
+                entries[slot_index] = entries[slot_index - 1u64];
+                shift_index_right(entries, slot_index - 1u64, stop)
+            }
+        }
+    }
+}

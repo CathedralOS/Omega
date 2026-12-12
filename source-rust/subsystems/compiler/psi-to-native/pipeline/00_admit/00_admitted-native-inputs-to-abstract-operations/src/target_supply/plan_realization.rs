@@ -706,14 +706,22 @@ pub(crate) fn assess_target_supply_with_analyses(
             .join("; ")
     })?;
     // Keep only primitive leaves not already supplied by an earlier leaf.
-    let mut known_direct_leaf_keys = direct_boundary_leaves
+    let mut known_direct_leaf_keys: Vec<_> = direct_boundary_leaves
         .iter()
         .map(super::direct_leaf_key)
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect();
+    if !known_direct_leaf_keys.is_sorted() {
+        known_direct_leaf_keys.sort_unstable();
+    }
+    known_direct_leaf_keys.dedup();
     let mut joins = vec![false; primitive_leaves.len()];
     for (joined, leaf) in joins.iter_mut().zip(&primitive_leaves) {
         let key = super::direct_leaf_key(leaf);
-        if known_direct_leaf_keys.insert(key) {
+        if known_direct_leaf_keys.last().is_none_or(|last| *last < key) {
+            known_direct_leaf_keys.push(key);
+            *joined = true;
+        } else if let Err(slot) = known_direct_leaf_keys.binary_search(&key) {
+            known_direct_leaf_keys.insert(slot, key);
             *joined = true;
         }
     }
@@ -777,7 +785,7 @@ pub(crate) fn assess_target_supply_with_analyses(
             continue;
         }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)
-            .is_some_and(|key| known_direct_leaf_keys.contains(&key))
+            .is_some_and(|key| known_direct_leaf_keys.binary_search(&key).is_ok())
         {
             missing.push(*boundary);
         }
