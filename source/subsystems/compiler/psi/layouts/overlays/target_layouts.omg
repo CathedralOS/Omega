@@ -218,9 +218,30 @@ public machine overlapping_fields_intersects(
 ) -> bool
     requires len <= pairs.length
 {
-    transition len == 0u64 {
+    match len == 0u64 {
         true -> false,
-        false -> pair_bsearch_step(pairs, 0u64, len, OverlapPair { a: a, b: b })
+        false -> {
+            let target: OverlapPair = OverlapPair { a: a, b: b };
+            let first: OverlapPair = pairs[0u64];
+            match pair_lt(target, first) {
+                true -> false,
+                false ->
+                    match pair_eq(target, first) {
+                        true -> true,
+                        false -> {
+                            let last: OverlapPair = pairs[len - 1u64];
+                            match pair_lt(last, target) {
+                                true -> false,
+                                false ->
+                                    match pair_eq(target, last) {
+                                        true -> true,
+                                        false -> pair_bsearch_step(pairs, 0u64, len, target)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -293,10 +314,25 @@ public machine overlapping_fields_siblings_count(
 ) -> u64
     requires len <= pairs.length
 {
-    let start: u64 = siblings_partition_point(pairs, 0u64, len, field);
-    transition start <= len {
-        true -> count_siblings_step(pairs, start, len, field, 0u64),
-        false -> 0u64
+    match len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_a: u32 = pairs[0u64].a;
+            let last_a: u32 = pairs[len - 1u64].a;
+            match field < first_a || field > last_a {
+                true -> 0u64,
+                false -> {
+                    let start: u64 = match field == first_a {
+                        true -> 0u64,
+                        false -> siblings_partition_point(pairs, 0u64, len, field)
+                    };
+                    transition start <= len {
+                        true -> count_siblings_step(pairs, start, len, field, 0u64),
+                        false -> 0u64
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -347,5 +383,28 @@ public machine realization_overlay_group(
 ) -> u64
     requires len <= members.length
 {
-    overlay_group_bsearch_step(members, 0u64, len, field)
+    match len == 0u64 {
+        true -> TARGET_GROUP_NOT_FOUND,
+        false -> {
+            let first: TargetOverlayMember = members[0u64];
+            match field < first.field {
+                true -> TARGET_GROUP_NOT_FOUND,
+                false ->
+                    match field == first.field {
+                        true -> first.group,
+                        false -> {
+                            let last: TargetOverlayMember = members[len - 1u64];
+                            match field > last.field {
+                                true -> TARGET_GROUP_NOT_FOUND,
+                                false ->
+                                    match field == last.field {
+                                        true -> last.group,
+                                        false -> overlay_group_bsearch_step(members, 0u64, len, field)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }

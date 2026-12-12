@@ -61,12 +61,9 @@ impl OverlayFields {
                     .bits()
                     .filter(|width| *width <= 128 && !integer.is_address())
                     .ok_or("unsupported overlay integer width")?;
-                let storage = layout
-                    .fields
-                    .binary_search_by_key(&field.id, |placement| placement.field)
-                    .ok()
-                    .and_then(|i| {
-                        layout.fields[i]
+                let storage = find_placement_field(&layout.fields, field.id)
+                    .and_then(|placement| {
+                        placement
                             .storage
                             .for_target_byte_order(layout.little_endian)
                     })
@@ -115,12 +112,29 @@ impl OverlayFields {
                 }
                 coordinates.dedup();
             }
+            let first_coord = coordinates.first().copied();
+            let last_coord = coordinates.last().copied();
             let index = self.groups.len();
             let mut placed = Vec::with_capacity(fields.len());
             for (field, scalar, addresses) in fields.drain(..) {
                 let bits = addresses
                     .into_iter()
                     .map(|bit| {
+                        if let (Some(first), Some(last)) = (first_coord, last_coord) {
+                            if bit == first {
+                                return Ok(0);
+                            }
+                            if bit == last {
+                                return Ok(coordinates.len() - 1);
+                            }
+                            if bit > first
+                                && bit < last
+                                && let Ok(offset) = usize::try_from(bit - first)
+                                && coordinates.get(offset) == Some(&bit)
+                            {
+                                return Ok(offset);
+                            }
+                        }
                         coordinates
                             .binary_search(&bit)
                             .map_err(|_| "overlay bit missing from its group")
@@ -140,11 +154,13 @@ impl OverlayFields {
     }
 
     pub fn finish(&mut self) -> Result<(), &'static str> {
-        if self.members.len() > 1 && !self.members.is_sorted() {
-            self.members.sort_unstable();
-        }
-        if self.members.windows(2).any(|p| p[0].0 == p[1].0) {
-            return Err("overlay field belongs to multiple groups");
+        if self.members.len() > 1 && !self.members.windows(2).all(|p| p[0].0 < p[1].0) {
+            if !self.members.is_sorted() {
+                self.members.sort_unstable();
+            }
+            if self.members.windows(2).any(|p| p[0].0 == p[1].0) {
+                return Err("overlay field belongs to multiple groups");
+            }
         }
         Ok(())
     }
@@ -198,14 +214,59 @@ impl OverlayFields {
         record: StructuralTypeId,
         field: StructuralFieldId,
     ) -> Option<&[OverlayField]> {
-        let i = self
-            .members
-            .binary_search_by_key(&(record, field), |m| m.0)
-            .ok()?;
+        let first = self.members.first()?;
+        let key = (record, field);
+        if key < first.0 {
+            return None;
+        }
+        if key == first.0 {
+            return Some(&self.groups[first.1]);
+        }
+        let last = &self.members[self.members.len() - 1];
+        if key > last.0 {
+            return None;
+        }
+        if key == last.0 {
+            return Some(&self.groups[last.1]);
+        }
+        let i = self.members.binary_search_by_key(&key, |m| m.0).ok()?;
         Some(&self.groups[self.members[i].1])
     }
 
     pub const fn is_empty(&self) -> bool {
         self.members.is_empty()
     }
+}
+
+fn find_placement_field(
+    fields: &[crate::TargetLayoutFieldStorage],
+    target: StructuralFieldId,
+) -> Option<&crate::TargetLayoutFieldStorage> {
+    let first = fields.first()?;
+    if target < first.field {
+        return None;
+    }
+    if target == first.field {
+        return Some(first);
+    }
+    let last = &fields[fields.len() - 1];
+    if target > last.field {
+        return None;
+    }
+    if target == last.field {
+        return Some(last);
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.field.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(row) = fields.get(offset)
+        && row.field == target
+    {
+        return Some(row);
+    }
+    fields
+        .binary_search_by_key(&target, |placement| placement.field)
+        .ok()
+        .map(|i| &fields[i])
 }

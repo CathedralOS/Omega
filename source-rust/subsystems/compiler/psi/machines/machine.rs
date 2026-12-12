@@ -144,13 +144,31 @@ impl TerminalMachine {
             .iter()
             .find(|block| !block.operations.is_empty())
         {
-            let operation_position = block
-                .operations
-                .partition_point(|operation| operation.id < id);
-            if let Some(operation) = block.operations.get(operation_position)
-                && operation.id == id
-            {
-                return Some(operation);
+            let ops = &block.operations;
+            let first = &ops[0];
+            if first.id == id {
+                return Some(first);
+            }
+            let last = &ops[ops.len() - 1];
+            if last.id == id {
+                return Some(last);
+            }
+            if id > first.id && id < last.id {
+                if let Some(offset) = id
+                    .get()
+                    .checked_sub(first.id.get())
+                    .and_then(|slot| usize::try_from(slot).ok())
+                    && let Some(operation) = ops.get(offset)
+                    && operation.id == id
+                {
+                    return Some(operation);
+                }
+                let operation_position = ops.partition_point(|operation| operation.id < id);
+                if let Some(operation) = ops.get(operation_position)
+                    && operation.id == id
+                {
+                    return Some(operation);
+                }
             }
         }
         self.operations().find(|operation| operation.id == id)

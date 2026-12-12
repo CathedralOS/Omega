@@ -355,5 +355,28 @@ public machine overlay_member_group_lookup(
 ) -> u64
     requires len <= rows.length
 {
-    member_bsearch_step(rows, 0u64, len, record, field)
+    match len == 0u64 {
+        true -> GROUP_NOT_FOUND,
+        false -> {
+            let first: OverlayMemberRow = rows[0u64];
+            match record < first.record || (record == first.record && field < first.field) {
+                true -> GROUP_NOT_FOUND,
+                false ->
+                    match record == first.record && field == first.field {
+                        true -> first.group_idx,
+                        false -> {
+                            let last: OverlayMemberRow = rows[len - 1u64];
+                            match record > last.record || (record == last.record && field > last.field) {
+                                true -> GROUP_NOT_FOUND,
+                                false ->
+                                    match record == last.record && field == last.field {
+                                        true -> last.group_idx,
+                                        false -> member_bsearch_step(rows, 0u64, len, record, field)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }

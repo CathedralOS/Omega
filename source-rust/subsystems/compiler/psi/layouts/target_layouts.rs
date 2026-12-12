@@ -256,7 +256,7 @@ impl OverlappingFields {
                 }
             }
         }
-        if pairs.len() > 1 {
+        if pairs.len() > 1 && !pairs.windows(2).all(|pair| pair[0] < pair[1]) {
             if !pairs.is_sorted() {
                 pairs.sort_unstable();
             }
@@ -273,7 +273,14 @@ impl OverlappingFields {
         &self,
         field: StructuralFieldId,
     ) -> impl Iterator<Item = StructuralFieldId> + '_ {
-        let start = self.0.partition_point(|(a, _)| *a < field);
+        let start = match self.0.first() {
+            None => 0,
+            Some(&(first, _)) if field < first || field > self.0[self.0.len() - 1].0 => {
+                self.0.len()
+            }
+            Some(&(first, _)) if field == first => 0,
+            Some(_) => self.0.partition_point(|(a, _)| *a < field),
+        };
         self.0[start..]
             .iter()
             .take_while(move |(a, _)| *a == field)
@@ -281,12 +288,43 @@ impl OverlappingFields {
     }
 
     pub fn intersects(&self, a: StructuralFieldId, b: StructuralFieldId) -> bool {
-        !self.0.is_empty() && self.0.binary_search(&(a, b)).is_ok()
+        let Some(&first) = self.0.first() else {
+            return false;
+        };
+        let key = (a, b);
+        if key < first {
+            return false;
+        }
+        if key == first {
+            return true;
+        }
+        let last = self.0[self.0.len() - 1];
+        if key > last {
+            return false;
+        }
+        if key == last {
+            return true;
+        }
+        self.0.binary_search(&key).is_ok()
     }
 }
 
 impl TargetLayoutRealization {
     pub fn overlay_group(&self, field: StructuralFieldId) -> Option<u64> {
+        let first = self.overlay_members.first()?;
+        if field < first.field {
+            return None;
+        }
+        if field == first.field {
+            return Some(first.group);
+        }
+        let last = &self.overlay_members[self.overlay_members.len() - 1];
+        if field > last.field {
+            return None;
+        }
+        if field == last.field {
+            return Some(last.group);
+        }
         let index = self
             .overlay_members
             .binary_search_by_key(&field, |member| member.field)
