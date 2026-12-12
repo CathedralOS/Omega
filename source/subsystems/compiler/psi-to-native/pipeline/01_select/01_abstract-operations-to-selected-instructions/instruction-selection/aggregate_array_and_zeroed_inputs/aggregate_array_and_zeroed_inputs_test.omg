@@ -1,4 +1,5 @@
 use aggregate_array_and_zeroed_inputs.omg as az;
+use aggregate_result_input.omg as ari;
 
 public trait AggregateArrayAndZeroedInputsTests {
     machine run()
@@ -202,4 +203,86 @@ public machine test_zeroed_structural_home_and_leaf_stores()
     let l_bad: [|az|::ZeroedLeafSpec; 1] = [|az|::ZeroedLeafSpec { kind: |az|::LEAF_EMPTY_TYPED_VIEW, base_offset: 0u64, field_offset: 0u64, width_bytes: 0u64, has_runtime_elements: false, has_pointer_slots: false, has_descriptor_offset: false, descriptor_offset: 0u64, length_offset: 0u64, case_selector: 0u64, byte_array_length: 0u64, tag_byte_size: 0u64, }];
     let bad_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@l_bad[..], @mutable stores[..]);
     assert_true(!bad_plan.valid);
+}
+
+public machine test_aggregate_result_placements_and_home_forwarding()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    // Direct 16B two-register integer aggregate.
+    let shape16: |ari|::PlacementShape = |ari|::PlacementShape {
+        value_class: |ari|::CLASS_INTEGER,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
+    let two_regs: [|ari|::PlacementLocation; 2] = [
+        |ari|::PlacementLocation {
+            kind: |ari|::LOC_REGISTER,
+            value_byte_offset: 0u64,
+            byte_size: 8u64,
+            stack_byte_offset: 0u64,
+            alignment: 8u64,
+            has_copy_stack_offset: false
+        },
+        |ari|::PlacementLocation {
+            kind: |ari|::LOC_REGISTER,
+            value_byte_offset: 8u64,
+            byte_size: 8u64,
+            stack_byte_offset: 0u64,
+            alignment: 8u64,
+            has_copy_stack_offset: false
+        }
+    ];
+    assert_true(|ari|::direct_fragments(shape16, @two_regs[..]));
+    assert_true(|ari|::inline_argument_fragments(shape16, @two_regs[..]));
+    assert_true(|ari|::owned_argument_placement(shape16, @two_regs[..]));
+
+    // Vector128 single 16B register placement.
+    let shape_vec: |ari|::PlacementShape = |ari|::PlacementShape {
+        value_class: |ari|::CLASS_VECTOR128,
+        byte_size: 16u64,
+        alignment: 16u64
+    };
+    let vec_reg: [|ari|::PlacementLocation; 1] = [|ari|::PlacementLocation { kind: |ari|::LOC_REGISTER, value_byte_offset: 0u64, byte_size: 16u64, stack_byte_offset: 0u64, alignment: 16u64, has_copy_stack_offset: false }];
+    assert_true(|ari|::direct_fragments(shape_vec, @vec_reg[..]));
+
+    // Indirect 32B argument (align 16, copy stack offset 32).
+    let shape32: |ari|::PlacementShape = |ari|::PlacementShape {
+        value_class: |ari|::CLASS_INTEGER,
+        byte_size: 32u64,
+        alignment: 16u64
+    };
+    let ind_ok_loc: [|ari|::PlacementLocation; 1] = [|ari|::PlacementLocation { kind: |ari|::LOC_INDIRECT, value_byte_offset: 0u64, byte_size: 32u64, stack_byte_offset: 32u64, alignment: 16u64, has_copy_stack_offset: true }];
+    let ind_match: |ari|::IndirectArgumentMatch = |ari|::indirect_argument(shape32, @ind_ok_loc[..]);
+    assert_true(ind_match.matched && ind_match.copy_stack_byte_offset == 32u64);
+    assert_true(|ari|::owned_argument_placement(shape32, @ind_ok_loc[..]));
+
+    // Out-of-order mixed Register + Stack fragments tiling 16B cleanly.
+    let mixed_ooo: [|ari|::PlacementLocation; 2] = [
+        |ari|::PlacementLocation {
+            kind: |ari|::LOC_STACK,
+            value_byte_offset: 8u64,
+            byte_size: 8u64,
+            stack_byte_offset: 16u64,
+            alignment: 8u64,
+            has_copy_stack_offset: false
+        },
+        |ari|::PlacementLocation {
+            kind: |ari|::LOC_REGISTER,
+            value_byte_offset: 0u64,
+            byte_size: 8u64,
+            stack_byte_offset: 0u64,
+            alignment: 8u64,
+            has_copy_stack_offset: false
+        }
+    ];
+    assert_true(|ari|::owned_argument_placement(shape16, @mixed_ooo[..]));
+    assert_true(!|ari|::direct_fragments(shape16, @mixed_ooo[..]));
+
+    // Owned register-to-register forwarding does not require a home, whereas
+    // Vector128-to-Integer class mismatch DOES require a home.
+    assert_true(!|ari|::argument_transport_requires_home(true, true, 0u64, 16u64, shape16, @two_regs[..], shape16, @two_regs[..]));
+    assert_true(|ari|::argument_transport_requires_home(true, true, 0u64, 16u64, shape_vec, @vec_reg[..], shape16, @two_regs[..]));
+    // Non-owned access always requires a home.
+    assert_true(|ari|::argument_transport_requires_home(false, true, 0u64, 16u64, shape16, @two_regs[..], shape16, @two_regs[..]));
 }
