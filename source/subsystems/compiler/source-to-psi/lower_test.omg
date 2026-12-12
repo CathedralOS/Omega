@@ -1064,6 +1064,26 @@ machine lower_add_consts(
     require_true(test_lower_add_consts(ts, prog, mono, ir));
 }
 
+machine lower_statement_call_results(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "machine get() -> u32 { 1u32 } machine consume() { _ = (get()); } machine tail() -> u32 { get() } machine lost() { get(); } machine operand() { _ = get() +% get(); } machine nested(b:bool) { match b { true -> { _ = get(); }, _ -> {} }; } machine ignored(b:bool) { match b { true -> { get(); }, _ -> {} }; }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(lower_plain(source, prog, mono, 2, ts, ir));
+    require_true(lower_plain(source, prog, mono, 3, ts, ir));
+    require_true(!lower_plain(source, prog, mono, 4, ts, ir) && ir.err_diag == 241);
+    require_true(!lower_plain(source, prog, mono, 5, ts, ir) && ir.err_diag == 240);
+    require_true(lower_plain(source, prog, mono, 6, ts, ir));
+    require_true(!lower_plain(source, prog, mono, 7, ts, ir) && ir.err_diag == 241);
+}
+
 machine lower_params_locals_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

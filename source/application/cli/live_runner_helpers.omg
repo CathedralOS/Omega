@@ -512,19 +512,22 @@ machine write_stream_failure_message(
         },
         _ -> |stderr_svc|::ErrorConsole::write_line("failed")
     }
-    machine lowering_detail(
-        code: u8
-    ) -> @[u8]
-        terminates?
-    {
-        transition code {
-            123 -> "could not lower the value with the expected type",
-            142 -> "could not lower the call",
-            174 -> "could not lower the expression with the expected type",
-            177 -> "could not lower the statement in this block",
-            193 -> "could not lower the local declaration",
-            _ -> "could not lower this source construct"
-        }
+}
+
+machine lowering_detail(
+    code: u8
+) -> @[u8]
+    terminates?
+{
+    transition code {
+        123 -> "could not lower the value with the expected type",
+        142 -> "could not lower the call",
+        174 -> "could not lower the expression with the expected type",
+        177 -> "could not lower the statement in this block",
+        193 -> "could not lower the local declaration",
+        240 -> "`_ =` discards a call result; only a call can follow `_ =`",
+        241 -> "use the returned value or explicitly discard it with `_ =`",
+        _ -> "could not lower this source construct"
     }
 }
 
@@ -909,9 +912,13 @@ public machine report_err_compiler_fail(
         reaches |process_authority|::StandardError
         terminates?
     {
-        match code != 0 {
-            true -> write_check_message(code, carrier),
-            _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
+        match ir_diag > 0 && ir_diag <= 255 && (code == 0 || code == |cst|::CHK_BAD_IR) {
+            true -> |stderr_svc|::ErrorConsole::write(lowering_detail(ir_diag as u8)),
+            _ ->
+                match code != 0 {
+                    true -> write_check_message(code, carrier),
+                    _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
+                }
         };
         transition {
             chk_inst > 0 -> {
