@@ -133,6 +133,18 @@ machine find_frame_from(
     }
 }
 
+machine lookup_frame_index(
+    frames: @[FrameSummary],
+    frame_id: u64
+) -> u64
+    ensures result <= frames.length
+{
+    match frame_id < frames.length && frames[frame_id].frame_id == frame_id {
+        true -> frame_id,
+        false -> find_frame_from(frames, 0u64, frame_id)
+    }
+}
+
 machine has_dup_frame_loop(
     frames: @[FrameSummary],
     i: u64
@@ -166,7 +178,7 @@ machine validate_edges_for_frame(
     transition j < end {
         false -> STACK_OK,
         _ -> {
-            let callee_idx: u64 = find_frame_from(frames, 0u64, call_targets[j]);
+            let callee_idx: u64 = lookup_frame_index(frames, call_targets[j]);
             match callee_idx < frames.length {
                 false -> STACK_MISSING_CALLEE,
                 _ ->
@@ -196,13 +208,24 @@ machine validate_all_edges_loop(
                 _ ->
                     match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
                         false -> STACK_MISSING_CALLEE,
-                        _ -> {
-                            let rc: u8 = validate_edges_for_frame(frames, call_targets, f.may_suspend, f.call_start, f.call_start + f.call_count, f.call_start);
-                            match rc != STACK_OK {
-                                true -> rc,
-                                _ -> validate_all_edges_loop(frames, call_targets, i + 1u64)
+                        _ ->
+                            match f.call_count == 0u64 {
+                                true -> validate_all_edges_loop(frames, call_targets, i + 1u64),
+                                false -> {
+                                    let rc: u8 = validate_edges_for_frame(
+                                        frames,
+                                        call_targets,
+                                        f.may_suspend,
+                                        f.call_start,
+                                        f.call_start + f.call_count,
+                                        f.call_start
+                                    );
+                                    match rc != STACK_OK {
+                                        true -> rc,
+                                        _ -> validate_all_edges_loop(frames, call_targets, i + 1u64)
+                                    }
+                                }
                             }
-                        }
                     }
             }
         }
@@ -251,23 +274,23 @@ machine mark_callees_reachable(
     visit_state: @mutable [u8],
     start: u64,
     end: u64,
-    j: u64
-)
+    j: u64,
+    changed: bool
+) -> bool
     requires frames.length <= visit_state.length
     requires start <= end && end <= call_targets.length && j >= start && j <= end
     terminates by end - j
 {
     transition j < end {
-        false -> {
-        },
+        false -> changed,
         _ -> {
-            let callee_idx: u64 = find_frame_from(frames, 0u64, call_targets[j]);
-            match callee_idx < frames.length && callee_idx < visit_state.length {
+            let callee_idx: u64 = lookup_frame_index(frames, call_targets[j]);
+            match callee_idx < frames.length && callee_idx < visit_state.length && visit_state[callee_idx] == 0u8 {
                 true -> {
                     visit_state[callee_idx] = 1u8;
-                    mark_callees_reachable(frames, call_targets, visit_state, start, end, j + 1u64)
+                    mark_callees_reachable(frames, call_targets, visit_state, start, end, j + 1u64, true)
                 },
-                _ -> mark_callees_reachable(frames, call_targets, visit_state, start, end, j + 1u64)
+                _ -> mark_callees_reachable(frames, call_targets, visit_state, start, end, j + 1u64, changed)
             }
         }
     }
@@ -277,27 +300,35 @@ machine reach_pass_frames(
     frames: @[FrameSummary],
     call_targets: @[u64],
     visit_state: @mutable [u8],
-    i: u64
-)
+    i: u64,
+    changed: bool
+) -> bool
     requires frames.length <= visit_state.length && i <= frames.length
     terminates by frames.length - i
 {
     transition i < frames.length {
-        false -> {
-        },
+        false -> changed,
         _ -> {
             match visit_state[i] != 0u8 {
                 true -> {
                     let f: FrameSummary = frames[i];
-                    match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
+                    match f.call_count > 0u64 && f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
                         true -> {
-                            mark_callees_reachable(frames, call_targets, visit_state, f.call_start, f.call_start + f.call_count, f.call_start);
-                            reach_pass_frames(frames, call_targets, visit_state, i + 1u64)
+                            let next_changed: bool = mark_callees_reachable(
+                                frames,
+                                call_targets,
+                                visit_state,
+                                f.call_start,
+                                f.call_start + f.call_count,
+                                f.call_start,
+                                changed
+                            );
+                            reach_pass_frames(frames, call_targets, visit_state, i + 1u64, next_changed)
                         },
-                        _ -> reach_pass_frames(frames, call_targets, visit_state, i + 1u64)
+                        _ -> reach_pass_frames(frames, call_targets, visit_state, i + 1u64, changed)
                     }
                 },
-                _ -> reach_pass_frames(frames, call_targets, visit_state, i + 1u64)
+                _ -> reach_pass_frames(frames, call_targets, visit_state, i + 1u64, changed)
             }
         }
     }
@@ -316,8 +347,11 @@ machine reach_passes(
         false -> {
         },
         _ -> {
-            reach_pass_frames(frames, call_targets, visit_state, 0u64);
-            reach_passes(frames, call_targets, visit_state, rem - 1u64)
+            match reach_pass_frames(frames, call_targets, visit_state, 0u64, false) {
+                true -> reach_passes(frames, call_targets, visit_state, rem - 1u64),
+                false -> {
+                }
+            }
         }
     }
 }
@@ -342,7 +376,7 @@ machine try_eval_frame_edges(
     transition j < end {
         false -> ComposeStep { status: STEP_READY, peak: cur_peak, align: cur_align },
         _ -> {
-            let callee_idx: u64 = find_frame_from(frames, 0u64, call_targets[j]);
+            let callee_idx: u64 = lookup_frame_index(frames, call_targets[j]);
             match callee_idx < frames.length && callee_idx < memo_bytes.length && callee_idx < memo_align.length {
                 false -> ComposeStep { status: STEP_WAIT, peak: 0u64, align: 0u64 },
                 _ ->
@@ -396,53 +430,67 @@ machine try_eval_frame_edges(
     }
 }
 
+data RelaxPassOutcome [copy] {
+    status: u8;
+    changed: bool;
+}
+
 machine relax_dp_frames(
     frames: @[FrameSummary],
     call_targets: @[u64],
     memo_bytes: @mutable [u64],
     memo_align: @mutable [u64],
     only_suspending: bool,
-    i: u64
-) -> u8
+    i: u64,
+    changed: bool
+) -> RelaxPassOutcome
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && i <= frames.length
     terminates by frames.length - i
 {
     transition i < frames.length {
-        false -> STACK_OK,
+        false -> RelaxPassOutcome { status: STACK_OK, changed: changed },
         _ ->
             match memo_align[i] != 0u64 {
-                true -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64),
+                true -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, changed),
                 _ -> {
                     let f: FrameSummary = frames[i];
                     match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
-                        false -> STACK_MISSING_CALLEE,
-                        _ -> {
-                            let step: ComposeStep = try_eval_frame_edges(
-                                frames,
-                                call_targets,
-                                @memo_bytes[..],
-                                @memo_align[..],
-                                only_suspending,
-                                f.local_bytes,
-                                f.call_start,
-                                f.call_start + f.call_count,
-                                f.call_start,
-                                f.local_bytes,
-                                f.alignment
-                            );
-                            match step.status == STEP_OVERFLOW {
-                                true -> STACK_OVERFLOW,
-                                _ ->
-                                    match step.status == STEP_READY {
-                                        true -> {
-                                            memo_bytes[i] = step.peak;
-                                            memo_align[i] = step.align;
-                                            relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64)
-                                        },
-                                        _ -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64)
+                        false -> RelaxPassOutcome { status: STACK_MISSING_CALLEE, changed: changed },
+                        _ ->
+                            match f.call_count == 0u64 {
+                                true -> {
+                                    memo_bytes[i] = f.local_bytes;
+                                    memo_align[i] = f.alignment;
+                                    relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, true)
+                                },
+                                false -> {
+                                    let step: ComposeStep = try_eval_frame_edges(
+                                        frames,
+                                        call_targets,
+                                        @memo_bytes[..],
+                                        @memo_align[..],
+                                        only_suspending,
+                                        f.local_bytes,
+                                        f.call_start,
+                                        f.call_start + f.call_count,
+                                        f.call_start,
+                                        f.local_bytes,
+                                        f.alignment
+                                    );
+                                    match step.status == STEP_OVERFLOW {
+                                        true -> RelaxPassOutcome { status: STACK_OVERFLOW, changed: changed },
+                                        _ ->
+                                            match step.status == STEP_READY {
+                                                true -> {
+                                                    memo_bytes[i] = step.peak;
+                                                    memo_align[i] = step.align;
+                                                    relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, true)
+                                                },
+                                                _ -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, changed)
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -463,10 +511,14 @@ machine relax_dp_passes(
     transition rem > 0u64 {
         false -> STACK_OK,
         _ -> {
-            let rc: u8 = relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, 0u64);
-            match rc != STACK_OK {
-                true -> rc,
-                _ -> relax_dp_passes(frames, call_targets, memo_bytes, memo_align, only_suspending, rem - 1u64)
+            let res: RelaxPassOutcome = relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, 0u64, false);
+            match res.status != STACK_OK {
+                true -> res.status,
+                _ ->
+                    match res.changed {
+                        true -> relax_dp_passes(frames, call_targets, memo_bytes, memo_align, only_suspending, rem - 1u64),
+                        false -> STACK_OK
+                    }
             }
         }
     }

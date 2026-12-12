@@ -129,14 +129,13 @@ machine join_bits_clear_loop(
     li: u64,
     ri: u64,
     out: @mutable [BitClearEntry],
-    written: u64,
-    remaining: u64
+    written: u64
 ) -> u64
-    requires li <= left.length && ri <= right.length && written <= out.length
+    requires left.length <= 4611686018427387903u64 && right.length <= 4611686018427387903u64 && li <= left.length && ri <= right.length && written <= out.length
     ensures result <= out.length
-    terminates by remaining
+    terminates by left.length - li + (right.length - ri)
 {
-    transition remaining > 0u64 && li < left.length && ri < right.length {
+    transition li < left.length && ri < right.length {
         true -> {
             let l: BitClearEntry = left[li];
             let r: BitClearEntry = right[ri];
@@ -146,15 +145,15 @@ machine join_bits_clear_loop(
                     match both != 0u64 && written < out.length {
                         true -> {
                             out[written] = BitClearEntry { value_id: l.value_id, mask: both };
-                            join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64, remaining - 1u64)
+                            join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64)
                         },
-                        _ -> join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written, remaining - 1u64)
+                        _ -> join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written)
                     }
                 },
                 _ -> {
                     match l.value_id < r.value_id {
-                        true -> join_bits_clear_loop(left, right, li + 1u64, ri, out, written, remaining - 1u64),
-                        _ -> join_bits_clear_loop(left, right, li, ri + 1u64, out, written, remaining - 1u64)
+                        true -> join_bits_clear_loop(left, right, li + 1u64, ri, out, written),
+                        _ -> join_bits_clear_loop(left, right, li, ri + 1u64, out, written)
                     }
                 }
             }
@@ -171,7 +170,10 @@ public machine join_bits_clear_maps(
     requires left.length <= 4611686018427387903u64 && right.length <= 4611686018427387903u64
     ensures result <= out.length
 {
-    join_bits_clear_loop(left, right, 0u64, 0u64, out, 0u64, left.length + right.length)
+    match left.length == 0u64 || right.length == 0u64 {
+        true -> 0u64,
+        false -> join_bits_clear_loop(left, right, 0u64, 0u64, out, 0u64)
+    }
 }
 
 // =========================================================================
