@@ -756,14 +756,10 @@ blocks? terminates? {
         main.px = 0x808080;
         transition { _ -> blocks? write_pixel_guard(main, window) }
     }
-    // Re-assert the in-button coordinates: button_hit computed them many
-    // dispatch states back, and the label arithmetic below needs them bounded
-    // (always true: `col % 16` and `(row - 18) % 9` inside the button grid).
+    // In-button coordinates are already bounded by `Main`'s invariant
+    // (`0 <= button_lx <= 15` and `0 <= button_ly <= 8`).
     machine button_label(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
-        transition main.button_lx >= 0 && main.button_lx <= 15 && main.button_ly >= 0 && main.button_ly <= 8 {
-            true -> blocks? button_label_kind(main, window),
-            _ -> blocks? write_pixel_guard(main, window)
-        }
+        transition { _ -> blocks? button_label_kind(main, window) }
     }
     machine button_label_kind(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.button_code <= 9 { true -> blocks? button_digit_label(main, window), _ -> blocks? button_operator_label(main, window) }

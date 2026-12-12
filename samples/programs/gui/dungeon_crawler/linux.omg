@@ -209,8 +209,8 @@ machine try_connect_display(digit1: u8, digit2: u8, has_second: bool) -> i32 rea
         transition rc == 0 { true -> (fd), _ -> fail_close(fd) }
     }
     machine fail_close(fd: i32) -> i32 {
-        let closed: i64 = LinuxX11Syscall::close(fd);
-        transition closed == 0 || closed != 0 { true -> (-1), _ -> (-1) }
+        _ = LinuxX11Syscall::close(fd);
+        -1
     }
 }
 
@@ -657,16 +657,12 @@ terminates? {
         // Sleep up to 4 ms (240 Hz input/present cadence) or wake immediately on X11 event.
         mutable pfd: LinuxPollFd = LinuxPollFd { fd: x11.fd, events: 1, revents: 0 };
         let wait_ts: LinuxTimespec = LinuxTimespec { seconds: 0, nanoseconds: 4_000_000 };
-        let polled: i64 = LinuxX11Syscall::ppoll(@mutable pfd, 1, @wait_ts, 0, 8);
-        transition polled >= 0 || polled < 0 {
-            true -> linux_loop(main, pacer, x11),
-            _ -> close_x11(x11)
-        }
+        _ = LinuxX11Syscall::ppoll(@mutable pfd, 1, @wait_ts, 0, 8);
+        transition { _ -> linux_loop(main, pacer, x11) }
     }
 
     machine close_x11(x11: @mutable X11State) {
-        let closed: i64 = LinuxX11Syscall::close(x11.fd);
-        transition closed == 0 || closed != 0 { true -> done(), _ -> done() }
+        _ = LinuxX11Syscall::close(x11.fd);
     }
 
     machine done() {}
@@ -721,8 +717,7 @@ terminates? {
     }
 
     machine fail_close(fd: i32) {
-        let closed: i64 = LinuxX11Syscall::close(fd);
-        transition closed == 0 || closed != 0 { true -> done(), _ -> done() }
+        _ = LinuxX11Syscall::close(fd);
     }
 
     machine done() {}

@@ -366,7 +366,7 @@ blocks? terminates? {
     machine px_r(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.src < 16384 {
         main.r = main.buffer[main.src] as i32;
         main.px = (main.r << 16) | (main.g << 8) | main.b;
-        transition main.src < 16384 { true -> blocks? px_advance(main, window), _ -> load_failed(main, window) }
+        transition { _ -> blocks? px_advance(main, window) }
     }
     machine px_advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.src < 16384 {
         main.src = main.src + 1;

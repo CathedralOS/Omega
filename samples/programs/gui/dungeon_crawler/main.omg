@@ -26,21 +26,7 @@ public machine init_pacer(ok: bool, frequency: u64, now: u64) -> FramePacer {
     machine from_frequency(frequency: u64, now: u64) -> FramePacer
     requires frequency >= SIMULATION_HZ && frequency <= 60_000_000_000 {
         let step: u64 = frequency / SIMULATION_HZ;
-        transition step >= 1 && step <= 1_000_000_000 {
-            true -> check_limit(step, now),
-            _ -> fallback(now)
-        }
-    }
-    machine check_limit(step: u64, now: u64) -> FramePacer
-    requires step >= 1 && step <= 1_000_000_000 {
         let limit: u64 = step * 4;
-        transition limit >= step && limit <= 4_000_000_000 {
-            true -> build_pacer(step, limit, now),
-            _ -> fallback(now)
-        }
-    }
-    machine build_pacer(step: u64, limit: u64, now: u64) -> FramePacer
-    requires step >= 1 && step <= 1_000_000_000 && limit >= step && limit <= 4_000_000_000 {
         FramePacer { step_ticks: step, max_delta: limit, last_counter: now, accumulator: 0 }
     }
     machine fallback(now: u64) -> FramePacer {

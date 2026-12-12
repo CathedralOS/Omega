@@ -35,14 +35,11 @@ public machine reset(game: @mutable Game)
 public machine enter(game: @mutable Game)
 {
     let room: u64 = game.camera.room;
-    transition room < |configuration|::ROOM_COUNT { true -> install(game, room), _ -> done() }
-    machine install(game: @mutable Game, room: u64) requires room < |configuration|::ROOM_COUNT {
-        game.progress.rooms[room].visited = true;
-        game.actors.items[1] = |actor_state|::Actor { position: |actor_state|::Position { x: 192, y: 48 }, vitality: |actor_state|::Vitality { current: 2, maximum: 2 }, room: room, facing: 3, speed: 1, faction: 1, kind: |actor_state|::ActorKind::Bat, traversal: |actor_state|::Traversal::Air, active: true, .. };
-        transition !game.dungeon.rooms[room].inhabited || game.progress.rooms[room].cleared {
-            true -> empty(game),
-            _ -> done()
-        }
+    game.progress.rooms[room].visited = true;
+    game.actors.items[1] = |actor_state|::Actor { position: |actor_state|::Position { x: 192, y: 48 }, vitality: |actor_state|::Vitality { current: 2, maximum: 2 }, room: room, facing: 3, speed: 1, faction: 1, kind: |actor_state|::ActorKind::Bat, traversal: |actor_state|::Traversal::Air, active: true, .. };
+    transition !game.dungeon.rooms[room].inhabited || game.progress.rooms[room].cleared {
+        true -> empty(game),
+        _ -> done()
     }
     machine empty(game: @mutable Game) {
         game.actors.items[1].active = false;
@@ -61,13 +58,9 @@ requires direction >= -1 && direction < 4 {
 public machine tick(game: @mutable Game, direction: i32, swing: bool)
 requires direction >= -1 && direction < 4 {
     let selected: u64 = game.camera.actor;
-    transition selected < |configuration|::ACTOR_CAPACITY { true -> playing(game, direction, swing, selected), _ -> idle() }
-    machine playing(game: @mutable Game, direction: i32, swing: bool, selected: u64)
-    requires direction >= -1 && direction < 4 && selected < |configuration|::ACTOR_CAPACITY {
-        transition game.actors.items[selected].vitality.current > 0 && !game.progress.won {
-            true -> update(game, direction, swing),
-            _ -> idle()
-        }
+    transition game.actors.items[selected].vitality.current > 0 && !game.progress.won {
+        true -> update(game, direction, swing),
+        _ -> idle()
     }
     machine update(game: @mutable Game, direction: i32, swing: bool)
     requires direction >= -1 && direction < 4 {
@@ -97,11 +90,8 @@ machine move_actors(game: @mutable Game) {
 
 machine settle(game: @mutable Game) {
     let selected: u64 = game.camera.actor;
-    transition selected < |configuration|::ACTOR_CAPACITY { true -> follow(game, selected), _ -> done() }
-    machine follow(game: @mutable Game, selected: u64) requires selected < |configuration|::ACTOR_CAPACITY {
-        let room: u64 = game.actors.items[selected].room;
-        transition room < |configuration|::ROOM_COUNT && room != game.camera.room { true -> arrive(game, room), _ -> done() }
-    }
+    let room: u64 = game.actors.items[selected].room;
+    transition room != game.camera.room { true -> arrive(game, room), _ -> done() }
     machine arrive(game: @mutable Game, room: u64) requires room < |configuration|::ROOM_COUNT {
         game.camera.room = room;
         enter(game);
@@ -116,11 +106,8 @@ machine combat(game: @mutable Game) {
 machine rewards(game: @mutable Game) {
     let selected: u64 = game.camera.actor;
     let room: u64 = game.camera.room;
-    transition selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT { true -> cleared(game, selected, room), _ -> done() }
-    machine cleared(game: @mutable Game, selected: u64, room: u64) requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
-        let hostile: bool = |systems|::room_has_hostiles(@game.actors, room, game.actors.items[selected].faction);
-        transition !hostile { true -> mark(game, selected, room), _ -> done() }
-    }
+    let hostile: bool = |systems|::room_has_hostiles(@game.actors, room, game.actors.items[selected].faction);
+    transition !hostile { true -> mark(game, selected, room), _ -> done() }
     machine mark(game: @mutable Game, selected: u64, room: u64) requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
         game.progress.rooms[room].cleared = true;
         let position: |actor_state|::Position = game.actors.items[selected].position;
@@ -151,14 +138,11 @@ public machine capture(game: @Game) -> |frame|::Frame
 {
     let selected: u64 = game.camera.actor;
     let room: u64 = game.camera.room;
-    transition selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT { true -> snapshot(game, selected, room), _ -> (|frame|::Frame { .. }) }
-    machine snapshot(game: @Game, selected: u64, room: u64) -> |frame|::Frame requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
-        let subject: |actor_state|::Actor<|configuration|::ROOM_COUNT> = game.actors.items[selected];
-        let enemy: |actor_state|::Actor<|configuration|::ROOM_COUNT> = game.actors.items[1];
-        |frame|::Frame { room: room as i32, subject: subject, enemy: enemy, clock: game.clock,
-            visited: [game.progress.rooms[0].visited, game.progress.rooms[1].visited, game.progress.rooms[2].visited, game.progress.rooms[3].visited, game.progress.rooms[4].visited, game.progress.rooms[5].visited],
-            key: game.progress.key, treasure: game.progress.rooms[room].reward_taken, won: game.progress.won, room_data: game.dungeon.rooms[room] }
-    }
+    let subject: |actor_state|::Actor<|configuration|::ROOM_COUNT> = game.actors.items[selected];
+    let enemy: |actor_state|::Actor<|configuration|::ROOM_COUNT> = game.actors.items[1];
+    |frame|::Frame { room: room as i32, subject: subject, enemy: enemy, clock: game.clock,
+        visited: [game.progress.rooms[0].visited, game.progress.rooms[1].visited, game.progress.rooms[2].visited, game.progress.rooms[3].visited, game.progress.rooms[4].visited, game.progress.rooms[5].visited],
+        key: game.progress.key, treasure: game.progress.rooms[room].reward_taken, won: game.progress.won, room_data: game.dungeon.rooms[room] }
 }
 
 public machine verify(game: @mutable Game) -> bool
