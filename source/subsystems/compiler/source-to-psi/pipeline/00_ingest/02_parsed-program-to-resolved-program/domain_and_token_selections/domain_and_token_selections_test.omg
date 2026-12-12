@@ -1,6 +1,7 @@
 use domain_establishment.omg;
 use machine_parameter_requirements.omg;
 use machine_token_bindings.omg;
+use carrier_binder_domain_heads.omg as cbdh;
 
 public trait Stage02DomainAndTokenSelectionsTests {
     machine run()
@@ -656,4 +657,75 @@ public machine test_alpha_normalized_shape_duplicates_and_pending()
     assert_equal_u32(result.pending_comparison_count, 1u32);
     assert_equal_u32(pending[0u64].earlier_symbol, 400u32);
     assert_equal_u32(pending[0u64].later_symbol, 402u32);
+}
+
+// 9. Carrier-binder scan precheck skips const/lifetime-only data and validates alias heads.
+public machine test_carrier_binder_scan_and_alias_head_rules()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+{
+    let const_only: [bool; 2] = [false, false];
+    let has_type_param: [bool; 2] = [false, true];
+    let scan_const_only: bool = |cbdh|::data_needs_carrier_binder_scan(@const_only[..]);
+    let scan_with_type: bool = |cbdh|::data_needs_carrier_binder_scan(@has_type_param[..]);
+    transition scan_const_only == false && scan_with_type == true {
+        true -> {
+            let type_params: [u64; 2] = [10u64, 20u64];
+            // Single-segment constituent skips cleanly.
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(1u64, 10u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_SKIP);
+            // Unbound carrier skips cleanly.
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 99u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_SKIP);
+            // Multi-segment after type parameter refuses.
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(3u64, 10u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_ERR_MULTI_SEGMENT);
+            // Wrong target carrier refuses.
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 10u64, @type_params[..], 20u64), |cbdh|::ALIAS_HEAD_ERR_CARRIER_MISMATCH);
+            // Matching T::Leaf records alias head.
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 10u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_RECORD);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 10. Hoisted hidden-binder stack shadows inner callable binders and restores cleanly on truncate.
+public machine test_carrier_binder_hoisted_hidden_stack_shadowing()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+{
+    let type_params: [u64; 2] = [10u64, 20u64];
+    mutable hidden_stack: [u64; 4];
+    let outer_mark: u64 = 0u64;
+
+    // Outer scope: T (10) unshadowed -> matching base records, mismatched base refuses.
+    assert_equal_u32(
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
+        |cbdh|::CONSTRAINED_HEAD_RECORD
+    );
+    assert_equal_u32(
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 20u64),
+        |cbdh|::CONSTRAINED_HEAD_ERR_BASE_MISMATCH
+    );
+    assert_equal_u32(
+        |cbdh|::classify_constrained_domain_head(false, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
+        |cbdh|::CONSTRAINED_HEAD_SKIP
+    );
+
+    // Inner callable scope shadows T (10) via hoisted push; U (20) stays active.
+    let additions: [u64; 1] = [10u64];
+    let inner_len: u64 = |cbdh|::push_hidden_scope(@mutable hidden_stack[..], outer_mark, @additions[..]);
+    assert_equal_u32(
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], inner_len, 10u64),
+        |cbdh|::CONSTRAINED_HEAD_SKIP
+    );
+    assert_equal_u32(
+        |cbdh|::classify_constrained_domain_head(true, 20u64, @type_params[..], @hidden_stack[..], inner_len, 20u64),
+        |cbdh|::CONSTRAINED_HEAD_RECORD
+    );
+
+    // Truncating back to outer_mark restores T (10) with zero heap allocations.
+    assert_equal_u32(
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
+        |cbdh|::CONSTRAINED_HEAD_RECORD
+    );
 }

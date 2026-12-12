@@ -23,6 +23,11 @@ use syntax_trees::item::{DataMember, Item, TypeParameterKind};
 use syntax_trees::types::{TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
 
 use crate::declarations::declaration_selection::ConstantSelection;
+use crate::tables::HandleSet;
+use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
+use syntax_trees::item::TypeParameter;
+
+type PendingDomainHead = (TypeReferenceHandle, usize, String, source_text::SourceSpan);
 
 pub(crate) fn normalize(
     syntax: &mut SyntaxTrees,
@@ -30,6 +35,8 @@ pub(crate) fn normalize(
 ) -> Result<(), Vec<Diagnostic>> {
     let mut pending = Vec::new();
     let mut alias_heads = Vec::new();
+    let mut hidden = Vec::new();
+    let mut expressions = HandleSet::new();
     for &declaration in syntax.root_item_handles() {
         let item = syntax.root_item(declaration);
         if let Some(domain) = item.as_domain() {
@@ -37,6 +44,12 @@ pub(crate) fn normalize(
                 continue;
             };
             let parameters = syntax.items.type_parameters(domain.type_parameters);
+            if !parameters
+                .iter()
+                .any(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+            {
+                continue;
+            }
             for (ordinal, constituent) in alias.constituents.iter().enumerate() {
                 let members = syntax.items.identifier_path_members(*constituent);
                 if members.len() < 2 {
@@ -80,123 +93,39 @@ pub(crate) fn normalize(
             continue;
         };
         let parameters = syntax.items.type_parameters(definition.type_parameters);
-        if parameters.is_empty() {
+        if !parameters
+            .iter()
+            .any(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+        {
             continue;
         }
-        let mut types = Vec::new();
         for member in syntax.items.data_members(definition.members) {
             match member {
                 DataMember::Field(field) => {
-                    types.push((field.type_reference, Vec::<String>::new()))
-                }
-                DataMember::Variant(variant) => types.extend(
-                    syntax_items(syntax)
-                        .data_payload_fields(variant.payload)
-                        .iter()
-                        .map(|field| (field.type_reference, Vec::<String>::new())),
-                ),
-                DataMember::Retired(_) => {}
-            }
-        }
-        while let Some((site, hidden)) = types.pop() {
-            match syntax.type_references.type_reference(site) {
-                TypeReferenceNode::Reference { referee, .. } => {
-                    types.push((*referee, hidden.clone()))
-                }
-                TypeReferenceNode::FixedArray { element_type, .. }
-                | TypeReferenceNode::Slice { element_type } => {
-                    types.push((*element_type, hidden.clone()))
-                }
-                TypeReferenceNode::Generic { arguments, .. } => types.extend(
-                    syntax
-                        .type_references
-                        .type_reference_handles(*arguments)
-                        .iter()
-                        .map(|reference| (*reference, hidden.clone())),
-                ),
-                TypeReferenceNode::Constrained {
-                    base_type,
-                    constraints,
-                } => {
-                    types.push((*base_type, hidden.clone()));
-                    for (ordinal, constraint) in syntax_type_references(syntax)
-                        .constraints(*constraints)
-                        .iter()
-                        .enumerate()
-                    {
-                        let TypeConstraintNode::Domain(domain) = constraint else {
-                            continue;
-                        };
-                        types.extend(
-                            syntax_type_references(syntax)
-                                .type_reference_handles(domain.arguments)
-                                .iter()
-                                .map(|reference| (*reference, hidden.clone())),
-                        );
-                        let Some((carrier, leaf)) = domain.name.as_str(syntax).rsplit_once("::")
-                        else {
-                            continue;
-                        };
-                        if !parameters.iter().any(|parameter| {
-                            parameter.name.as_str(syntax) == carrier
-                                && matches!(parameter.kind, TypeParameterKind::Type)
-                                && !hidden.iter().any(|name| name == carrier)
-                        }) {
-                            continue;
-                        }
-                        if named_carrier(syntax, *base_type) != Some(carrier) {
-                            return Err(vec![Diagnostic::error(format!(
-                                "domain qualification `{}` must name this field's base type parameter",
-                                domain.name.as_str(syntax)
-                            ))
-                            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
-                            .with_source_span(domain.name.source_span())]);
-                        }
-                        pending.push((site, ordinal, leaf.to_owned(), domain.name.source_span()));
-                    }
-                }
-                TypeReferenceNode::ConstructorCarrier(selection)
-                | TypeReferenceNode::StaticSelection(selection) => {
-                    super::uses::visit_static_argument_type_inputs(
+                    hidden.clear();
+                    collect_domain_heads_in_type(
                         syntax,
-                        std::slice::from_ref(selection),
-                        &mut |reference| types.push((reference, hidden.clone())),
-                    );
+                        parameters,
+                        field.type_reference,
+                        &mut hidden,
+                        &mut expressions,
+                        &mut pending,
+                    )?;
                 }
-                TypeReferenceNode::Callable { signature } => {
-                    let inputs = crate::declarations::callable_signatures::SignatureInputs::of(
-                        syntax,
-                        syntax.items.state_signature(*signature),
-                    );
-                    for (scope, reference) in &inputs.types {
-                        let mut hidden = hidden.clone();
-                        hidden.extend(inputs.bound_types(*scope));
-                        types.push((*reference, hidden));
-                    }
-                    for (scope, expression) in &inputs.expressions {
-                        let mut hidden = hidden.clone();
-                        hidden.extend(inputs.bound_types(*scope));
-                        let mut expressions = crate::tables::HandleSet::new();
-                        crate::declarations::generic_data::collect_expression_handles(
+                DataMember::Variant(variant) => {
+                    for field in syntax_items(syntax).data_payload_fields(variant.payload) {
+                        hidden.clear();
+                        collect_domain_heads_in_type(
                             syntax,
-                            *expression,
+                            parameters,
+                            field.type_reference,
+                            &mut hidden,
                             &mut expressions,
-                        );
-                        for expression in expressions {
-                            crate::declarations::generic_data::visit_expression_type_inputs(
-                                syntax,
-                                expression,
-                                &mut |reference| {
-                                    types.push((reference, hidden.clone()));
-                                },
-                            );
-                        }
+                            &mut pending,
+                        )?;
                     }
                 }
-                TypeReferenceNode::Named(_)
-                | TypeReferenceNode::ConstExpression(_)
-                | TypeReferenceNode::SomeOpening(_)
-                | TypeReferenceNode::Unit => {}
+                DataMember::Retired(_) => {}
             }
         }
     }
@@ -214,10 +143,10 @@ pub(crate) fn normalize(
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier),
             ]);
         };
-        let TypeReferenceNode::Constrained {
+        let &TypeReferenceNode::Constrained {
             base_type,
             constraints,
-        } = syntax.type_references.type_reference(site).clone()
+        } = syntax.type_references.type_reference(site)
         else {
             continue;
         };
@@ -259,6 +188,186 @@ pub(crate) fn normalize(
         syntax.items.replace_item(declaration, Item::Domain(domain));
     }
     Ok(())
+}
+
+fn collect_domain_heads_in_type(
+    syntax: &SyntaxTrees,
+    parameters: &[TypeParameter],
+    site: TypeReferenceHandle,
+    hidden: &mut Vec<String>,
+    expressions: &mut HandleSet<ExpressionNode>,
+    pending: &mut Vec<PendingDomainHead>,
+) -> Result<(), Vec<Diagnostic>> {
+    match syntax.type_references.type_reference(site) {
+        TypeReferenceNode::Reference { referee, .. } => {
+            collect_domain_heads_in_type(syntax, parameters, *referee, hidden, expressions, pending)
+        }
+        TypeReferenceNode::FixedArray { element_type, .. }
+        | TypeReferenceNode::Slice { element_type } => collect_domain_heads_in_type(
+            syntax,
+            parameters,
+            *element_type,
+            hidden,
+            expressions,
+            pending,
+        ),
+        TypeReferenceNode::Generic { arguments, .. } => {
+            for &reference in syntax.type_references.type_reference_handles(*arguments) {
+                collect_domain_heads_in_type(
+                    syntax,
+                    parameters,
+                    reference,
+                    hidden,
+                    expressions,
+                    pending,
+                )?;
+            }
+            Ok(())
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            for (ordinal, constraint) in syntax_type_references(syntax)
+                .constraints(*constraints)
+                .iter()
+                .enumerate()
+            {
+                let TypeConstraintNode::Domain(domain) = constraint else {
+                    continue;
+                };
+                if let Some((carrier, leaf)) = domain.name.as_str(syntax).rsplit_once("::")
+                    && parameters.iter().any(|parameter| {
+                        parameter.name.as_str(syntax) == carrier
+                            && matches!(parameter.kind, TypeParameterKind::Type)
+                            && !hidden.iter().any(|name| name == carrier)
+                    })
+                {
+                    if named_carrier(syntax, *base_type) != Some(carrier) {
+                        return Err(vec![Diagnostic::error(format!(
+                            "domain qualification `{}` must name this field's base type parameter",
+                            domain.name.as_str(syntax)
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidDomainCarrier,
+                        )
+                        .with_source_span(domain.name.source_span())]);
+                    }
+                    pending.push((site, ordinal, leaf.to_owned(), domain.name.source_span()));
+                }
+                for &reference in
+                    syntax_type_references(syntax).type_reference_handles(domain.arguments)
+                {
+                    collect_domain_heads_in_type(
+                        syntax,
+                        parameters,
+                        reference,
+                        hidden,
+                        expressions,
+                        pending,
+                    )?;
+                }
+            }
+            collect_domain_heads_in_type(
+                syntax,
+                parameters,
+                *base_type,
+                hidden,
+                expressions,
+                pending,
+            )
+        }
+        TypeReferenceNode::ConstructorCarrier(selection)
+        | TypeReferenceNode::StaticSelection(selection) => {
+            let mut error: Option<Vec<Diagnostic>> = None;
+            super::uses::visit_static_argument_type_inputs(
+                syntax,
+                std::slice::from_ref(selection),
+                &mut |reference| {
+                    if error.is_none()
+                        && let Err(diagnostics) = collect_domain_heads_in_type(
+                            syntax,
+                            parameters,
+                            reference,
+                            hidden,
+                            expressions,
+                            pending,
+                        )
+                    {
+                        error = Some(diagnostics);
+                    }
+                },
+            );
+            match error {
+                Some(diagnostics) => Err(diagnostics),
+                None => Ok(()),
+            }
+        }
+        TypeReferenceNode::Callable { signature } => {
+            let inputs = crate::declarations::callable_signatures::SignatureInputs::of(
+                syntax,
+                syntax.items.state_signature(*signature),
+            );
+            for &(scope, reference) in &inputs.types {
+                let mark = hidden.len();
+                hidden.extend(inputs.bound_types(scope));
+                let result = collect_domain_heads_in_type(
+                    syntax,
+                    parameters,
+                    reference,
+                    hidden,
+                    expressions,
+                    pending,
+                );
+                hidden.truncate(mark);
+                result?;
+            }
+            for &(scope, expression) in &inputs.expressions {
+                let mark = hidden.len();
+                hidden.extend(inputs.bound_types(scope));
+                expressions.clear();
+                crate::declarations::generic_data::collect_expression_handles(
+                    syntax,
+                    expression,
+                    expressions,
+                );
+                let mut error: Option<Vec<Diagnostic>> = None;
+                let expr_snapshot: Vec<ExpressionHandle> = expressions.iter().copied().collect();
+                for expr in expr_snapshot {
+                    crate::declarations::generic_data::visit_expression_type_inputs(
+                        syntax,
+                        expr,
+                        &mut |reference| {
+                            if error.is_none()
+                                && let Err(diagnostics) = collect_domain_heads_in_type(
+                                    syntax,
+                                    parameters,
+                                    reference,
+                                    hidden,
+                                    expressions,
+                                    pending,
+                                )
+                            {
+                                error = Some(diagnostics);
+                            }
+                        },
+                    );
+                    if error.is_some() {
+                        break;
+                    }
+                }
+                hidden.truncate(mark);
+                if let Some(diagnostics) = error {
+                    return Err(diagnostics);
+                }
+            }
+            Ok(())
+        }
+        TypeReferenceNode::Named(_)
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => Ok(()),
+    }
 }
 
 fn named_carrier(syntax: &SyntaxTrees, mut carrier: TypeReferenceHandle) -> Option<&str> {
