@@ -41,7 +41,7 @@ pub use locations::{
     resolved_view_element_descriptor_prefix, view_element_descriptor_prefix,
 };
 pub(crate) use residences::{DescriptorResidenceRules, descriptor_residence_live_positions};
-use transport::transport_authority;
+use transport::{transport_authority, transport_authority_slice};
 
 /// The operand order also identifies captured constructor elements. A
 /// memory operation belongs to its original typed source, not to aliases
@@ -118,6 +118,22 @@ impl DescriptorFlowStep {
         may: bool,
     ) -> BTreeSet<DescriptorLocation> {
         transport_authority(
+            before,
+            &self.definitions,
+            self.authority_derivations
+                .iter()
+                .map(|(source, destination)| (source, destination)),
+            false,
+            may,
+        )
+    }
+
+    pub(crate) fn transport_authority_slice(
+        &self,
+        before: &[DescriptorLocation],
+        may: bool,
+    ) -> Vec<DescriptorLocation> {
+        transport_authority_slice(
             before,
             &self.definitions,
             self.authority_derivations
@@ -309,6 +325,95 @@ impl DescriptorFlowEdge {
                 for name in before {
                     transported.extend(self.borrowed_authority(name));
                 }
+            }
+        }
+        transported
+    }
+
+    pub(crate) fn transport_locations_slice(
+        &self,
+        before: &[DescriptorLocation],
+        invalidate_containers: bool,
+        may: bool,
+    ) -> Vec<DescriptorLocation> {
+        if self.is_plain_fallthrough() {
+            return before.to_vec();
+        }
+        let definitions: std::borrow::Cow<'_, [DescriptorLocation]> = if self.parameters.is_empty()
+        {
+            std::borrow::Cow::Borrowed(&self.definitions)
+        } else if self.definitions.is_empty() {
+            std::borrow::Cow::Borrowed(&self.parameters)
+        } else {
+            let mut combined = Vec::with_capacity(self.parameters.len() + self.definitions.len());
+            combined.extend(self.parameters.iter().cloned());
+            combined.extend(self.definitions.iter().cloned());
+            std::borrow::Cow::Owned(combined)
+        };
+        let after_cleanup: std::borrow::Cow<'_, [DescriptorLocation]> = if self.effects.is_empty() {
+            std::borrow::Cow::Borrowed(before)
+        } else {
+            let mut current = before.to_vec();
+            for (_, effect) in &self.effects {
+                let derivations = if invalidate_containers {
+                    &effect.derivations
+                } else {
+                    &effect.authority_derivations
+                };
+                current = transport_authority_slice(
+                    &current,
+                    &effect.definitions,
+                    derivations
+                        .iter()
+                        .map(|(source, destination)| (source, destination)),
+                    invalidate_containers,
+                    may,
+                );
+            }
+            std::borrow::Cow::Owned(current)
+        };
+        let mut transported = transport_authority_slice(
+            &after_cleanup,
+            &definitions,
+            std::iter::empty(),
+            invalidate_containers,
+            may,
+        );
+        if !self.borrowed_header_ends.is_empty() {
+            transported.retain(|name| !self.ends_address(name));
+        }
+        if !self.bindings.is_empty() {
+            let captured = if invalidate_containers {
+                transport_authority_slice(
+                    before,
+                    &definitions,
+                    self.derivations(),
+                    invalidate_containers,
+                    may,
+                )
+            } else {
+                transport_authority_slice(
+                    before,
+                    &definitions,
+                    self.authority_derivations(),
+                    invalidate_containers,
+                    may,
+                )
+            };
+            let before_extend = transported.len();
+            transported.extend(captured.into_iter().filter(|name| {
+                self.bindings
+                    .iter()
+                    .any(|binding| binding.parameter.contains(name))
+            }));
+            if !invalidate_containers {
+                for name in before {
+                    transported.extend(self.borrowed_authority(name));
+                }
+            }
+            if transported.len() > before_extend && transported.len() > 1 {
+                transported.sort_unstable();
+                transported.dedup();
             }
         }
         transported
