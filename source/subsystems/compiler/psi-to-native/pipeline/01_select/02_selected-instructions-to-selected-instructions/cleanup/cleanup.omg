@@ -337,3 +337,214 @@ public machine is_vreg_local_to_block(
 ) -> bool {
     state == b_idx && b_idx != NO_BLOCK && b_idx != MULTI_BLOCK
 }
+
+// 1:1 port of the CSR protected-register liveness gate and backward fixpoint in
+// `cleanup.rs::dce_and_copy_prop_with_policy`.
+// When either no protected registers exist or the CFG has zero outgoing edges,
+// `protected_live_out` is guaranteed zero and liveness is skipped cleanly.
+public machine can_skip_protected_liveness(
+    protected_count: u64,
+    edge_count: u64
+) -> bool {
+    protected_count == 0u64 || edge_count == 0u64
+}
+
+// Computes exact per-block `live_out_out` masks for up to 64 protected registers
+// over a flat CSR CFG (`succ_offsets`, `succ_targets`), seeding `live_out_out`
+// directly from `edge_arg_masks` (eliminating per-edge argument vectors).
+public machine compute_protected_live_out_csr(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    block_param_masks: @[u64],
+    edge_arg_masks: @[u64],
+    use_before_def_masks: @[u64],
+    def_masks: @[u64],
+    live_in_scratch: @mutable [u64],
+    live_out_out: @mutable [u64]
+)
+    requires block_count <= 64u64
+        && block_count < succ_offsets.length
+        && block_count <= block_param_masks.length
+        && block_count <= edge_arg_masks.length
+        && block_count <= use_before_def_masks.length
+        && block_count <= def_masks.length
+        && block_count <= live_in_scratch.length
+        && block_count <= live_out_out.length
+{
+    seed_masks(block_count, edge_arg_masks, live_in_scratch, live_out_out, 0u64);
+    run_rounds(block_count, succ_offsets, succ_targets, block_param_masks, use_before_def_masks, def_masks, live_in_scratch, live_out_out, block_count + 1u64);
+
+    machine seed_masks(
+        block_count: u64,
+        edge_arg_masks: @[u64],
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        block_index: u64
+    )
+        requires block_count <= edge_arg_masks.length
+            && block_count <= live_in_scratch.length
+            && block_count <= live_out_out.length
+            && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                live_in_scratch[block_index] = 0u64;
+                live_out_out[block_index] = edge_arg_masks[block_index];
+                seed_masks(block_count, edge_arg_masks, live_in_scratch, live_out_out, block_index + 1u64)
+            }
+        }
+    }
+
+    machine merge_succ_live_in(
+        block_count: u64,
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        live_in_scratch: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        acc_mask: u64
+    ) -> u64
+        requires block_count <= block_param_masks.length && block_count <= live_in_scratch.length && edge_index <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc_mask,
+            true -> {
+                let target_block: u64 = succ_targets[edge_index];
+                let next_mask: u64 = match target_block < block_count && target_block < live_in_scratch.length && target_block < block_param_masks.length {
+                    true -> acc_mask | (live_in_scratch[target_block] & (~block_param_masks[target_block])),
+                    false -> acc_mask
+                };
+                merge_succ_live_in(block_count, succ_targets, block_param_masks, live_in_scratch, edge_index + 1u64, edge_end, next_mask)
+            }
+        }
+    }
+
+    machine merge_block_succs(
+        block_count: u64,
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        live_in_scratch: @[u64],
+        start_offset: u64,
+        end_offset: u64,
+        prev_out: u64
+    ) -> u64
+        requires block_count <= block_param_masks.length && block_count <= live_in_scratch.length
+    {
+        transition start_offset <= end_offset && end_offset <= succ_targets.length {
+            true -> merge_succ_live_in(block_count, succ_targets, block_param_masks, live_in_scratch, start_offset, end_offset, prev_out),
+            false -> prev_out
+        }
+    }
+
+    machine sweep_blocks_reverse(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        use_before_def_masks: @[u64],
+        def_masks: @[u64],
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        remaining: u64,
+        changed: bool
+    ) -> bool
+        requires block_count <= 64u64
+            && block_count < succ_offsets.length
+            && block_count <= block_param_masks.length
+            && block_count <= use_before_def_masks.length
+            && block_count <= def_masks.length
+            && block_count <= live_in_scratch.length
+            && block_count <= live_out_out.length
+            && remaining <= block_count
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> changed,
+            false -> {
+                let block_index: u64 = remaining - 1u64;
+                let start_offset: u64 = succ_offsets[block_index];
+                let end_offset: u64 = succ_offsets[block_index + 1u64];
+                let prev_out: u64 = live_out_out[block_index];
+                let merged_out: u64 = merge_block_succs(block_count, succ_targets, block_param_masks, live_in_scratch, start_offset, end_offset, prev_out);
+                live_out_out[block_index] = merged_out;
+                let prev_in: u64 = live_in_scratch[block_index];
+                let next_in: u64 = prev_in | use_before_def_masks[block_index] | (merged_out & (~def_masks[block_index]));
+                live_in_scratch[block_index] = next_in;
+                let step_changed: bool = changed || merged_out != prev_out || next_in != prev_in;
+                sweep_blocks_reverse(
+                    block_count,
+                    succ_offsets,
+                    succ_targets,
+                    block_param_masks,
+                    use_before_def_masks,
+                    def_masks,
+                    live_in_scratch,
+                    live_out_out,
+                    block_index,
+                    step_changed
+                )
+            }
+        }
+    }
+
+    machine run_rounds(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        use_before_def_masks: @[u64],
+        def_masks: @[u64],
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        rounds_left: u64
+    )
+        requires block_count <= 64u64
+            && block_count < succ_offsets.length
+            && block_count <= block_param_masks.length
+            && block_count <= use_before_def_masks.length
+            && block_count <= def_masks.length
+            && block_count <= live_in_scratch.length
+            && block_count <= live_out_out.length
+        terminates by rounds_left
+    {
+        transition rounds_left == 0u64 {
+            true -> {
+            },
+            false -> {
+                let changed: bool = sweep_blocks_reverse(
+                    block_count,
+                    succ_offsets,
+                    succ_targets,
+                    block_param_masks,
+                    use_before_def_masks,
+                    def_masks,
+                    live_in_scratch,
+                    live_out_out,
+                    block_count,
+                    false
+                );
+                match changed {
+                    false -> {
+                    },
+                    true ->
+                        run_rounds(
+                            block_count,
+                            succ_offsets,
+                            succ_targets,
+                            block_param_masks,
+                            use_before_def_masks,
+                            def_masks,
+                            live_in_scratch,
+                            live_out_out,
+                            rounds_left - 1u64
+                        )
+                }
+            }
+        }
+    }
+}
