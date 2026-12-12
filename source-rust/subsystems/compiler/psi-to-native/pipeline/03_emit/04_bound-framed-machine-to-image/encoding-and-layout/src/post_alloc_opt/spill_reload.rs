@@ -34,10 +34,10 @@ use machine_code::{
 use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
 use target::Architecture;
 
+use super::ForeignSiteSet;
 use super::aarch64_decode::{
     MemAccess, MemLoc, REG_SP, SingleRegClass, decode_aarch64, match_single_mem_op, read_u32_le,
 };
-use super::row_belongs_to_foreign_call;
 use super::x86_decode::decode_x86_64;
 use super::x86_peephole::{VexMemEffect, classify_vex_simd_mem};
 
@@ -276,17 +276,9 @@ pub(super) fn eliminate_redundant_spill_reloads(
 
     // Rewrite pass using converged `in_state`.
     let mut changed = false;
+    let mut foreign_sites = ForeignSiteSet::default();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
-        let mut foreign_sites = Vec::new();
-        for row in &block.instructions {
-            if let FunctionFragmentControlProvenance::NormalizedForeignCall {
-                invocation_site,
-                ..
-            } = row.control
-            {
-                foreign_sites.push(invocation_site);
-            }
-        }
+        foreign_sites.populate_from_rows(&block.instructions);
         let mut state = in_state[block_idx].unwrap_or(SlotState::EMPTY);
         for row in &mut block.instructions {
             changed |= step_row_rewrite(
@@ -559,14 +551,14 @@ fn canonicalize_non_escaping_ranges(ranges: &mut Vec<(i64, i64)>) {
 
 fn is_rewritable_row(
     row: &FunctionFragmentInstructionSpan,
-    foreign_sites: &[semantic_vocabulary::InvocationSite],
+    foreign_sites: &ForeignSiteSet,
 ) -> bool {
     row.branch.is_none()
         && row.internal_machine_fixup.is_none()
         && row.normalized_foreign_call_fixup.is_none()
         && row.image_address_fixup.is_none()
         && matches!(row.control, FunctionFragmentControlProvenance::None)
-        && (foreign_sites.is_empty() || !row_belongs_to_foreign_call(row, foreign_sites))
+        && (foreign_sites.is_empty() || !foreign_sites.matches_row(row))
 }
 
 fn step_row_analyze(
@@ -606,7 +598,7 @@ fn step_row_rewrite(
     architecture: Architecture,
     reg_count: usize,
     escape: &StackEscapeInfo,
-    foreign_sites: &[semantic_vocabulary::InvocationSite],
+    foreign_sites: &ForeignSiteSet,
 ) -> bool {
     if row.branch.is_some() {
         return false;

@@ -695,8 +695,7 @@ public machine compute_x86_64_live_out_fixpoint(
         terminates by count - slot_index
     {
         transition slot_index < count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[slot_index] = 0u32;
                 zero_masks(buf, count, slot_index + 1u64)
@@ -784,6 +783,103 @@ public machine compute_x86_64_live_out_fixpoint(
                     false -> iteration + 1u64,
                     true -> iterate_fixpoint(rows, targets, in_masks, out_masks, iteration + 1u64, limit)
                 }
+        }
+    }
+}
+
+machine find_sorted_id_span(
+    sorted_ids: @[u64],
+    id_count: u64,
+    target_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> bool
+    requires id_count <= sorted_ids.length && low_index <= id_count && span_length <= id_count - low_index
+    reaches none
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> false,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= id_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_id: u64 = sorted_ids[mid_index];
+                    match mid_id == target_id {
+                        true -> true,
+                        false -> {
+                            match mid_id < target_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let step_count: u64 = half_span + 1u64;
+                                    let remaining_span: u64 = span_length - step_count;
+                                    match next_low <= id_count && remaining_span <= id_count - next_low {
+                                        true -> find_sorted_id_span(sorted_ids, id_count, target_id, next_low, remaining_span),
+                                        false -> false
+                                    }
+                                },
+                                false -> find_sorted_id_span(sorted_ids, id_count, target_id, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine any_id_in_sorted_loop(
+    row_ids: @[u64],
+    row_id_count: u64,
+    sorted_ids: @[u64],
+    sorted_id_count: u64,
+    cursor_index: u64
+) -> bool
+    requires row_id_count <= row_ids.length && sorted_id_count <= sorted_ids.length && cursor_index <= row_id_count
+    reaches none
+    terminates by row_id_count - cursor_index
+{
+    transition (cursor_index >= row_id_count) {
+        true -> false,
+        false -> {
+            match find_sorted_id_span(sorted_ids, sorted_id_count, row_ids[cursor_index], 0u64, sorted_id_count) {
+                true -> true,
+                false -> any_id_in_sorted_loop(row_ids, row_id_count, sorted_ids, sorted_id_count, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `post_alloc_opt.rs::ForeignSiteSet::matches_row`.
+public machine row_matches_sorted_foreign_sites(
+    row_operations: @[u64],
+    row_operation_count: u64,
+    row_edges: @[u64],
+    row_edge_count: u64,
+    foreign_operations: @[u64],
+    foreign_operation_count: u64,
+    foreign_edges: @[u64],
+    foreign_edge_count: u64
+) -> bool
+    requires row_operation_count <= row_operations.length
+        && row_edge_count <= row_edges.length
+        && foreign_operation_count <= foreign_operations.length
+        && foreign_edge_count <= foreign_edges.length
+    reaches none
+{
+    let op_hit: bool = match foreign_operation_count > 0u64 && row_operation_count > 0u64 {
+        true -> any_id_in_sorted_loop(row_operations, row_operation_count, foreign_operations, foreign_operation_count, 0u64),
+        false -> false
+    };
+    match op_hit {
+        true -> true,
+        false -> {
+            match foreign_edge_count > 0u64 && row_edge_count > 0u64 {
+                true -> any_id_in_sorted_loop(row_edges, row_edge_count, foreign_edges, foreign_edge_count, 0u64),
+                false -> false
+            }
         }
     }
 }
