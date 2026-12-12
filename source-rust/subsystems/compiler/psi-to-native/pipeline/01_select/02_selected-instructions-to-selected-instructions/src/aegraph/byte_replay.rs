@@ -585,6 +585,7 @@ impl Corpus {
         let mut certified = Report::default();
         let mut nontrivial = 0;
         let mut missed = 0;
+        let mut cover_counts = [(0usize, 0usize); 8];
         for group in self.visits.chunk_by(|left, right| left.key == right.key) {
             let key = &group[0].key;
             let mut graph = graph(key);
@@ -594,6 +595,22 @@ impl Corpus {
             if let Ok(answer) = &best {
                 assert_eq!(verify(&graph, &answer.plan), Ok(answer.bytes), "{key}");
             }
+            // The solver validates the DAG and every price before its first
+            // budget charge. An exhausted search can still have a certificate.
+            let category = if graph.classes.is_empty() {
+                0
+            } else if matches!(&best, Ok(_) | Err("budget"))
+                && let Some((kind, bytes)) = super::noltis::cover::certificate(&graph)
+            {
+                if let Ok(answer) = &best {
+                    assert_eq!(bytes, answer.bytes, "{key}");
+                }
+                1 + kind as usize
+            } else {
+                7
+            };
+            cover_counts[category].0 += 1;
+            cover_counts[category].1 += group.len();
             let mut costs = Vec::with_capacity(group.len());
             for same in group.chunk_by(|left, right| left.plan == right.plan) {
                 let encoded = &same[0].plan;
@@ -636,6 +653,18 @@ impl Corpus {
             self.original,
             self.retained,
             self.larger
+        );
+        eprintln!(
+            "DAG cover {arch} (keys,visits) empty={:?} fixed={:?} independent={:?} unary={:?} pairs={:?} interacting={:?} forest={:?} unsupported={:?} uncaptured={}",
+            cover_counts[0],
+            cover_counts[1],
+            cover_counts[2],
+            cover_counts[3],
+            cover_counts[4],
+            cover_counts[5],
+            cover_counts[6],
+            cover_counts[7],
+            self.uncaptured
         );
         report.finish(&format!("proposal {arch}"), self.uncaptured, enforce);
         regions.finish(&format!("relaxed {arch}"), self.uncaptured, false);

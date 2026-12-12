@@ -1,0 +1,87 @@
+# Which extraction costs can we certify cheaply?
+
+A shared producer costs bytes once, even if many instructions use it. The [reference solver](cover.rs) identifies graphs where the remaining decision is which producers to materialize. It reconstructs a legal plan and checks its byte cost against a lower bound. This runs in tests only. The compiler still uses its usual extractor.
+
+## When a cover is exact
+
+Start with the demanded classes of an acyclic, fully priced extraction graph. A child required by every legal alternative of a required class is also required. Repeat to closure. A zero-cost input with no dependencies is always available. Each other optional producer must depend only on required classes or free inputs. This makes its cheapest standalone price independent of all other decisions.
+
+For each required class, collect the optional producers used by any alternative.
+
+- With none, charge the cheapest alternative.
+- With one, charge the cheapest price without that producer as the baseline. Add the price difference when available to the producer's weight.
+- With two, require that no alternative works without either producer, and that each one alone suffices. Add an edge between them. Reject any other case, including a third optional operand, nested optional work or a non-bipartite conflict graph.
+
+For a sum of a shift and a literal, an immediate add needs the shift. A shifted add needs the literal. A register add needs both. Let `p10`, `p01` and `p11` be the cheapest legal instruction prices when the left, right or both producers are available. The last price includes single-producer alternatives. On the three allowed states, the price equals
+
+```text
+(p10 + p01 - p11) + (p11 - p01) * left + (p11 - p10) * right
+```
+
+Substitution gives the three prices directly. Add the constant once per demand and accumulate the two signed adjustments on top of the standalone producer prices. Retain a negative weight in the constant part and select that producer for free in the remaining problem. On x86-64, a seven-byte immediate competing with four-byte forms reduces the literal's weight by three bytes per use. Two already-required shifts can still justify a five-byte literal because 5 + 4 + 4 is less than 7 + 7.
+
+**From a plan to a cover.** Its optional materializations meet every edge. Charging each once and taking the cheapest available instruction at each required class can only decrease the plan's cost. The minimum adjusted cover plus the baseline is therefore a lower bound.
+
+**From a cover to a plan.** Materialize the chosen producers and select each required class's cheapest available instruction. The acyclic dependencies admit a producer-first order. Starting from the roots drops unused work. The resulting plan costs at most the adjusted cover plus baseline. Both bounds agree at the minimum. The test independently walks the reconstructed plan and requires equality.
+
+For equal Arm64 prices, exchange a leaf edge into a maximum matching by replacing any edge at its neighbor. Remove both endpoints and repeat. The reference augments along alternating paths and recovers the cover from unreached left vertices and reached right vertices. A disjoint matching of equal cardinality proves minimality ([Kőnig's theorem](https://math.mit.edu/~goemans/18433S07/matching-notes.pdf)). The test uses one augmenting path at a time. A connected 5×5 control needs four vertices drawn from both sides.
+
+For arbitrary prices, the [weighted cut construction](https://hochbaum.ieor.berkeley.edu/files/ieor266-2014.pdf#page=100) gives source-to-left and right-to-sink arcs their nonnegative vertex prices. Each left-to-right edge has capacity greater than the sum of those prices. A minimum cut must pay for one endpoint of every edge. The reference checks the flow on these edges as a lower bound by verifying that each vertex's total load fits its price and the packed total equals the cover cost. Dense flow storage is limited to graphs of at most 256 classes in trace replay.
+
+**Placement remains separate.** [Encoder pricing](../byte_cost.rs) binds low registers separately for each instruction. [The four-input regression](../byte_replay.rs) needs 12 bytes for cutoffs (0, 1, 2, 3) but 15 for (0, 1, 2, 2) because a save becomes mandatory. A graph-only certificate cannot distinguish them. It says nothing about missing patterns, downstream spills or final image size.
+
+## Expanded paired run
+
+At Omega revision `892572d6c814`, the [paired harness](../noltis.rs) gave the production extractor, NOLTIS in both tie orders and the certificate solvers the same target-legal tiles. Each shift now has a distinct input and distance (1, 2 or 3). Demand one of 265 subsets of nine sums using all six operands. The six-bit XOR mask independently requires the three shifts and then the three literals. That makes 16,960 cases per row. Each row also checks all 15,360,192 assignments of one of three instructions to every demanded sum. The separate enumerator charges shared operands once. It never calls either optimization algorithm.
+
+| Target and literals | Both optimal | Omega alone optimal | Insertion-order NOLTIS alone optimal | Both miss | Exact bytes | Omega bytes | NOLTIS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arm64 (5, 11, 17) | 7,724 | 4,546 | 4,546 | 144 | 838,368 | 860,736 | 860,736 |
+| x86-64 (5, 11, 17) | 7,313 | 8,603 | 0 | 1,044 | 1,052,494 | 1,054,294 | 1,103,504 |
+| x86-64 (5, 511, 515) | 1,500 | 14,785 | 147 | 528 | 1,080,491 | 1,081,843 | 1,206,944 |
+
+Every joint miss also survived reversing NOLTIS ties. For example, Arm64 mask 78 demands sums (0, 1), (0, 2), (1, 0) and (2, 0) by shift and literal index. XOR mask 54 already requires shifts 1 and 2 and literals 1 and 2. Those four producers cover every sum. Four producers, four adds and four XORs cost 48 bytes. Each heuristic pays 52.
+
+The cut matched enumeration on all three rows. Matching also matched every Arm64 case. Required operands covered all sums in 5,505 cases. Leaf reduction finished another 11,019. Only 436 had a nonempty core. These are counts of generated graphs before placement. They do not estimate how often a compiler benefits from matching.
+
+```sh
+timeout 330 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::noltis::cover::expanded_corpus -- --nocapture < /dev/null
+```
+
+Set `OMEGA_COVER_MISSES=1` to print each production miss with target, literal triple, sum mask, XOR mask and bytes in order of exact, Omega, insertion-order NOLTIS and reversed NOLTIS. The suite also checks the two-by-two corpus and mixed-cover control.
+
+## How often the structure appeared in production graphs
+
+On the measured builds, polynomial certificates covered 1,831,718 of 1,843,382 Omega visits (99.37%) and 4,335 of 4,338 Squalr visits (99.93%). Most visits offered no choice. Restricting the denominator to graphs with alternatives gives 394,674 of 406,338 Omega visits (97.13%) and 455 of 458 Squalr visits (99.34%). Each certified cost agreed with the independent byte oracle. On these inputs the oracle also solved the remaining cases and all captured production proposals reached the minimum before placement.
+
+The paired-choice structure was rare. Just 115 Omega visits and three Squalr visits qualified with a binary edge. In none of these did two edges share a producer after removing edges with a nonpositive endpoint weight. This gives no evidence that production needs a general matching solver for these workloads. The percentage outside the recognized classes is an upper bound on fallback frequency for this particular classification. A rejected graph might have an entirely different cheap certificate.
+
+| Visit classification | Omega x86-64 | Omega Arm64 | Squalr x86-64 | Squalr Arm64 |
+| --- | ---: | ---: | ---: | ---: |
+| Empty | 19,466 | 2,339 | 1 | 1 |
+| Single-choice classes | 913,799 | 501,440 | 2,036 | 1,842 |
+| Independent choices | 123,879 | 45,261 | 92 | 81 |
+| Unary adjustments | 118,296 | 65,000 | 138 | 133 |
+| Binary cover, no interaction left | 39 | 76 | 0 | 3 |
+| Interacting cover | 0 | 0 | 0 | 0 |
+| Forest DP after cover rejection | 41,601 | 522 | 6 | 2 |
+| Outside the certificates | 10,547 | 1,117 | 0 | 3 |
+| Uncaptured | 0 | 0 | 0 | 0 |
+| Certified distinct keys with choices | 8,098 / 8,252 | 6,677 / 6,978 | 100 / 100 | 92 / 95 |
+
+[Replay](../byte_replay.rs) groups by architecture and serialized graph, then weights by the number of static visits. Empty visits include no live demanded computation. Independent choices have no optional producer. Unary adjustments allow several uses of a producer if each demand considers only one optional producer. Binary cases are classified first even if tree DP could also apply. Where cover reduction rejects a graph, the forest check requires each optional class to have at most one distinct parent across all alternatives. After charging required classes once, only disjoint optional subtrees remain, so bottom-up DP is exact. Repeated operands count once. A second walk checks the chosen plan. Classification uses no search result to choose a tile. Search serves as an independent cross-check and validates input graphs. These are compatibility counts, not solver timings, execution frequencies or a claim about all instructions in a program.
+
+### Capture and replay
+
+- Omega uses the archived `source/application/build.omg` capture at `8c4ef6c8d1afd096997c1aaaad42caa3e7effc27` (trace SHA-256 `9ce13389573079fa1fd55dbfe5dc5daa3479c390e2677de19080caeddd36e895`). Linux x86-64 and Windows x86-64 are pooled. Arm64 is Linux. A fresh macOS Arm64 build at `892572d6c814` timed out after 560 seconds before selection and contributes no data.
+- Squalr uses the [scanner harness](../region_measurements.md) at Omega `892572d6c814` with unchanged Squalr `9aab77fbc7d00cd18859728052115e8b112e8dc3`, Windows x86-64 and macOS Arm64. Use the harness template and path substitutions documented there. The Windows manifest guarantees AVX2, FMA, SSE4.2, PCLMULQDQ, SSSE3 and SSE4.1 on a supporting host. The later `7bca9ab7b97` failed an AVX-related proof on macOS Arm64 and `920ad220e3ea` reached an x86 register access outside that target. Their separate successful Windows runs had 3,758 and 3,767 visits respectively. Every visit on each qualified, with no binary edge. Neither is pooled into the paired results.
+- Set `OMEGA_DAG_COVERAGE=1` for both capture and replay. Use the instrumented [byte capture](../byte_measurements.md) at each stated revision and a fresh build directory. Replay individual files with this revision of the tests. The inventory checks account for revisits and reported no missing input functions. No program was timed for selection quality.
+
+```sh
+export OMEGA_LIBRARY_ROOT="$PWD/source/library" OMEGA_DAG_COVERAGE=1
+timeout 1200 mbx build -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-bytes < /dev/null
+timeout 3600 target/debug/omega build --timings-tsv --stats --target linux_x86_64 --target linux_arm64 --target windows_x86_64 --build-dir build/compiler-capture source/application/build.omg < /dev/null 2>application.trace
+timeout 180 target/debug/omega build --target windows_x86_64 --build-dir build/scanner-x64 "$scanner_manifest" < /dev/null 2>scanner-x64.trace
+timeout 180 target/debug/omega build --target macos_arm64 --build-dir build/scanner-arm "$scanner_manifest" < /dev/null 2>scanner-arm.trace
+timeout 400 env OMEGA_DAG_TRACES="$trace" OMEGA_DAG_COVERAGE=1 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+```

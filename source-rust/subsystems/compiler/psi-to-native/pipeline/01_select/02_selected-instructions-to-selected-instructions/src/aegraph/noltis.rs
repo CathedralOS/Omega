@@ -146,22 +146,26 @@ fn paper_figure_three_removes_the_shared_literal_overlap() {
     assert_eq!(solve(&problem.graph, 100).unwrap().bytes, 8);
 }
 
-// A bit in position 2*shift_index + literal_index demands a sum.
+pub(super) mod cover;
+
+// A bit in position WIDTH*shift_index + literal_index demands a sum.
 // An additional XOR can force a producer to be needed in a register.
 #[derive(Debug, Copy, Clone)]
-struct Case {
-    sums: u8,
+struct Case<const WIDTH: usize> {
+    sums: u16,
     forced: u8,
-    literals: [i32; 2],
+    literals: [i32; WIDTH],
 }
 
-impl Case {
+impl<const WIDTH: usize> Case<WIDTH> {
     fn build(self, rows: &EmitRows<'_>) -> (AeGraph, Vec<EClassId>, Problem) {
         let mut graph = AeGraph::with_capacity(20);
         let mut roots = Vec::new();
-        let inputs = [0, 1].map(|number| graph.add(ENode::External(VirtualRegisterId(number))));
-        let shifts = [1, 2];
-        let scaled = std::array::from_fn::<_, 2, _>(|index| {
+        let inputs: [_; WIDTH] = std::array::from_fn(|number| {
+            graph.add(ENode::External(VirtualRegisterId(number as u32)))
+        });
+        let shifts: [_; WIDTH] = std::array::from_fn(|index| (index + 1) as u8);
+        let scaled = std::array::from_fn::<_, WIDTH, _>(|index| {
             graph.add(ENode::ShlImm(inputs[index], shifts[index]))
         });
         let constants = self
@@ -170,7 +174,7 @@ impl Case {
         let mut absorbed = Vec::new();
         for (shift_index, &value) in scaled.iter().enumerate() {
             for (literal_index, &constant) in constants.iter().enumerate() {
-                if self.sums & (1 << (2 * shift_index + literal_index)) == 0 {
+                if self.sums & (1 << (WIDTH * shift_index + literal_index)) == 0 {
                     continue;
                 }
                 let sum = graph.add(ENode::Add(value, constant));
@@ -189,7 +193,7 @@ impl Case {
         }
         for (index, operand) in scaled.into_iter().chain(constants).enumerate() {
             if self.forced & (1 << index) != 0 {
-                let input = graph.add(ENode::External(VirtualRegisterId(2 + index as u32)));
+                let input = graph.add(ENode::External(VirtualRegisterId((WIDTH + index) as u32)));
                 roots.push(graph.add(ENode::Xor(operand, input)));
             }
         }
@@ -233,20 +237,19 @@ impl Case {
     }
 }
 
-fn compare(case: Case, rows: &EmitRows<'_>) -> [u64; 4] {
-    let (graph, roots, problem) = case.build(rows);
+fn production_plan(graph: &AeGraph, roots: &[EClassId], rows: &EmitRows<'_>) -> Vec<Option<usize>> {
     let model = TargetCostModel::for_architecture(rows.arch);
     let selection = DpExtraction::solve_legal_roots(
-        &graph,
+        graph,
         &model,
-        &roots,
+        roots,
         |node| rows.can_emit_node(node, &[]),
-        |node| byte_cost::node_bytes(&graph, rows, node),
+        |node| byte_cost::node_bytes(graph, rows, node),
     )
     .unwrap();
     let mut production = vec![None; graph.class_count()];
-    for class in selection.schedule_roots(&graph, &roots) {
-        let chosen = selection.class_cost(&graph, class).unwrap().best_node;
+    for class in selection.schedule_roots(graph, roots) {
+        let chosen = selection.class_cost(graph, class).unwrap().best_node;
         let position = graph
             .class_nodes(class)
             .iter()
@@ -254,7 +257,14 @@ fn compare(case: Case, rows: &EmitRows<'_>) -> [u64; 4] {
             .unwrap();
         assert!(production[class.0 as usize].replace(position).is_none());
     }
+    production
+}
+
+fn compare(case: Case<2>, rows: &EmitRows<'_>) -> [u64; 4] {
+    let (graph, roots, problem) = case.build(rows);
+    let production = production_plan(&graph, &roots, rows);
     let exact = solve(&problem.graph, 100_000).unwrap();
+    assert_eq!(cover::certificate(&problem.graph).unwrap().1, exact.bytes);
     let score = |plan: &[Option<usize>]| {
         let bytes = verify(&problem.graph, plan).unwrap();
         assert!(bytes >= exact.bytes);
@@ -299,7 +309,7 @@ fn compare(case: Case, rows: &EmitRows<'_>) -> [u64; 4] {
 // Each row fixes the sum mask. Each hexadecimal digit records excess
 // bytes for one of the sixteen forced-use masks, from 0 through 15.
 // Preserve the individual cases so swaps cannot hide behind a total.
-const SUM_MASKS: [u8; 7] = [6, 7, 9, 11, 13, 14, 15];
+const SUM_MASKS: [u16; 7] = [6, 7, 9, 11, 13, 14, 15];
 const X86_NOLTIS: [[&str; 7]; 3] = [
     [
         "0000000000000000",
