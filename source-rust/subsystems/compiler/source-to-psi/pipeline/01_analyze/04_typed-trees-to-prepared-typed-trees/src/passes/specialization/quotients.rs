@@ -112,43 +112,45 @@ fn conformance(
     arguments: HandleSpan<TypeReferenceHandle>,
     generated: &mut GeneratedMachines,
 ) -> Served<SymbolHandle> {
-    let template = program.conformance_by_symbol(declared).ok_or(unserved(
-        "a generic quotient's equivalence is no declared conformance",
-    ))?;
-    let param_slice = program.conformance_type_parameters(template);
-    let actual_slice = program
-        .type_reference_table
-        .type_reference_handles(arguments);
-    if param_slice.len() != actual_slice.len() || !template.lifetime_parameters.is_empty() {
-        return Err(unserved(
-            "a generic quotient's conformance does not close at the arguments written for it",
-        ));
-    }
-    let parameters = param_slice.to_vec();
-    let actuals = actual_slice.to_vec();
-    let mut operands = Vec::with_capacity(parameters.len());
-    let mut arguments = Vec::with_capacity(parameters.len());
-    for (parameter, &actual) in parameters.iter().zip(&actuals) {
-        let TypeReferenceNode::Named { symbol, name } =
-            program.type_reference_table.type_reference(actual)
-        else {
+    let (parameters, arguments) = {
+        let template = program.conformance_by_symbol(declared).ok_or(unserved(
+            "a generic quotient's equivalence is no declared conformance",
+        ))?;
+        let param_slice = program.conformance_type_parameters(template);
+        let actual_slice = program
+            .type_reference_table
+            .type_reference_handles(arguments);
+        if param_slice.len() != actual_slice.len() || !template.lifetime_parameters.is_empty() {
             return Err(unserved(
-                "a generic quotient's conformance is applied at a type that is not a closed named type",
-            ));
-        };
-        if parameter.kind != TypeParameterKind::Type {
-            return Err(unserved(
-                "a generic quotient's conformance has a binder other than a type",
+                "a generic quotient's conformance does not close at the arguments written for it",
             ));
         }
-        let argument = StaticMachineArgument {
-            type_reference: actual,
-            path: vec![name.clone()].into_boxed_slice(),
-            symbol: *symbol,
-            ..StaticMachineArgument::default()
-        };
-        operands.push(Operand::read(program, parameter, &argument, owner)?);
-        arguments.push(argument);
+        let mut static_arguments = Vec::with_capacity(param_slice.len());
+        for (parameter, &actual) in param_slice.iter().zip(actual_slice) {
+            let TypeReferenceNode::Named { symbol, name } =
+                program.type_reference_table.type_reference(actual)
+            else {
+                return Err(unserved(
+                    "a generic quotient's conformance is applied at a type that is not a closed named type",
+                ));
+            };
+            if parameter.kind != TypeParameterKind::Type {
+                return Err(unserved(
+                    "a generic quotient's conformance has a binder other than a type",
+                ));
+            }
+            static_arguments.push(StaticMachineArgument {
+                type_reference: actual,
+                path: vec![name.clone()].into_boxed_slice(),
+                symbol: *symbol,
+                ..StaticMachineArgument::default()
+            });
+        }
+        (param_slice.to_vec(), static_arguments)
+    };
+    let mut operands = Vec::with_capacity(parameters.len());
+    for (parameter, argument) in parameters.iter().zip(&arguments) {
+        operands.push(Operand::read(program, parameter, argument, owner)?);
     }
     super::applied_conformances::specialize_conformance(
         program, declared, &arguments, &operands, owner, generated,

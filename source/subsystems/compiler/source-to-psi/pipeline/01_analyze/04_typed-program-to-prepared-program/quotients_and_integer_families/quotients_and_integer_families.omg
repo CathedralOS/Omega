@@ -1,0 +1,205 @@
+// Stage 04 builtin integer-family site selection and generic quotient closure
+// validation mirroring `passes/integer_families.rs` and
+// `passes/specialization/quotients.rs`.
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_GENERIC: u8 = 1u8;
+public const TYPE_REF_OTHER: u8 = 2u8;
+
+public const INTEGER_SIGN_NONE: u8 = 0u8;
+public const INTEGER_SIGN_SIGNED: u8 = 1u8;
+public const INTEGER_SIGN_UNSIGNED: u8 = 2u8;
+
+public const PARAMETER_KIND_TYPE: u8 = 0u8;
+public const PARAMETER_KIND_OTHER: u8 = 1u8;
+
+public const QUOTIENT_CONFORMANCE_OK: u8 = 0u8;
+public const QUOTIENT_CONFORMANCE_ARITY_OR_LIFETIME_MISMATCH: u8 = 1u8;
+public const QUOTIENT_CONFORMANCE_NON_NAMED_ARGUMENT: u8 = 2u8;
+public const QUOTIENT_CONFORMANCE_NON_TYPE_BINDER: u8 = 3u8;
+
+public data TypeReferenceRow [copy] {
+    kind: u8;
+    base_symbol: u64;
+    argument_count: u64;
+    first_argument_index: u64;
+    lifetime_count: u64;
+    integer_family_sign: u8;
+}
+
+public data IntegerFamilySite [copy] {
+    site_index: u64;
+    family_symbol: u64;
+    sign: u8;
+    width_argument_index: u64;
+}
+
+public data QuotientCandidateRow [copy] {
+    has_quotient: bool;
+    type_parameter_count: u64;
+    relation_argument_count: u64;
+    has_equivalence: bool;
+    conformance_argument_count: u64;
+}
+
+public data QuotientConformanceValidation [copy] {
+    status: u8;
+    failing_index: u64;
+}
+
+// Mirrors `integer_families::prepare_from` cheap-first filter order:
+// check Generic tag, zero lifetimes, and single type argument before
+// inspecting the symbol's integer-family sign.
+public machine is_integer_family_site(
+    row: TypeReferenceRow
+) -> bool {
+    match {
+        row.kind != TYPE_REF_GENERIC -> false,
+        row.lifetime_count != 0u64 -> false,
+        row.argument_count != 1u64 -> false,
+        _ -> row.integer_family_sign != INTEGER_SIGN_NONE
+    }
+}
+
+machine collect_integer_family_sites_loop(
+    rows: @[TypeReferenceRow],
+    row_index: u64,
+    output_sites: @mutable [IntegerFamilySite],
+    written_count: u64
+) -> u64
+    requires row_index <= rows.length, written_count <= output_sites.length
+    ensures result <= output_sites.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        false -> written_count,
+        true -> {
+            let row: TypeReferenceRow = rows[row_index];
+            let next_written: u64 = match is_integer_family_site(row) && written_count < output_sites.length {
+                false -> written_count,
+                true -> {
+                    output_sites[written_count] = IntegerFamilySite {
+                        site_index: row_index,
+                        family_symbol: row.base_symbol,
+                        sign: row.integer_family_sign,
+                        width_argument_index: row.first_argument_index
+                    };
+                    written_count + 1u64
+                }
+            };
+            collect_integer_family_sites_loop(rows, row_index + 1u64, output_sites, next_written)
+        }
+    }
+}
+
+public machine collect_integer_family_sites_from(
+    rows: @[TypeReferenceRow],
+    start_index: u64,
+    output_sites: @mutable [IntegerFamilySite]
+) -> u64
+    ensures result <= output_sites.length
+{
+    match start_index >= rows.length {
+        true -> 0u64,
+        false -> collect_integer_family_sites_loop(rows, start_index, output_sites, 0u64)
+    }
+}
+
+// Mirrors `quotients::close` declaration filter: closed quotient data
+// declarations carrying at least one relation or equivalence conformance argument.
+public machine needs_quotient_closure(
+    row: QuotientCandidateRow
+) -> bool {
+    match {
+        !row.has_quotient -> false,
+        row.type_parameter_count != 0u64 -> false,
+        row.relation_argument_count > 0u64 -> true,
+        row.has_equivalence && row.conformance_argument_count > 0u64 -> true,
+        _ -> false
+    }
+}
+
+machine collect_quotient_candidates_loop(
+    rows: @[QuotientCandidateRow],
+    row_index: u64,
+    output_indices: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires row_index <= rows.length, written_count <= output_indices.length
+    ensures result <= output_indices.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        false -> written_count,
+        true -> {
+            let next_written: u64 = match needs_quotient_closure(rows[row_index]) && written_count < output_indices.length {
+                false -> written_count,
+                true -> {
+                    output_indices[written_count] = row_index;
+                    written_count + 1u64
+                }
+            };
+            collect_quotient_candidates_loop(rows, row_index + 1u64, output_indices, next_written)
+        }
+    }
+}
+
+public machine collect_quotient_candidates(
+    rows: @[QuotientCandidateRow],
+    output_indices: @mutable [u64]
+) -> u64
+    ensures result <= output_indices.length
+{
+    collect_quotient_candidates_loop(rows, 0u64, output_indices, 0u64)
+}
+
+machine validate_quotient_conformance_pairs_loop(
+    parameter_kinds: @[u8],
+    actual_type_ref_indices: @[u64],
+    type_refs: @[TypeReferenceRow],
+    pair_index: u64
+) -> QuotientConformanceValidation
+    requires parameter_kinds.length == actual_type_ref_indices.length, pair_index <= parameter_kinds.length
+    terminates by parameter_kinds.length - pair_index
+{
+    transition pair_index < parameter_kinds.length {
+        false -> QuotientConformanceValidation { status: QUOTIENT_CONFORMANCE_OK, failing_index: 0u64 },
+        true -> {
+            let actual_index: u64 = actual_type_ref_indices[pair_index];
+            let is_named_argument: bool = match actual_index < type_refs.length {
+                false -> false,
+                true -> type_refs[actual_index].kind == TYPE_REF_NAMED
+            };
+            match {
+                !is_named_argument -> QuotientConformanceValidation {
+                        status: QUOTIENT_CONFORMANCE_NON_NAMED_ARGUMENT,
+                        failing_index: pair_index
+                    },
+                parameter_kinds[pair_index] != PARAMETER_KIND_TYPE ->
+                    QuotientConformanceValidation {
+                        status: QUOTIENT_CONFORMANCE_NON_TYPE_BINDER,
+                        failing_index: pair_index
+                    },
+                _ -> validate_quotient_conformance_pairs_loop(parameter_kinds, actual_type_ref_indices, type_refs, pair_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `quotients::conformance` direct slice validation (zero temporary copies):
+// checks arity and empty lifetime parameters first, then validates each pair has
+// a Named actual type argument and a Type binder.
+public machine validate_quotient_conformance_application(
+    parameter_kinds: @[u8],
+    template_lifetime_count: u64,
+    actual_type_ref_indices: @[u64],
+    type_refs: @[TypeReferenceRow]
+) -> QuotientConformanceValidation {
+    match parameter_kinds.length != actual_type_ref_indices.length || template_lifetime_count != 0u64 {
+        true -> QuotientConformanceValidation {
+                status: QUOTIENT_CONFORMANCE_ARITY_OR_LIFETIME_MISMATCH,
+                failing_index: 0u64
+            },
+        false -> validate_quotient_conformance_pairs_loop(parameter_kinds, actual_type_ref_indices, type_refs, 0u64)
+    }
+}

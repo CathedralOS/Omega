@@ -24,9 +24,9 @@ pub(crate) fn prepare_from(program: &mut TypedTrees, start: usize) -> Result<(),
             lifetime_arguments,
             ..
         } = node
-            && let Some(sign) = program.symbols.integer_family(*base_symbol)
             && lifetime_arguments.is_empty()
             && let [argument] = table.type_reference_handles(*arguments)
+            && let Some(sign) = program.symbols.integer_family(*base_symbol)
         {
             families.push((site, *base_symbol, sign, *argument));
         }
