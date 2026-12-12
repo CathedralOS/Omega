@@ -56,9 +56,7 @@ public machine validate_fixed_byte_literal(
 
 public machine join_match_arm_types(
     arms: @[MatchArmType]
-) -> TypeJoinResult
-    terminates?
-{
+) -> TypeJoinResult {
     walk(arms, 0u64, false, 0u32, false, false)
 
     machine walk(
@@ -69,7 +67,8 @@ public machine join_match_arm_types(
         joined_is_numeric: bool,
         has_anonymous: bool
     ) -> TypeJoinResult
-        terminates?
+        requires idx <= arms.length
+        terminates by arms.length - idx
     {
         transition idx < arms.length {
             false ->

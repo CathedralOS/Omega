@@ -3,8 +3,7 @@ use membership_domain_selections.omg;
 
 public trait Stage03ContractsAndSignaturesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_plain_qualified_path_and_invocation_classification()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     // "io::Read" -> valid plain path
     mutable qualified_path: [u8; 8];
@@ -95,7 +93,6 @@ public machine test_plain_qualified_path_and_invocation_classification()
 public machine test_parameter_domain_constraint_collection()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Reference -> Node 1: Constrained([10, 11]) -> Node 2: LayoutStorage -> Node 3: Constrained([12]) -> Node 4: Other
     mutable type_nodes: [|invocations_and_parameter_domains|::ParameterDomainTypeNode; 5];
@@ -150,7 +147,6 @@ public machine test_parameter_domain_constraint_collection()
 public machine test_holder_carrier_reconciliation()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     mutable consistent: [|membership_domain_selections|::HolderCarrierRow; 2];
     consistent[0u64] = |membership_domain_selections|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 500u64 };
@@ -171,7 +167,6 @@ public machine test_holder_carrier_reconciliation()
 public machine test_membership_domain_selection_reconciliation()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     mutable lookups: [|membership_domain_selections|::CarrierDomainLookupRow; 2];
     lookups[0u64] = |membership_domain_selections|::CarrierDomainLookupRow {

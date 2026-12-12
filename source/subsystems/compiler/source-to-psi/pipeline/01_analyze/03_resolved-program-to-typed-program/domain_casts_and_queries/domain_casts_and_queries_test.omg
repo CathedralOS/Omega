@@ -3,8 +3,7 @@ use typing_queries.omg as tq;
 
 public trait DomainCastsAndQueriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_domain_cast_run_extraction_and_accounting()
     satisfies DomainCastsAndQueriesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Run extraction: chain expr 1 (first, op=0) -> expr 2 (non-first, op=1) -> expr 3 (non-first, op=2).
     // Only expr 3 is outermost; expr 1 and expr 2 are inner.
@@ -126,7 +124,6 @@ public machine test_domain_cast_run_extraction_and_accounting()
 public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic()
     satisfies DomainCastsAndQueriesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Fixed byte-array literal landing validation.
     require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {

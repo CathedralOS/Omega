@@ -54,9 +54,7 @@ machine is_identifier_byte(
 // identifier segments (rejecting field paths such as `state.handler` or empty segments).
 public machine is_plain_qualified_identifier_path(
     path_bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition path_bytes.length == 0u64 {
         true -> false,
         false -> scan_path(path_bytes, 0u64, 0u32)
@@ -67,7 +65,8 @@ public machine is_plain_qualified_identifier_path(
         byte_index: u64,
         segment_length: u32
     ) -> bool
-        terminates?
+        requires byte_index <= path_bytes.length
+        terminates by path_bytes.length - byte_index
     {
         transition byte_index >= path_bytes.length {
             true -> {
@@ -76,17 +75,17 @@ public machine is_plain_qualified_identifier_path(
             false -> {
                 let current_byte: u8 = path_bytes[byte_index];
                 match is_identifier_byte(current_byte) {
-                    true -> scan_path(path_bytes, byte_index +% 1u64, segment_length +% 1u32),
+                    true -> scan_path(path_bytes, byte_index + 1u64, segment_length +% 1u32),
                     false ->
                         match current_byte == 58u8 && segment_length > 0u32 {
                             false -> false,
                             true -> {
-                                let next_index: u64 = byte_index +% 1u64;
+                                let next_index: u64 = byte_index + 1u64;
                                 transition next_index >= path_bytes.length {
                                     true -> false,
                                     false ->
                                         match path_bytes[next_index] == 58u8 {
-                                            true -> scan_path(path_bytes, next_index +% 1u64, 0u32),
+                                            true -> scan_path(path_bytes, next_index + 1u64, 0u32),
                                             false -> false
                                         }
                                 }
@@ -136,9 +135,7 @@ public machine collect_parameter_domain_constraints(
     constraint_domain_symbols: @[u32],
     root_type_node: u32,
     output_domain_symbols: @mutable [u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let total: u64 = peel_parameter_type(type_nodes, constraint_domain_symbols, root_type_node, output_domain_symbols, 0u64, 32u32);
     clamp_u64_to_u32(total)
 
@@ -149,7 +146,7 @@ public machine collect_parameter_domain_constraints(
         output_domain_symbols: @mutable [u32],
         output_count: u64
     ) -> u64
-        terminates?
+        terminates by remaining
     {
         transition remaining == 0u64 || offset >= constraint_domain_symbols.length || output_count >= output_domain_symbols.length {
             true -> output_count,
@@ -168,7 +165,7 @@ public machine collect_parameter_domain_constraints(
         output_count: u64,
         remaining_steps: u32
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
         let slot: u64 = current_type_node as u64;
         transition remaining_steps == 0u32 || slot >= type_nodes.length {

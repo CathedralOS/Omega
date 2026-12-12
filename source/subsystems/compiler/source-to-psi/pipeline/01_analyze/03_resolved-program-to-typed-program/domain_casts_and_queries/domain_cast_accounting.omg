@@ -22,9 +22,7 @@ public data CastAccountResult [copy] {
 public machine mark_inner_cast_entries(
     sites: @[CastSite],
     is_inner: @mutable [bool]
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(sites, is_inner, 0u64, 0u64)
 
     machine walk(
@@ -33,7 +31,8 @@ public machine mark_inner_cast_entries(
         idx: u64,
         outer_count: u64
     ) -> u64
-        terminates?
+        requires idx <= sites.length
+        terminates by sites.length - idx
     {
         transition idx < sites.length {
             false -> count_outer(sites, @is_inner[..], 0u64, 0u64),
@@ -64,7 +63,8 @@ public machine mark_inner_cast_entries(
         idx: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires idx <= sites.length
+        terminates by sites.length - idx
     {
         transition idx < sites.length {
             false -> acc,
@@ -89,9 +89,7 @@ public machine account_domain_cast_run(
     entries: @[CastSite],
     seen_atoms: @mutable [bool],
     result_atoms: @mutable [bool]
-) -> CastAccountResult
-    terminates?
-{
+) -> CastAccountResult {
     let step1: CastAccountResult = check_entries(carried_atoms, entries, seen_atoms, result_atoms, 0u64, 0u64, 0u64);
     match step1.status != 0u8 {
         true -> step1,
@@ -107,7 +105,8 @@ public machine account_domain_cast_run(
         result_count: u64,
         policy_count: u64
     ) -> CastAccountResult
-        terminates?
+        requires idx <= entries.length
+        terminates by entries.length - idx
     {
         transition idx < entries.length {
             false -> CastAccountResult {
@@ -192,7 +191,8 @@ public machine account_domain_cast_run(
         idx: u64,
         result_count: u64
     ) -> CastAccountResult
-        terminates?
+        requires idx <= carried_atoms.length
+        terminates by carried_atoms.length - idx
     {
         transition idx < carried_atoms.length {
             false -> CastAccountResult {
