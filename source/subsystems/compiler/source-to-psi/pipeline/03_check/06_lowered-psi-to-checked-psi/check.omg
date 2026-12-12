@@ -22,9 +22,7 @@ public machine lifecycle_example(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
     ir.ret_type = |psi|::TY_U8;
@@ -38,9 +36,7 @@ public machine lifecycle_example(
 
 public machine reset_check_state(
     cs: @mutable |cst|::CheckState
-)
-    terminates?
-{
+) {
     |cint|::reset_check_state(cs)
 }
 
@@ -48,24 +44,18 @@ public machine publish_write_frame(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-)
-    terminates?
-{
+) {
     |crt|::publish_write_frame(prog, ir, cs)
 }
 
 public machine classify_proof_rule(
     rule_tag: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     |crt|::classify_proof_rule(rule_tag)
 }
 
 public machine audit_all_proof_rules_constructive(
-) -> bool
-    terminates?
-{
+) -> bool {
     |crt|::audit_all_proof_rules_constructive()
 }
 
@@ -73,9 +63,7 @@ machine check_m19_phys_auth(
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let exercised: u64 = ins.arg0 & 65535;
     let permitted: u64 = ins.arg1 & 65535;
     let is_classified: bool = ins.imm != 0;
@@ -92,9 +80,7 @@ machine dispatch_check_inst(
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ins.op <= 65 {
         true -> dispatch_check_lo(prog, ir, ins, idx, cs),
         _ -> dispatch_check_hi(prog, ir, ins, idx, cs)
@@ -105,9 +91,7 @@ machine dispatch_check_inst(
         ins: |psi|::Inst,
         idx: u64,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition ins.op {
             0 -> true, // OP_NOP
             1 -> |cown|::check_const_inst(prog, ins, idx, cs), // OP_CONST_INT
@@ -181,9 +165,7 @@ machine dispatch_check_inst(
         ins: |psi|::Inst,
         idx: u64,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition ins.op {
             66 -> |cdom|::check_lemma_call_inst(ins, idx, cs), // OP_LEMMA_CALL
             67 -> |cdom|::check_assert_inst(prog, ir, ins, idx, |cst|::CHK_THEOREM_UNPROVED, cs), // OP_PROOF_ASSERT
@@ -307,7 +289,6 @@ machine check_and_prop_inst(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires idx < |psi|::MAX_INSTS
-    terminates?
 {
     let op: u8 = ins.op;
     let need_er_chk: bool = cs.any_erased != 0 || op == 3 || op == 64 || op == 70;
@@ -352,9 +333,7 @@ machine check_deref_read(
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition |cplc|::check_deref_read_inst(prog, ir, ins, idx, cs) {
         true -> {
             |cari|::refine_shared_scalar_view(prog, ir, ins, idx, cs);
@@ -372,7 +351,6 @@ machine check_inst_crash_coverage(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires idx < |psi|::MAX_INSTS
-    terminates?
 {
     let guarded: u8 = |cguard|::guarded_causes(prog, ir.decl_id);
     transition guarded == 0 {
@@ -390,7 +368,6 @@ machine check_guarded_inst(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires idx < |psi|::MAX_INSTS
-    terminates?
 {
     // The guard describes entry values. Take the snapshot before this instruction can write.
     let covered: u8 = |cguard|::covered_causes(prog, ir, guarded, idx, cs);
@@ -417,27 +394,19 @@ machine find_contract_group_at(
     end_idx: u64,
     k: u64
 ) -> u64
-    terminates?
+    requires k <= 32
+    terminates by 32u64 - k
 {
     let cnt: u64 = ir.contract_group_count as u64;
     transition k < cnt && k < 32 {
-        true -> step(ir, idx, end_idx, k),
+        true -> {
+            let g: |psi|::ContractGroup = ir.contract_groups[k];
+            transition (g.start_inst as u64) == idx && (g.end_inst as u64) <= end_idx && (g.end_inst as u64) > idx {
+                true -> (k + 1),
+                _ -> find_contract_group_at(ir, idx, end_idx, k + 1)
+            }
+        },
         _ -> 0
-    }
-    machine step(
-        ir: @|psi|::TerminalMachine,
-        idx: u64,
-        end_idx: u64,
-        k: u64
-    ) -> u64
-        requires k < 32
-        terminates?
-    {
-        let g: |psi|::ContractGroup = ir.contract_groups[k];
-        transition (g.start_inst as u64) == idx && (g.end_inst as u64) <= end_idx && (g.end_inst as u64) > idx {
-            true -> (k + 1),
-            _ -> find_contract_group_at(ir, idx, end_idx, k + 1)
-        }
     }
 }
 
@@ -450,9 +419,7 @@ machine check_contract_group(
     ir: @|psi|::TerminalMachine,
     g: |psi|::ContractGroup,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let first_conj: u64 = g.first_conj as u64;
     let cnt: u64 = g.conj_count as u64;
     let is_assert: bool = g.is_assert != 0;
@@ -484,29 +451,20 @@ machine check_contract_group(
         lim: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition {
             i >= lim -> true,
-            i < |psi|::MAX_INSTS -> step_i(prog, ir, i, lim, cs),
+            i < |psi|::MAX_INSTS -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                transition {
+                    ins.op == 0 -> check_range(prog, ir, i + 1, lim, cs),
+                    check_and_prop_inst(prog, ir, ins, i, cs) -> check_range(prog, ir, i + 1, lim, cs),
+                    _ -> false
+                }
+            },
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
-        }
-        machine step_i(
-            prog: @|pops|::ProgramArena,
-            ir: @|psi|::TerminalMachine,
-            i: u64,
-            lim: u64,
-            cs: @mutable |cst|::CheckState
-        ) -> bool
-            requires i < |psi|::MAX_INSTS
-            terminates?
-        {
-            let ins: |psi|::Inst = ir.insts[i];
-            transition {
-                ins.op == 0 -> check_range(prog, ir, i + 1, lim, cs),
-                check_and_prop_inst(prog, ir, ins, i, cs) -> check_range(prog, ir, i + 1, lim, cs),
-                _ -> false
-            }
         }
     }
 
@@ -520,7 +478,6 @@ machine check_contract_group(
         cs: @mutable |cst|::CheckState
     ) -> ContractGroupRound
         requires first_conj < 128, k < 32, first_conj + k < 128
-        terminates?
     {
         let bit: u64 = |arena|::bit_u64((k + 1) as u8);
         transition (st.done_mask & bit) != 0 || (!is_assert && cs.blk_dead != 0) {
@@ -545,9 +502,7 @@ machine check_contract_group(
         is_assert: bool,
         st: ContractGroupRound,
         cs: @mutable |cst|::CheckState
-    ) -> ContractGroupRound
-        terminates?
-    {
+    ) -> ContractGroupRound {
         let saved_le_pin: u8 = cs.rel_le_pin;
         let saved_lt_pin: u8 = cs.rel_lt_pin;
         let saved_any_er: u8 = cs.any_erased;
@@ -556,7 +511,13 @@ machine check_contract_group(
         let saved_ma_cnt: u8 = cs.math_app_count;
         let saved_dead: u8 = cs.blk_dead;
         |ccfg|::store_cfg_state(ir, 0, cs);
-        let ok: bool = check_range(prog, ir, c.start_inst as u64, c.end_inst as u64, cs);
+        let c_start: u64 = c.start_inst as u64;
+        let c_end: u64 = c.end_inst as u64;
+        let ok: bool = match {
+            c_start >= c_end -> true,
+            c_start < |psi|::MAX_INSTS -> check_range(prog, ir, c_start, c_end, cs),
+            _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
+        };
         transition ok {
             true ->
                 ContractGroupRound {
@@ -616,8 +577,8 @@ machine check_contract_group(
         st: ContractGroupRound,
         cs: @mutable |cst|::CheckState
     ) -> ContractGroupRound
-        requires first_conj < 128, cnt <= 32, first_conj + cnt <= 128
-        terminates?
+        requires first_conj < 128, cnt <= 32, first_conj + cnt <= 128, k <= 32
+        terminates by 32u64 - k
     {
         transition k < cnt && k < 32 {
             true -> {
@@ -639,8 +600,8 @@ machine check_contract_group(
         done_mask: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        requires first_conj < 128, cnt <= 32, first_conj + cnt <= 128
-        terminates?
+        requires first_conj < 128, cnt <= 32, first_conj + cnt <= 128, round <= 32
+        terminates by 32u64 - round
     {
         transition {
             done_mask == all_mask -> true,
@@ -680,9 +641,7 @@ machine check_linear_block(
     ir: @|psi|::TerminalMachine,
     blk_id: u64,
     cs: @mutable |cst|::CheckState
-) -> |cdom|::BlockOutcome
-    terminates?
-{
+) -> |cdom|::BlockOutcome {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> start_b(prog, ir, blk_id, cs),
         _ -> err_out(cs, |cst|::CHK_BAD_IR, 0, 0)
@@ -693,9 +652,7 @@ machine check_linear_block(
         kind: u8,
         inst_id: u64,
         pos: u64
-    ) -> |cdom|::BlockOutcome
-        terminates?
-    {
+    ) -> |cdom|::BlockOutcome {
         _ = |cint|::reject(cs, kind, inst_id, pos);
         |cdom|::BlockOutcome {
             ok: false,
@@ -710,9 +667,7 @@ machine check_linear_block(
         prog: @|pops|::ProgramArena,
         ty: u16,
         mask: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let bty: u16 = |psi|::strip_domains(prog, ty);
         let did: u64 = |psi|::data_decl_id(bty);
         transition |psi|::is_data_type(bty) && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && mask != 0 {
@@ -725,7 +680,6 @@ machine check_linear_block(
             mask: u64
         ) -> bool
             requires did < |arena|::MAX_DECLS
-            terminates?
         {
             let d: |ptab|::Decl = prog.decls[did];
             transition (d.flags & |arena|::FLAG_IS_SUM) != 0 {
@@ -740,33 +694,23 @@ machine check_linear_block(
             k: u64,
             mask: u64
         ) -> bool
-            terminates?
+            requires k <= 64
+            terminates by 64u64 - k
         {
             transition k < vc && fv < |arena|::MAX_VARIANTS && k < 64 && fv + k < |arena|::MAX_VARIANTS {
-                true -> step_v(prog, fv, vc, k, fv + k, mask),
+                true -> {
+                    let v: |ptab|::Variant = prog.variants[fv + k];
+                    let bit: u64 = match v.tag < 64 {
+                        true -> (1u64 << (v.tag as u64)),
+                        _ -> 0
+                    };
+                    let active: bool = v.tag < 64 && (mask & bit) != 0 && v.field_count > 0;
+                    transition active && var_has_lin(prog, v.first_field, v.field_count, 0) {
+                        true -> true,
+                        _ -> walk_v(prog, fv, vc, k + 1, mask)
+                    }
+                },
                 _ -> false
-            }
-        }
-        machine step_v(
-            prog: @|pops|::ProgramArena,
-            fv: u64,
-            vc: u64,
-            k: u64,
-            vslot: u64,
-            mask: u64
-        ) -> bool
-            requires k < 64, vslot < |arena|::MAX_VARIANTS
-            terminates?
-        {
-            let v: |ptab|::Variant = prog.variants[vslot];
-            let bit: u64 = match v.tag < 64 {
-                true -> (1u64 << (v.tag as u64)),
-                _ -> 0
-            };
-            let active: bool = v.tag < 64 && (mask & bit) != 0 && v.field_count > 0;
-            transition active && var_has_lin(prog, v.first_field, v.field_count, 0) {
-                true -> true,
-                _ -> walk_v(prog, fv, vc, k + 1, mask)
             }
         }
         machine var_has_lin(
@@ -775,27 +719,18 @@ machine check_linear_block(
             fc: u64,
             j: u64
         ) -> bool
-            terminates?
+            requires j <= 32
+            terminates by 32u64 - j
         {
             transition j < fc && ff < |arena|::MAX_MEMBERS && j < 32 && ff + j < |arena|::MAX_MEMBERS {
-                true -> chk_m(prog, ff, fc, j, ff + j),
+                true -> {
+                    let t_lin: bool = |cown|::type_is_linear(prog, prog.members[ff + j].type_id);
+                    transition t_lin {
+                        true -> true,
+                        _ -> var_has_lin(prog, ff, fc, j + 1)
+                    }
+                },
                 _ -> false
-            }
-        }
-        machine chk_m(
-            prog: @|pops|::ProgramArena,
-            ff: u64,
-            fc: u64,
-            j: u64,
-            mslot: u64
-        ) -> bool
-            requires j < 32, mslot < |arena|::MAX_MEMBERS
-            terminates?
-        {
-            let t_lin: bool = |cown|::type_is_linear(prog, prog.members[mslot].type_id);
-            transition t_lin {
-                true -> true,
-                _ -> var_has_lin(prog, ff, fc, j + 1)
             }
         }
     }
@@ -806,30 +741,22 @@ machine check_linear_block(
         cs: @mutable |cst|::CheckState,
         p: u64
     )
-        terminates?
+        requires p <= |psi|::MAX_PLACES
+        terminates by |psi|::MAX_PLACES - p
     {
         transition p <= ir.place_count && p < |psi|::MAX_PLACES {
-            true -> step_cn(prog, ir, cs, p),
+            true -> {
+                match cs.place_linear_mask[p] != 0 && cs.place_case[p].mask != 0 && !sum_mask_has_linear(prog, ir.places[p].type_id, cs.place_case[p].mask) {
+                    true -> {
+                        cs.place_linear_mask[p] = 0;
+                    },
+                    _ -> {
+                    }
+                };
+                clear_nonlin_narrowed_sums(prog, ir, cs, p + 1)
+            },
             _ -> {
             }
-        }
-        machine step_cn(
-            prog: @|pops|::ProgramArena,
-            ir: @|psi|::TerminalMachine,
-            cs: @mutable |cst|::CheckState,
-            p: u64
-        )
-            requires p < |psi|::MAX_PLACES
-            terminates?
-        {
-            match cs.place_linear_mask[p] != 0 && cs.place_case[p].mask != 0 && !sum_mask_has_linear(prog, ir.places[p].type_id, cs.place_case[p].mask) {
-                true -> {
-                    cs.place_linear_mask[p] = 0;
-                },
-                _ -> {
-                }
-            };
-            clear_nonlin_narrowed_sums(prog, ir, cs, p + 1);
         }
     }
 
@@ -840,7 +767,6 @@ machine check_linear_block(
         cs: @mutable |cst|::CheckState
     ) -> |cdom|::BlockOutcome
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         match blk_id > 1 {
             true -> {
@@ -863,7 +789,8 @@ machine check_linear_block(
         end_idx: u64,
         cs: @mutable |cst|::CheckState
     ) -> |cdom|::BlockOutcome
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition {
             cs.blk_dead != 0 -> |cdom|::BlockOutcome {
@@ -873,70 +800,51 @@ machine check_linear_block(
                     true_blk: 0,
                     false_blk: 0
                 },
-            idx < end_idx && idx < |psi|::MAX_INSTS -> step(prog, ir, idx, end_idx, cs),
+            idx < end_idx && idx < |psi|::MAX_INSTS -> {
+                let gid: u64 = match ir.contract_group_count > 0 {
+                    true -> find_contract_group_at(ir, idx, end_idx, 0),
+                    _ -> 0
+                };
+                let ins: |psi|::Inst = ir.insts[idx];
+                transition {
+                    gid > 0 && gid <= 32 -> {
+                        let g: |psi|::ContractGroup = ir.contract_groups[gid - 1];
+                        let ge: u64 = g.end_inst as u64;
+                        let ok_grp: bool = ge > idx && ge <= end_idx && ge <= |psi|::MAX_INSTS && check_contract_group(prog, ir, g, cs);
+                        transition ok_grp && ge <= |psi|::MAX_INSTS && (|psi|::MAX_INSTS - ge) < (|psi|::MAX_INSTS - idx) {
+                            true -> walk(prog, ir, ge, end_idx, cs),
+                            _ -> |cdom|::BlockOutcome {
+                                    ok: false,
+                                    term_kind: |cdom|::TERM_FALLTHROUGH,
+                                    cond_val: 0,
+                                    true_blk: 0,
+                                    false_blk: 0
+                                }
+                        }
+                    },
+                    ins.op == 0 -> walk(prog, ir, idx + 1, end_idx, cs),
+                    ins.op == |psi|::OP_UNREACHABLE -> err_out(cs, |cst|::CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
+                    ins.op == |psi|::OP_BRANCH -> check_br(ir, ins, idx, cs),
+                    ins.op == |psi|::OP_JUMP ->
+                        |cdom|::BlockOutcome {
+                            ok: true,
+                            term_kind: |cdom|::TERM_JUMP,
+                            cond_val: ins.imm,
+                            true_blk: ins.arg0,
+                            false_blk: 0
+                        },
+                    check_and_prop_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
+                    _ -> |cdom|::BlockOutcome {
+                            ok: false,
+                            term_kind: |cdom|::TERM_FALLTHROUGH,
+                            cond_val: 0,
+                            true_blk: 0,
+                            false_blk: 0
+                        }
+                }
+            },
             _ -> |cdom|::BlockOutcome {
                     ok: true,
-                    term_kind: |cdom|::TERM_FALLTHROUGH,
-                    cond_val: 0,
-                    true_blk: 0,
-                    false_blk: 0
-                }
-        }
-    }
-
-    machine step(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        idx: u64,
-        end_idx: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> |cdom|::BlockOutcome
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let gid: u64 = match ir.contract_group_count > 0 {
-            true -> find_contract_group_at(ir, idx, end_idx, 0),
-            _ -> 0
-        };
-        let ins: |psi|::Inst = ir.insts[idx];
-        transition {
-            gid > 0 && gid <= 32 -> run_group(prog, ir, gid - 1, end_idx, cs),
-            ins.op == 0 -> walk(prog, ir, idx + 1, end_idx, cs),
-            ins.op == |psi|::OP_UNREACHABLE -> err_out(cs, |cst|::CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
-            ins.op == |psi|::OP_BRANCH -> check_br(ir, ins, idx, cs),
-            ins.op == |psi|::OP_JUMP -> |cdom|::BlockOutcome {
-                    ok: true,
-                    term_kind: |cdom|::TERM_JUMP,
-                    cond_val: ins.imm,
-                    true_blk: ins.arg0,
-                    false_blk: 0
-                },
-            check_and_prop_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
-            _ -> |cdom|::BlockOutcome {
-                    ok: false,
-                    term_kind: |cdom|::TERM_FALLTHROUGH,
-                    cond_val: 0,
-                    true_blk: 0,
-                    false_blk: 0
-                }
-        }
-    }
-
-    machine run_group(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        gidx: u64,
-        end_idx: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> |cdom|::BlockOutcome
-        requires gidx < 32
-        terminates?
-    {
-        let g: |psi|::ContractGroup = ir.contract_groups[gidx];
-        transition check_contract_group(prog, ir, g, cs) {
-            true -> walk(prog, ir, g.end_inst as u64, end_idx, cs),
-            _ -> |cdom|::BlockOutcome {
-                    ok: false,
                     term_kind: |cdom|::TERM_FALLTHROUGH,
                     cond_val: 0,
                     true_blk: 0,
@@ -952,7 +860,6 @@ machine check_linear_block(
         cs: @mutable |cst|::CheckState
     ) -> |cdom|::BlockOutcome
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS {
             true -> check_br_known(ir, ins, idx, ins.arg0, cs),
@@ -968,7 +875,6 @@ machine check_linear_block(
         cs: @mutable |cst|::CheckState
     ) -> |cdom|::BlockOutcome
         requires idx < |psi|::MAX_INSTS, cv < 1024
-        terminates?
     {
         let is_er_br: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         transition {
@@ -995,7 +901,6 @@ machine check_one_cfg_block(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires blk_id < |psi|::MAX_BLOCKS
-    terminates?
 {
     let s: u64 = cs.cfg.block_slot[blk_id] as u64;
     transition {
@@ -1011,7 +916,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         cs.cfg.block_slot[blk_id] = 0;
         cs.blk_dead = 0;
@@ -1026,7 +930,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, slot < 16
-        terminates?
     {
         |ccfg|::load_cfg_state(ir, slot, cs);
         cs.cfg.block_slot[blk_id] = 0;
@@ -1041,7 +944,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         transition {
             !res.ok -> false,
@@ -1059,7 +961,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         let is_asm_back: bool = jump_kind == |psi|::JUMP_ASM_BACKEDGE && ir.has_m18_ops != 0 && tgt > 0 && tgt <= blk_id && tgt < |psi|::MAX_BLOCKS
             && (ir.block_flags[tgt] & |psi|::BLK_ASM_CYCLE_HEADER) != 0;
@@ -1076,7 +977,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, tgt < |psi|::MAX_BLOCKS
-        terminates?
     {
         transition {
             cs.blk_dead != 0 -> true,
@@ -1093,7 +993,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires tgt < |psi|::MAX_BLOCKS
-        terminates?
     {
         transition cs.blk_dead == 0 {
             true -> merge_block_facts(ir, tgt, cs),
@@ -1107,7 +1006,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         let t_ok: bool = br.true_blk > blk_id && br.true_blk <= ir.block_count && br.true_blk < 512;
         let f_ok: bool = br.false_blk > blk_id && br.false_blk <= ir.block_count && br.false_blk < 512;
@@ -1125,7 +1023,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, t_blk < 512, f_blk < 512
-        terminates?
     {
         // Record branch-scalar snapshot + enable sparse undo log for the first arm's `tighten_branch`,
         // eliminating full slot-0 `store_cfg_state`/`load_cfg_state` copies across all branches.
@@ -1159,9 +1056,7 @@ machine check_one_cfg_block(
         s_cgc: u8,
         s_cvm: u64,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition cs.tb_undo_overflow != 0 {
             true -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0),
             _ -> {
@@ -1197,7 +1092,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, t_blk < 512, f_blk < 512
-        terminates?
     {
         cs.tb_undo_active = 1;
         |cbr|::tighten_branch(ir, cond_v, true, cs);
@@ -1225,7 +1119,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, f_blk < 512
-        terminates?
     {
         transition restore_branch_undo(s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs) {
             true -> {
@@ -1259,7 +1152,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, t_blk < 512, f_blk < 512
-        terminates?
     {
         cs.tb_undo_active = 1;
         |cbr|::tighten_branch(ir, cond_v, false, cs);
@@ -1291,7 +1183,6 @@ machine check_one_cfg_block(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS, t_blk < 512
-        terminates?
     {
         transition restore_branch_undo(s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs) {
             true -> {
@@ -1310,7 +1201,6 @@ machine merge_block_facts(
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires tgt < |psi|::MAX_BLOCKS
-    terminates?
 {
     let old_slot: u64 = cs.cfg.block_slot[tgt] as u64;
     let ok: bool = |ccfg|::merge_into_block(ir, tgt, cs);
@@ -1329,52 +1219,39 @@ machine merge_block_facts(
         i: u64,
         kept: u64
     )
-        requires slot < 16, kept <= i
-        terminates?
+        requires slot < 16, i <= 16, kept <= i
+        terminates by 16u64 - i
     {
         transition i < cs.cfg.sum_count[slot] && i < 16 {
-            true -> meet_one_sum(cs, slot, i, kept),
+            true -> {
+                let row: u64 = slot * 16 + i;
+                let a: u16 = cs.cfg.sum_a[row];
+                let b: u16 = cs.cfg.sum_b[row];
+                let in_i: u64 = find_sum(cs, a as u64, b as u64, 0);
+                let next: u64 = match in_i < 16 {
+                    true -> {
+                        let out: u64 = slot * 16 + kept;
+                        let old_hi: u64 = cs.cfg.sum_hi[row];
+                        let in_hi: u64 = cs.sum_hi[in_i];
+                        cs.cfg.sum_a[out] = a;
+                        cs.cfg.sum_b[out] = b;
+                        let keep_old: bool = old_hi > in_hi || (old_hi == in_hi && cs.cfg.sum_endpoint[row] >= cs.sum_endpoint[in_i]);
+                        cs.cfg.sum_hi[out] = match keep_old {
+                            true -> old_hi,
+                            _ -> in_hi
+                        };
+                        cs.cfg.sum_endpoint[out] = match keep_old {
+                            true -> cs.cfg.sum_endpoint[row],
+                            _ -> cs.sum_endpoint[in_i]
+                        };
+                        kept + 1
+                    },
+                    _ -> kept
+                };
+                meet_sum_bounds(cs, slot, i + 1, next)
+            },
             _ -> {
                 cs.cfg.sum_count[slot] = kept;
-            }
-        }
-    }
-    machine meet_one_sum(
-        cs: @mutable |cst|::CheckState,
-        slot: u64,
-        i: u64,
-        kept: u64
-    )
-        requires slot < 16, i < 16, kept <= i
-        terminates?
-    {
-        let row: u64 = slot * 16 + i;
-        let a: u16 = cs.cfg.sum_a[row];
-        let b: u16 = cs.cfg.sum_b[row];
-        let in_i: u64 = find_sum(cs, a as u64, b as u64, 0);
-        let next: u64 = match in_i < 16 {
-            true -> {
-                let out: u64 = slot * 16 + kept;
-                let old_hi: u64 = cs.cfg.sum_hi[row];
-                let in_hi: u64 = cs.sum_hi[in_i];
-                cs.cfg.sum_a[out] = a;
-                cs.cfg.sum_b[out] = b;
-                let keep_old: bool = old_hi > in_hi || (old_hi == in_hi && cs.cfg.sum_endpoint[row] >= cs.sum_endpoint[in_i]);
-                cs.cfg.sum_hi[out] = match keep_old {
-                    true -> old_hi,
-                    _ -> in_hi
-                };
-                cs.cfg.sum_endpoint[out] = match keep_old {
-                    true -> cs.cfg.sum_endpoint[row],
-                    _ -> cs.sum_endpoint[in_i]
-                };
-                kept + 1
-            },
-            _ -> kept
-        };
-        transition next <= i + 1 {
-            true -> meet_sum_bounds(cs, slot, i + 1, next),
-            _ -> {
             }
         }
     }
@@ -1384,27 +1261,19 @@ machine merge_block_facts(
         b: u64,
         i: u64
     ) -> u64
-        terminates?
+        requires i <= 16
+        terminates by 16u64 - i
     {
         transition i < 16 && i < cs.sum_count {
-            true -> inspect_sum(cs, a, b, i),
+            true -> {
+                let x: u64 = cs.sum_a[i];
+                let y: u64 = cs.sum_b[i];
+                transition {
+                    (x == a && y == b) || (x == b && y == a) -> i,
+                    _ -> find_sum(cs, a, b, i + 1)
+                }
+            },
             _ -> 16
-        }
-    }
-    machine inspect_sum(
-        cs: @|cst|::CheckState,
-        a: u64,
-        b: u64,
-        i: u64
-    ) -> u64
-        requires i < 16
-        terminates?
-    {
-        let x: u64 = cs.sum_a[i];
-        let y: u64 = cs.sum_b[i];
-        transition {
-            (x == a && y == b) || (x == b && y == a) -> i,
-            _ -> find_sum(cs, a, b, i + 1)
         }
     }
 }
@@ -1414,9 +1283,7 @@ machine run_cfg_blocks(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     clear_block_slots(cs, 1, ir.block_count);
     clear_slot_used(cs, 1);
     |ccal|::seed_places(prog, ir, cs);
@@ -1428,26 +1295,17 @@ machine run_cfg_blocks(
         b: u64,
         lim: u64
     )
-        terminates?
+        requires b <= 512
+        terminates by 512u64 - b
     {
         transition b <= lim && b < 512 {
-            true -> clr_one(cs, b, lim),
+            true -> {
+                cs.cfg.block_slot[b] = 0;
+                cs.cfg.dead_branch_edges[b] = 0;
+                clear_block_slots(cs, b + 1, lim)
+            },
             _ -> {
             }
-        }
-    }
-    machine clr_one(
-        cs: @mutable |cst|::CheckState,
-        b: u64,
-        lim: u64
-    )
-        requires b < 512
-        terminates?
-    {
-        cs.cfg.block_slot[b] = 0;
-        cs.cfg.dead_branch_edges[b] = 0;
-        transition {
-            _ -> clear_block_slots(cs, b + 1, lim)
         }
     }
 
@@ -1455,24 +1313,16 @@ machine run_cfg_blocks(
         cs: @mutable |cst|::CheckState,
         s: u64
     )
-        terminates?
+        requires s <= 16
+        terminates by 16u64 - s
     {
         transition s < 16 {
-            true -> clr_slot(cs, s),
+            true -> {
+                cs.cfg.slot_used[s] = 0;
+                clear_slot_used(cs, s + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine clr_slot(
-        cs: @mutable |cst|::CheckState,
-        s: u64
-    )
-        requires s < 16
-        terminates?
-    {
-        cs.cfg.slot_used[s] = 0;
-        transition {
-            _ -> clear_slot_used(cs, s + 1)
         }
     }
 
@@ -1482,34 +1332,23 @@ machine run_cfg_blocks(
         blk_id: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        terminates?
+        requires blk_id <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - blk_id
     {
         transition blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
-            true -> step_block(prog, ir, blk_id, cs),
+            true -> {
+                transition check_one_cfg_block(prog, ir, blk_id, cs) {
+                    true -> walk_blocks(prog, ir, blk_id + 1, cs),
+                    _ -> false
+                }
+            },
             _ -> mark_ok(cs)
-        }
-    }
-
-    machine step_block(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        blk_id: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        transition check_one_cfg_block(prog, ir, blk_id, cs) {
-            true -> walk_blocks(prog, ir, blk_id + 1, cs),
-            _ -> false
         }
     }
 
     machine mark_ok(
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         cs.ok = true;
         true
     }
@@ -1521,18 +1360,14 @@ machine seed_effect_ceilings(
     prog: @|pops|::ProgramArena,
     decl_id: u64,
     cs: @mutable |cst|::CheckState
-)
-    terminates?
-{
+) {
     transition decl_id > 0 && decl_id < |arena|::MAX_DECLS {
         true -> do_seed(prog, decl_id, cs),
         _ -> set_all_infer(cs)
     }
     machine set_all_infer(
         cs: @mutable |cst|::CheckState
-    )
-        terminates?
-    {
+    ) {
         cs.infer_flags = 31;
     }
     machine do_seed(
@@ -1541,7 +1376,6 @@ machine seed_effect_ceilings(
         cs: @mutable |cst|::CheckState
     )
         requires d < |arena|::MAX_DECLS
-        terminates?
     {
         let is_pub: bool = (prog.decls[d].flags & |arena|::FLAG_PUBLIC) != 0;
         transition prog.effects.dirty == 0 {
@@ -1552,14 +1386,10 @@ machine seed_effect_ceilings(
     machine fast_seed(
         is_pub: bool,
         cs: @mutable |cst|::CheckState
-    )
-        terminates?
-    {
+    ) {
         // PR #7584: only `reaches` (1) and `invokes` (16) infer; `crashes`/`suspends`/`blocks` default to Never everywhere.
-        cs.infer_flags = match is_pub {
-            true -> 17,
-            _ -> 17
-        };
+        let _p: bool = is_pub;
+        cs.infer_flags = 17;
     }
     machine full_seed(
         prog: @|pops|::ProgramArena,
@@ -1568,7 +1398,6 @@ machine seed_effect_ceilings(
         cs: @mutable |cst|::CheckState
     )
         requires d < |arena|::MAX_DECLS
-        terminates?
     {
         let fl: u8 = prog.effects.decl_op_flags[d];
         let has_r: bool = (fl & |arena|::EFF_HAS_REACHES) != 0;
@@ -1604,9 +1433,7 @@ machine commit_derived_effects(
     prog: @mutable |pops|::ProgramArena,
     decl_id: u64,
     cs: @|cst|::CheckState
-)
-    terminates?
-{
+) {
     transition decl_id > 0 && decl_id < |arena|::MAX_DECLS {
         true -> do_commit(prog, decl_id, cs),
         _ -> {
@@ -1618,7 +1445,6 @@ machine commit_derived_effects(
         cs: @|cst|::CheckState
     )
         requires d < |arena|::MAX_DECLS
-        terminates?
     {
         let any_d: bool = cs.derived_reaches != 0 || cs.derived_crashes != 0 || cs.derived_invokes != 0 || cs.derived_op_flags != 0;
         match any_d {
@@ -1641,9 +1467,7 @@ machine run_single_block(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     |ccal|::seed_places(prog, ir, cs);
     let res: |cdom|::BlockOutcome = check_linear_block(prog, ir, 1, cs);
     transition res.ok && (res.term_kind == |cdom|::TERM_FALLTHROUGH || res.term_kind == |cdom|::TERM_UNREACHABLE) {
@@ -1656,9 +1480,7 @@ machine run_single_block(
     }
     machine mark_ok(
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         cs.ok = true;
         true
     }
@@ -1669,9 +1491,7 @@ machine run_single_block(
 machine work_add_cap(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition a <= 1000000000000 && b <= 1000000000000 {
         true -> (a + b),
         _ -> 1000000000000
@@ -1685,7 +1505,6 @@ machine scan_block_work(
     ws: @mutable |cst|::WorkScratch
 )
     requires blk_id < |psi|::MAX_BLOCKS
-    terminates?
 {
     let b: |psi|::Block = ir.blocks[blk_id];
     let ok_rng: bool = b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= 1024;
@@ -1705,44 +1524,32 @@ machine scan_block_work(
         acc: u64,
         ws: @mutable |cst|::WorkScratch
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx < end_i && idx < |psi|::MAX_INSTS {
-            true -> step_i(prog, ir, cur_blk, idx, end_i, acc, ws),
+            true -> {
+                let op: u8 = ir.insts[idx].op;
+                let op_w: u64 = match (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 {
+                    true -> 0,
+                    _ -> 1
+                };
+                let w1: u64 = match acc < 1000000000000 {
+                    true -> acc + op_w,
+                    _ -> 1000000000000
+                };
+                let w2: u64 = match op == |psi|::OP_CALL {
+                    true -> add_callee_work(prog, ir.decl_id, ir.insts[idx].arg0, w1, ws),
+                    _ -> w1
+                };
+                transition {
+                    op == |psi|::OP_BRANCH -> finish_br(ir.insts[idx].arg1, ir.insts[idx].imm, w1, ws),
+                    op == |psi|::OP_JUMP -> finish_jmp(cur_blk, ir.insts[idx].arg0, w1, ws),
+                    op == |psi|::OP_RETURN -> finish_fallthrough(w1, ws),
+                    _ -> walk_i(prog, ir, cur_blk, idx + 1, end_i, w2, ws)
+                }
+            },
             _ -> finish_fallthrough(acc, ws)
-        }
-    }
-
-    machine step_i(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cur_blk: u64,
-        idx: u64,
-        end_i: u64,
-        acc: u64,
-        ws: @mutable |cst|::WorkScratch
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let op: u8 = ir.insts[idx].op;
-        let op_w: u64 = match (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 {
-            true -> 0,
-            _ -> 1
-        };
-        let w1: u64 = match acc < 1000000000000 {
-            true -> acc + op_w,
-            _ -> 1000000000000
-        };
-        let w2: u64 = match op == |psi|::OP_CALL {
-            true -> add_callee_work(prog, ir.decl_id, ir.insts[idx].arg0, w1, ws),
-            _ -> w1
-        };
-        transition {
-            op == |psi|::OP_BRANCH -> finish_br(ir.insts[idx].arg1, ir.insts[idx].imm, w1, ws),
-            op == |psi|::OP_JUMP -> finish_jmp(cur_blk, ir.insts[idx].arg0, w1, ws),
-            op == |psi|::OP_RETURN -> finish_fallthrough(w1, ws),
-            _ -> walk_i(prog, ir, cur_blk, idx + 1, end_i, w2, ws)
         }
     }
 
@@ -1752,9 +1559,7 @@ machine scan_block_work(
         callee: u64,
         acc: u64,
         ws: @mutable |cst|::WorkScratch
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition callee > 0 && callee < |arena|::MAX_DECLS {
             true -> read_c(prog, self_did, callee, acc, ws),
             _ -> acc
@@ -1769,7 +1574,6 @@ machine scan_block_work(
         ws: @mutable |cst|::WorkScratch
     ) -> u64
         requires callee < |arena|::MAX_DECLS
-        terminates?
     {
         let cw: u64 = prog.work.wcsu_bytes[callee];
         match callee != self_did && cw > ws.max_callee_wcsu {
@@ -1791,9 +1595,7 @@ machine scan_block_work(
     machine mark_unk(
         acc: u64,
         ws: @mutable |cst|::WorkScratch
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         ws.has_unknown = 1;
         acc
     }
@@ -1801,9 +1603,7 @@ machine scan_block_work(
     machine mark_nf(
         acc: u64,
         ws: @mutable |cst|::WorkScratch
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         ws.has_nofinite = 1;
         acc
     }
@@ -1812,9 +1612,7 @@ machine scan_block_work(
         tgt: u64,
         tot: u64,
         ws: @mutable |cst|::WorkScratch
-    )
-        terminates?
-    {
+    ) {
         match tgt > 0 && tgt < |psi|::MAX_BLOCKS {
             true -> upd_tgt(tgt, tot, ws),
             _ -> {
@@ -1826,7 +1624,6 @@ machine scan_block_work(
             ws: @mutable |cst|::WorkScratch
         )
             requires tgt < |psi|::MAX_BLOCKS
-            terminates?
         {
             ws.reached[tgt] = 1;
             match tot > ws.max_in[tgt] {
@@ -1844,9 +1641,7 @@ machine scan_block_work(
         f_blk: u64,
         tot: u64,
         ws: @mutable |cst|::WorkScratch
-    )
-        terminates?
-    {
+    ) {
         prop_edge(t_blk, tot, ws);
         prop_edge(f_blk, tot, ws);
     }
@@ -1856,9 +1651,7 @@ machine scan_block_work(
         t_blk: u64,
         tot: u64,
         ws: @mutable |cst|::WorkScratch
-    )
-        terminates?
-    {
+    ) {
         match t_blk > 0 && t_blk <= cur_blk {
             true -> {
                 ws.has_unknown = 1;
@@ -1870,9 +1663,7 @@ machine scan_block_work(
     machine finish_fallthrough(
         tot: u64,
         ws: @mutable |cst|::WorkScratch
-    )
-        terminates?
-    {
+    ) {
         match tot > ws.max_ret_work {
             true -> {
                 ws.max_ret_work = tot;
@@ -1888,9 +1679,7 @@ machine compute_work_and_wcsu(
     ir: @|psi|::TerminalMachine,
     wcsu_limit: u64,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let did: u64 = ir.decl_id;
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> run_w(prog, ir, did, wcsu_limit, cs),
@@ -1904,7 +1693,6 @@ machine compute_work_and_wcsu(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         cs.work_scratch.has_unknown = 0;
         cs.work_scratch.has_nofinite = 0;
@@ -1958,26 +1746,17 @@ machine compute_work_and_wcsu(
         b: u64,
         lim: u64
     )
-        terminates?
+        requires b <= 512
+        terminates by 512u64 - b
     {
         transition b <= lim && b < 512 {
-            true -> step_cws(ws, b, lim),
+            true -> {
+                ws.max_in[b] = 0;
+                ws.reached[b] = 0;
+                clr_ws(ws, b + 1, lim)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_cws(
-        ws: @mutable |cst|::WorkScratch,
-        b: u64,
-        lim: u64
-    )
-        requires b < 512
-        terminates?
-    {
-        ws.max_in[b] = 0;
-        ws.reached[b] = 0;
-        transition {
-            _ -> clr_ws(ws, b + 1, lim)
         }
     }
     machine walk_b(
@@ -1986,30 +1765,20 @@ machine compute_work_and_wcsu(
         blk: u64,
         ws: @mutable |cst|::WorkScratch
     )
-        terminates?
+        requires blk <= 512
+        terminates by 512u64 - blk
     {
         transition blk <= ir.block_count && blk < 512 {
-            true -> step_b(prog, ir, blk, ws),
+            true -> {
+                match ws.reached[blk] != 0 {
+                    true -> scan_block_work(prog, ir, blk, ws),
+                    _ -> {
+                    }
+                };
+                walk_b(prog, ir, blk + 1, ws)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_b(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        blk: u64,
-        ws: @mutable |cst|::WorkScratch
-    )
-        requires blk < 512
-        terminates?
-    {
-        match ws.reached[blk] != 0 {
-            true -> scan_block_work(prog, ir, blk, ws),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_b(prog, ir, blk + 1, ws)
         }
     }
 }
@@ -2021,9 +1790,7 @@ public machine check_machine_prov(
     prov: @|ptab|::ProviderTable,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let has_term_decl: bool = ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && prog.term.has_terminates[ir.decl_id] != 0;
     let edge_ceil: u64 = match prov.active_edge > 0 && prov.active_edge < 64 {
         true -> prov.edge_unsafe_mask[prov.active_edge],
@@ -2039,9 +1806,7 @@ public machine refuse_progress(
     cs: @mutable |cst|::CheckState,
     reason: u8,
     pos: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     |cint|::reset_check_state(cs);
     |cint|::reject(cs, reason, 0, pos)
 }
@@ -2051,9 +1816,7 @@ public machine check_and_retain_machine(
     ir: @|psi|::TerminalMachine,
     bodies: @mutable |progress|::Bodies,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let ok: bool = check_machine_body(prog, true, 0, 0, 0, 0, ir, cs);
     match ok {
         true -> {
@@ -2072,9 +1835,7 @@ public machine check_closed_progress(
     bodies: @|progress|::Bodies,
     entry: u64,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     // Installed entries and callbacks can run outside the selected entry.
     // Running the selected entry alone does not prove their requirements.
     let independent: bool = prog.ext_roots.count > 0 || prog.callbacks.count > 0 || prog.entry_stacks.realization_count > 0;
@@ -2092,9 +1853,7 @@ public machine check_interrupt_work_sync(
     work_ir: @|psi|::TerminalMachine,
     handler_ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition |sync_extract|::verify_interrupt_work_pair(work_ir, handler_ir) {
         true -> true,
         false -> refuse_progress(cs, |progress|::UNPROVED, work_ir.err_pos)
@@ -2104,9 +1863,7 @@ public machine check_interrupt_work_sync(
 public machine sync_ret_sum_cache(
     prog: @|pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
-)
-    terminates?
-{
+) {
     let g: u64 = match prog.decl_count >= 1 {
         true -> (prog.decls[1].body_start ^ ((prog.decls[1].body_len & 1048575) << 20)),
         _ -> 0
@@ -2139,56 +1896,47 @@ public machine sync_ret_sum_cache(
         cs: @mutable |cst|::CheckState,
         i: u64
     )
-        terminates?
+        requires i <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - i
     {
         transition i < |arena|::MAX_DECLS {
-            true -> step(prog, cs, i),
-            _ -> {
-            }
-        }
-    }
-    machine step(
-        prog: @|pops|::ProgramArena,
-        cs: @mutable |cst|::CheckState,
-        i: u64
-    )
-        requires i < |arena|::MAX_DECLS
-        terminates?
-    {
-        cs.work_scratch.leaf_cnt_cache[i] = 0;
-        cs.result_independent[i] = false;
-        cs.returned_input[i] = 0;
-        cs.returned_element[i] = 0;
-        cs.restored_fields[i] = 0;
-        let is_seeded: bool = i > 0 && i <= prog.decl_count && prog.decls[i].kind == |arena|::DECL_MACHINE && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
-            && (prog.decls[i].copy_kind & 1) == 1 && prog.decls[i].byte_size != 100;
-        match is_seeded {
             true -> {
-                let rv_raw: u8 = (prog.decls[i].member_count & 255) as u8;
-                let rv: u8 = match (rv_raw & 1) != 0 {
-                    true -> rv_raw,
-                    _ -> 1
+                cs.work_scratch.leaf_cnt_cache[i] = 0;
+                cs.result_independent[i] = false;
+                cs.returned_input[i] = 0;
+                cs.returned_element[i] = 0;
+                cs.restored_fields[i] = 0;
+                let is_seeded: bool = i > 0 && i <= prog.decl_count && prog.decls[i].kind == |arena|::DECL_MACHINE && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
+                    && (prog.decls[i].copy_kind & 1) == 1 && prog.decls[i].byte_size != 100;
+                match is_seeded {
+                    true -> {
+                        let rv_raw: u8 = (prog.decls[i].member_count & 255) as u8;
+                        let rv: u8 = match (rv_raw & 1) != 0 {
+                            true -> rv_raw,
+                            _ -> 1
+                        };
+                        cs.ret_sum_lo[i] = prog.decls[i].first_member;
+                        cs.ret_sum_hi[i] = prog.decls[i].const_val;
+                        cs.ret_sum_valid[i] = rv;
+                        cs.ret_ge_param_mask[i] = prog.decls[i].copy_kind >> 1;
+                        cs.ret_le_param_mask[i] = ((prog.decls[i].member_count >> 8) & 255) as u8;
+                        cs.ret_lt_guard_param[i] = 0;
+                        cs.ret_lt_true_mask[i] = 0;
+                        cs.ret_lt_false_mask[i] = 0;
+                    },
+                    _ -> {
+                        cs.ret_sum_valid[i] = 0;
+                        cs.ret_ge_param_mask[i] = 0;
+                        cs.ret_le_param_mask[i] = 0;
+                        cs.ret_lt_guard_param[i] = 0;
+                        cs.ret_lt_true_mask[i] = 0;
+                        cs.ret_lt_false_mask[i] = 0;
+                    }
                 };
-                cs.ret_sum_lo[i] = prog.decls[i].first_member;
-                cs.ret_sum_hi[i] = prog.decls[i].const_val;
-                cs.ret_sum_valid[i] = rv;
-                cs.ret_ge_param_mask[i] = prog.decls[i].copy_kind >> 1;
-                cs.ret_le_param_mask[i] = ((prog.decls[i].member_count >> 8) & 255) as u8;
-                cs.ret_lt_guard_param[i] = 0;
-                cs.ret_lt_true_mask[i] = 0;
-                cs.ret_lt_false_mask[i] = 0;
+                clr(prog, cs, i + 1)
             },
             _ -> {
-                cs.ret_sum_valid[i] = 0;
-                cs.ret_ge_param_mask[i] = 0;
-                cs.ret_le_param_mask[i] = 0;
-                cs.ret_lt_guard_param[i] = 0;
-                cs.ret_lt_true_mask[i] = 0;
-                cs.ret_lt_false_mask[i] = 0;
             }
-        };
-        transition {
-            _ -> clr(prog, cs, i + 1)
         }
     }
 }
@@ -2201,7 +1949,8 @@ machine independent_result(
     body: @|psi|::TerminalMachine,
     instruction_index: u64
 ) -> bool
-    terminates?
+    requires instruction_index <= |psi|::MAX_INSTS
+    terminates by |psi|::MAX_INSTS - instruction_index
 {
     transition instruction_index > 0 && instruction_index <= body.inst_count && instruction_index < |psi|::MAX_INSTS {
         true -> {
@@ -2226,9 +1975,7 @@ machine independent_result(
 machine returned_descriptor_input(
     body: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> u8
-    terminates?
-{
+) -> u8 {
     let last: u64 = body.inst_count;
     transition body.block_count == 1 && last > 0 && last < |psi|::MAX_INSTS && body.insts[last].op == |psi|::OP_RETURN {
         true -> {
@@ -2249,9 +1996,7 @@ machine returned_descriptor_input(
 machine returned_element(
     body: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> u8
-    terminates?
-{
+) -> u8 {
     let last: u64 = body.inst_count;
     let definition: u64 = match last > 0 && last < |psi|::MAX_INSTS {
         true -> |psi|::defining_inst(body, body.insts[last].arg0, last),
@@ -2286,7 +2031,8 @@ machine restored_fields(
     sources: u64,
     routes: u64
 ) -> u64
-    terminates?
+    requires index <= |psi|::MAX_INSTS
+    terminates by |psi|::MAX_INSTS - index
 {
     transition index <= ir.inst_count && index < |psi|::MAX_INSTS {
         true -> {
@@ -2296,7 +2042,7 @@ machine restored_fields(
                 true -> 1u64 << field,
                 _ -> 0
             };
-            match {
+            transition {
                 (ir.inst_flags[index] & |psi|::INST_ERASED) != 0 -> restored_fields(prog, ir, index + 1, taken, restored, sources, routes),
                 ins.op == |psi|::OP_RETURN && taken == restored && (sources == taken || (sources == 256 && taken == 1)) -> routes,
                 ins.op == |psi|::OP_DEREF_MOVE_FIELD && ins.arg0 == 1 && bit != 0 && (taken & bit) == 0 && |cown|::type_is_linear(prog, ins.type_id) ->
@@ -2308,7 +2054,7 @@ machine restored_fields(
                         origin > 0 && origin <= 8 -> 1u64 << (origin - 1),
                         _ -> 0
                     };
-                    match source_bit != 0 && (sources & source_bit) == 0 && origin <= 130 {
+                    transition source_bit != 0 && (sources & source_bit) == 0 && origin <= 130 {
                         true -> restored_fields(prog, ir, index + 1, taken, restored | bit, sources | source_bit, routes | (origin << (field * 8))),
                         _ -> 0
                     }
@@ -2324,9 +2070,7 @@ machine restored_fields(
         ir: @|psi|::TerminalMachine,
         value: u64,
         before: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let definition: u64 = |psi|::defining_inst(ir, value, before);
         transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_MOVE && ir.insts[definition].arg1 == |psi|::FIELD_WHOLE {
             true -> {
@@ -2345,12 +2089,12 @@ machine restored_fields(
         place: u64,
         index: u64
     ) -> u64
-        terminates?
+        terminates by index
     {
         transition index > 0 && index < |psi|::MAX_INSTS {
             true -> {
                 let store: |psi|::Inst = ir.insts[index];
-                match store.op == |psi|::OP_STORE && store.dst == place {
+                transition store.op == |psi|::OP_STORE && store.dst == place {
                     true -> {
                         let def: u64 = |psi|::defining_inst(ir, store.arg0, index);
                         match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_DEREF_MOVE_FIELD && ir.insts[def].arg0 == 1 && ir.insts[def].arg1 < 8 {
@@ -2371,9 +2115,7 @@ machine publish_ret_sum(
     ir: @|psi|::TerminalMachine,
     did: u64,
     cs: @mutable |cst|::CheckState
-)
-    terminates?
-{
+) {
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> dispatch(prog, ir, did, cs),
         _ -> {
@@ -2386,7 +2128,6 @@ machine publish_ret_sum(
         cs: @mutable |cst|::CheckState
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let par: u64 = prog.decls[did].parent_decl;
         cs.restored_fields[did] = match ir.block_count == 1 && ir.ret_type == |psi|::TY_UNIT && ir.place_count > 0 && ir.places[1].kind == |psi|::PLACE_PARAM
@@ -2425,7 +2166,6 @@ machine publish_ret_sum(
         cs: @mutable |cst|::CheckState
     )
         requires owner < |arena|::MAX_DECLS, did < |arena|::MAX_DECLS
-        terminates?
     {
         let packed: u64 = cs.ret_grp_lo;
         let argc: u64 = (packed >> 48) & 255;
@@ -2472,38 +2212,29 @@ machine publish_ret_sum(
             k: u64,
             acc: u16
         ) -> u16
-            terminates?
+            requires k <= 8
+            terminates by 8u64 - k
         {
             transition k < argc && k < 8 {
-                true -> step_mnm(packed, argc, cmask, k, acc),
+                true -> {
+                    let want: bool = (cmask & ((1u64 << k) as u16)) != 0;
+                    let cp: u64 = (packed >>(16 + k * 4)) & 15;
+                    transition !want || (cp >= 1 && cp <= 8) {
+                        true -> {
+                            let nacc: u16 = match want && cp >= 1 && cp <= 8 {
+                                true -> (acc | ((1u64 << (cp - 1)) as u16)),
+                                _ -> acc
+                            };
+                            map_nibble_mask(packed, argc, cmask, k + 1, nacc)
+                        },
+                        _ -> 0
+                    }
+                },
                 _ ->
                     match (cmask & 65280u16) != 0 {
                         true -> 0,
                         _ -> acc
                     }
-            }
-            machine step_mnm(
-                packed: u64,
-                argc: u64,
-                cmask: u16,
-                k: u64,
-                acc: u16
-            ) -> u16
-                requires k < 8
-                terminates?
-            {
-                let want: bool = (cmask & ((1u64 << k) as u16)) != 0;
-                let cp: u64 = (packed >>(16 + k * 4)) & 15;
-                transition !want || (cp >= 1 && cp <= 8) {
-                    true -> {
-                        let nacc: u16 = match want && cp >= 1 && cp <= 8 {
-                            true -> (acc | ((1u64 << (cp - 1)) as u16)),
-                            _ -> acc
-                        };
-                        map_nibble_mask(packed, argc, cmask, k + 1, nacc)
-                    },
-                    _ -> 0
-                }
             }
         }
         machine map_child_wmask(
@@ -2511,9 +2242,7 @@ machine publish_ret_sum(
             argc: u64,
             child_wm: u64,
             base_wm: u64
-        ) -> u64
-            terminates?
-        {
+        ) -> u64 {
             let hi_bits: u64 = child_wm & (~510u64);
             transition hi_bits != 0 {
                 true -> |cint|::U64_MAX,
@@ -2526,32 +2255,23 @@ machine publish_ret_sum(
                 k: u64,
                 acc: u64
             ) -> u64
-                terminates?
+                requires k <= 8
+                terminates by 8u64 - k
             {
                 transition k < 8 {
-                    true -> step_wm(packed, argc, child_wm, k, acc),
+                    true -> {
+                        let set: bool = (child_wm & (1u64 << (k + 1))) != 0;
+                        let cp: u64 = match k < argc {
+                            true -> ((packed >>(16 + k * 4)) & 15),
+                            _ -> 0
+                        };
+                        transition {
+                            !set -> walk_wm(packed, argc, child_wm, k + 1, acc),
+                            cp >= 1 && cp <= 8 -> walk_wm(packed, argc, child_wm, k + 1, acc | (1u64 << cp)),
+                            _ -> |cint|::U64_MAX
+                        }
+                    },
                     _ -> acc
-                }
-            }
-            machine step_wm(
-                packed: u64,
-                argc: u64,
-                child_wm: u64,
-                k: u64,
-                acc: u64
-            ) -> u64
-                requires k < 8
-                terminates?
-            {
-                let set: bool = (child_wm & (1u64 << (k + 1))) != 0;
-                let cp: u64 = match k < argc {
-                    true -> ((packed >>(16 + k * 4)) & 15),
-                    _ -> 0
-                };
-                transition {
-                    !set -> walk_wm(packed, argc, child_wm, k + 1, acc),
-                    cp >= 1 && cp <= 8 -> walk_wm(packed, argc, child_wm, k + 1, acc | (1u64 << cp)),
-                    _ -> |cint|::U64_MAX
                 }
             }
         }
@@ -2561,7 +2281,6 @@ machine publish_ret_sum(
         cs: @mutable |cst|::CheckState
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         match cs.cur_ret_seen == 1 && cs.cur_ret_from_child == 0 {
             true -> {
@@ -2599,7 +2318,6 @@ machine publish_ret_sum(
         cs: @mutable |cst|::CheckState
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         match cs.cur_ret_seen == 1 {
             true -> {
@@ -2634,9 +2352,7 @@ machine publish_ret_sum(
     machine pub_child(
         owner: u64,
         cs: @mutable |cst|::CheckState
-    )
-        terminates?
-    {
+    ) {
         match cs.cur_base_ret_seen == 1 {
             true ->
                 match cs.ret_grp_seen == 0 {
@@ -2676,7 +2392,6 @@ machine publish_ret_sum(
         cs: @mutable |cst|::CheckState
     )
         requires owner < |arena|::MAX_DECLS
-        terminates?
     {
         cs.ret_sum_lo[owner] = cs.ret_grp_lo;
         cs.ret_sum_hi[owner] = cs.ret_grp_hi;
@@ -2693,9 +2408,7 @@ machine check_machine_body(
     wcsu_limit: u64,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     |cint|::reset_check_state(cs);
     sync_ret_sum_cache(prog, cs);
     match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
@@ -2791,9 +2504,7 @@ public machine check_machine(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let has_term_decl: bool = ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && prog.term.has_terminates[ir.decl_id] != 0;
     transition ir.has_atomic_receiver && !prog.private_progress_checked && ir.block_count > 1 && !has_term_decl {
         true -> refuse_progress(cs, |progress|::UNPROVED, ir.err_pos),
@@ -2808,9 +2519,7 @@ machine commit_derived_term(
     decl_id: u64,
     cs: @|cst|::CheckState,
     local_progress: bool
-)
-    terminates?
-{
+) {
     transition prog.term.dirty != 0 && decl_id > 0 && decl_id < |arena|::MAX_DECLS {
         true -> do_commit(prog, decl_id, cs, local_progress),
         _ -> {
@@ -2823,7 +2532,6 @@ machine commit_derived_term(
         local_progress: bool
     )
         requires declaration < |arena|::MAX_DECLS
-        terminates?
     {
         flush_edges(prog, cs, 0);
         let flags: u8 = prog.term.has_terminates[declaration] & (~(|arena|::TERM_VERIFIED | |arena|::TERM_DERIVED_OK));
@@ -2837,43 +2545,34 @@ machine commit_derived_term(
         cs: @|cst|::CheckState,
         i: u64
     )
-        terminates?
+        requires i <= 16
+        terminates by 16u64 - i
     {
         let cnt: u64 = cs.term_edge_count as u64;
         transition i < cnt && i < 16 {
-            true -> step_fl(prog, cs, i),
-            _ -> {
-            }
-        }
-    }
-    machine step_fl(
-        prog: @mutable |pops|::ProgramArena,
-        cs: @|cst|::CheckState,
-        i: u64
-    )
-        requires i < 16
-        terminates?
-    {
-        let eid: u64 = cs.term_edge_id[i] as u64;
-        let st: u8 = cs.term_edge_status[i];
-        match eid > 0 && eid < |arena|::MAX_CALL_EDGES {
             true -> {
-                let prev: u8 = prog.term.edge_status[eid];
-                let merged: u8 = match prev == |arena|::EDGE_UNCHECKED {
-                    true -> st,
-                    _ ->
-                        match prev == |arena|::EDGE_PRESERVE || st == |arena|::EDGE_PRESERVE {
-                            true -> |arena|::EDGE_PRESERVE,
-                            _ -> prev
-                        }
+                let eid: u64 = cs.term_edge_id[i] as u64;
+                let st: u8 = cs.term_edge_status[i];
+                match eid > 0 && eid < |arena|::MAX_CALL_EDGES {
+                    true -> {
+                        let prev: u8 = prog.term.edge_status[eid];
+                        let merged: u8 = match prev == |arena|::EDGE_UNCHECKED {
+                            true -> st,
+                            _ ->
+                                match prev == |arena|::EDGE_PRESERVE || st == |arena|::EDGE_PRESERVE {
+                                    true -> |arena|::EDGE_PRESERVE,
+                                    _ -> prev
+                                }
+                        };
+                        prog.term.edge_status[eid] = merged;
+                    },
+                    _ -> {
+                    }
                 };
-                prog.term.edge_status[eid] = merged;
+                flush_edges(prog, cs, i + 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> flush_edges(prog, cs, i + 1)
         }
     }
 }
@@ -2891,7 +2590,6 @@ machine kahn_enqueue(
     v: u64
 )
     requires v < |arena|::MAX_DECLS
-    terminates?
 {
     let qt: u64 = ks.q_tail;
     transition qt < |arena|::MAX_DECLS {
@@ -2905,7 +2603,6 @@ machine kahn_enqueue(
         qt: u64
     )
         requires v < |arena|::MAX_DECLS, qt < |arena|::MAX_DECLS
-        terminates?
     {
         ks.queue[qt] = v as u16;
         ks.q_tail = qt + 1;
@@ -2919,7 +2616,6 @@ machine kahn_relax_edges(
     sid: u16
 )
     requires u > 0, u < |arena|::MAX_DECLS
-    terminates?
 {
     walk_e(prog, ks, prog.term.cg_head[u] as u64, sid, 0)
     machine walk_e(
@@ -2929,32 +2625,21 @@ machine kahn_relax_edges(
         sid: u16,
         steps: u64
     )
-        terminates?
+        requires steps <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - steps
     {
         transition e > 0 && e < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
-            true -> step_e(prog, ks, e, sid, steps),
+            true -> {
+                let v: u64 = prog.term.edge_to[e] as u64;
+                match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && v > 0 && v < |arena|::MAX_DECLS && prog.term.scc_id[v] == sid {
+                    true -> dec_v(ks, v),
+                    _ -> {
+                    }
+                };
+                walk_e(prog, ks, prog.term.edge_next[e] as u64, sid, steps + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_e(
-        prog: @|pops|::ProgramArena,
-        ks: @mutable KahnScratch,
-        e: u64,
-        sid: u16,
-        steps: u64
-    )
-        requires e < |arena|::MAX_CALL_EDGES, steps < |arena|::MAX_CALL_EDGES
-        terminates?
-    {
-        let v: u64 = prog.term.edge_to[e] as u64;
-        match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && v > 0 && v < |arena|::MAX_DECLS && prog.term.scc_id[v] == sid {
-            true -> dec_v(ks, v),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_e(prog, ks, prog.term.edge_next[e] as u64, sid, steps + 1)
         }
     }
     machine dec_v(
@@ -2962,7 +2647,6 @@ machine kahn_relax_edges(
         v: u64
     )
         requires v < |arena|::MAX_DECLS
-        terminates?
     {
         let cur: u64 = ks.in_deg[v] as u64;
         transition cur > 0 && cur < |arena|::MAX_DECLS {
@@ -2977,7 +2661,6 @@ machine kahn_relax_edges(
         cur: u64
     )
         requires v < |arena|::MAX_DECLS, cur > 0, cur < |arena|::MAX_DECLS
-        terminates?
     {
         let nd: u64 = cur - 1;
         ks.in_deg[v] = nd as u16;
@@ -2993,9 +2676,7 @@ machine kahn_relax_edges(
 machine kahn_check_scc(
     prog: @|pops|::ProgramArena,
     sid: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     let sid_u: u64 = sid as u64;
     transition sid_u > 0 && sid_u < |arena|::MAX_DECLS {
         true -> run(prog, sid, prog.term.scc_size[sid_u] as u64),
@@ -3005,9 +2686,7 @@ machine kahn_check_scc(
         prog: @|pops|::ProgramArena,
         sid: u16,
         expected: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable ks: KahnScratch;
         count_walk(prog, @mutable ks, sid, 1);
         seed_walk(prog, @mutable ks, sid, 1);
@@ -3020,34 +2699,24 @@ machine kahn_check_scc(
         sid: u16,
         e: u64
     )
-        terminates?
+        requires e <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - e
     {
         let ec: u64 = prog.term.edge_count as u64;
         transition e <= ec && e < |arena|::MAX_CALL_EDGES {
-            true -> count_step(prog, ks, sid, e),
+            true -> {
+                let u: u64 = prog.term.edge_from[e] as u64;
+                let v: u64 = prog.term.edge_to[e] as u64;
+                match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && u > 0 && u < |arena|::MAX_DECLS && v > 0 && v < |arena|::MAX_DECLS
+                        && prog.term.scc_id[u] == sid && prog.term.scc_id[v] == sid {
+                    true -> inc_deg(ks, v),
+                    _ -> {
+                    }
+                };
+                count_walk(prog, ks, sid, e + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine count_step(
-        prog: @|pops|::ProgramArena,
-        ks: @mutable KahnScratch,
-        sid: u16,
-        e: u64
-    )
-        requires e < |arena|::MAX_CALL_EDGES
-        terminates?
-    {
-        let u: u64 = prog.term.edge_from[e] as u64;
-        let v: u64 = prog.term.edge_to[e] as u64;
-        match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && u > 0 && u < |arena|::MAX_DECLS && v > 0 && v < |arena|::MAX_DECLS && prog.term.scc_id[u] == sid
-                && prog.term.scc_id[v] == sid {
-            true -> inc_deg(ks, v),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> count_walk(prog, ks, sid, e + 1)
         }
     }
     machine inc_deg(
@@ -3055,7 +2724,6 @@ machine kahn_check_scc(
         v: u64
     )
         requires v < |arena|::MAX_DECLS
-        terminates?
     {
         let cur: u64 = ks.in_deg[v] as u64;
         transition cur < |arena|::MAX_DECLS - 1 {
@@ -3069,7 +2737,6 @@ machine kahn_check_scc(
             cur: u64
         )
             requires v < |arena|::MAX_DECLS, cur < |arena|::MAX_DECLS - 1
-            terminates?
         {
             ks.in_deg[v] = (cur + 1) as u16;
         }
@@ -3080,30 +2747,20 @@ machine kahn_check_scc(
         sid: u16,
         d: u64
     )
-        terminates?
+        requires d <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - d
     {
         transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
-            true -> seed_step(prog, ks, sid, d),
+            true -> {
+                match prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && ks.in_deg[d] == 0 {
+                    true -> kahn_enqueue(ks, d),
+                    _ -> {
+                    }
+                };
+                seed_walk(prog, ks, sid, d + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine seed_step(
-        prog: @|pops|::ProgramArena,
-        ks: @mutable KahnScratch,
-        sid: u16,
-        d: u64
-    )
-        requires d < |arena|::MAX_DECLS
-        terminates?
-    {
-        match prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && ks.in_deg[d] == 0 {
-            true -> kahn_enqueue(ks, d),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> seed_walk(prog, ks, sid, d + 1)
         }
     }
     machine kahn_walk(
@@ -3112,43 +2769,32 @@ machine kahn_check_scc(
         sid: u16,
         steps: u64
     )
-        terminates?
+        requires steps <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - steps
     {
         let qh: u64 = ks.q_head;
         let qt: u64 = ks.q_tail;
         transition qh < qt && qh < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS {
-            true -> kahn_step(prog, ks, sid, qh, steps),
-            _ -> {
-            }
-        }
-    }
-    machine kahn_step(
-        prog: @|pops|::ProgramArena,
-        ks: @mutable KahnScratch,
-        sid: u16,
-        qh: u64,
-        steps: u64
-    )
-        requires qh < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
-        terminates?
-    {
-        ks.q_head = qh + 1;
-        let u: u64 = ks.queue[qh] as u64;
-        let vis: u64 = ks.visited;
-        match vis < |arena|::MAX_DECLS - 1 {
             true -> {
-                ks.visited = vis + 1;
+                ks.q_head = qh + 1;
+                let u: u64 = ks.queue[qh] as u64;
+                let vis: u64 = ks.visited;
+                match vis < |arena|::MAX_DECLS - 1 {
+                    true -> {
+                        ks.visited = vis + 1;
+                    },
+                    _ -> {
+                    }
+                };
+                match u > 0 && u < |arena|::MAX_DECLS {
+                    true -> kahn_relax_edges(prog, ks, u, sid),
+                    _ -> {
+                    }
+                };
+                kahn_walk(prog, ks, sid, steps + 1)
             },
             _ -> {
             }
-        };
-        match u > 0 && u < |arena|::MAX_DECLS {
-            true -> kahn_relax_edges(prog, ks, u, sid),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> kahn_walk(prog, ks, sid, steps + 1)
         }
     }
 }
@@ -3156,33 +2802,24 @@ machine kahn_check_scc(
 machine scc_is_terminating(
     prog: @|pops|::ProgramArena,
     sid: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(prog, sid, 1)
     machine walk(
         prog: @|pops|::ProgramArena,
         sid: u16,
         d: u64
     ) -> bool
-        terminates?
+        requires d <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - d
     {
         transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
-            true -> step(prog, sid, d),
+            true -> {
+                transition prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && (prog.term.has_terminates[d] & |arena|::TERM_PROMISED) != 0 {
+                    true -> true,
+                    _ -> walk(prog, sid, d + 1)
+                }
+            },
             _ -> false
-        }
-    }
-    machine step(
-        prog: @|pops|::ProgramArena,
-        sid: u16,
-        d: u64
-    ) -> bool
-        requires d < |arena|::MAX_DECLS
-        terminates?
-    {
-        transition prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && (prog.term.has_terminates[d] & |arena|::TERM_PROMISED) != 0 {
-            true -> true,
-            _ -> walk(prog, sid, d + 1)
         }
     }
 }
@@ -3192,9 +2829,7 @@ const EDGE_PROVIDER: u8 = 4;
 machine record_ir_call_edges(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine
-) -> bool
-    terminates?
-{
+) -> bool {
     let caller: u64 = ir.decl_id;
     transition caller > 0 && caller < |arena|::MAX_DECLS {
         true -> {
@@ -3208,43 +2843,29 @@ machine record_ir_call_edges(
         ir: @|psi|::TerminalMachine,
         block: u64
     ) -> bool
-        terminates?
+        requires block <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - block
     {
         transition {
             block > ir.block_count -> true,
-            block < |psi|::MAX_BLOCKS -> check_block(ir, block),
-            _ -> false
-        }
-    }
-    machine check_block(
-        ir: @|psi|::TerminalMachine,
-        block: u64
-    ) -> bool
-        requires block < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        let terminator: u64 = ir.blocks[block].term_inst;
-        transition terminator > 0 && terminator < |psi|::MAX_INSTS {
-            true -> check_successors(ir, block, terminator),
-            _ -> false
-        }
-    }
-    machine check_successors(
-        ir: @|psi|::TerminalMachine,
-        block: u64,
-        terminator: u64
-    ) -> bool
-        requires block < |psi|::MAX_BLOCKS, terminator < |psi|::MAX_INSTS
-        terminates?
-    {
-        let operation: |psi|::Inst = ir.insts[terminator];
-        let forward: bool = match operation.op {
-            |psi|::OP_JUMP -> operation.arg0 > block,
-            |psi|::OP_BRANCH -> operation.arg1 > block && operation.imm > block,
-            _ -> true
-        };
-        transition forward {
-            true -> has_forward_control_flow(ir, block + 1),
+            block < |psi|::MAX_BLOCKS -> {
+                let terminator: u64 = ir.blocks[block].term_inst;
+                transition terminator > 0 && terminator < |psi|::MAX_INSTS {
+                    true -> {
+                        let operation: |psi|::Inst = ir.insts[terminator];
+                        let forward: bool = match operation.op {
+                            |psi|::OP_JUMP -> operation.arg0 > block,
+                            |psi|::OP_BRANCH -> operation.arg1 > block && operation.imm > block,
+                            _ -> true
+                        };
+                        transition forward {
+                            true -> has_forward_control_flow(ir, block + 1),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
             _ -> false
         }
     }
@@ -3255,36 +2876,24 @@ machine record_ir_call_edges(
         instruction: u64,
         local_progress: bool
     ) -> bool
-        requires caller < |arena|::MAX_DECLS
-        terminates?
+        requires caller < |arena|::MAX_DECLS, instruction <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - instruction
     {
         transition instruction <= ir.inst_count && instruction < |psi|::MAX_INSTS {
-            true -> record_instruction(prog, ir, caller, instruction, local_progress),
+            true -> {
+                let operation: |psi|::Inst = ir.insts[instruction];
+                let callee: u64 = operation.arg0;
+                let contract: u64 = ir.inst_contract[instruction];
+                let provider: bool = contract > 0 && contract <= prog.decl_count && contract < |arena|::MAX_DECLS && contract != callee;
+                let supported: bool = match {
+                    operation.op == |psi|::OP_CALL && callee > 0 && callee < |arena|::MAX_DECLS -> record_call(prog, caller, callee, provider),
+                    operation.op == |psi|::OP_CALL || operation.op == |psi|::OP_CALL_INDIRECT || operation.op == |psi|::OP_ASM_INST || operation.op == |psi|::OP_FOREIGN_CALL || operation.op == |psi|::OP_IO_CALL || operation.op == |psi|::OP_SYNC_CALLBACK || operation.op == |psi|::OP_SIGNAL_WAIT || operation.op == |psi|::OP_LOCK_ACQUIRE ->
+                        false,
+                    _ -> true
+                };
+                walk_instructions(prog, ir, caller, instruction + 1, local_progress && supported)
+            },
             _ -> local_progress
-        }
-    }
-    machine record_instruction(
-        prog: @mutable |pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        caller: u64,
-        instruction: u64,
-        local_progress: bool
-    ) -> bool
-        requires caller < |arena|::MAX_DECLS, instruction < |psi|::MAX_INSTS
-        terminates?
-    {
-        let operation: |psi|::Inst = ir.insts[instruction];
-        let callee: u64 = operation.arg0;
-        let contract: u64 = ir.inst_contract[instruction];
-        let provider: bool = contract > 0 && contract <= prog.decl_count && contract < |arena|::MAX_DECLS && contract != callee;
-        let supported: bool = match {
-            operation.op == |psi|::OP_CALL && callee > 0 && callee < |arena|::MAX_DECLS -> record_call(prog, caller, callee, provider),
-            operation.op == |psi|::OP_CALL || operation.op == |psi|::OP_CALL_INDIRECT || operation.op == |psi|::OP_ASM_INST || operation.op == |psi|::OP_FOREIGN_CALL || operation.op == |psi|::OP_IO_CALL || operation.op == |psi|::OP_SYNC_CALLBACK || operation.op == |psi|::OP_SIGNAL_WAIT || operation.op == |psi|::OP_LOCK_ACQUIRE ->
-                false,
-            _ -> true
-        };
-        transition {
-            _ -> walk_instructions(prog, ir, caller, instruction + 1, local_progress && supported)
         }
     }
     machine record_call(
@@ -3294,7 +2903,6 @@ machine record_ir_call_edges(
         provider: bool
     ) -> bool
         requires caller < |arena|::MAX_DECLS, callee < |arena|::MAX_DECLS
-        terminates?
     {
         let dependency: u64 = match !provider {
             true -> |ccal|::private_termination_edge(prog, caller, callee),
@@ -3317,7 +2925,6 @@ machine record_ir_call_edges(
         is_prov: bool
     )
         requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS
-        terminates?
     {
         let found: u64 = find_e(prog, prog.term.cg_head[u] as u64, v, 0);
         transition {
@@ -3336,25 +2943,17 @@ machine record_ir_call_edges(
         target: u64,
         steps: u64
     ) -> u64
-        terminates?
+        requires steps <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - steps
     {
         transition e > 0 && e < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
-            true -> chk_e(prog, e, target, steps),
+            true -> {
+                transition (prog.term.edge_to[e] as u64) == target {
+                    true -> e,
+                    _ -> find_e(prog, prog.term.edge_next[e] as u64, target, steps + 1)
+                }
+            },
             _ -> 0
-        }
-        machine chk_e(
-            prog: @|pops|::ProgramArena,
-            e: u64,
-            target: u64,
-            steps: u64
-        ) -> u64
-            requires e < |arena|::MAX_CALL_EDGES, steps < |arena|::MAX_CALL_EDGES
-            terminates?
-        {
-            transition (prog.term.edge_to[e] as u64) == target {
-                true -> e,
-                _ -> find_e(prog, prog.term.edge_next[e] as u64, target, steps + 1)
-            }
         }
     }
     machine push_e(
@@ -3364,7 +2963,6 @@ machine record_ir_call_edges(
         is_prov: bool
     )
         requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS
-        terminates?
     {
         let next_ec: u64 = (prog.term.edge_count as u64) + 1;
         transition next_ec < |arena|::MAX_CALL_EDGES {
@@ -3381,7 +2979,6 @@ machine record_ir_call_edges(
         is_prov: bool
     )
         requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS, eid < |arena|::MAX_CALL_EDGES
-        terminates?
     {
         let status: u8 = match is_prov {
             true -> EDGE_PROVIDER,
@@ -3393,37 +2990,29 @@ machine record_ir_call_edges(
 
 machine check_provider_cycles(
     prog: @|pops|::ProgramArena
-) -> bool
-    terminates?
-{
+) -> bool {
     walk_pe(prog, 1)
     machine walk_pe(
         prog: @|pops|::ProgramArena,
         e: u64
     ) -> bool
-        terminates?
+        requires e <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - e
     {
         let ec: u64 = prog.term.edge_count as u64;
         transition e <= ec && e < |arena|::MAX_CALL_EDGES {
-            true -> step_pe(prog, e),
+            true -> {
+                let u: u64 = prog.term.edge_from[e] as u64;
+                let v: u64 = prog.term.edge_to[e] as u64;
+                let check_this: bool = prog.term.edge_status[e] == EDGE_PROVIDER && u > 0 && u < |arena|::MAX_DECLS && v > 0 && v < |arena|::MAX_DECLS
+                    && (prog.term.has_terminates[u] & |arena|::TERM_OPT_OUT) == 0;
+                let cyc: bool = check_this && u < |arena|::MAX_DECLS && v < |arena|::MAX_DECLS && call_graph_reaches(prog, v, u);
+                transition cyc {
+                    true -> false,
+                    _ -> walk_pe(prog, e + 1)
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_pe(
-        prog: @|pops|::ProgramArena,
-        e: u64
-    ) -> bool
-        requires e < |arena|::MAX_CALL_EDGES
-        terminates?
-    {
-        let u: u64 = prog.term.edge_from[e] as u64;
-        let v: u64 = prog.term.edge_to[e] as u64;
-        let check_this: bool = prog.term.edge_status[e] == EDGE_PROVIDER && u > 0 && u < |arena|::MAX_DECLS && v > 0 && v < |arena|::MAX_DECLS
-            && (prog.term.has_terminates[u] & |arena|::TERM_OPT_OUT) == 0;
-        let cyc: bool = check_this && call_graph_reaches(prog, v, u);
-        transition cyc {
-            true -> false,
-            _ -> walk_pe(prog, e + 1)
         }
     }
 }
@@ -3434,7 +3023,6 @@ machine call_graph_reaches(
     target: u64
 ) -> bool
     requires start < |arena|::MAX_DECLS, target < |arena|::MAX_DECLS
-    terminates?
 {
     mutable ks: KahnScratch;
     ks.in_deg[start] = 1;
@@ -3446,31 +3034,22 @@ machine call_graph_reaches(
         target: u64,
         steps: u64
     ) -> bool
-        terminates?
+        requires steps <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - steps
     {
         let qh: u64 = ks.q_head;
         let qt: u64 = ks.q_tail;
         transition qh < qt && qh < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS {
-            true -> pop_u(prog, ks, target, qh, steps),
+            true -> {
+                ks.q_head = qh + 1;
+                let u: u64 = ks.queue[qh] as u64;
+                let hit: bool = u == target || (u > 0 && u < |arena|::MAX_DECLS && scan_out(prog, ks, prog.term.cg_head[u] as u64, target, 0));
+                transition hit {
+                    true -> true,
+                    _ -> bfs(prog, ks, target, steps + 1)
+                }
+            },
             _ -> false
-        }
-    }
-    machine pop_u(
-        prog: @|pops|::ProgramArena,
-        ks: @mutable KahnScratch,
-        target: u64,
-        qh: u64,
-        steps: u64
-    ) -> bool
-        requires qh < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
-        terminates?
-    {
-        ks.q_head = qh + 1;
-        let u: u64 = ks.queue[qh] as u64;
-        let hit: bool = u == target || (u > 0 && u < |arena|::MAX_DECLS && scan_out(prog, ks, prog.term.cg_head[u] as u64, target, 0));
-        transition hit {
-            true -> true,
-            _ -> bfs(prog, ks, target, steps + 1)
         }
     }
     machine scan_out(
@@ -3480,36 +3059,27 @@ machine call_graph_reaches(
         target: u64,
         steps: u64
     ) -> bool
-        terminates?
+        requires steps <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - steps
     {
         transition e > 0 && e < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
-            true -> visit_e(prog, ks, e, target, steps),
-            _ -> false
-        }
-    }
-    machine visit_e(
-        prog: @|pops|::ProgramArena,
-        ks: @mutable KahnScratch,
-        e: u64,
-        target: u64,
-        steps: u64
-    ) -> bool
-        requires e < |arena|::MAX_CALL_EDGES, steps < |arena|::MAX_CALL_EDGES
-        terminates?
-    {
-        let w: u64 = prog.term.edge_to[e] as u64;
-        let nxt: u64 = prog.term.edge_next[e] as u64;
-        match w != target && w > 0 && w < |arena|::MAX_DECLS && ks.in_deg[w] == 0 {
             true -> {
-                ks.in_deg[w] = 1;
-                kahn_enqueue(ks, w);
+                let w: u64 = prog.term.edge_to[e] as u64;
+                let nxt: u64 = prog.term.edge_next[e] as u64;
+                match w != target && w > 0 && w < |arena|::MAX_DECLS && ks.in_deg[w] == 0 {
+                    true -> {
+                        ks.in_deg[w] = 1;
+                        kahn_enqueue(ks, w);
+                    },
+                    _ -> {
+                    }
+                };
+                transition w == target {
+                    true -> true,
+                    _ -> scan_out(prog, ks, nxt, target, steps + 1)
+                }
             },
-            _ -> {
-            }
-        };
-        transition w == target {
-            true -> true,
-            _ -> scan_out(prog, ks, nxt, target, steps + 1)
+            _ -> false
         }
     }
 }
@@ -3518,55 +3088,38 @@ machine call_graph_reaches(
 public machine verify_private_termination(
     prog: @mutable |pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(prog, cs, 0)
     machine walk(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState,
         index: u64
     ) -> bool
-        terminates?
+        requires index <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - index
     {
         transition index < (prog.term.topo_count as u64) && index < |arena|::MAX_DECLS {
-            true -> step(prog, cs, index),
+            true -> {
+                let declaration: u64 = prog.term.topo_order[index] as u64;
+                transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+                    true -> {
+                        let flags: u8 = prog.term.has_terminates[declaration];
+                        let needs_proof: bool = (flags & |arena|::TERM_OPT_OUT) == 0;
+                        let dependencies_ok: bool = check_dependencies(prog, prog.term.cg_head[declaration] as u64, 0);
+                        prog.term.has_terminates[declaration] = match !needs_proof && dependencies_ok && (flags & |arena|::TERM_VERIFIED) != 0
+                                && prog.term.in_cycle[declaration] == 0 {
+                            true -> flags | |arena|::TERM_DERIVED_OK,
+                            _ -> flags & (~|arena|::TERM_DERIVED_OK)
+                        };
+                        transition needs_proof && !dependencies_ok {
+                            true -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, 0, prog.decls[declaration].name_start),
+                            _ -> walk(prog, cs, index + 1)
+                        }
+                    },
+                    _ -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, 0, 0)
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        prog: @mutable |pops|::ProgramArena,
-        cs: @mutable |cst|::CheckState,
-        index: u64
-    ) -> bool
-        requires index < |arena|::MAX_DECLS
-        terminates?
-    {
-        let declaration: u64 = prog.term.topo_order[index] as u64;
-        transition declaration > 0 && declaration < |arena|::MAX_DECLS {
-            true -> settle(prog, cs, index, declaration),
-            _ -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, 0, 0)
-        }
-    }
-    machine settle(
-        prog: @mutable |pops|::ProgramArena,
-        cs: @mutable |cst|::CheckState,
-        index: u64,
-        declaration: u64
-    ) -> bool
-        requires index < |arena|::MAX_DECLS, declaration < |arena|::MAX_DECLS
-        terminates?
-    {
-        let flags: u8 = prog.term.has_terminates[declaration];
-        let needs_proof: bool = (flags & |arena|::TERM_OPT_OUT) == 0;
-        let dependencies_ok: bool = check_dependencies(prog, prog.term.cg_head[declaration] as u64, 0);
-        prog.term.has_terminates[declaration] = match !needs_proof && dependencies_ok && (flags & |arena|::TERM_VERIFIED) != 0 && prog.term.in_cycle[declaration] == 0 {
-            true -> flags | |arena|::TERM_DERIVED_OK,
-            _ -> flags & (~|arena|::TERM_DERIVED_OK)
-        };
-        transition needs_proof && !dependencies_ok {
-            true -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, 0, prog.decls[declaration].name_start),
-            _ -> walk(prog, cs, index + 1)
         }
     }
     machine check_dependencies(
@@ -3574,32 +3127,25 @@ public machine verify_private_termination(
         edge: u64,
         visited: u64
     ) -> bool
-        terminates?
+        requires visited <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - visited
     {
         transition {
             edge == 0 -> true,
-            edge < |arena|::MAX_CALL_EDGES && visited < |arena|::MAX_CALL_EDGES -> check_edge(prog, edge, visited),
+            edge < |arena|::MAX_CALL_EDGES && visited < |arena|::MAX_CALL_EDGES -> {
+                let callee: u64 = prog.term.edge_to[edge] as u64;
+                let derived: bool = callee > 0 && callee < |arena|::MAX_DECLS && (prog.term.has_terminates[callee] & |arena|::TERM_DERIVED_OK) != 0;
+                let caller: u64 = prog.term.edge_from[edge] as u64;
+                let needs_private: bool = prog.term.edge_needs_private_term[edge];
+                // Lowering can add call edges absent from the indexed component graph.
+                let valid: bool = !needs_private || (derived && caller > 0 && caller < |arena|::MAX_DECLS && callee < |arena|::MAX_DECLS && (prog.term.edge_count as u64) < |arena|::MAX_CALL_EDGES - 1
+                    && !call_graph_reaches(prog, callee, caller));
+                transition !valid {
+                    true -> false,
+                    _ -> check_dependencies(prog, prog.term.edge_next[edge] as u64, visited + 1)
+                }
+            },
             _ -> false
-        }
-    }
-    machine check_edge(
-        prog: @|pops|::ProgramArena,
-        edge: u64,
-        visited: u64
-    ) -> bool
-        requires edge < |arena|::MAX_CALL_EDGES, visited < |arena|::MAX_CALL_EDGES
-        terminates?
-    {
-        let callee: u64 = prog.term.edge_to[edge] as u64;
-        let derived: bool = callee > 0 && callee < |arena|::MAX_DECLS && (prog.term.has_terminates[callee] & |arena|::TERM_DERIVED_OK) != 0;
-        let caller: u64 = prog.term.edge_from[edge] as u64;
-        let needs_private: bool = prog.term.edge_needs_private_term[edge];
-        // Lowering can add call edges absent from the indexed component graph.
-        let valid: bool = !needs_private || (derived && caller > 0 && caller < |arena|::MAX_DECLS && callee < |arena|::MAX_DECLS && (prog.term.edge_count as u64) < |arena|::MAX_CALL_EDGES - 1
-            && !call_graph_reaches(prog, callee, caller));
-        transition !valid {
-            true -> false,
-            _ -> check_dependencies(prog, prog.term.edge_next[edge] as u64, visited + 1)
         }
     }
 }
@@ -3608,9 +3154,7 @@ public machine verify_private_termination(
 public machine verify_program_termination(
     prog: @mutable |pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition prog.term.dirty == 0 {
         true -> true,
         _ ->
@@ -3628,27 +3172,20 @@ public machine verify_program_termination(
         cs: @mutable |cst|::CheckState,
         sid: u64
     ) -> bool
-        terminates?
+        requires sid <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - sid
     {
         let sc: u64 = prog.term.scc_count as u64;
         transition sid <= sc && sid < |arena|::MAX_DECLS {
-            true -> step_scc(prog, cs, sid),
+            true -> {
+                let need_kahn: bool = prog.term.scc_size[sid] > 1 && scc_is_terminating(prog, sid as u16);
+                let ok: bool = !need_kahn || kahn_check_scc(prog, sid as u16);
+                transition ok {
+                    true -> walk_scc(prog, cs, sid + 1),
+                    _ -> |cint|::reject(cs, |cst|::CHK_TERM_NO_DECREASE, 0, 0)
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_scc(
-        prog: @mutable |pops|::ProgramArena,
-        cs: @mutable |cst|::CheckState,
-        sid: u64
-    ) -> bool
-        requires sid < |arena|::MAX_DECLS
-        terminates?
-    {
-        let need_kahn: bool = prog.term.scc_size[sid] > 1 && scc_is_terminating(prog, sid as u16);
-        let ok: bool = !need_kahn || kahn_check_scc(prog, sid as u16);
-        transition ok {
-            true -> walk_scc(prog, cs, sid + 1),
-            _ -> |cint|::reject(cs, |cst|::CHK_TERM_NO_DECREASE, 0, 0)
         }
     }
 }
@@ -3657,9 +3194,7 @@ public machine verify_program_termination(
 
 machine dl_bit16(
     id: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition id >= 1 && id <= 15 {
         true -> shl_one(id),
         _ -> 0
@@ -3668,7 +3203,6 @@ machine dl_bit16(
         id: u64
     ) -> u16
         requires id >= 1, id <= 15
-        terminates?
     {
         (1u16 << (id as u8))
     }
@@ -3677,9 +3211,7 @@ machine dl_bit16(
 machine check_m25_lock_try(
     ins: |psi|::Inst,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
         true -> seed_try_bool(ins.dst, cs),
         _ -> true
@@ -3689,7 +3221,6 @@ machine check_m25_lock_try(
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires dst < |psi|::MAX_VALS
-        terminates?
     {
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 1 }, cs)
     }
@@ -3702,9 +3233,7 @@ machine dl_prove_rank_lt(
     cs: @|cst|::CheckState,
     a: u64,
     b: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a > 0 && a < |psi|::MAX_VALS && b > 0 && b < |psi|::MAX_VALS {
         true -> check_lt(ir, cs, a, b),
         _ -> false
@@ -3716,7 +3245,6 @@ machine dl_prove_rank_lt(
         b: u64
     ) -> bool
         requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
-        terminates?
     {
         let rel_ok: bool = cs.rel_count > 0 && |crel|::has_rel_lt(ir, cs, a, b);
         let iv_ok: bool = cs.val_known[a] != 0 && cs.val_known[b] != 0 && |cint|::sm_lt(
@@ -3735,9 +3263,7 @@ machine dl_add_lock_edges(
     new_lock: u64,
     worker: u8,
     cur_rank: u64
-)
-    terminates?
-{
+) {
     walk(ir, cs, g, held, new_lock, worker, cur_rank, 1);
     machine walk(
         ir: @|psi|::TerminalMachine,
@@ -3749,52 +3275,38 @@ machine dl_add_lock_edges(
         cur_rank: u64,
         u: u64
     )
-        terminates?
+        requires u >= 1, u <= 16
+        terminates by 16u64 - u
     {
-        transition u >= 1 && u <= 15 && new_lock < 16 {
-            true -> step(ir, cs, g, held, new_lock, worker, cur_rank, u),
-            _ -> {
-            }
-        }
-    }
-    machine step(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        g: @mutable |ptab|::DeadlockGraph,
-        held: u16,
-        new_lock: u64,
-        worker: u8,
-        cur_rank: u64,
-        u: u64
-    )
-        requires u >= 1, u <= 15, new_lock < 16
-        terminates?
-    {
-        match (held & dl_bit16(u)) != 0 {
+        transition u <= 15 && new_lock < 16 {
             true -> {
-                let prev_r: u64 = g.held_rank[u] as u64;
-                let rank_ok: bool = cur_rank > 0 && prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank);
-                match rank_ok {
+                match (held & dl_bit16(u)) != 0 {
                     true -> {
+                        let prev_r: u64 = g.held_rank[u] as u64;
+                        let rank_ok: bool = cur_rank > 0 && prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank);
+                        match rank_ok {
+                            true -> {
+                            },
+                            _ -> {
+                                let bit: u16 = dl_bit16(new_lock);
+                                let edge: u64 = u * 16 + new_lock;
+                                let fresh: bool = (g.edge_adj[u] & bit) == 0;
+                                let previous: u8 = g.edge_worker[edge];
+                                g.edge_worker[edge] = match fresh || previous == worker {
+                                    true -> worker,
+                                    _ -> 0
+                                };
+                                g.edge_adj[u] = g.edge_adj[u] | bit;
+                            }
+                        };
                     },
                     _ -> {
-                        let bit: u16 = dl_bit16(new_lock);
-                        let edge: u64 = u * 16 + new_lock;
-                        let fresh: bool = (g.edge_adj[u] & bit) == 0;
-                        let previous: u8 = g.edge_worker[edge];
-                        g.edge_worker[edge] = match fresh || previous == worker {
-                            true -> worker,
-                            _ -> 0
-                        };
-                        g.edge_adj[u] = g.edge_adj[u] | bit;
                     }
                 };
+                walk(ir, cs, g, held, new_lock, worker, cur_rank, u + 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> walk(ir, cs, g, held, new_lock, worker, cur_rank, u + 1)
         }
     }
 }
@@ -3808,9 +3320,7 @@ machine dl_prop_succ(
     g: @mutable |ptab|::DeadlockGraph,
     succ: u64,
     held: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition succ > 0 && succ < 128 {
         true -> upd(g, succ, held),
         _ -> false
@@ -3821,7 +3331,6 @@ machine dl_prop_succ(
         held: u16
     ) -> bool
         requires succ < 128
-        terminates?
     {
         let prev_h: u16 = g.blk_in_held[succ];
         let prev_v: u8 = g.blk_visited[succ];
@@ -3839,12 +3348,11 @@ machine dl_scan_block(
     cs: @mutable |cst|::CheckState
 ) -> DlScanRes
     requires blk < 128
-    terminates?
 {
     let b: |psi|::Block = ir.blocks[blk];
-    let ok_rng: bool = b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= 1024;
+    let ok_rng: bool = b.first_inst <= |psi|::MAX_INSTS && b.inst_count <= |psi|::MAX_INSTS && b.first_inst + b.inst_count <= |psi|::MAX_INSTS;
     let init_held: u16 = g.blk_in_held[blk];
-    transition ok_rng {
+    transition ok_rng && b.first_inst <= |psi|::MAX_INSTS {
         true -> walk_i(ir, g, blk, b.first_inst, b.first_inst + b.inst_count, init_held, 0, 0, 0, 0, cs),
         _ -> DlScanRes { ok: true, changed: false }
     }
@@ -3862,72 +3370,145 @@ machine dl_scan_block(
         try_rank: u64,
         cs: @mutable |cst|::CheckState
     ) -> DlScanRes
-        requires blk < 128
-        terminates?
+        requires blk < 128, idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx < end_i && idx < |psi|::MAX_INSTS {
-            true -> step_i(ir, g, blk, idx, end_i, held, try_val, try_bit, try_lid, try_rank, cs),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                transition ins.op {
+                    170 -> {
+                        let lid: u64 = ins.arg0;
+                        let bit: u16 = dl_bit16(lid);
+                        let cur_rank: u64 = (ins.imm >> 8) & 511;
+                        let same_held: bool = (held & bit) != 0;
+                        let same_rank_ok: bool = same_held && lid >= 1 && lid <= 15 && cur_rank > 0 && check_same_rank(ir, cs, g, lid, cur_rank);
+                        transition {
+                            bit == 0 -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+                            same_held && !same_rank_ok -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_SELF_LOOP, idx, ins.src_tok),
+                            _ -> {
+                                // Add wait-for edges from other held locks (excluding self when same-class rank-ordered).
+                                dl_add_lock_edges(ir, cs, g, held & (~bit), lid, (ins.imm & 255) as u8, cur_rank);
+                                match lid >= 1 && lid <= 15 {
+                                    true -> set_held_rank(g, lid, cur_rank),
+                                    _ -> {
+                                    }
+                                };
+                                match lid >(g.lock_count as u64) && lid <= 15 {
+                                    true -> {
+                                        g.lock_count = lid as u8;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                match ins.arg1 == 0 {
+                                    true -> {
+                                        g.thread_unmasked_mask = g.thread_unmasked_mask | bit;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                walk_i(ir, g, blk, idx + 1, end_i, held | bit, try_val, try_bit, try_lid, try_rank, cs)
+                            }
+                        }
+                    },
+                    171 -> {
+                        let lid: u64 = ins.arg0;
+                        let bit: u16 = dl_bit16(lid);
+                        let next_held: u16 = held & (~bit);
+                        match lid >= 1 && lid <= 15 {
+                            true -> set_held_rank(g, lid, 0),
+                            _ -> {
+                            }
+                        };
+                        walk_i(ir, g, blk, idx + 1, end_i, next_held, try_val, try_bit, try_lid, try_rank, cs)
+                    },
+                    172 -> {
+                        let sid: u64 = ins.arg0;
+                        let sbit: u16 = dl_bit16(sid);
+                        transition {
+                            sbit == 0 -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+                            ins.arg1 != 0 -> fail_sig_reset(g, sbit, cs, idx, ins.src_tok),
+                            _ -> {
+                                g.sig_completed_mask = g.sig_completed_mask | sbit;
+                                match sid >(g.sig_count as u64) && sid <= 15 {
+                                    true -> {
+                                        g.sig_count = sid as u8;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
+                            }
+                        }
+                    },
+                    173 -> {
+                        transition held != 0 {
+                            true -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_HELD_WAIT, idx, ins.src_tok),
+                            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
+                        }
+                    },
+                    174 -> {
+                        transition held != 0 {
+                            true -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_CALLBACK_UNPROVED, idx, ins.src_tok),
+                            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
+                        }
+                    },
+                    175 -> {
+                        let bit: u16 = dl_bit16(ins.arg0);
+                        match ins.arg1 != 0 {
+                            true -> {
+                                g.irq_lock_mask = g.irq_lock_mask | bit;
+                            },
+                            _ -> {
+                                g.thread_unmasked_mask = g.thread_unmasked_mask | bit;
+                            }
+                        };
+                        walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
+                    },
+                    // Non-waiting `try_lock` (`wiki/spec/language/concurrency.md` L240):
+                    // Never adds wait-for edges; updates held-lock state ONLY on the success branch!
+                    176 -> {
+                        let lid: u64 = ins.arg0;
+                        let bit: u16 = dl_bit16(lid);
+                        let cur_rank: u64 = (ins.imm >> 8) & 511;
+                        transition bit == 0 {
+                            true -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+                            _ -> {
+                                match lid >(g.lock_count as u64) && lid <= 15 {
+                                    true -> {
+                                        g.lock_count = lid as u8;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                match ins.arg1 == 0 {
+                                    true -> {
+                                        g.thread_unmasked_mask = g.thread_unmasked_mask | bit;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                transition ins.dst > 0 {
+                                    true -> walk_i(ir, g, blk, idx + 1, end_i, held, ins.dst, bit, lid, cur_rank, cs),
+                                    _ -> {
+                                        match lid >= 1 && lid <= 15 {
+                                            true -> set_held_rank(g, lid, cur_rank),
+                                            _ -> {
+                                            }
+                                        };
+                                        walk_i(ir, g, blk, idx + 1, end_i, held | bit, 0, 0, 0, 0, cs)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    11 -> finish_br(g, blk, cs.cfg.dead_branch_edges[blk], ins.arg0, ins.arg1, ins.imm, held, try_val, try_bit, try_lid, try_rank),
+                    12 -> finish_jmp(g, blk, ins.arg0, held),
+                    _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
+                }
+            },
             _ -> finish_blk(g, blk, held, false)
-        }
-    }
-
-    machine step_i(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        transition ins.op {
-            170 -> do_acquire(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
-            171 -> do_release(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
-            172 -> do_sig_complete(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
-            173 -> do_sig_wait(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
-            174 -> do_callback(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
-            175 -> do_irq_use(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
-            176 -> do_try_lock(ir, g, blk, idx, end_i, ins, held, cs),
-            11 -> finish_br(g, blk, cs.cfg.dead_branch_edges[blk], ins.arg0, ins.arg1, ins.imm, held, try_val, try_bit, try_lid, try_rank),
-            12 -> finish_jmp(g, blk, ins.arg0, held),
-            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
-        }
-    }
-
-    machine do_acquire(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let lid: u64 = ins.arg0;
-        let bit: u16 = dl_bit16(lid);
-        let cur_rank: u64 = (ins.imm >> 8) & 511;
-        let same_held: bool = (held & bit) != 0;
-        let same_rank_ok: bool = same_held && lid >= 1 && lid <= 15 && cur_rank > 0 && check_same_rank(ir, cs, g, lid, cur_rank);
-        transition {
-            bit == 0 -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-            same_held && !same_rank_ok -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_SELF_LOOP, idx, ins.src_tok),
-            _ -> commit_acq(ir, g, blk, idx, end_i, lid, bit, ins.arg1, (ins.imm & 255) as u8, cur_rank, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
@@ -3939,55 +3520,9 @@ machine dl_scan_block(
         cur_rank: u64
     ) -> bool
         requires lid >= 1, lid <= 15
-        terminates?
     {
         let prev_r: u64 = g.held_rank[lid] as u64;
         prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank)
-    }
-
-    machine commit_acq(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        lid: u64,
-        bit: u16,
-        irq_masked: u64,
-        worker: u8,
-        cur_rank: u64,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        // Add wait-for edges from other held locks (excluding self when same-class rank-ordered).
-        dl_add_lock_edges(ir, cs, g, held & (~bit), lid, worker, cur_rank);
-        match lid >= 1 && lid <= 15 {
-            true -> set_held_rank(g, lid, cur_rank),
-            _ -> {
-            }
-        };
-        match lid >(g.lock_count as u64) && lid <= 15 {
-            true -> {
-                g.lock_count = lid as u8;
-            },
-            _ -> {
-            }
-        };
-        match irq_masked == 0 {
-            true -> {
-                g.thread_unmasked_mask = g.thread_unmasked_mask | bit;
-            },
-            _ -> {
-            }
-        };
-        walk_i(ir, g, blk, idx + 1, end_i, held | bit, try_val, try_bit, try_lid, try_rank, cs)
     }
 
     machine set_held_rank(
@@ -3996,134 +3531,11 @@ machine dl_scan_block(
         cur_rank: u64
     )
         requires lid >= 1, lid <= 15
-        terminates?
     {
         g.held_rank[lid] = match cur_rank < 512 {
             true -> cur_rank as u16,
             _ -> 0
         };
-    }
-
-    // Non-waiting `try_lock` (`wiki/spec/language/concurrency.md` L240):
-    // Never adds wait-for edges; updates held-lock state ONLY on the success branch!
-    machine do_try_lock(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let lid: u64 = ins.arg0;
-        let bit: u16 = dl_bit16(lid);
-        let cur_rank: u64 = (ins.imm >> 8) & 511;
-        transition bit == 0 {
-            true -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-            _ -> commit_try(ir, g, blk, idx, end_i, ins.dst, lid, bit, ins.arg1, cur_rank, held, cs)
-        }
-    }
-
-    machine commit_try(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        dst: u64,
-        lid: u64,
-        bit: u16,
-        irq_masked: u64,
-        cur_rank: u64,
-        held: u16,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        match lid >(g.lock_count as u64) && lid <= 15 {
-            true -> {
-                g.lock_count = lid as u8;
-            },
-            _ -> {
-            }
-        };
-        match irq_masked == 0 {
-            true -> {
-                g.thread_unmasked_mask = g.thread_unmasked_mask | bit;
-            },
-            _ -> {
-            }
-        };
-        transition dst > 0 {
-            true -> walk_i(ir, g, blk, idx + 1, end_i, held, dst, bit, lid, cur_rank, cs),
-            _ -> {
-                match lid >= 1 && lid <= 15 {
-                    true -> set_held_rank(g, lid, cur_rank),
-                    _ -> {
-                    }
-                };
-                walk_i(ir, g, blk, idx + 1, end_i, held | bit, 0, 0, 0, 0, cs)
-            }
-        }
-    }
-
-    machine do_release(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let lid: u64 = ins.arg0;
-        let bit: u16 = dl_bit16(lid);
-        let next_held: u16 = held & (~bit);
-        match lid >= 1 && lid <= 15 {
-            true -> set_held_rank(g, lid, 0),
-            _ -> {
-            }
-        };
-        walk_i(ir, g, blk, idx + 1, end_i, next_held, try_val, try_bit, try_lid, try_rank, cs)
-    }
-
-    machine do_sig_complete(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let sid: u64 = ins.arg0;
-        let sbit: u16 = dl_bit16(sid);
-        transition {
-            sbit == 0 -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-            ins.arg1 != 0 -> fail_sig_reset(g, sbit, cs, idx, ins.src_tok),
-            _ -> commit_sig(ir, g, blk, idx, end_i, sid, sbit, held, try_val, try_bit, try_lid, try_rank, cs)
-        }
     }
 
     machine fail_sig_reset(
@@ -4132,115 +3544,9 @@ machine dl_scan_block(
         cs: @mutable |cst|::CheckState,
         idx: u64,
         pos: u64
-    ) -> DlScanRes
-        terminates?
-    {
+    ) -> DlScanRes {
         g.sig_reset_mask = g.sig_reset_mask | sbit;
         fail_dl(g, cs, |cst|::CHK_DEADLOCK_SIGNAL_RESET, idx, pos)
-    }
-
-    machine commit_sig(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        sid: u64,
-        sbit: u16,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        g.sig_completed_mask = g.sig_completed_mask | sbit;
-        match sid >(g.sig_count as u64) && sid <= 15 {
-            true -> {
-                g.sig_count = sid as u8;
-            },
-            _ -> {
-            }
-        };
-        walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
-    }
-
-    machine do_sig_wait(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        transition held != 0 {
-            true -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_HELD_WAIT, idx, ins.src_tok),
-            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
-        }
-    }
-
-    machine do_callback(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        transition held != 0 {
-            true -> fail_dl(g, cs, |cst|::CHK_DEADLOCK_CALLBACK_UNPROVED, idx, ins.src_tok),
-            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
-        }
-    }
-
-    machine do_irq_use(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        idx: u64,
-        end_i: u64,
-        ins: |psi|::Inst,
-        held: u16,
-        try_val: u64,
-        try_bit: u16,
-        try_lid: u64,
-        try_rank: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> DlScanRes
-        requires blk < 128, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let bit: u16 = dl_bit16(ins.arg0);
-        match ins.arg1 != 0 {
-            true -> {
-                g.irq_lock_mask = g.irq_lock_mask | bit;
-            },
-            _ -> {
-                g.thread_unmasked_mask = g.thread_unmasked_mask | bit;
-            }
-        };
-        walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
     }
 
     machine finish_br(
@@ -4257,7 +3563,6 @@ machine dl_scan_block(
         try_rank: u64
     ) -> DlScanRes
         requires blk < 128
-        terminates?
     {
         let is_try_br: bool = (dead_edges & 1) == 0 && try_val > 0 && cond == try_val;
         let t_held: u16 = match is_try_br {
@@ -4281,7 +3586,6 @@ machine dl_scan_block(
         held: u16
     ) -> DlScanRes
         requires blk < 128
-        terminates?
     {
         let c1: bool = dl_prop_succ(g, t_blk, held);
         finish_blk(g, blk, held, c1)
@@ -4294,7 +3598,6 @@ machine dl_scan_block(
         chg: bool
     ) -> DlScanRes
         requires blk < 128
-        terminates?
     {
         g.blk_out_held[blk] = held;
         DlScanRes { ok: true, changed: chg }
@@ -4306,9 +3609,7 @@ machine dl_scan_block(
         code: u8,
         idx: u64,
         pos: u64
-    ) -> DlScanRes
-        terminates?
-    {
+    ) -> DlScanRes {
         g.last_err = code;
         _ = |cint|::reject(cs, code, idx, pos);
         DlScanRes { ok: false, changed: false }
@@ -4319,9 +3620,7 @@ machine dl_scan_block(
 public machine verify_deadlock_graph(
     prog: @mutable |pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (prog.deadlock.irq_lock_mask & prog.deadlock.thread_unmasked_mask) != 0 {
         true -> fail_irq(prog, cs),
         _ -> check_cycles(prog, cs)
@@ -4329,18 +3628,14 @@ public machine verify_deadlock_graph(
     machine fail_irq(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         prog.deadlock.last_err = |cst|::CHK_DEADLOCK_IRQ_PREEMPT;
         |cint|::reject(cs, |cst|::CHK_DEADLOCK_IRQ_PREEMPT, 0, 0)
     }
     machine check_cycles(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable reach: [u16; 16];
         copy_adj(@prog.deadlock, @mutable reach, 0);
         fw_k(@mutable reach, 1);
@@ -4351,51 +3646,34 @@ public machine verify_deadlock_graph(
         reach: @mutable [u16; 16],
         i: u64
     )
-        terminates?
+        requires i <= 16
+        terminates by 16u64 - i
     {
         transition i < 16 {
-            true -> step_cp(g, reach, i),
+            true -> {
+                reach[i] = g.edge_adj[i];
+                copy_adj(g, reach, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_cp(
-        g: @|ptab|::DeadlockGraph,
-        reach: @mutable [u16; 16],
-        i: u64
-    )
-        requires i < 16
-        terminates?
-    {
-        reach[i] = g.edge_adj[i];
-        transition {
-            _ -> copy_adj(g, reach, i + 1)
         }
     }
     machine fw_k(
         reach: @mutable [u16; 16],
         k: u64
     )
-        terminates?
+        requires k >= 1, k <= 16
+        terminates by 16u64 - k
     {
-        transition k >= 1 && k <= 15 {
-            true -> step_k(reach, k),
+        transition k <= 15 {
+            true -> {
+                let rk: u16 = reach[k];
+                let kbit: u16 = dl_bit16(k);
+                fw_i(reach, kbit, rk, 1);
+                fw_k(reach, k + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_k(
-        reach: @mutable [u16; 16],
-        k: u64
-    )
-        requires k >= 1, k <= 15
-        terminates?
-    {
-        let rk: u16 = reach[k];
-        let kbit: u16 = dl_bit16(k);
-        fw_i(reach, kbit, rk, 1);
-        transition {
-            _ -> fw_k(reach, k + 1)
         }
     }
     machine fw_i(
@@ -4404,32 +3682,22 @@ public machine verify_deadlock_graph(
         rk: u16,
         i: u64
     )
-        terminates?
+        requires i >= 1, i <= 16
+        terminates by 16u64 - i
     {
-        transition i >= 1 && i <= 15 {
-            true -> step_i(reach, kbit, rk, i),
-            _ -> {
-            }
-        }
-    }
-    machine step_i(
-        reach: @mutable [u16; 16],
-        kbit: u16,
-        rk: u16,
-        i: u64
-    )
-        requires i >= 1, i <= 15
-        terminates?
-    {
-        match (reach[i] & kbit) != 0 {
+        transition i <= 15 {
             true -> {
-                reach[i] = reach[i] | rk;
+                match (reach[i] & kbit) != 0 {
+                    true -> {
+                        reach[i] = reach[i] | rk;
+                    },
+                    _ -> {
+                    }
+                };
+                fw_i(reach, kbit, rk, i + 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> fw_i(reach, kbit, rk, i + 1)
         }
     }
     machine check_diag(
@@ -4438,26 +3706,18 @@ public machine verify_deadlock_graph(
         i: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        terminates?
+        requires i >= 1, i <= 16
+        terminates by 16u64 - i
     {
-        transition i >= 1 && i <= 15 {
-            true -> step_diag(prog, reach, i, cs),
+        transition i <= 15 {
+            true -> {
+                let cyclic: bool = (reach[i] & dl_bit16(i)) != 0;
+                transition cyclic && !one_worker(@prog.deadlock, reach, reach[i], dl_bit16(i), 16, 0) {
+                    true -> fail_cyc(prog, cs),
+                    _ -> check_diag(prog, reach, i + 1, cs)
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_diag(
-        prog: @mutable |pops|::ProgramArena,
-        reach: @[u16; 16],
-        i: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires i >= 1, i <= 15
-        terminates?
-    {
-        let cyclic: bool = (reach[i] & dl_bit16(i)) != 0;
-        transition cyclic && !one_worker(@prog.deadlock, reach, reach[i], dl_bit16(i), 16, 0) {
-            true -> fail_cyc(prog, cs),
-            _ -> check_diag(prog, reach, i + 1, cs)
         }
     }
     // One worker cannot wait for itself across disjoint acquisitions. Check only
@@ -4471,40 +3731,28 @@ public machine verify_deadlock_graph(
         edge: u64,
         owner: u8
     ) -> bool
-        terminates?
+        requires edge <= 256
+        terminates by 256u64 - edge
     {
         transition edge < 256 {
-            true -> inspect_edge(g, reach, outbound, root_bit, edge, owner),
+            true -> {
+                let from_lock: u64 = edge / 16;
+                let to_lock: u64 = edge % 16;
+                let present: bool = (outbound & dl_bit16(from_lock)) != 0 && (g.edge_adj[from_lock] & dl_bit16(to_lock)) != 0 && (reach[to_lock] & root_bit) != 0;
+                let worker: u8 = g.edge_worker[edge];
+                transition {
+                    !present -> one_worker(g, reach, outbound, root_bit, edge + 1, owner),
+                    worker == 0 || (owner != 0 && worker != owner) -> false,
+                    _ -> one_worker(g, reach, outbound, root_bit, edge + 1, worker)
+                }
+            },
             _ -> true
-        }
-    }
-    machine inspect_edge(
-        g: @|ptab|::DeadlockGraph,
-        reach: @[u16; 16],
-        outbound: u16,
-        root_bit: u16,
-        edge: u64,
-        owner: u8
-    ) -> bool
-        requires edge < 256
-        terminates?
-    {
-        let from_lock: u64 = edge / 16;
-        let to_lock: u64 = edge % 16;
-        let present: bool = (outbound & dl_bit16(from_lock)) != 0 && (g.edge_adj[from_lock] & dl_bit16(to_lock)) != 0 && (reach[to_lock] & root_bit) != 0;
-        let worker: u8 = g.edge_worker[edge];
-        transition {
-            !present -> one_worker(g, reach, outbound, root_bit, edge + 1, owner),
-            worker == 0 || (owner != 0 && worker != owner) -> false,
-            _ -> one_worker(g, reach, outbound, root_bit, edge + 1, worker)
         }
     }
     machine fail_cyc(
         prog: @mutable |pops|::ProgramArena,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         prog.deadlock.last_err = |cst|::CHK_DEADLOCK_LOCK_CYCLE;
         |cint|::reject(cs, |cst|::CHK_DEADLOCK_LOCK_CYCLE, 0, 0)
     }
@@ -4514,9 +3762,7 @@ machine check_deadlock_soundness(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ir.has_sync_ops == 0 {
         true -> true,
         _ -> run_dl(prog, ir, cs)
@@ -4525,9 +3771,7 @@ machine check_deadlock_soundness(
         prog: @mutable |pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         prog.deadlock.dirty = 1;
         clear_cfg(@mutable prog.deadlock, 0);
         prog.deadlock.blk_visited[1] = 1;
@@ -4541,31 +3785,23 @@ machine check_deadlock_soundness(
         g: @mutable |ptab|::DeadlockGraph,
         i: u64
     )
-        terminates?
+        requires i <= 128
+        terminates by 128u64 - i
     {
         transition i < 128 {
-            true -> step_cl(g, i),
+            true -> {
+                g.blk_in_held[i] = 0;
+                g.blk_out_held[i] = 0;
+                g.blk_visited[i] = 0;
+                match i < 16 {
+                    true -> clear_rk(g, i),
+                    _ -> {
+                    }
+                };
+                clear_cfg(g, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_cl(
-        g: @mutable |ptab|::DeadlockGraph,
-        i: u64
-    )
-        requires i < 128
-        terminates?
-    {
-        g.blk_in_held[i] = 0;
-        g.blk_out_held[i] = 0;
-        g.blk_visited[i] = 0;
-        match i < 16 {
-            true -> clear_rk(g, i),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> clear_cfg(g, i + 1)
         }
     }
     machine clear_rk(
@@ -4573,7 +3809,6 @@ machine check_deadlock_soundness(
         i: u64
     )
         requires i < 16
-        terminates?
     {
         g.held_rank[i] = 0;
     }
@@ -4583,10 +3818,18 @@ machine check_deadlock_soundness(
         round: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        terminates?
+        requires round <= 128
+        terminates by 128u64 - round
     {
         transition round < 128 {
-            true -> walk_blks(ir, g, 1, false, round, cs),
+            true -> {
+                let res: DlScanRes = walk_blks(ir, g, 1, false, cs);
+                transition {
+                    !res.ok -> false,
+                    res.changed -> fp_round(ir, g, round + 1, cs),
+                    _ -> true
+                }
+            },
             _ -> true
         }
     }
@@ -4595,49 +3838,25 @@ machine check_deadlock_soundness(
         g: @mutable |ptab|::DeadlockGraph,
         blk: u64,
         any_chg: bool,
-        round: u64,
         cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires round < 128
-        terminates?
+    ) -> DlScanRes
+        requires blk <= 128
+        terminates by 128u64 - blk
     {
-        transition {
-            blk <= ir.block_count && blk < 128 -> step_blk(ir, g, blk, any_chg, round, cs),
-            any_chg -> fp_round(ir, g, round + 1, cs),
-            _ -> true
-        }
-    }
-    machine step_blk(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        any_chg: bool,
-        round: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires blk < 128, round < 128
-        terminates?
-    {
-        transition g.blk_visited[blk] != 0 {
-            true -> do_scan(ir, g, blk, any_chg, round, cs),
-            _ -> walk_blks(ir, g, blk + 1, any_chg, round, cs)
-        }
-    }
-    machine do_scan(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable |ptab|::DeadlockGraph,
-        blk: u64,
-        any_chg: bool,
-        round: u64,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires blk < 128, round < 128
-        terminates?
-    {
-        let r: DlScanRes = dl_scan_block(ir, g, blk, cs);
-        transition r.ok {
-            true -> walk_blks(ir, g, blk + 1, any_chg || r.changed, round, cs),
-            _ -> false
+        transition blk <= ir.block_count && blk < 128 {
+            true -> {
+                transition g.blk_visited[blk] != 0 {
+                    true -> {
+                        let r: DlScanRes = dl_scan_block(ir, g, blk, cs);
+                        transition r.ok {
+                            true -> walk_blks(ir, g, blk + 1, any_chg || r.changed, cs),
+                            _ -> DlScanRes { ok: false, changed: false }
+                        }
+                    },
+                    _ -> walk_blks(ir, g, blk + 1, any_chg, cs)
+                }
+            },
+            _ -> DlScanRes { ok: true, changed: any_chg }
         }
     }
 }
