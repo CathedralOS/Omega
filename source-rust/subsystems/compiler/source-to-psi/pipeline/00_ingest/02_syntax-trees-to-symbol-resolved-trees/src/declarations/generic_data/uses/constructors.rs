@@ -141,72 +141,75 @@ pub(in crate::declarations::generic_data) fn closed_constructor_carrier(
 
 pub(in crate::declarations::generic_data) fn relabel_data_literal_for_expected_type(
     syntax: &mut SyntaxTrees,
-    expression: ExpressionHandle,
+    mut expression: ExpressionHandle,
     expected_type: TypeReferenceHandle,
     instances: &[Instantiation],
     selection: Option<&declaration_selection::ConstantSelection>,
     frontier: &ConstructorFrontier<'_>,
 ) {
     // A block arm's value is its final expression.
-    if let ExpressionNode::Block(block) = syntax.expressions.expression(expression) {
+    while let ExpressionNode::Block(block) = syntax.expressions.expression(expression) {
         let tail = block.tail;
-        if tail.is_valid() {
-            relabel_data_literal_for_expected_type(
-                syntax,
-                tail,
-                expected_type,
-                instances,
-                selection,
-                frontier,
-            );
+        if !tail.is_valid() {
+            return;
         }
-        return;
+        expression = tail;
     }
     if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
-        let arms = syntax.expressions.match_arms(dispatch.arms).to_vec();
-        for arm in arms {
+        let arms_span = dispatch.arms;
+        for offset in 0..arms_span.len() {
+            let arm_value = syntax.expressions.match_arms(arms_span)[offset].value;
             relabel_data_literal_for_expected_type(
                 syntax,
-                arm.value,
+                arm_value,
                 expected_type,
                 instances,
                 selection,
                 frontier,
             );
         }
-        return;
-    }
-    if let ExpressionNode::Name {
-        members: path,
-        application: path_application,
-    } = syntax.expressions.expression(expression)
-        && path_application.is_none()
-        && frontier.captures(syntax, path.to_owned())
-    {
         return;
     }
     let expected_type = match syntax.type_references.type_reference(expected_type) {
         TypeReferenceNode::Constrained { base_type, .. } => *base_type,
         _ => expected_type,
     };
-    if let TypeReferenceNode::FixedArray { element_type, .. } =
-        syntax.type_references.type_reference(expected_type)
-        && let ExpressionNode::ArrayLiteral(elements) = syntax.expressions.expression(expression)
-    {
-        let element_type = *element_type;
-        let elements = syntax.expressions.expression_handles(*elements).to_vec();
-        for element in elements {
-            relabel_data_literal_for_expected_type(
-                syntax,
-                element,
-                element_type,
-                instances,
-                selection,
-                frontier,
-            );
+    if let ExpressionNode::ArrayLiteral(elements_span) = syntax.expressions.expression(expression) {
+        let elements_span = *elements_span;
+        if let TypeReferenceNode::FixedArray { element_type, .. } =
+            syntax.type_references.type_reference(expected_type)
+        {
+            let element_type = *element_type;
+            for offset in 0..elements_span.len() {
+                let element = syntax.expressions.expression_handles(elements_span)[offset];
+                relabel_data_literal_for_expected_type(
+                    syntax,
+                    element,
+                    element_type,
+                    instances,
+                    selection,
+                    frontier,
+                );
+            }
         }
         return;
     }
+    let (authored_name, payload_free) = match syntax.expressions.expression(expression) {
+        ExpressionNode::Name {
+            members: path,
+            application: path_application,
+        } if path_application.is_none() => {
+            if frontier.captures(syntax, *path) {
+                return;
+            }
+            let Some(authored_name) = constructor_path_name(syntax, *path) else {
+                return;
+            };
+            (authored_name, true)
+        }
+        ExpressionNode::StructLiteral(literal) => (literal.constructor_name.clone(), false),
+        _ => return,
+    };
     let instance = expected_instance(syntax, instances, selection, expected_type);
     let expected_owner = if let Some(instance) = instance {
         instance.declaration
@@ -225,22 +228,7 @@ pub(in crate::declarations::generic_data) fn relabel_data_literal_for_expected_t
     let Some(definition) = syntax.root_item(expected_owner).as_data() else {
         return;
     };
-    let definition = definition.clone();
-    let authored_name = match syntax.expressions.expression(expression) {
-        ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } if path_application.is_none() => constructor_path_name(syntax, path.to_owned()),
-        ExpressionNode::StructLiteral(literal) => Some(literal.constructor_name.clone()),
-        _ => None,
-    };
-    let Some(authored_name) = authored_name else {
-        return;
-    };
-    let payload_free = matches!(
-        syntax.expressions.expression(expression),
-        ExpressionNode::Name { .. }
-    );
+    let definition_members = definition.members;
     let alias = instance.and_then(|instance| {
         super::alias_constructors::select(
             syntax,
@@ -255,10 +243,7 @@ pub(in crate::declarations::generic_data) fn relabel_data_literal_for_expected_t
         .as_ref()
         .map(|alias| (alias.template, alias.case.clone()))
         .or_else(|| {
-            if matches!(
-                syntax.expressions.expression(expression),
-                ExpressionNode::Name { .. }
-            ) {
+            if payload_free {
                 selected_case_value(syntax, selection, &authored_name)
             } else {
                 selected_constructor(syntax, selection, &authored_name)
@@ -280,38 +265,35 @@ pub(in crate::declarations::generic_data) fn relabel_data_literal_for_expected_t
         };
         closed
     } else {
-        Identifier::new(definition.name.as_str(syntax), authored_name.source_span())
+        let definition_name = syntax
+            .root_item(expected_owner)
+            .as_data()
+            .expect("expected data owner")
+            .name
+            .as_str(syntax);
+        Identifier::new(definition_name, authored_name.source_span())
     };
-    if let Some(alias) = &alias
-        && matches!(
-            syntax.expressions.expression(expression),
-            ExpressionNode::Name { .. }
-        )
-        && let Some(case) = &case
-    {
-        let name = format!("{}::{}", closed.as_str(syntax), case.as_str(syntax));
-        syntax.expressions.replace_expression(
-            expression,
-            ExpressionNode::StructLiteral(syntax_trees::expression::TableStructLiteral {
-                zero_omitted_fields: false,
-                application_type: alias.application,
-                constructor_name: Identifier::new(name, authored_name.source_span()),
-                fields: HandleSpan::empty(),
-            }),
-        );
-        return;
-    }
-    if let ExpressionNode::Name {
-        members: path,
-        application: path_application,
-    } = syntax.expressions.expression(expression)
-    {
-        if path_application.is_some() {
+    if payload_free {
+        if let Some(alias) = &alias
+            && let Some(case) = &case
+        {
+            let name = format!("{}::{}", closed.as_str(syntax), case.as_str(syntax));
+            syntax.expressions.replace_expression(
+                expression,
+                ExpressionNode::StructLiteral(syntax_trees::expression::TableStructLiteral {
+                    zero_omitted_fields: false,
+                    application_type: alias.application,
+                    constructor_name: Identifier::new(name, authored_name.source_span()),
+                    fields: HandleSpan::empty(),
+                }),
+            );
             return;
         }
-        if instance.is_some()
+        if let ExpressionNode::Name { members: path, .. } =
+            syntax.expressions.expression(expression)
+            && instance.is_some()
             && let Some(case) = case
-            && let Some(carrier_span) = constructor_carrier_span(syntax, path.to_owned())
+            && let Some(carrier_span) = constructor_carrier_span(syntax, *path)
         {
             let path = closed_sum_path(syntax, closed, carrier_span, case);
             syntax.expressions.replace_expression(
@@ -324,68 +306,88 @@ pub(in crate::declarations::generic_data) fn relabel_data_literal_for_expected_t
         }
         return;
     }
-    let ExpressionNode::StructLiteral(mut literal) =
-        syntax.expressions.expression(expression).clone()
-    else {
-        return;
-    };
-    if let Some(alias) = &alias {
-        literal.application_type = alias.application;
-    }
-    let case_name = case.as_ref().map(|case| case.as_str(syntax).to_owned());
+    let (zero_omitted_fields, original_application_type, literal_fields) =
+        match syntax.expressions.expression(expression) {
+            ExpressionNode::StructLiteral(literal) => (
+                literal.zero_omitted_fields,
+                literal.application_type,
+                literal.fields,
+            ),
+            _ => return,
+        };
     if instance.is_some() {
-        let name = case_name.as_ref().map_or_else(
+        let application_type = alias
+            .as_ref()
+            .map_or(original_application_type, |alias| alias.application);
+        let name = case.as_ref().map_or_else(
             || closed.as_str(syntax).to_owned(),
-            |case| format!("{closed}::{case}", closed = closed.as_str(syntax)),
+            |case| {
+                format!(
+                    "{closed}::{case}",
+                    closed = closed.as_str(syntax),
+                    case = case.as_str(syntax)
+                )
+            },
         );
-        literal.constructor_name = Identifier::new(name, authored_name.source_span());
-        syntax
-            .expressions
-            .replace_expression(expression, ExpressionNode::StructLiteral(literal.clone()));
+        syntax.expressions.replace_expression(
+            expression,
+            ExpressionNode::StructLiteral(syntax_trees::expression::TableStructLiteral {
+                zero_omitted_fields,
+                application_type,
+                constructor_name: Identifier::new(name, authored_name.source_span()),
+                fields: literal_fields,
+            }),
+        );
     }
 
-    let mut declared_fields = syntax_items(syntax)
-        .data_members(definition.members)
-        .iter()
-        .filter_map(|member| match member {
-            DataMember::Field(field) => {
-                Some((field.name.as_str(syntax).to_owned(), field.type_reference))
-            }
-            DataMember::Variant(_) | DataMember::Retired(_) => None,
-        })
-        .collect::<Vec<_>>();
-    if let Some(case_name) = case_name.as_ref()
-        && let Some(variant) = syntax_items(syntax)
-            .data_members(definition.members)
+    if literal_fields.is_empty() {
+        return;
+    }
+    let variant_payload = case.as_ref().and_then(|case| {
+        let case_str = case.as_str(syntax);
+        syntax_items(syntax)
+            .data_members(definition_members)
             .iter()
             .find_map(|member| match member {
-                DataMember::Variant(variant)
-                    if variant.name.as_str(syntax) == case_name.as_str() =>
-                {
-                    Some(variant)
+                DataMember::Variant(variant) if variant.name.as_str(syntax) == case_str => {
+                    Some(variant.payload)
                 }
                 _ => None,
             })
-    {
-        declared_fields.extend(
-            syntax_items(syntax)
-                .data_payload_fields(variant.payload)
+    });
+    for offset in 0..literal_fields.len() {
+        let (field_type, field_value) = {
+            let field = &syntax.expressions.struct_fields(literal_fields)[offset];
+            let field_name = field.name.as_str(syntax);
+            let field_type = syntax_items(syntax)
+                .data_members(definition_members)
                 .iter()
-                .map(|field| (field.name.as_str(syntax).to_owned(), field.type_reference)),
-        );
-    }
-    let authored = syntax.expressions.struct_fields(literal.fields).to_vec();
-    for field in authored {
-        let Some((_, field_type)) = declared_fields
-            .iter()
-            .find(|(name, _)| name == field.name.as_str(syntax))
-        else {
+                .find_map(|member| match member {
+                    DataMember::Field(declared) if declared.name.as_str(syntax) == field_name => {
+                        Some(declared.type_reference)
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    variant_payload.and_then(|payload| {
+                        syntax_items(syntax)
+                            .data_payload_fields(payload)
+                            .iter()
+                            .find_map(|declared| {
+                                (declared.name.as_str(syntax) == field_name)
+                                    .then_some(declared.type_reference)
+                            })
+                    })
+                });
+            (field_type, field.value)
+        };
+        let Some(field_type) = field_type else {
             continue;
         };
         relabel_data_literal_for_expected_type(
             syntax,
-            field.value,
-            *field_type,
+            field_value,
+            field_type,
             instances,
             selection,
             frontier,

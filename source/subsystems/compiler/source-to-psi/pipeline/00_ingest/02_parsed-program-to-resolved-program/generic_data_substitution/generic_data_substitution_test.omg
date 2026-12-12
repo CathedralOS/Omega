@@ -1,6 +1,7 @@
+use const_fact_and_initializer_fold.omg as gdc;
+use constructor_and_pattern_uses.omg as gdu;
 use generic_data_substitution.omg as gds;
 use synthesis_and_arguments.omg as gdsa;
-use const_fact_and_initializer_fold.omg as gdc;
 
 public trait GenericDataSubstitutionTests {
     machine run()
@@ -929,4 +930,67 @@ public machine test_const_fact_and_domain_alias_evaluation()
             _ -> false
         }
     );
+}
+
+public machine test_constructor_relabel_action_classification()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_OTHER, false, false, false, true, false, false, 2u32) == |gdu|::RELABEL_SKIP);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_BLOCK, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_DESCEND_BLOCK_TAIL);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_MATCH, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_DESCEND_MATCH_ARMS);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_ARRAY_LITERAL, false, false, true, false, false, false, 0u32) == |gdu|::RELABEL_DESCEND_ARRAY_ELEMENTS);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_ARRAY_LITERAL, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_SKIP);
+
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_NAME, false, true, false, true, true, true, 0u32) == |gdu|::RELABEL_SKIP);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_NAME, false, false, false, true, true, true, 0u32) == |gdu|::RELABEL_NAME_TO_STRUCT_ALIAS);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_NAME, false, false, false, true, false, true, 0u32) == |gdu|::RELABEL_NAME_TO_CLOSED_SUM);
+
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_STRUCT_LITERAL, false, false, false, true, false, false, 0u32) == |gdu|::RELABEL_STRUCT_HEADER_ONLY);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_STRUCT_LITERAL, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_SKIP);
+    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_STRUCT_LITERAL, false, false, false, false, false, false, 3u32) == |gdu|::RELABEL_STRUCT_AND_FIELDS);
+}
+
+public machine test_membership_subject_type_peeling_and_cycle_guard()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let nodes: [|gdu|::TypeWrapNode; 4] = [
+        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_REFERENCE, inner: 1u32 },
+        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_CONSTRAINED, inner: 2u32 },
+        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_OTHER, inner: 0u32 },
+        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_REFERENCE, inner: 3u32 }
+    ];
+
+    let peeled: |gdu|::PeelTypeOutcome = |gdu|::peel_membership_subject_type(@nodes[..], 0u32);
+    assert_true(peeled.valid && peeled.resolved == 2u32);
+
+    let cyclic: |gdu|::PeelTypeOutcome = |gdu|::peel_membership_subject_type(@nodes[..], 3u32);
+    assert_true(!cyclic.valid);
+}
+
+public machine test_pattern_destructure_fast_path_and_expected_source()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let scalar_arms: [u8; 3] = [
+        |gdu|::MATCH_PATTERN_OTHER,
+        |gdu|::MATCH_PATTERN_OTHER,
+        |gdu|::MATCH_PATTERN_OTHER
+    ];
+    let mixed_arms: [u8; 3] = [
+        |gdu|::MATCH_PATTERN_OTHER,
+        |gdu|::MATCH_PATTERN_DESTRUCTURE,
+        |gdu|::MATCH_PATTERN_OTHER
+    ];
+    assert_true(!|gdu|::match_needs_destructure_relabel(@scalar_arms[..]));
+    assert_true(|gdu|::match_needs_destructure_relabel(@mixed_arms[..]));
+
+    assert_true(|gdu|::select_pattern_expected_type_source(false, true, true, true) == |gdu|::EXPECTED_SOURCE_NONE);
+    assert_true(|gdu|::select_pattern_expected_type_source(true, true, true, true) == |gdu|::EXPECTED_SOURCE_PATTERN_APP);
+    assert_true(|gdu|::select_pattern_expected_type_source(false, false, false, true) == |gdu|::EXPECTED_SOURCE_SUBJECT);
+    assert_true(|gdu|::select_pattern_expected_type_source(false, false, false, false) == |gdu|::EXPECTED_SOURCE_NONE);
+
+    assert_true(!|gdu|::transition_pattern_needs_writeback(7u32, 7u32));
+    assert_true(|gdu|::transition_pattern_needs_writeback(0u32, 7u32));
 }

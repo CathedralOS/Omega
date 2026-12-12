@@ -25,39 +25,42 @@ pub(in crate::declarations::generic_data) fn relabel_closed_sum_memberships_from
     selection: Option<&declaration_selection::ConstantSelection>,
     declarations: &[ItemHandle],
 ) {
+    let mut active = Vec::new();
     for (state, local_types, statements) in concrete_state_local_types(syntax, declarations) {
         for (position, statement) in statements.iter().enumerate() {
-            let frontier = super::ConstructorFrontier {
-                parameters: state.parameters,
-                prior_statements: &statements[..position],
-            };
             let transition = match syntax.statements.statement(*statement) {
                 syntax_trees::statement::StatementNode::Transition(transition) => Some(*transition),
                 _ => None,
             };
-            if let Some(transition) = transition {
-                let patterns = syntax
-                    .statements
-                    .transition_patterns(transition.patterns)
-                    .to_vec();
-                for (ordinal, mut retained) in patterns.into_iter().enumerate() {
+            if let Some(transition) = transition
+                && !transition.patterns.is_empty()
+            {
+                let frontier = super::ConstructorFrontier {
+                    parameters: state.parameters,
+                    prior_statements: &statements[..position],
+                };
+                for ordinal in 0..transition.patterns.len() {
+                    let mut retained =
+                        syntax.statements.transition_patterns(transition.patterns)[ordinal];
                     if !retained.is_structural
                         && let ExpressionNode::Name {
                             members: path,
                             application: path_application,
                         } = syntax.expressions.expression(retained.pattern.head)
                         && path_application.is_none()
-                        && frontier.captures(syntax, path.to_owned())
+                        && frontier.captures(syntax, *path)
                     {
                         continue;
                     }
+                    active.clear();
                     let expected = subject_annotation(
                         syntax,
                         retained.subject,
                         &local_types,
                         &statements,
-                        &mut Vec::new(),
+                        &mut active,
                     );
+                    let authored_application = retained.pattern.application_type;
                     relabel_pattern(
                         syntax,
                         instances,
@@ -65,16 +68,20 @@ pub(in crate::declarations::generic_data) fn relabel_closed_sum_memberships_from
                         expected,
                         &mut retained.pattern,
                     );
-                    *syntax
-                        .statements
-                        .transition_pattern_mut(transition.patterns.handle_at(ordinal as u32)) =
-                        retained;
+                    if retained.pattern.application_type != authored_application {
+                        *syntax.statements.transition_pattern_mut(
+                            transition.patterns.handle_at(ordinal as u32),
+                        ) = retained;
+                    }
                 }
             }
         }
         let mut reachable = crate::tables::HandleSet::new();
         for statement in &statements {
             collect_statement_expression_handles(syntax, *statement, &mut reachable);
+        }
+        if reachable.is_empty() {
+            continue;
         }
         let mut reachable = reachable.into_iter().collect::<Vec<_>>();
         if reachable.len() > 1
@@ -83,54 +90,85 @@ pub(in crate::declarations::generic_data) fn relabel_closed_sum_memberships_from
             reachable.sort_unstable_by_key(|handle| (handle.generation(), handle.arena_index()));
         }
         for expression in reachable.iter().copied() {
-            if let ExpressionNode::Match(dispatch) =
-                syntax.expressions.expression(expression).clone()
-            {
-                let expected = syntax
+            let ExpressionNode::Match(dispatch) = *syntax.expressions.expression(expression) else {
+                continue;
+            };
+            let has_destructure = syntax
+                .expressions
+                .match_arms(dispatch.arms)
+                .iter()
+                .any(|arm| {
+                    syntax
+                        .expressions
+                        .match_patterns(arm.patterns)
+                        .iter()
+                        .any(|pattern| {
+                            matches!(
+                                pattern,
+                                syntax_trees::expression::MatchPattern::Destructure(_)
+                            )
+                        })
+                });
+            if !has_destructure {
+                continue;
+            }
+            let expected = syntax
+                .expressions
+                .match_captures(dispatch)
+                .iter()
+                .map(|&capture| {
+                    active.clear();
+                    subject_annotation(
+                        syntax,
+                        syntax.expressions.match_subject(capture).subject,
+                        &local_types,
+                        &statements,
+                        &mut active,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut arms = syntax.expressions.match_arms(dispatch.arms).to_vec();
+            let mut changed_application = false;
+            for arm in &mut arms {
+                let arm_has_destructure = syntax
                     .expressions
-                    .match_captures(dispatch)
+                    .match_patterns(arm.patterns)
                     .iter()
-                    .map(|&capture| {
-                        subject_annotation(
-                            syntax,
-                            syntax.expressions.match_subject(capture).subject,
-                            &local_types,
-                            &statements,
-                            &mut Vec::new(),
+                    .any(|pattern| {
+                        matches!(
+                            pattern,
+                            syntax_trees::expression::MatchPattern::Destructure(_)
                         )
-                    })
-                    .collect::<Vec<_>>();
-                let mut arms = syntax.expressions.match_arms(dispatch.arms).to_vec();
-                let mut changed_application = false;
-                for arm in &mut arms {
-                    let mut patterns = syntax.expressions.match_patterns(arm.patterns).to_vec();
-                    let mut changed = false;
-                    for (component, &expected) in patterns.iter_mut().zip(&expected) {
-                        if let syntax_trees::expression::MatchPattern::Destructure(pattern) =
-                            component
-                        {
-                            let authored = pattern.application_type;
-                            relabel_pattern(syntax, instances, selection, expected, pattern);
-                            changed |= authored != pattern.application_type;
-                        }
-                    }
-                    if changed {
-                        arm.patterns = syntax.expressions.insert_match_patterns(patterns);
-                        changed_application = true;
-                    }
-                }
-                if !changed_application {
+                    });
+                if !arm_has_destructure {
                     continue;
                 }
-                let arms = syntax.expressions.insert_match_arms(arms);
-                syntax.expressions.replace_expression(
-                    expression,
-                    ExpressionNode::Match(syntax_trees::expression::TableMatchExpression {
-                        arms,
-                        ..dispatch
-                    }),
-                );
+                let mut patterns = syntax.expressions.match_patterns(arm.patterns).to_vec();
+                let mut changed = false;
+                for (component, &expected) in patterns.iter_mut().zip(&expected) {
+                    if let syntax_trees::expression::MatchPattern::Destructure(pattern) = component
+                    {
+                        let authored = pattern.application_type;
+                        relabel_pattern(syntax, instances, selection, expected, pattern);
+                        changed |= authored != pattern.application_type;
+                    }
+                }
+                if changed {
+                    arm.patterns = syntax.expressions.insert_match_patterns(patterns);
+                    changed_application = true;
+                }
             }
+            if !changed_application {
+                continue;
+            }
+            let arms = syntax.expressions.insert_match_arms(arms);
+            syntax.expressions.replace_expression(
+                expression,
+                ExpressionNode::Match(syntax_trees::expression::TableMatchExpression {
+                    arms,
+                    ..dispatch
+                }),
+            );
         }
         let replacements = reachable
             .into_iter()
@@ -261,28 +299,35 @@ fn subject_annotation(
             members: path,
             application: path_application,
         } if path_application.is_none() => {
-            let [name] = syntax.expressions.identifier_path_members(path.to_owned()) else {
-                return None;
-            };
-            if let Some(reference) = types
-                .get(name.as_str(syntax))
-                .filter(|reference| reference.is_valid())
-            {
-                Some(membership_subject_type(syntax, *reference))
-            } else {
-                statements.iter().find_map(|statement| {
-                    let syntax_trees::statement::StatementNode::LocalData(local) =
-                        syntax.statements.statement(*statement)
-                    else {
-                        return None;
-                    };
-                    (local.role == language_core::LocalBindingRole::DispatchSubject
-                        && local.name.as_str(syntax) == name.as_str(syntax))
-                    .then(|| {
-                        subject_annotation(syntax, local.initial_value, types, statements, active)
+            if let [name] = syntax.expressions.identifier_path_members(*path) {
+                if let Some(reference) = types
+                    .get(name.as_str(syntax))
+                    .filter(|reference| reference.is_valid())
+                {
+                    Some(membership_subject_type(syntax, *reference))
+                } else {
+                    statements.iter().find_map(|statement| {
+                        let syntax_trees::statement::StatementNode::LocalData(local) =
+                            syntax.statements.statement(*statement)
+                        else {
+                            return None;
+                        };
+                        (local.role == language_core::LocalBindingRole::DispatchSubject
+                            && local.name.as_str(syntax) == name.as_str(syntax))
+                        .then(|| {
+                            subject_annotation(
+                                syntax,
+                                local.initial_value,
+                                types,
+                                statements,
+                                active,
+                            )
+                        })
+                        .flatten()
                     })
-                    .flatten()
-                })
+                }
+            } else {
+                None
             }
         }
         ExpressionNode::SavedSubject(saved) => subject_annotation(
