@@ -198,14 +198,15 @@ machine contains_quotient_dfs(
     len: u64,
     stack: WorkStack8,
     seen_mask: u64,
-    fuel: u64
+    rem_unseen: u64
 ) -> bool
     requires len <= nodes.length
     requires len <= 16u64
     requires stack.len <= 8u64
-    terminates by fuel
+    requires rem_unseen <= 16u64
+    terminates by 9u64 * rem_unseen + stack.len
 {
-    transition (stack.len == 0u64 || fuel == 0u64) {
+    transition (stack.len == 0u64) {
         true -> false,
         false -> {
             let id: u64 = stack_at(stack, stack.len - 1u64);
@@ -215,20 +216,38 @@ machine contains_quotient_dfs(
                 false -> {
                     let bit: u64 = 1u64 << (id - 1u64);
                     transition ((seen_mask & bit) != 0u64) {
-                        true -> contains_quotient_dfs(nodes, len, popped, seen_mask, fuel - 1u64),
+                        true -> {
+                            transition (popped.len < stack.len && 9u64 * rem_unseen + popped.len < 9u64 * rem_unseen + stack.len) {
+                                true -> contains_quotient_dfs(nodes, len, popped, seen_mask, rem_unseen),
+                                false -> false
+                            }
+                        },
                         false -> {
-                            let next_seen: u64 = seen_mask | bit;
-                            let node: QuotientTypeNode = nodes[id - 1u64];
-                            transition (!node.exists || node.has_quotient_carrier || node.shape_kind == 1u64) {
-                                true -> true,
+                            transition (rem_unseen == 0u64) {
+                                true -> false,
                                 false -> {
-                                    transition (node.shape_kind == 2u64) {
-                                        true -> {
-                                            let s1: WorkStack8 = push_child_if_nonzero(popped, node.child0);
-                                            let s2: WorkStack8 = push_child_if_nonzero(s1, node.child1);
-                                            contains_quotient_dfs(nodes, len, s2, next_seen, fuel - 1u64)
-                                        },
-                                        false -> contains_quotient_dfs(nodes, len, popped, next_seen, fuel - 1u64)
+                                    let next_seen: u64 = seen_mask | bit;
+                                    let node: QuotientTypeNode = nodes[id - 1u64];
+                                    transition (!node.exists || node.has_quotient_carrier || node.shape_kind == 1u64) {
+                                        true -> true,
+                                        false -> {
+                                            transition (node.shape_kind == 2u64) {
+                                                true -> {
+                                                    let s1: WorkStack8 = push_child_if_nonzero(popped, node.child0);
+                                                    let s2: WorkStack8 = push_child_if_nonzero(s1, node.child1);
+                                                    transition (s2.len <= 8u64 && 9u64 * (rem_unseen - 1u64) + s2.len < 9u64 * rem_unseen + stack.len) {
+                                                        true -> contains_quotient_dfs(nodes, len, s2, next_seen, rem_unseen - 1u64),
+                                                        false -> false
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (popped.len <= 8u64 && 9u64 * (rem_unseen - 1u64) + popped.len < 9u64 * rem_unseen + stack.len) {
+                                                        true -> contains_quotient_dfs(nodes, len, popped, next_seen, rem_unseen - 1u64),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -259,7 +278,7 @@ public machine contains_quotient_storage(
         s6: 0u64,
         s7: 0u64
     };
-    contains_quotient_dfs(nodes, len, init, 0u64, 32u64)
+    contains_quotient_dfs(nodes, len, init, 0u64, len)
 }
 
 // --- representations.rs ---

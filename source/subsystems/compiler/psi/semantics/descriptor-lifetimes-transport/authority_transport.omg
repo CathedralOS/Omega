@@ -278,20 +278,43 @@ machine expand_preds_once(
     }
 }
 
+machine popcount_mask4(
+    mask: u64,
+    bit: u64,
+    acc: u64
+) -> u64
+    requires bit <= 64u64 && acc <= bit
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    transition (bit >= 64u64) {
+        true -> acc,
+        false -> {
+            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            popcount_mask4(mask, bit + 1u64, acc + inc)
+        }
+    }
+}
+
 machine backward_liveness_fixpoint(
     g: PredGraph4,
     live: u64,
-    fuel: u64
+    prev_bits: u64
 ) -> u64
-    terminates by fuel
+    requires prev_bits <= 64u64
+    terminates by 64u64 - prev_bits
 {
-    transition (fuel == 0u64) {
+    let expanded: u64 = live | expand_preds_once(g, live, 0u64, 0u64);
+    transition (expanded == live) {
         true -> live,
         false -> {
-            let expanded: u64 = live | expand_preds_once(g, live, 0u64, 0u64);
-            transition (expanded == live) {
-                true -> live,
-                false -> backward_liveness_fixpoint(g, expanded, fuel - 1u64)
+            let next_bits: u64 = popcount_mask4(expanded, 0u64, 0u64);
+            transition (next_bits > prev_bits && 64u64 - next_bits < 64u64 - prev_bits) {
+                true -> backward_liveness_fixpoint(g, expanded, next_bits),
+                false -> expanded
             }
         }
     }
@@ -301,5 +324,6 @@ public machine backward_mark_live(
     g: PredGraph4,
     observed_mask: u64
 ) -> u64 {
-    backward_liveness_fixpoint(g, observed_mask, 4u64)
+    let init_bits: u64 = popcount_mask4(observed_mask, 0u64, 0u64);
+    backward_liveness_fixpoint(g, observed_mask, init_bits)
 }
