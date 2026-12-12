@@ -921,3 +921,32 @@ public machine probe_application_key_index(
         }
     }
 }
+
+// Mirrors `application.rs::machine_has_callable_parameters`:
+// checks inline type-parameter and conformance-bound counts without allocating a parameter list.
+public machine machine_has_callable_parameters(
+    type_parameter_count: u64,
+    conformance_bound_count: u64
+) -> bool {
+    type_parameter_count > 0u64 || conformance_bound_count > 0u64
+}
+
+// Mirrors the reordered guard in `application.rs::serve`:
+// only probes `executable_application_template` when the machine exists and has no own callable parameters.
+public machine should_probe_executable_application_template(
+    has_machine: bool,
+    type_parameter_count: u64,
+    conformance_bound_count: u64
+) -> bool {
+    has_machine && !machine_has_callable_parameters(type_parameter_count, conformance_bound_count)
+}
+
+// Mirrors cheap-first open-application deferral in `application.rs::specialize_application_with_mode`:
+// checks `open_callback` and `any_operand_open` before probing enclosing generic conformances.
+public machine should_defer_open_application(
+    open_callback: bool,
+    any_operand_open: bool,
+    enclosing_conformance_generic: bool
+) -> bool {
+    open_callback || any_operand_open || enclosing_conformance_generic
+}

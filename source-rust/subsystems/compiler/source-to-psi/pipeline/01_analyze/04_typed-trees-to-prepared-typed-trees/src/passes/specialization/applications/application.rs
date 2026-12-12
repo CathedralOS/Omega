@@ -17,6 +17,11 @@ use super::requirements::{apply_requirement, bind_callable_parameter, bind_requi
 use super::sites::{Applied, Site, entered_machine};
 use super::{GeneratedMachines, symbol_order};
 
+#[inline]
+fn machine_has_callable_parameters(machine: &crate::source_state::machine::Machine) -> bool {
+    !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty()
+}
+
 pub(super) fn specializes_sealed_header(program: &TypedTrees, declaration: SymbolHandle) -> bool {
     program
         .sealed_callable(declaration)
@@ -178,11 +183,11 @@ pub(super) fn serve(
         return Ok(());
     };
     let machine = program.machine_by_symbol(callee);
-    if program
-        .executable_application_template(callee)
-        .map_err(Stop::Defect)?
-        .is_some()
-        && machine.is_some_and(|machine| program.machine_callable_parameters(machine).is_empty())
+    if machine.is_some_and(|machine| !machine_has_callable_parameters(machine))
+        && program
+            .executable_application_template(callee)
+            .map_err(Stop::Defect)?
+            .is_some()
     {
         let arguments = program
             .expression_table
@@ -205,12 +210,12 @@ pub(super) fn serve(
         index.mark_closed_requirements_dirty();
         return result;
     };
+    if !machine_has_callable_parameters(machine) {
+        return Ok(());
+    }
     // Its type and value parameters, then each implementation parameter
     // its bounds declare: the order a call's static arguments are given in.
     let parameters = program.machine_callable_parameters(machine);
-    if parameters.is_empty() {
-        return Ok(());
-    }
     // A declaration query reads its actual type or callable operand; it
     // does not execute this generic declaration's placeholder body. Check
     // that ownership only for requests that would otherwise specialize.
@@ -397,9 +402,7 @@ pub(super) fn specialize_application_with_mode(
                 if *supplying_is_generic.get_or_insert_with(|| {
                     program
                         .machine_by_symbol(supplying_owner)
-                        .is_some_and(|machine| {
-                            !program.machine_callable_parameters(machine).is_empty()
-                        })
+                        .is_some_and(machine_has_callable_parameters)
                 }) && !crate::source_state::domain::static_argument_is_closed(
                     program, argument,
                 ) =>
@@ -497,10 +500,12 @@ pub(super) fn specialize_application_with_mode(
     // from that one, where the parameter is replaced.
     // A helper can mention a map binder in its body or signature even
     // when its own arguments are all concrete. Close it in the selected tree.
-    let open_map = program
-        .enclosing_source_conformance(callee)
-        .is_some_and(|map| !map.type_parameters.is_empty());
-    if open_map || open_callback || operands.iter().any(|operand| operand.is_open(program)) {
+    if open_callback
+        || operands.iter().any(|operand| operand.is_open(program))
+        || program
+            .enclosing_source_conformance(callee)
+            .is_some_and(|map| !map.type_parameters.is_empty())
+    {
         return Ok(None);
     }
     program
@@ -510,9 +515,13 @@ pub(super) fn specialize_application_with_mode(
         .expression_table
         .static_machine_application(application)
         .registration_operation;
-    let requirement = program
-        .closed_requirement_application(registration)
-        .map(|closed| closed.signature.symbol);
+    let requirement = if registration.is_valid() {
+        program
+            .closed_requirement_application(registration)
+            .map(|closed| closed.signature.symbol)
+    } else {
+        None
+    };
     let entry = generated.get_or_generate_operands(callee, requirement, &operands, || {
         generate(program, callee, application, &operands)
     })?;
@@ -636,8 +645,7 @@ pub(super) fn close_machine_argument_with_owner(
     let machine = program.machine_by_symbol(callee).ok_or(unserved(
         "a static callback application has no body-bearing declaration",
     ))?;
-    let parameters = program.machine_callable_parameters(machine);
-    if parameters.is_empty() && selected.arguments.is_empty() {
+    if !machine_has_callable_parameters(machine) && selected.arguments.is_empty() {
         if program
             .executable_application_template(callee)
             .map_err(Stop::Defect)?
@@ -652,6 +660,7 @@ pub(super) fn close_machine_argument_with_owner(
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
         return Ok(true);
     }
+    let parameters = program.machine_callable_parameters(machine);
     let mut arguments = if parameters.len() != selected.arguments.len() {
         remaining_arguments(program, callee, &selected.arguments)?
     } else {
