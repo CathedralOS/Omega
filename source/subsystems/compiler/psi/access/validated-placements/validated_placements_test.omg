@@ -590,6 +590,18 @@ machine test_access_plan_normalization_and_placement_admission()
         && v_bad_zero.status == |vp|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY && |pl|::validate_placement_snapshot_cardinality(snap_ok) == |pl|::PLAN_OK
         && |pl|::validate_placement_snapshot_cardinality(snap_bad) == |pl|::PLAN_ERR_SNAPSHOT_CARDINALITY);
 
+    // Sparse endpoint/interior/out-of-range governed field lookups (handles 10, 20, 30).
+    let readers_tail: [|pl|::CallerRuleRow; 2] = [
+        |pl|::CallerRuleRow { region: 20u32, callers_start: 0u64, callers_len: 1u64 },
+        |pl|::CallerRuleRow { region: 30u32, callers_start: 1u64, callers_len: 1u64 }
+    ];
+    let readers_low: [|pl|::CallerRuleRow; 1] = [|pl|::CallerRuleRow { region: 5u32, callers_start: 0u64, callers_len: 1u64 }];
+    let readers_gap: [|pl|::CallerRuleRow; 1] = [|pl|::CallerRuleRow { region: 15u32, callers_start: 0u64, callers_len: 1u64 }];
+    require_true(|pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_tail[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_OK
+        && |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_low[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_ERR_MISSING_REGION
+        && |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_gap[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_ERR_MISSING_REGION
+        && |pl|::validate_access_plan_rules(plan_ok, @fields[0u64..0u64], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_ERR_MISSING_REGION);
+
     // Dense contiguous governed field lookup fast path (handles 2, 3, 4).
     let dense_fields: [|pl|::GovernedFieldRef; 3] = [
         |pl|::GovernedFieldRef { handle: 2u32, erased: false },

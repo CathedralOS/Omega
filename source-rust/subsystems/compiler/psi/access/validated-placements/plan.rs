@@ -141,17 +141,29 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
         )],
         region: schema_reflection::SchemaNodeHandle,
     ) -> Option<usize> {
-        if let Some(&(first, _)) = fields.first()
-            && let Some(slot) = region.index().checked_sub(first.index())
+        let &(first, _) = fields.first()?;
+        if region <= first {
+            return (region == first).then_some(0);
+        }
+        if let Some(slot) = region.index().checked_sub(first.index())
             && fields
                 .get(slot)
                 .is_some_and(|&(handle, _)| handle == region)
         {
             return Some(slot);
         }
-        fields
+        let last_index = fields.len() - 1;
+        let last = fields[last_index].0;
+        if region >= last {
+            return (region == last).then_some(last_index);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        fields[1..last_index]
             .binary_search_by_key(&region, |(handle, _)| *handle)
             .ok()
+            .map(|offset| 1 + offset)
     }
 
     let fields = plan
