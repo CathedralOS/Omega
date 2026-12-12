@@ -340,11 +340,16 @@ impl TerminalExecution<'_> {
         let (fields, namespace) =
             self.active_field_declarations(parent.structural_type, &parent_place, selected_case)?;
         let field_declaration = live_field_by_id(fields, field).ok_or(malformed())?;
+        let carrier = field_declaration
+            .field_type
+            .byte_sequence_carrier()
+            .ok_or(malformed())?;
         if claimed {
             // Release checks the stored descriptor, without accessing the
             // referent. Prove every live claim starts in a different field
             // of the same inline record. A whole or unknown claim overlaps.
-            if parameter_root
+            if !carrier.is_shared_readable_view()
+                || parameter_root
                 || !matches!(
                     self.structural_declaration(parent.structural_type)?.shape,
                     StructuralTypeShape::Record {
@@ -363,10 +368,6 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
         }
-        let carrier = field_declaration
-            .field_type
-            .byte_sequence_carrier()
-            .ok_or(malformed())?;
         Ok((
             StructuralByteSequenceRuntimeField {
                 parent: parent_place,

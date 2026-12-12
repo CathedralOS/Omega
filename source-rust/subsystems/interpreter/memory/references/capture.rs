@@ -1557,6 +1557,34 @@ impl TerminalExecution<'_> {
         {
             self.validate_access_backing(ram)?;
         }
+        // A linear record need not carry an affine discard for a
+        // copyable shared view. Its concrete field row witnesses a live
+        // descriptor in the owned result. The release lookup proved
+        // that every remaining claim belongs to an inline sibling.
+        let owned_shared_field = released_cell.is_some()
+            && matches!(path, [StructuralPathSegment::Field(_)])
+            && declaration.shape.is_shared_readable_byte_view()
+            && !declaration.owns_linear_claim
+            && terminal_semantics::is_copyable_carrier(
+                self.structural_types(),
+                carrier.structural_type,
+            )
+            && self.live_claims.values().any(|claim| {
+                claim.place == Some(source)
+                    && claim.multiplicity == Some(StructuralMultiplicity::Linear)
+            })
+            && self
+                .program
+                .machine(self.current_machine)?
+                .producing_operation(source)
+                .is_some_and(|(producer, ty)| {
+                    ty == owner.structural_type
+                        && producer.result.structural().is_some_and(|result| {
+                            result.place == source
+                                && result.structural_type == ty
+                                && result.multiplicity == StructuralMultiplicity::Linear
+                        })
+                });
         let mut frontier = self.live_affine_frontier.clone();
         // A copied descriptor can end its own loan without an affine claim.
         // Only its checked owner can authorize that unrestricted release.
@@ -1566,11 +1594,13 @@ impl TerminalExecution<'_> {
             &self.array_initialization.cases(&self.structural_cases),
             &mut frontier,
             &argument,
-        )? && !Self::owns_unrestricted_carrier(
-            self.program.machine(self.current_machine)?,
-            source,
-            owner.structural_type,
-        ) {
+        )? && !owned_shared_field
+            && !Self::owns_unrestricted_carrier(
+                self.program.machine(self.current_machine)?,
+                source,
+                owner.structural_type,
+            )
+        {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }
         // Dispose the exact descriptor home, while retaining the backing

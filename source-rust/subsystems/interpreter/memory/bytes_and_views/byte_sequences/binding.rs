@@ -746,7 +746,14 @@ impl TerminalExecution<'_> {
             .byte_descriptor_source(argument, selected, true)?
             .ok_or(malformed())?
         {
-            ByteDescriptorSource::Field(_, cell) => Ok(Some(cell)),
+            ByteDescriptorSource::Field(binding, cell) => {
+                if binding.access() != StructuralAccess::SharedBorrow
+                    && crate::engine::custody::place_is_claimed(&self.live_claims, argument.place)
+                {
+                    return Err(malformed());
+                }
+                Ok(Some(cell))
+            }
             ByteDescriptorSource::Stored(_) | ByteDescriptorSource::CapturedReferent(_) => Ok(None),
         }
     }
