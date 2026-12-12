@@ -5332,12 +5332,10 @@ machine lower_pratt_match(
                 && |lcor|::tok_kind(ts, nc_i + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, nc_i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, nc_i + 4) == |lex|::TOK_IDENT
                 && |lcor|::tok_kind(ts, nc_i + 5) == |lex|::TOK_LPAREN;
             let is_c: bool = blk_ci < 4094 && |lcor|::tok_kind(ts, blk_ci) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, blk_ci + 1) == |lex|::TOK_LPAREN;
-            let is_qc: bool = blk_ci < 4087 && |lcor|::tok_kind(ts, blk_ci) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, blk_ci + 1) == |lex|::TOK_IDENT
-                && |lcor|::tok_kind(ts, blk_ci + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, blk_ci + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(
-                ts,
-                blk_ci + 4
-            ) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, blk_ci + 5) == |lex|::TOK_LPAREN || (|lcor|::tok_kind(ts, blk_ci + 5) == |lex|::TOK_COLON2
-                && |lcor|::tok_kind(ts, blk_ci + 6) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, blk_ci + 7) == |lex|::TOK_LPAREN));
+            // The qualified dispatcher resolves both calls and sum constructors.
+            // Match arms can construct a named payload or a payload-free case.
+            let is_qc: bool = blk_ci < 4087 && |ldin|::is_qual_ident_prefix(ts, blk_ci) && (|lcor|::tok_kind(ts, blk_ci + 5) == |lex|::TOK_LPAREN
+                || (|lcor|::tok_kind(ts, blk_ci + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, blk_ci + 6) == |lex|::TOK_IDENT));
             let is_m: bool = !is_blk_ack && cur < 4090 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_MATCH;
             let raw: |lcor|::ExprResult = match is_nc || is_nqc {
                 true -> {
