@@ -262,7 +262,129 @@ public machine find_structural_case(
     requires start <= cases.length
     requires len <= cases.length - start
 {
-    find_case_step(cases, start, start + len, id)
+    let end: u64 = start + len;
+    transition len > 0u64 && start < cases.length {
+        false -> NOT_FOUND,
+        true -> {
+            let first_id: u64 = cases[start].id;
+            transition id >= first_id {
+                false -> find_case_step(cases, start, end, id),
+                true -> {
+                    let delta: u64 = id - first_id;
+                    transition delta < len && delta < cases.length - start {
+                        false -> find_case_step(cases, start, end, id),
+                        true -> {
+                            let slot: u64 = start + delta;
+                            transition slot < cases.length {
+                                false -> find_case_step(cases, start, end, id),
+                                true -> {
+                                    transition cases[slot].id == id {
+                                        false -> find_case_step(cases, start, end, id),
+                                        true -> {
+                                            transition delta == 0u64 {
+                                                true -> slot,
+                                                false -> {
+                                                    transition slot > 0u64 {
+                                                        false -> find_case_step(cases, start, end, id),
+                                                        true -> {
+                                                            let prev: |f|::StructuralCaseDecl = cases[slot - 1u64];
+                                                            transition prev.id < id {
+                                                                true -> slot,
+                                                                false -> find_case_step(cases, start, end, id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine live_field_by_id_step(
+    fields: @[|f|::StructuralFieldDecl],
+    field_index: u64,
+    end: u64,
+    id: u64
+) -> u64
+    requires field_index <= end
+    requires end <= fields.length
+    terminates by end - field_index
+{
+    transition field_index == end {
+        true -> NOT_FOUND,
+        false -> {
+            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
+            transition field_decl.id == id && !field_decl.erased {
+                true -> field_index,
+                false -> live_field_by_id_step(fields, field_index + 1u64, end, id)
+            }
+        }
+    }
+}
+
+// Mirrors `queries.rs::live_field_by_id`: O(1) base-offset probe with linear fallback.
+public machine live_field_by_id(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    id: u64
+) -> u64
+    requires start <= fields.length
+    requires len <= fields.length - start
+{
+    let end: u64 = start + len;
+    transition len > 0u64 && start < fields.length {
+        false -> NOT_FOUND,
+        true -> {
+            let first_id: u64 = fields[start].id;
+            transition id >= first_id {
+                false -> live_field_by_id_step(fields, start, end, id),
+                true -> {
+                    let delta: u64 = id - first_id;
+                    transition delta < len && delta < fields.length - start {
+                        false -> live_field_by_id_step(fields, start, end, id),
+                        true -> {
+                            let slot: u64 = start + delta;
+                            transition slot < fields.length {
+                                false -> live_field_by_id_step(fields, start, end, id),
+                                true -> {
+                                    let candidate: |f|::StructuralFieldDecl = fields[slot];
+                                    transition candidate.id == id && !candidate.erased {
+                                        false -> live_field_by_id_step(fields, start, end, id),
+                                        true -> {
+                                            transition delta == 0u64 {
+                                                true -> slot,
+                                                false -> {
+                                                    transition slot > 0u64 {
+                                                        false -> live_field_by_id_step(fields, start, end, id),
+                                                        true -> {
+                                                            let prev: |f|::StructuralFieldDecl = fields[slot - 1u64];
+                                                            transition prev.id < id {
+                                                                true -> slot,
+                                                                false -> live_field_by_id_step(fields, start, end, id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Fixed-capacity DFS workspace for structural-type containment walks (handles >16 nodes + cycles).
