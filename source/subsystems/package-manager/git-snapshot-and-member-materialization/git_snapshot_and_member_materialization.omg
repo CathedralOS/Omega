@@ -60,7 +60,9 @@ public data GitSnapshotPlan [copy] {
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -185,6 +187,94 @@ machine bsearch_leaf_loop(
     }
 }
 
+machine find_expected_dir(
+    arr: @[u64; 8],
+    count: u64,
+    cursor: u64,
+    target: u64
+) -> u64
+    requires count <= 8u64
+{
+    match cursor < count && arr[cursor] == target {
+        true -> cursor,
+        false ->
+            match count == 0u64 {
+                true -> 8u64,
+                false -> {
+                    let first_val: u64 = arr[0u64];
+                    match first_val == target {
+                        true -> 0u64,
+                        false ->
+                            match first_val > target {
+                                true -> 8u64,
+                                false -> {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> 8u64,
+                                        false -> {
+                                            let last_val: u64 = arr[last_index];
+                                            match last_val == target {
+                                                true -> last_index,
+                                                false ->
+                                                    match last_val < target || last_index <= 1u64 {
+                                                        true -> 8u64,
+                                                        false -> bsearch_u64_loop(arr, 1u64, last_index, target)
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine find_expected_leaf(
+    arr: @[ExpectedLeaf; 8],
+    count: u64,
+    cursor: u64,
+    target: u64
+) -> u64
+    requires count <= 8u64
+{
+    match cursor < count && arr[cursor].path_id == target {
+        true -> cursor,
+        false ->
+            match count == 0u64 {
+                true -> 8u64,
+                false -> {
+                    let first_val: u64 = arr[0u64].path_id;
+                    match first_val == target {
+                        true -> 0u64,
+                        false ->
+                            match first_val > target {
+                                true -> 8u64,
+                                false -> {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> 8u64,
+                                        false -> {
+                                            let last_val: u64 = arr[last_index].path_id;
+                                            match last_val == target {
+                                                true -> last_index,
+                                                false ->
+                                                    match last_val < target || last_index <= 1u64 {
+                                                        true -> 8u64,
+                                                        false -> bsearch_leaf_loop(arr, 1u64, last_index, target)
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine verify_shape_loop(
     expected_dirs: @[u64; 8],
     dir_count: u64,
@@ -193,11 +283,15 @@ machine verify_shape_loop(
     captured: @[CapturedNode; 8],
     cap_count: u64,
     idx: u64,
+    dir_cursor: u64,
+    leaf_cursor: u64,
     seen_dirs_mask: u64,
     seen_leaves_mask: u64,
     matched_dirs: u64,
     matched_leaves: u64
 ) -> ShapeVerifyOutcome
+    requires dir_count <= 8u64
+    requires leaf_count <= 8u64
     requires idx <= cap_count
     terminates by cap_count - idx
 {
@@ -220,7 +314,7 @@ machine verify_shape_loop(
             let node: CapturedNode = captured[idx];
             transition (node.kind == KIND_DIR) {
                 true -> {
-                    let pos: u64 = bsearch_u64_loop(expected_dirs, 0u64, dir_count, node.path_id);
+                    let pos: u64 = find_expected_dir(expected_dirs, dir_count, dir_cursor, node.path_id);
                     transition (pos >= dir_count || pos >= 8u64) {
                         true -> ShapeVerifyOutcome {
                                 status: SHAPE_ERR_UNDECLARED_DIR,
@@ -244,6 +338,8 @@ machine verify_shape_loop(
                                         captured,
                                         cap_count,
                                         idx + 1u64,
+                                        pos + 1u64,
+                                        leaf_cursor,
                                         seen_dirs_mask | bit,
                                         seen_leaves_mask,
                                         (matched_dirs & 255u64) + 1u64,
@@ -254,7 +350,7 @@ machine verify_shape_loop(
                     }
                 },
                 false -> {
-                    let pos: u64 = bsearch_leaf_loop(expected_leaves, 0u64, leaf_count, node.path_id);
+                    let pos: u64 = find_expected_leaf(expected_leaves, leaf_count, leaf_cursor, node.path_id);
                     transition (node.kind == KIND_FILE) {
                         true -> {
                             transition (pos >= leaf_count || pos >= 8u64) {
@@ -290,6 +386,8 @@ machine verify_shape_loop(
                                                         captured,
                                                         cap_count,
                                                         idx + 1u64,
+                                                        dir_cursor,
+                                                        pos + 1u64,
                                                         seen_dirs_mask,
                                                         seen_leaves_mask | bit,
                                                         matched_dirs,
@@ -335,6 +433,8 @@ machine verify_shape_loop(
                                                         captured,
                                                         cap_count,
                                                         idx + 1u64,
+                                                        dir_cursor,
+                                                        pos + 1u64,
                                                         seen_dirs_mask,
                                                         seen_leaves_mask | bit,
                                                         matched_dirs,
@@ -364,7 +464,7 @@ public machine verify_captured_snapshot_shape(
     let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
     let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
     let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
-    verify_shape_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64)
+    verify_shape_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
 }
 
 public machine plan_git_snapshot_resolution(
