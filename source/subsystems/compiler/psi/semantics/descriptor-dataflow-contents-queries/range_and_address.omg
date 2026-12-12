@@ -11,6 +11,107 @@ public data CollapsedPath [copy] {
     case Ready(count: u64);
 }
 
+// The final range selects a window on the backing. Keep earlier ranges.
+public machine view_backing_length(
+    path: @[PathSegment]
+) -> u64
+    ensures result <= path.length
+{
+    transition path.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last: PathSegment = path[path.length - 1u64];
+            match last {
+                PathSegment::FixedRange { start as start, end as end } -> (path.length - 1u64),
+                _ -> path.length
+            }
+        }
+    }
+}
+
+// Path ends are exclusive offsets in one packed path. Position handles are
+// one-based. A zero handle is valid only for a path without a runtime index.
+public data ViewAddressStep [copy] {
+    case Invalid;
+    case Path(end: u64, position: u64);
+    case Window(position: u64);
+    case ErasedWindow;
+}
+
+// Accept only trailing windows on an inline backing. Return the usable
+// prefix of the original segments after validating every capture.
+public machine captured_view_backing(
+    path: @[PathSegment],
+    steps: @[ViewAddressStep],
+    live_positions: @[bool]
+) -> CollapsedPath {
+    scan(path, steps, live_positions, 0u64, 0u64, false)
+
+    machine scan(
+        path: @[PathSegment],
+        steps: @[ViewAddressStep],
+        live_positions: @[bool],
+        index: u64,
+        start: u64,
+        in_window: bool
+    ) -> CollapsedPath
+        requires index <= steps.length && start <= path.length
+        terminates by steps.length - index
+    {
+        transition {
+            index == steps.length && start == path.length -> CollapsedPath::Ready { count: view_backing_length(path) },
+            index == steps.length -> CollapsedPath::Invalid,
+            _ -> {
+                let step: ViewAddressStep = steps[index];
+                match step {
+                    ViewAddressStep::Invalid -> CollapsedPath::Invalid,
+                    ViewAddressStep::Path { end as end, position as position } -> {
+                        transition {
+                            in_window || end < start || end > path.length -> CollapsedPath::Invalid,
+                            position == 0u64 && has_runtime_index(path[start..end], 0u64) -> CollapsedPath::Invalid,
+                            position != 0u64 && !live(live_positions, position) -> CollapsedPath::Invalid,
+                            _ -> scan(path, steps, live_positions, index + 1u64, end, false)
+                        }
+                    },
+                    ViewAddressStep::Window { position as position } -> {
+                        transition live(live_positions, position) {
+                            true -> scan(path, steps, live_positions, index + 1u64, start, true),
+                            false -> CollapsedPath::Invalid
+                        }
+                    },
+                    ViewAddressStep::ErasedWindow -> scan(path, steps, live_positions, index + 1u64, start, true)
+                }
+            }
+        }
+    }
+
+    machine live(
+        positions: @[bool],
+        position: u64
+    ) -> bool {
+        position > 0u64 && position <= positions.length && positions[position - 1u64]
+    }
+
+    machine has_runtime_index(
+        path: @[PathSegment],
+        index: u64
+    ) -> bool
+        requires index <= path.length
+        terminates by path.length - index
+    {
+        transition index == path.length {
+            true -> false,
+            false -> {
+                let segment: PathSegment = path[index];
+                match segment {
+                    PathSegment::RuntimeIndex { selector as selector, obligation as obligation } -> true,
+                    _ -> has_runtime_index(path, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 // Only the returned prefix is usable. Discard the scratch path on failure.
 public machine collapse_fixed_ranges(
     path: @mutable [PathSegment]
@@ -85,8 +186,7 @@ public machine collapse_fixed_ranges(
             true -> {
                 path[written] = path[read];
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }

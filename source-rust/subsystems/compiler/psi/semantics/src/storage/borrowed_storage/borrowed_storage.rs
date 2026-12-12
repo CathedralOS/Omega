@@ -1308,11 +1308,12 @@ impl Projection {
     /// Validate a captured path optionally narrowed by trailing windows on that
     /// inline backing. Trailing `Window` / `ErasedWindow` steps return the path
     /// before those windows; any path or erased element after a window returns
-    /// `None`.
+    /// `None`. Borrow a single path and join distinct captures only after
+    /// validating the complete address.
     pub(crate) fn captured_window_or_storage_address(
         &self,
         mut position_exists: impl FnMut(Position) -> bool,
-    ) -> Option<Vec<StructuralPathSegment>> {
+    ) -> Option<std::borrow::Cow<'_, [StructuralPathSegment]>> {
         if self.indirect
             || self.native_enclosing_storage
             || self.within_region_enclosing_storage
@@ -1321,7 +1322,8 @@ impl Projection {
             return None;
         }
         let steps = self.address.as_ref()?;
-        let mut path = Vec::new();
+        let mut first_path: &[StructuralPathSegment] = &[];
+        let mut segment_count = 0usize;
         let mut in_window = false;
         for step in steps {
             match step {
@@ -1332,7 +1334,10 @@ impl Projection {
                     if at.is_some_and(|at| !position_exists(at)) {
                         return None;
                     }
-                    path.extend_from_slice(segments);
+                    if first_path.is_empty() {
+                        first_path = segments;
+                    }
+                    segment_count = segment_count.checked_add(segments.len())?;
                 }
                 AddressStep::Window { at, .. } => {
                     if !position_exists(*at) {
@@ -1344,7 +1349,16 @@ impl Projection {
                 AddressStep::Path(..) | AddressStep::ErasedElement { .. } => return None,
             }
         }
-        Some(path)
+        if segment_count == first_path.len() {
+            return Some(std::borrow::Cow::Borrowed(first_path));
+        }
+        let mut path = Vec::with_capacity(segment_count);
+        for step in steps {
+            if let AddressStep::Path(segments, _) = step {
+                path.extend_from_slice(segments);
+            }
+        }
+        Some(std::borrow::Cow::Owned(path))
     }
 
     /// A window into an indexed inline field is still backed by that

@@ -83,6 +83,52 @@ machine is_fixed_index(
     }
 }
 
+public machine test_view_backing_prefix()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let path: [|ra|::PathSegment; 4] = [
+        fixed_range(2u64, 8u64),
+        fixed_index(3u64),
+        fixed_range(0u64, 4u64),
+        fixed_range(1u64, 2u64)
+    ];
+    assert_true(|ra|::view_backing_length(@path[..0u64]) == 0u64);
+    assert_true(|ra|::view_backing_length(@path[..1u64]) == 0u64);
+    assert_true(|ra|::view_backing_length(@path[..2u64]) == 2u64);
+    assert_true(|ra|::view_backing_length(@path[..3u64]) == 2u64);
+    assert_true(|ra|::view_backing_length(@path[..]) == 3u64);
+}
+
+public machine test_captured_view_backing()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let path: [|ra|::PathSegment; 3] = [
+        fixed_index(2u64),
+        |ra|::PathSegment::RuntimeIndex { selector: 3u64, obligation: 1u64 },
+        fixed_range(0u64, 8u64)
+    ];
+    let positions: [bool; 3] = [true, true, false];
+    mutable steps: [|ra|::ViewAddressStep; 4] = [
+        |ra|::ViewAddressStep::Path { end: 1u64, position: 0u64 },
+        |ra|::ViewAddressStep::Path { end: 3u64, position: 1u64 },
+        |ra|::ViewAddressStep::Window { position: 2u64 },
+        |ra|::ViewAddressStep::ErasedWindow
+    ];
+    assert_true(collapsed(|ra|::captured_view_backing(@path[..], @steps[..], @positions[..]), 2u64));
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..1u64], @positions[..])));
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..], @positions[..1u64])));
+    steps[3u64] = |ra|::ViewAddressStep::Path { end: 3u64, position: 0u64 };
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..], @positions[..])));
+    steps[2u64] = |ra|::ViewAddressStep::Window { position: 3u64 };
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..3u64], @positions[..])));
+    steps[1u64] = |ra|::ViewAddressStep::Path { end: 3u64, position: 0u64 };
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..2u64], @positions[..])));
+    steps[1u64] = |ra|::ViewAddressStep::Path { end: 4u64, position: 1u64 };
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..2u64], @positions[..])));
+}
+
 public machine test_fixed_range_subslice_collapsing()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
