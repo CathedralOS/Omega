@@ -209,6 +209,36 @@ public machine test_cycles_and_validation_errors()
     require_true(r_case.status == |inh|::INHAB_ERR_INVALID_CASE && r_case.offending_id == 10u64);
 }
 
+public machine test_repeated_fields_exclude_a_case_once()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 4];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 2u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 1u64;
+    types[2].id = 3u64;
+    types[3].id = 4u64;
+    types[3].requires_false = true;
+
+    // Both sums wait for type 3. Only the second sum loses its last case.
+    mutable edges: [|inh|::OwnedFieldEdge; 4];
+    edges[0].is_case = true;
+    edges[0].child_id = 3u64;
+    edges[1] = edges[0];
+    edges[2] = edges[0];
+    edges[2].owner_idx = 1u64;
+    edges[3].owner_idx = 2u64;
+    edges[3].child_id = 4u64;
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 4u64, @edges[..], 4u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 14u64);
+    require_true(case_empty[0] && !case_empty[1] && case_empty[2]);
+}
+
 public machine test_seeded_sum_keeps_its_case_owner()
     satisfies InhabitationTests::run
     crashes? Trap

@@ -339,10 +339,23 @@ impl Link {
     }
 }
 
-#[derive(Debug)]
-struct Case {
-    owner: usize,
-    empty: bool,
+/// One-based position of the type whose remaining case count includes this case.
+/// The first exclusion consumes the handle. Further proofs have no effect.
+#[derive(Clone, Copy, Debug, Default)]
+struct PendingCaseOwner(usize);
+
+impl PendingCaseOwner {
+    fn new(owner: usize) -> Self {
+        Self(owner + 1)
+    }
+
+    fn is_excluded(self) -> bool {
+        self.0 == 0
+    }
+
+    fn take(&mut self) -> Option<usize> {
+        std::mem::take(self).0.checked_sub(1)
+    }
 }
 
 #[derive(Debug)]
@@ -387,7 +400,7 @@ pub struct Inhabitation {
     // The first types.len() - sparse_ids.len() rows have implicit IDs 1..=N.
     sparse_ids: Vec<StructuralTypeId>,
     types: Vec<Type>,
-    cases: Vec<Case>,
+    cases: Vec<PendingCaseOwner>,
     propagation: Propagation,
 }
 
@@ -464,10 +477,8 @@ impl Inhabitation {
         for index in start..total {
             let count = contracts.cases(index).unwrap_or_default();
             let first_case = self.cases.len();
-            self.cases.extend((0..count).map(|_| Case {
-                owner: index,
-                empty: false,
-            }));
+            self.cases
+                .extend(std::iter::repeat_n(PendingCaseOwner::new(index), count));
             self.types.push(Type {
                 empty: false,
                 cases_left: count,
@@ -574,7 +585,7 @@ impl Inhabitation {
         if case >= cases.len() {
             return Status::Unknown;
         }
-        if self.types[index].empty || self.cases[cases.start + case].empty {
+        if self.types[index].empty || self.cases[cases.start + case].is_excluded() {
             Status::ProvedEmpty
         } else {
             Status::Unknown
@@ -698,15 +709,15 @@ impl Inhabitation {
     fn notify(&mut self, dependent: Dependent) {
         match dependent {
             Dependent::Type(owner) => self.exclude(owner),
-            Dependent::Case(index) if !self.cases[index].empty => {
-                self.cases[index].empty = true;
-                let owner = self.cases[index].owner;
+            Dependent::Case(index) => {
+                let Some(owner) = self.cases[index].take() else {
+                    return;
+                };
                 self.types[owner].cases_left -= 1;
                 if self.types[owner].cases_left == 0 {
                     self.exclude(owner);
                 }
             }
-            Dependent::Case(_) => {}
         }
     }
 }
@@ -996,6 +1007,24 @@ mod tests {
             ),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn repeated_fields_exclude_a_case_once() {
+        assert_eq!(size_of::<PendingCaseOwner>(), size_of::<usize>());
+        let declarations = [
+            declaration(1, sum(&[&[3, 3], &[]])),
+            declaration(2, sum(&[&[3]])),
+            declaration(3, record(&[4])),
+            empty(4),
+        ];
+        let query = prepare(&declarations);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 1), Status::Unknown);
+        assert_eq!(query.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.status(id(3)), Status::ProvedEmpty);
     }
 
     #[test]
