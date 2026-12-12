@@ -1,0 +1,33 @@
+public boundary trait Magnitude {
+    machine wide(
+        value: f64
+    ) -> f64
+        reaches none;
+    machine narrow(
+        value: f32
+    ) -> f32
+        reaches none;
+}
+
+machine main()
+    reaches Magnitude
+    crashes? Trap
+{
+    let first: f64 = Magnitude::wide(-10.0);
+    let difference: f64 = first - 12.0;
+    let absolute: f64 = Magnitude::wide(difference);
+    let single: f32 = Magnitude::narrow(-3.0);
+    let product: f32 = single * 2.0;
+    let doubled: f32 = Magnitude::narrow(product);
+    transition absolute == 2.0 && doubled == 6.0 {
+        true -> done(),
+        _ -> failed()
+    }
+    machine done() {
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
