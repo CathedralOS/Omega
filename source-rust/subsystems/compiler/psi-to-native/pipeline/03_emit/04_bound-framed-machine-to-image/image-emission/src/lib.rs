@@ -94,9 +94,9 @@ pub(crate) use object_artifact::stack_demand::{
     ObjectStackError, StackDemand, derive_stack_demand,
 };
 pub use object_artifact::{
-    NativeInstructionSourceRows, ObjectArtifact, ObjectBoundarySettlement, ObjectCodeAttribution,
-    ObjectForeignCall, ObjectFunction, ObjectScalarCallStack, ObjectUnitCallStack,
-    place_foreign_call,
+    BlockMemory, FunctionMemory, NativeInstructionSourceRows, ObjectArtifact,
+    ObjectBoundarySettlement, ObjectCodeAttribution, ObjectForeignCall, ObjectFunction,
+    ObjectScalarCallStack, ObjectUnitCallStack, place_foreign_call,
 };
 pub(crate) use object_artifact::{
     ObjectCompilerPrivateFunction, ObjectPortEffect, ObjectScalarStack, ObjectUnitStack,

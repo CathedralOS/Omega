@@ -7,6 +7,8 @@ boundary/structural replay checks.
 */
 
 mod carriers;
+mod memory;
+pub use memory::{BlockMemory, FunctionMemory};
 #[path = "installed_stack/installed_stack.rs"]
 pub(crate) mod installed_stack;
 pub(crate) mod replay;
