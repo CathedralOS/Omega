@@ -41,6 +41,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_simd.omg as a64s;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_ops.omg as a64o;
 use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_sched.omg as pas;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as pairs;
 
 // --- ABI & Fixup Constants ---
 
@@ -2380,7 +2381,7 @@ machine emit_a64_inst(
         2 -> emit_read(ir, plan, pc, inst, out), // OP_READ
         3 ->
             // Array values hold an address. The scalar zero initializer
-            // has no source address and follows the existing store path.
+            // has no source address and clears the destination's full span.
             match inst.type_id == |psi|::TY_ARRAY && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_VALS && ir.vals[inst.arg0].type_id == |psi|::TY_ARRAY {
                 true -> |a64o|::emit_array_write(prog, ir, plan, pc, inst, out),
                 _ -> emit_store(ir, plan, pc, inst, out)
@@ -3342,6 +3343,78 @@ machine emit_a64_inst(
                 ))
         }
     }
+    // Lowering represents a default aggregate as OP_STORE of an integer
+    // zero. Read that definition directly. An array value, a borrowed
+    // address or an unknown register must never stand in for the sentinel.
+    machine aggregate_zero(
+        body: @|psi|::TerminalMachine,
+        instruction: |psi|::Inst
+    ) -> bool {
+        let place: u64 = instruction.dst;
+        let source: u64 = instruction.arg0;
+        let carrier: u16 = instruction.type_id;
+        let whole: bool = carrier == |psi|::TY_ARRAY || |psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier);
+        transition whole && instruction.imm == 0 && place > 0 && place <= body.place_count && place < |psi|::MAX_PLACES && source > 0 && source <= body.val_count
+                && source < |psi|::MAX_VALS {
+            true -> {
+                let value: |psi|::Val = body.vals[source];
+                let definition: u64 = value.def_inst;
+                transition body.places[place].type_id == carrier && value.kind == |psi|::VAL_CONST_INT && definition > 0 && definition <= body.inst_count
+                        && definition < 1024 {
+                    true -> {
+                        let constant: |psi|::Inst = body.insts[definition];
+                        constant.op == |psi|::OP_CONST_INT && constant.dst == source && constant.imm == 0
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    // Place allocation owns the writable extent including alignment
+    // padding before the previous place. Do not round a packed tail up.
+    machine clear_aggregate(
+        offset: u64,
+        span: u64,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        let ready: bool = span > 0 && span <= 24560 && |enc|::a64_add_reg_off(REG_X16, REG_SP, offset, output);
+        let pair_count: u64 = span >> 4;
+        // The counted loop takes four words including its materialization.
+        let covered: bool = ready && match pair_count > 4 {
+            true -> {
+                let store: |pairs|::OptWord = |pairs|::encode_post_index_pair(false, |pairs|::PCLS_X, 31, 31, REG_X16, 16i64);
+                store.some && |enc|::emit_mov_imm64(output, REG_X17, pair_count) && emit_word(output, store.word) && emit_word(
+                    output,
+                    enc_sub_imm(REG_X17, REG_X17, 1)
+                ) && emit_word(output, enc_cbnz(REG_X17, 524288 - 2))
+            },
+            _ -> clear_pairs(pair_count, 0, output)
+        };
+        let tail: u32 = match pair_count <= 4 {
+            true -> (span & 0x70u64) as u32, // Round the small span down to a whole number of pairs.
+            _ -> 0
+        };
+        covered && ((span & 8) == 0 || emit_word(output, enc_str_uimm(31, REG_X16, tail))) && ((span & 4) == 0 || emit_word(
+            output,
+            |enc|::enc_str_uimm_typed(31, REG_X16, tail | ((span & 8) as u32), |psi|::TY_U32)
+        )) && ((span & 2) == 0 || emit_word(output, |enc|::enc_str_uimm_typed(31, REG_X16, tail | ((span & 12) as u32), |psi|::TY_U16))) && ((span & 1) == 0
+            || emit_word(output, |enc|::enc_str_uimm_typed(31, REG_X16, tail | ((span & 14) as u32), |psi|::TY_U8)))
+    }
+    machine clear_pairs(
+        remaining: u64,
+        offset: u32,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            offset <= 64 && emit_word(output, enc_stp_uimm(31, 31, REG_X16, offset)) -> clear_pairs(remaining - 1, offset + 16, output),
+            _ -> false
+        }
+    }
     machine emit_store(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
@@ -3361,6 +3434,7 @@ machine emit_a64_inst(
             _ -> |psi|::TY_U64
         };
         transition {
+            pr == |ra|::REG_NONE && aggregate_zero(ir, inst) -> clear_aggregate(poff as u64, |enc|::a64_place_span(ir, inst.dst), out),
             is_vec && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |enc|::a64_mov_v16b(pr as u32, sr as u32, out),
             is_vec && pr != |ra|::REG_NONE -> |enc|::a64_load_packed_val(plan, pc, inst.arg0, pr as u32, out),
             is_vec && sr != |ra|::REG_NONE -> |enc|::a64_str_q_sp(sr as u32, poff, out),
