@@ -5,8 +5,7 @@ use scope.omg as sc;
 
 public trait JoinsScopeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_arrival_and_predicate_row()
     satisfies JoinsScopeTests::run
     crashes? Trap
-    terminates?
 {
     let cond_term: |sc|::TerminatorInfo = |sc|::TerminatorInfo {
         kind: |sc|::TERM_CONDITIONAL,
@@ -57,7 +55,6 @@ public machine test_arrival_and_predicate_row()
 public machine test_availability_and_in_scope()
     satisfies JoinsScopeTests::run
     crashes? Trap
-    terminates?
 {
     // Block 0 dominates Block 1 and Block 2; Block 1 does NOT dominate Block 2.
     let doms: [|sc|::DomInterval; 3] = [
@@ -196,7 +193,6 @@ public machine test_availability_and_in_scope()
 public machine test_connective_and_joined_predicate_factoring()
     satisfies JoinsScopeTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes:
     // 0: Truth
@@ -316,7 +312,6 @@ public machine test_connective_and_joined_predicate_factoring()
 public machine test_rename_leaf_if_changed()
     satisfies JoinsScopeTests::run
     crashes? Trap
-    terminates?
 {
     let fact: |sc|::PropNode = |sc|::PropNode {
         kind: |sc|::PROP_SCALAR_FACT,

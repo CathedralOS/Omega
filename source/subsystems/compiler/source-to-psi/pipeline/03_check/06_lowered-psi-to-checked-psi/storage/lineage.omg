@@ -200,20 +200,26 @@ machine search_u64_sorted(
     requires limit <= siblings.length
     requires lo <= hi
     requires hi <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let val: u64 = siblings[mid];
-            match val == target {
-                true -> true,
-                false ->
-                    match val < target {
-                        true -> search_u64_sorted(siblings, target, mid + 1u64, hi, limit),
-                        false -> search_u64_sorted(siblings, target, lo, mid, limit)
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let val: u64 = siblings[mid];
+                    match val == target {
+                        true -> true,
+                        false ->
+                            match val < target {
+                                true -> search_u64_sorted(siblings, target, next_lo, hi, limit),
+                                false -> search_u64_sorted(siblings, target, lo, mid, limit)
+                            }
                     }
+                }
             }
         }
     }
@@ -225,9 +231,7 @@ public machine fields_intersects(
     field_siblings: @[u64],
     a: u64,
     b: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match a == b {
         true -> true,
         false ->
@@ -281,7 +285,7 @@ public machine may_overlap_paths(
 ) -> bool
     requires ls <= le && le <= left.length
     requires rs <= re && re <= right.length
-    terminates?
+    terminates by le - ls
 {
     match ls < le && rs < re {
         false -> true,
@@ -359,14 +363,14 @@ machine reverse_segments_step(
     hi: u64
 )
     requires lo <= hi && hi <= out.length
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> {
         },
         true -> {
             let back: u64 = hi - 1u64;
-            match lo < back {
+            match lo < back && back - (lo + 1u64) < hi - lo {
                 false -> {
                 },
                 true -> {
@@ -389,7 +393,7 @@ machine resolve_lineage_step(
 ) -> LineageResult
     requires written <= out.length
     ensures result.seg_len <= out.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> LineageResult { status: STATUS_FOREIGN_IDENTITY, root: 0u64, seg_len: 0u64 },
@@ -428,7 +432,6 @@ public machine resolve_lineage(
     out: @mutable [Segment]
 ) -> LineageResult
     ensures result.seg_len <= out.length
-    terminates?
 {
     resolve_lineage_step(places, place, places.length, out, 0u64)
 }
@@ -480,15 +483,20 @@ machine partition_same_root(
     requires limit <= roots.length && limit <= natives.length
     requires lo <= hi && hi <= limit
     ensures result >= lo && result <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match roots[mid] == target_root && natives[mid] == target_native {
-                true -> partition_same_root(roots, natives, target_root, target_native, mid + 1u64, hi, limit),
-                false -> partition_same_root(roots, natives, target_root, target_native, lo, mid, limit)
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match roots[mid] == target_root && natives[mid] == target_native {
+                        true -> partition_same_root(roots, natives, target_root, target_native, next_lo, hi, limit),
+                        false -> partition_same_root(roots, natives, target_root, target_native, lo, mid, limit)
+                    }
             }
         }
     }
@@ -506,15 +514,20 @@ machine partition_same_seg(
     requires limit < seg_offsets.length
     requires lo <= hi && hi <= limit
     ensures result >= lo && result <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match segment_eq(addr_seg(seg_offsets, segments, mid, depth), target) {
-                true -> partition_same_seg(seg_offsets, segments, depth, target, mid + 1u64, hi, limit),
-                false -> partition_same_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match segment_eq(addr_seg(seg_offsets, segments, mid, depth), target) {
+                        true -> partition_same_seg(seg_offsets, segments, depth, target, next_lo, hi, limit),
+                        false -> partition_same_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+                    }
             }
         }
     }
@@ -532,15 +545,20 @@ machine partition_less_seg(
     requires limit < seg_offsets.length
     requires lo <= hi && hi <= limit
     ensures result >= lo && result <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match compare_segment(addr_seg(seg_offsets, segments, mid, depth), target) == ORD_LESS {
-                true -> partition_less_seg(seg_offsets, segments, depth, target, mid + 1u64, hi, limit),
-                false -> partition_less_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match compare_segment(addr_seg(seg_offsets, segments, mid, depth), target) == ORD_LESS {
+                        true -> partition_less_seg(seg_offsets, segments, depth, target, next_lo, hi, limit),
+                        false -> partition_less_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+                    }
             }
         }
     }
@@ -555,7 +573,7 @@ machine any_seg_overlaps_first(
     end: u64
 ) -> bool
     requires at <= end && end < seg_offsets.length
-    terminates?
+    terminates by end - at
 {
     match at < end {
         false -> false,
@@ -585,7 +603,7 @@ machine check_field_siblings_in_right(
 ) -> bool
     requires sib_at <= sib_end && sib_end <= field_siblings.length
     requires r_start <= r_end && r_end < r_offsets.length
-    terminates?
+    terminates by sib_end - sib_at
 {
     match sib_at < sib_end {
         false -> false,
@@ -616,7 +634,7 @@ machine check_overlapping_field_groups(
 ) -> bool
     requires l_at <= l_end && l_end < l_offsets.length
     requires r_start <= r_end && r_end < r_offsets.length
-    terminates?
+    terminates by l_end - l_at
 {
     match l_at < l_end {
         false -> false,
@@ -637,20 +655,24 @@ machine check_overlapping_field_groups(
                 true -> true,
                 false -> {
                     let next_l: u64 = partition_same_seg(l_offsets, l_segs, depth, seg, l_at + 1u64, l_end, l_end);
-                    check_overlapping_field_groups(
-                        fields,
-                        field_offsets,
-                        field_siblings,
-                        l_offsets,
-                        l_segs,
-                        next_l,
-                        l_end,
-                        r_offsets,
-                        r_segs,
-                        r_start,
-                        r_end,
-                        depth
-                    )
+                    match next_l <= l_end && l_end - next_l < l_end - l_at {
+                        false -> false,
+                        true ->
+                            check_overlapping_field_groups(
+                                fields,
+                                field_offsets,
+                                field_siblings,
+                                l_offsets,
+                                l_segs,
+                                next_l,
+                                l_end,
+                                r_offsets,
+                                r_segs,
+                                r_start,
+                                r_end,
+                                depth
+                            )
+                    }
                 }
             }
         }
@@ -698,46 +720,47 @@ machine overlap_paths_step(
     r_offsets: @[u64],
     r_segs: @[Segment],
     stack: @mutable [OverlapFrame],
-    sp: u64
+    sp: u64,
+    steps_remaining: u64
 ) -> bool
     requires sp <= stack.length
-    terminates?
+    terminates by steps_remaining
 {
     match sp == 0u64 {
         true -> false,
-        false -> {
-            let top_idx: u64 = sp - 1u64;
-            let frame: OverlapFrame = stack[top_idx];
-            match frame.ls < frame.le && frame.le < l_offsets.length && frame.rs < frame.re && frame.re < r_offsets.length {
-                false -> true,
-                true ->
-                    match frame.merging {
-                        true -> {
-                            // Continue two-pointer merge of equal segment groups at `frame.depth`.
-                            match frame.li < frame.le && frame.ri < frame.re {
-                                false -> overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, top_idx),
+        false ->
+            match steps_remaining == 0u64 {
+                true -> true,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let frame: OverlapFrame = stack[top_idx];
+                    match frame.ls < frame.le && frame.le < l_offsets.length && frame.rs < frame.re && frame.re < r_offsets.length {
+                        false -> true,
+                        true ->
+                            match frame.merging {
                                 true -> {
-                                    let a: Segment = addr_seg(l_offsets, l_segs, frame.li, frame.depth);
-                                    let b: Segment = addr_seg(r_offsets, r_segs, frame.ri, frame.depth);
-                                    let l_next: u64 = partition_same_seg(l_offsets, l_segs, frame.depth, a, frame.li + 1u64, frame.le, frame.le);
-                                    let r_next: u64 = partition_same_seg(r_offsets, r_segs, frame.depth, b, frame.ri + 1u64, frame.re, frame.re);
-                                    let seg_ord: u8 = compare_segment(a, b);
-                                    match seg_ord == ORD_LESS {
-                                        true -> {
-                                            stack[top_idx] = OverlapFrame {
-                                                ls: frame.ls,
-                                                le: frame.le,
-                                                rs: frame.rs,
-                                                re: frame.re,
-                                                depth: frame.depth,
-                                                merging: true,
-                                                li: l_next,
-                                                ri: frame.ri
-                                            };
-                                            overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, sp)
-                                        },
+                                    // Continue two-pointer merge of equal segment groups at `frame.depth`.
+                                    match frame.li < frame.le && frame.ri < frame.re {
                                         false ->
-                                            match seg_ord == ORD_GREATER {
+                                            overlap_paths_step(
+                                                fields,
+                                                field_offsets,
+                                                field_siblings,
+                                                l_offsets,
+                                                l_segs,
+                                                r_offsets,
+                                                r_segs,
+                                                stack,
+                                                top_idx,
+                                                steps_remaining - 1u64
+                                            ),
+                                        true -> {
+                                            let a: Segment = addr_seg(l_offsets, l_segs, frame.li, frame.depth);
+                                            let b: Segment = addr_seg(r_offsets, r_segs, frame.ri, frame.depth);
+                                            let l_next: u64 = partition_same_seg(l_offsets, l_segs, frame.depth, a, frame.li + 1u64, frame.le, frame.le);
+                                            let r_next: u64 = partition_same_seg(r_offsets, r_segs, frame.depth, b, frame.ri + 1u64, frame.re, frame.re);
+                                            let seg_ord: u8 = compare_segment(a, b);
+                                            match seg_ord == ORD_LESS {
                                                 true -> {
                                                     stack[top_idx] = OverlapFrame {
                                                         ls: frame.ls,
@@ -746,14 +769,24 @@ machine overlap_paths_step(
                                                         re: frame.re,
                                                         depth: frame.depth,
                                                         merging: true,
-                                                        li: frame.li,
-                                                        ri: r_next
+                                                        li: l_next,
+                                                        ri: frame.ri
                                                     };
-                                                    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, sp)
+                                                    overlap_paths_step(
+                                                        fields,
+                                                        field_offsets,
+                                                        field_siblings,
+                                                        l_offsets,
+                                                        l_segs,
+                                                        r_offsets,
+                                                        r_segs,
+                                                        stack,
+                                                        sp,
+                                                        steps_remaining - 1u64
+                                                    )
                                                 },
                                                 false ->
-                                                    match sp < stack.length && frame.depth < 18446744073709551615u64 {
-                                                        false -> true,
+                                                    match seg_ord == ORD_GREATER {
                                                         true -> {
                                                             stack[top_idx] = OverlapFrame {
                                                                 ls: frame.ls,
@@ -762,18 +795,8 @@ machine overlap_paths_step(
                                                                 re: frame.re,
                                                                 depth: frame.depth,
                                                                 merging: true,
-                                                                li: l_next,
-                                                                ri: r_next
-                                                            };
-                                                            stack[sp] = OverlapFrame {
-                                                                ls: frame.li,
-                                                                le: l_next,
-                                                                rs: frame.ri,
-                                                                re: r_next,
-                                                                depth: frame.depth + 1u64,
-                                                                merging: false,
                                                                 li: frame.li,
-                                                                ri: frame.ri
+                                                                ri: r_next
                                                             };
                                                             overlap_paths_step(
                                                                 fields,
@@ -784,88 +807,14 @@ machine overlap_paths_step(
                                                                 r_offsets,
                                                                 r_segs,
                                                                 stack,
-                                                                sp + 1u64
+                                                                sp,
+                                                                steps_remaining - 1u64
                                                             )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            match frame.le - frame.ls == 1u64 && frame.re - frame.rs == 1u64 {
-                                true -> {
-                                    let l0: u64 = l_offsets[frame.ls];
-                                    let l1: u64 = l_offsets[frame.ls + 1u64];
-                                    let r0: u64 = r_offsets[frame.rs];
-                                    let r1: u64 = r_offsets[frame.rs + 1u64];
-                                    let hit: bool = match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
-                                        false -> true,
-                                        true -> {
-                                            let l_cur: u64 = clamped_advance(l0, frame.depth, l1);
-                                            let r_cur: u64 = clamped_advance(r0, frame.depth, r1);
-                                            may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l_cur, l1, r_segs, r_cur, r1)
-                                        }
-                                    };
-                                    match hit {
-                                        true -> true,
-                                        false -> overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, top_idx)
-                                    }
-                                },
-                                false -> {
-                                    // O(1) shortest-prefix check via sorted start element.
-                                    let l_first_len: u64 = addr_len(l_offsets, frame.ls);
-                                    let r_first_len: u64 = addr_len(r_offsets, frame.rs);
-                                    match l_first_len <= frame.depth || r_first_len <= frame.depth {
-                                        true -> true,
-                                        false -> {
-                                            let first: Segment = addr_seg(l_offsets, l_segs, frame.ls, frame.depth);
-                                            let l_last: Segment = addr_seg(l_offsets, l_segs, frame.le - 1u64, frame.depth);
-                                            let r_first: Segment = addr_seg(r_offsets, r_segs, frame.rs, frame.depth);
-                                            let r_last: Segment = addr_seg(r_offsets, r_segs, frame.re - 1u64, frame.depth);
-                                            // O(1) identical-segment fast path via sorted endpoints.
-                                            match segment_eq(first, l_last) && segment_eq(first, r_first) && segment_eq(first, r_last) {
-                                                true -> {
-                                                    stack[top_idx] = OverlapFrame {
-                                                        ls: frame.ls,
-                                                        le: frame.le,
-                                                        rs: frame.rs,
-                                                        re: frame.re,
-                                                        depth: frame.depth + 1u64,
-                                                        merging: false,
-                                                        li: frame.ls,
-                                                        ri: frame.rs
-                                                    };
-                                                    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, sp)
-                                                },
-                                                false -> {
-                                                    let direct_hit: bool = any_seg_overlaps_first(l_offsets, l_segs, frame.depth, first, frame.ls, frame.le)
-                                                        || any_seg_overlaps_first(r_offsets, r_segs, frame.depth, first, frame.rs, frame.re);
-                                                    match direct_hit {
-                                                        true -> true,
-                                                        false -> {
-                                                            let field_hit: bool = match fields.edge_count > 0u64 {
-                                                                true ->
-                                                                    check_overlapping_field_groups(
-                                                                        fields,
-                                                                        field_offsets,
-                                                                        field_siblings,
-                                                                        l_offsets,
-                                                                        l_segs,
-                                                                        frame.ls,
-                                                                        frame.le,
-                                                                        r_offsets,
-                                                                        r_segs,
-                                                                        frame.rs,
-                                                                        frame.re,
-                                                                        frame.depth
-                                                                    ),
-                                                                false -> false
-                                                            };
-                                                            match field_hit {
-                                                                true -> true,
-                                                                false -> {
+                                                        },
+                                                        false ->
+                                                            match sp < stack.length && frame.depth < 18446744073709551615u64 {
+                                                                false -> true,
+                                                                true -> {
                                                                     stack[top_idx] = OverlapFrame {
                                                                         ls: frame.ls,
                                                                         le: frame.le,
@@ -873,8 +822,18 @@ machine overlap_paths_step(
                                                                         re: frame.re,
                                                                         depth: frame.depth,
                                                                         merging: true,
-                                                                        li: frame.ls,
-                                                                        ri: frame.rs
+                                                                        li: l_next,
+                                                                        ri: r_next
+                                                                    };
+                                                                    stack[sp] = OverlapFrame {
+                                                                        ls: frame.li,
+                                                                        le: l_next,
+                                                                        rs: frame.ri,
+                                                                        re: r_next,
+                                                                        depth: frame.depth + 1u64,
+                                                                        merging: false,
+                                                                        li: frame.li,
+                                                                        ri: frame.ri
                                                                     };
                                                                     overlap_paths_step(
                                                                         fields,
@@ -885,8 +844,142 @@ machine overlap_paths_step(
                                                                         r_offsets,
                                                                         r_segs,
                                                                         stack,
-                                                                        sp
+                                                                        sp + 1u64,
+                                                                        steps_remaining - 1u64
                                                                     )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match frame.le - frame.ls == 1u64 && frame.re - frame.rs == 1u64 {
+                                        true -> {
+                                            let l0: u64 = l_offsets[frame.ls];
+                                            let l1: u64 = l_offsets[frame.ls + 1u64];
+                                            let r0: u64 = r_offsets[frame.rs];
+                                            let r1: u64 = r_offsets[frame.rs + 1u64];
+                                            let hit: bool = match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
+                                                false -> true,
+                                                true -> {
+                                                    let l_cur: u64 = clamped_advance(l0, frame.depth, l1);
+                                                    let r_cur: u64 = clamped_advance(r0, frame.depth, r1);
+                                                    may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l_cur, l1, r_segs, r_cur, r1)
+                                                }
+                                            };
+                                            match hit {
+                                                true -> true,
+                                                false ->
+                                                    overlap_paths_step(
+                                                        fields,
+                                                        field_offsets,
+                                                        field_siblings,
+                                                        l_offsets,
+                                                        l_segs,
+                                                        r_offsets,
+                                                        r_segs,
+                                                        stack,
+                                                        top_idx,
+                                                        steps_remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        false -> {
+                                            // O(1) shortest-prefix check via sorted start element.
+                                            let l_first_len: u64 = addr_len(l_offsets, frame.ls);
+                                            let r_first_len: u64 = addr_len(r_offsets, frame.rs);
+                                            match l_first_len <= frame.depth || r_first_len <= frame.depth {
+                                                true -> true,
+                                                false -> {
+                                                    let first: Segment = addr_seg(l_offsets, l_segs, frame.ls, frame.depth);
+                                                    let l_last: Segment = addr_seg(l_offsets, l_segs, frame.le - 1u64, frame.depth);
+                                                    let r_first: Segment = addr_seg(r_offsets, r_segs, frame.rs, frame.depth);
+                                                    let r_last: Segment = addr_seg(r_offsets, r_segs, frame.re - 1u64, frame.depth);
+                                                    // O(1) identical-segment fast path via sorted endpoints.
+                                                    match segment_eq(first, l_last) && segment_eq(first, r_first) && segment_eq(first, r_last) {
+                                                        true -> {
+                                                            stack[top_idx] = OverlapFrame {
+                                                                ls: frame.ls,
+                                                                le: frame.le,
+                                                                rs: frame.rs,
+                                                                re: frame.re,
+                                                                depth: frame.depth + 1u64,
+                                                                merging: false,
+                                                                li: frame.ls,
+                                                                ri: frame.rs
+                                                            };
+                                                            overlap_paths_step(
+                                                                fields,
+                                                                field_offsets,
+                                                                field_siblings,
+                                                                l_offsets,
+                                                                l_segs,
+                                                                r_offsets,
+                                                                r_segs,
+                                                                stack,
+                                                                sp,
+                                                                steps_remaining - 1u64
+                                                            )
+                                                        },
+                                                        false -> {
+                                                            let direct_hit: bool = any_seg_overlaps_first(
+                                                                l_offsets,
+                                                                l_segs,
+                                                                frame.depth,
+                                                                first,
+                                                                frame.ls,
+                                                                frame.le
+                                                            ) || any_seg_overlaps_first(r_offsets, r_segs, frame.depth, first, frame.rs, frame.re);
+                                                            match direct_hit {
+                                                                true -> true,
+                                                                false -> {
+                                                                    let field_hit: bool = match fields.edge_count > 0u64 {
+                                                                        true ->
+                                                                            check_overlapping_field_groups(
+                                                                                fields,
+                                                                                field_offsets,
+                                                                                field_siblings,
+                                                                                l_offsets,
+                                                                                l_segs,
+                                                                                frame.ls,
+                                                                                frame.le,
+                                                                                r_offsets,
+                                                                                r_segs,
+                                                                                frame.rs,
+                                                                                frame.re,
+                                                                                frame.depth
+                                                                            ),
+                                                                        false -> false
+                                                                    };
+                                                                    match field_hit {
+                                                                        true -> true,
+                                                                        false -> {
+                                                                            stack[top_idx] = OverlapFrame {
+                                                                                ls: frame.ls,
+                                                                                le: frame.le,
+                                                                                rs: frame.rs,
+                                                                                re: frame.re,
+                                                                                depth: frame.depth,
+                                                                                merging: true,
+                                                                                li: frame.ls,
+                                                                                ri: frame.rs
+                                                                            };
+                                                                            overlap_paths_step(
+                                                                                fields,
+                                                                                field_offsets,
+                                                                                field_siblings,
+                                                                                l_offsets,
+                                                                                l_segs,
+                                                                                r_offsets,
+                                                                                r_segs,
+                                                                                stack,
+                                                                                sp,
+                                                                                steps_remaining - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -895,11 +988,10 @@ machine overlap_paths_step(
                                             }
                                         }
                                     }
-                                }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -920,7 +1012,6 @@ machine overlap_paths(
 ) -> bool
     requires ls < le && le < l_offsets.length
     requires rs < re && re < r_offsets.length
-    terminates?
 {
     mutable stack: [OverlapFrame; 64];
     stack[0u64] = OverlapFrame {
@@ -933,7 +1024,7 @@ machine overlap_paths(
         li: ls,
         ri: rs
     };
-    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, @mutable stack[..], 1u64)
+    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, @mutable stack[..], 1u64, 1048576u64)
 }
 
 machine overlap_root_groups(
@@ -952,44 +1043,27 @@ machine overlap_root_groups(
     r_segs: @[Segment],
     ri: u64,
     r_count: u64,
-    max_depth: u64
+    max_depth: u64,
+    steps_remaining: u64
 ) -> bool
     requires li <= l_count && l_count <= l_roots.length && l_count <= l_natives.length && l_count < l_offsets.length
     requires ri <= r_count && r_count <= r_roots.length && r_count <= r_natives.length && r_count < r_offsets.length
-    terminates?
+    terminates by steps_remaining
 {
     match li < l_count && ri < r_count {
         false -> false,
-        true -> {
-            let lr: u64 = l_roots[li];
-            let ln: bool = l_natives[li];
-            let rr: u64 = r_roots[ri];
-            let rn: bool = r_natives[ri];
-            let l_next: u64 = partition_same_root(l_roots, l_natives, lr, ln, li + 1u64, l_count, l_count);
-            let r_next: u64 = partition_same_root(r_roots, r_natives, rr, rn, ri + 1u64, r_count, r_count);
-            let root_ord: u8 = compare_root_native(lr, ln, rr, rn);
-            match root_ord == ORD_LESS {
-                true ->
-                    overlap_root_groups(
-                        fields,
-                        field_offsets,
-                        field_siblings,
-                        l_roots,
-                        l_natives,
-                        l_offsets,
-                        l_segs,
-                        l_next,
-                        l_count,
-                        r_roots,
-                        r_natives,
-                        r_offsets,
-                        r_segs,
-                        ri,
-                        r_count,
-                        max_depth
-                    ),
-                false ->
-                    match root_ord == ORD_GREATER {
+        true ->
+            match steps_remaining == 0u64 {
+                true -> true,
+                false -> {
+                    let lr: u64 = l_roots[li];
+                    let ln: bool = l_natives[li];
+                    let rr: u64 = r_roots[ri];
+                    let rn: bool = r_natives[ri];
+                    let l_next: u64 = partition_same_root(l_roots, l_natives, lr, ln, li + 1u64, l_count, l_count);
+                    let r_next: u64 = partition_same_root(r_roots, r_natives, rr, rn, ri + 1u64, r_count, r_count);
+                    let root_ord: u8 = compare_root_native(lr, ln, rr, rn);
+                    match root_ord == ORD_LESS {
                         true ->
                             overlap_root_groups(
                                 fields,
@@ -999,34 +1073,20 @@ machine overlap_root_groups(
                                 l_natives,
                                 l_offsets,
                                 l_segs,
-                                li,
+                                l_next,
                                 l_count,
                                 r_roots,
                                 r_natives,
                                 r_offsets,
                                 r_segs,
-                                r_next,
+                                ri,
                                 r_count,
-                                max_depth
+                                max_depth,
+                                steps_remaining - 1u64
                             ),
                         false ->
-                            match overlap_paths(
-                                    fields,
-                                    field_offsets,
-                                    field_siblings,
-                                    l_offsets,
-                                    l_segs,
-                                    li,
-                                    l_next,
-                                    r_offsets,
-                                    r_segs,
-                                    ri,
-                                    r_next,
-                                    0u64,
-                                    max_depth
-                                ) {
-                                true -> true,
-                                false ->
+                            match root_ord == ORD_GREATER {
+                                true ->
                                     overlap_root_groups(
                                         fields,
                                         field_offsets,
@@ -1035,7 +1095,7 @@ machine overlap_root_groups(
                                         l_natives,
                                         l_offsets,
                                         l_segs,
-                                        l_next,
+                                        li,
                                         l_count,
                                         r_roots,
                                         r_natives,
@@ -1043,12 +1103,51 @@ machine overlap_root_groups(
                                         r_segs,
                                         r_next,
                                         r_count,
-                                        max_depth
-                                    )
+                                        max_depth,
+                                        steps_remaining - 1u64
+                                    ),
+                                false ->
+                                    match overlap_paths(
+                                            fields,
+                                            field_offsets,
+                                            field_siblings,
+                                            l_offsets,
+                                            l_segs,
+                                            li,
+                                            l_next,
+                                            r_offsets,
+                                            r_segs,
+                                            ri,
+                                            r_next,
+                                            0u64,
+                                            max_depth
+                                        ) {
+                                        true -> true,
+                                        false ->
+                                            overlap_root_groups(
+                                                fields,
+                                                field_offsets,
+                                                field_siblings,
+                                                l_roots,
+                                                l_natives,
+                                                l_offsets,
+                                                l_segs,
+                                                l_next,
+                                                l_count,
+                                                r_roots,
+                                                r_natives,
+                                                r_offsets,
+                                                r_segs,
+                                                r_next,
+                                                r_count,
+                                                max_depth,
+                                                steps_remaining - 1u64
+                                            )
+                                    }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -1070,7 +1169,6 @@ public machine overlap_families(
 ) -> bool
     requires left.count <= l_roots.length && left.count <= l_natives.length && left.count < l_offsets.length
     requires right.count <= r_roots.length && right.count <= r_natives.length && right.count < r_offsets.length
-    terminates?
 {
     match left.count == 1u64 && right.count == 1u64 {
         true ->
@@ -1087,7 +1185,11 @@ public machine overlap_families(
                     }
                 }
             },
-        false ->
+        false -> {
+            let group_budget: u64 = match left.count <= 4611686018427387903u64 && right.count <= 4611686018427387903u64 {
+                true -> left.count + right.count,
+                false -> 1048576u64
+            };
             overlap_root_groups(
                 fields,
                 field_offsets,
@@ -1104,8 +1206,10 @@ public machine overlap_families(
                 r_segs,
                 0u64,
                 right.count,
-                0u64
+                0u64,
+                group_budget
             )
+        }
     }
 }
 
@@ -1161,7 +1265,7 @@ machine zero_u64_slice(
     end: u64
 )
     requires at <= end && end <= buf.length
-    terminates?
+    terminates by end - at
 {
     match at < end {
         false -> {
@@ -1203,7 +1307,7 @@ machine boundaries_pass1(
     requires op_count <= call_content_counts.length
     requires op_count <= call_case_counts.length
     ensures result.entry_case_count <= entry_cases.length
-    terminates?
+    terminates by origins.length - idx
 {
     match idx < origins.length {
         false ->
@@ -1447,7 +1551,7 @@ machine prefix_sum_offsets(
 )
     requires at <= op_count && op_count <= counts.length
     requires op_count < offsets.length && op_count <= cursors.length
-    terminates?
+    terminates by op_count - at
 {
     match at < op_count {
         false -> {
@@ -1478,7 +1582,7 @@ machine boundaries_pass2(
     requires idx <= origins.length
     requires op_count <= call_content_cursors.length
     requires op_count <= call_case_cursors.length
-    terminates?
+    terminates by origins.length - idx
 {
     match idx < origins.length {
         false -> {
@@ -1544,7 +1648,6 @@ public machine form_storage_boundaries(
     requires op_count < call_case_offsets.length
     requires op_count <= call_case_cursors.length
     ensures result.entry_case_count <= entry_cases.length
-    terminates?
 {
     zero_u64_slice(entry_values, 0u64, place_count);
     zero_u64_slice(call_content_counts, 0u64, op_count);

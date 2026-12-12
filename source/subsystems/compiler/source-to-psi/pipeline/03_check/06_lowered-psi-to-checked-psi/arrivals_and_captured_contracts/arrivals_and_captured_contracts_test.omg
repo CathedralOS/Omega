@@ -4,15 +4,13 @@ use captured.omg as cap;
 
 public trait Stage06ArrivalsAndCapturedContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 public machine test_block_invariant_admit_fast_and_sorted_paths()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
     crashes? Trap
-    terminates?
 {
     let param_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 0u64, block_id: 0u64 };
     let blk2_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 1u64, block_id: 2u64 };
@@ -108,7 +105,6 @@ public machine test_block_invariant_admit_fast_and_sorted_paths()
 public machine test_callable_arrival_witnesses_and_unavailable_priority()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable w0: |carr|::ArrivalWitnessSpec = |carr|::empty_witness();
     w0.nominal_premises[0u64] = |carr|::NominalPremiseRow {
@@ -167,7 +163,6 @@ public machine test_callable_arrival_witnesses_and_unavailable_priority()
 public machine test_captured_header_borrow_strip_and_lazy_clone()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
     crashes? Trap
-    terminates?
 {
     let m_auth: |cap|::MembershipRow = |cap|::MembershipRow {
         root_place: 5u64,
@@ -230,7 +225,6 @@ public machine test_captured_header_borrow_strip_and_lazy_clone()
 public machine test_captured_header_strip_only_and_id_overflow()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
     crashes? Trap
-    terminates?
 {
     let m_auth: |cap|::MembershipRow = |cap|::MembershipRow {
         root_place: 5u64,

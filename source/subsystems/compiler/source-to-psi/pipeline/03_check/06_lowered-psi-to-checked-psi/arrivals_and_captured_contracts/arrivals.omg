@@ -46,9 +46,7 @@ public data AdmitOutcome [copy] {
 public machine block_exists(
     spec: @InvariantSpec,
     id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match (id > 0u64) && (id <= spec.block_count) && (id <= 8u64) {
         false -> false,
         true -> spec.block_ids[id - 1u64] == id
@@ -59,7 +57,8 @@ machine check_pred_scope_loop(
     spec: @InvariantSpec,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < spec.pred_value_count) && (idx < 8u64) {
         false -> true,
@@ -91,7 +90,8 @@ machine edges_eq_in_order(
     spec: @InvariantSpec,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < spec.incoming_count) && (idx < 8u64) {
         false -> true,
@@ -112,7 +112,7 @@ machine insert_u64_down(
     key: u64,
     pos: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match (pos > 0u64) && (pos < 8u64) {
         false -> {
@@ -141,7 +141,8 @@ machine sort_u64_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < len) && (idx < 8u64) {
         false -> true,
@@ -161,7 +162,8 @@ machine copy_arrival_edges(
     out: @mutable [u64; 8],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < spec.arrival_count) && (idx < 8u64) {
         false -> true,
@@ -181,22 +183,20 @@ machine partition_point_u64(
     lo: u64,
     hi: u64
 ) -> u64
-    terminates?
+    requires lo <= hi && hi <= 8u64
+    terminates by hi - lo
 {
-    match (lo >= hi) || (hi > 8u64) {
+    match lo >= hi {
         true -> lo,
         false -> {
             let diff: u64 = hi - lo;
             let mid: u64 = lo + (diff / 2u64);
-            match mid < 8u64 {
+            let next_lo: u64 = mid + 1u64;
+            match (lo <= mid) && (mid < hi) && (mid < 8u64) && (next_lo <= hi) && (hi - next_lo < hi - lo) && (mid - lo < hi - lo) {
                 false -> lo,
                 true ->
                     match arr[mid] < target {
-                        true ->
-                            match mid < 7u64 {
-                                true -> partition_point_u64(arr, target, mid + 1u64, hi),
-                                false -> 8u64
-                            },
+                        true -> partition_point_u64(arr, target, next_lo, hi),
                         false -> partition_point_u64(arr, target, lo, mid)
                     }
             }
@@ -210,7 +210,8 @@ machine verify_incoming_exact_once(
     sorted_len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires sorted_len <= 8u64 && idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < spec.incoming_count) && (idx < 8u64) {
         false -> true,
@@ -235,7 +236,8 @@ machine verify_arrival_rows(
     spec: @InvariantSpec,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < spec.arrival_count) && (idx < 8u64) {
         false -> true,
@@ -255,9 +257,7 @@ machine verify_arrival_rows(
 
 public machine admit_invariant(
     spec: @InvariantSpec
-) -> AdmitOutcome
-    terminates?
-{
+) -> AdmitOutcome {
     match !block_exists(spec, spec.header) || (spec.header == spec.entry_block) {
         true -> AdmitOutcome { status: 1u64, did_sort: false },
         false ->
@@ -278,8 +278,12 @@ public machine admit_invariant(
                                 false -> {
                                     mutable sorted: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
                                     _ = copy_arrival_edges(spec, @mutable sorted, 0u64);
-                                    _ = sort_u64_loop(@mutable sorted, spec.arrival_count, 1u64);
-                                    match verify_incoming_exact_once(spec, @sorted, spec.arrival_count, 0u64) {
+                                    let capped_len: u64 = match spec.arrival_count <= 8u64 {
+                                        true -> spec.arrival_count,
+                                        false -> 8u64
+                                    };
+                                    _ = sort_u64_loop(@mutable sorted, capped_len, 1u64);
+                                    match verify_incoming_exact_once(spec, @sorted, capped_len, 0u64) {
                                         false -> AdmitOutcome { status: 3u64, did_sort: true },
                                         true ->
                                             match verify_arrival_rows(spec, 0u64) {
