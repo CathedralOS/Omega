@@ -3,6 +3,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as arm_pe;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/filesystem.omg as fs;
 
@@ -441,7 +442,10 @@ public machine patch_imports(
             true -> {
                 let kind: u8 = kinds[i];
                 let pos: u64 = positions[i] as u64;
-                let width: u64 = |pe|::import_patch_width(kind);
+                let width: u64 = match kind == |arm|::FIXUP_A64_DLL_IMPORT {
+                    true -> 4,
+                    _ -> |pe|::import_patch_width(kind)
+                };
                 let ok: bool = match width == 0 {
                     true -> true,
                     _ -> blocks? cover(file, clen, pos, width, page) && patch_site(page, layout, imports, kind, pos, targets[i] as u64, width)
@@ -468,7 +472,11 @@ public machine patch_imports(
             _ -> WINDOW_CAP
         };
         transition at <= WINDOW_CAP && width <= 5 && width <= WINDOW_CAP - at {
-            true -> |pe|::patch_import_site(layout, imports, @mutable page.bytes[at..at + width], kind, pos, target),
+            true ->
+                match kind == |arm|::FIXUP_A64_DLL_IMPORT {
+                    true -> |arm_pe|::patch_import_site(layout, imports, @mutable page.bytes[at..at + width], pos, target),
+                    _ -> |pe|::patch_import_site(layout, imports, @mutable page.bytes[at..at + width], kind, pos, target)
+                },
             _ -> false
         }
     }

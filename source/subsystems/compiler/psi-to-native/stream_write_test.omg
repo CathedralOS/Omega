@@ -1,0 +1,152 @@
+// Console writes must reach the target stream. Emitting nothing is a failure.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/check_state.omg as checked_state;
+use {compiler_psi}/psi.omg;
+use driver/driver.omg as native;
+use representations/output_buffer.omg as buffer;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as words;
+use pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as arm_pe;
+
+public trait StreamWriteTests {
+    machine run(
+        program: @mutable |pops|::ProgramArena,
+        body: @mutable |psi|::TerminalMachine,
+        checked: @mutable |checked_state|::CheckState,
+        output: @mutable |buffer|::OutputBuffer
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match !condition {
+        true -> {
+            crash Trap;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine word_count(
+    output: @|buffer|::OutputBuffer,
+    offset: u64,
+    expected: u32,
+    count: u64
+) -> u64
+    requires offset <= 65536, count <= offset
+    terminates by 65536 - offset
+{
+    transition offset <= 65532 && offset + 4 <= output.len {
+        true -> {
+            let next: u64 = match |words|::read_u32_le(@output.bytes[..], offset) == expected {
+                true -> count + 1,
+                _ -> count
+            };
+            transition next <= offset + 4 {
+                true -> word_count(output, offset + 4, expected, next),
+                _ -> 0
+            }
+        },
+        _ -> count
+    }
+}
+
+machine arm64_stream_writes(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    checked: @mutable |checked_state|::CheckState,
+    output: @mutable |buffer|::OutputBuffer
+)
+    satisfies StreamWriteTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(body);
+    |psi|::set_machine_address_bytes(body, 8);
+    program.decls[11].kind = |arena|::DECL_MACHINE;
+    body.decl_id = 11;
+    body.ret_type = |psi|::TY_UNIT;
+    body.ok = true;
+    checked.ok = true;
+    checked.err_kind = |checked_state|::CHK_OK;
+    let input: u64 = |psi|::push_place_sized(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        8,
+        8,
+        0
+    );
+    let message: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_SLICE, def_inst: 1, src_tok: 0 }, 0);
+    let character: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_I32, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_SLICE, dst: message, arg0: input, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        body,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: message,
+            arg1: 0,
+            imm: |psi|::IO_ERROR_WRITE_LINE,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_I32, dst: character, arg0: 0, arg1: 0, imm: 65, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        body,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: character,
+            arg1: 0,
+            imm: |psi|::IO_CONSOLE_WRITE,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 }, 0);
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(2, program, body, checked, output));
+    // Linux write(64), twice to fd 2 (message + newline) and once to fd 1.
+    require_true(word_count(output, 0, 0xD2800808u32, 0) == 3 && word_count(output, 0, 0xD4000001u32, 0) == 3);
+    require_true(word_count(output, 0, 0xD2800040u32, 0) == 2 && word_count(output, 0, 0xD2800020u32, 0) == 1);
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(3, program, body, checked, output));
+    require_true(word_count(output, 0, 0xD2800090u32, 0) == 3 && word_count(output, 0, 0xD4001001u32, 0) == 3);
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(5, program, body, checked, output));
+    // Each write needs GetStdHandle and WriteFile, both linked through PE thunks.
+    require_true(output.has_dll_import != 0 && output.dll_imp_mask == 18 && word_count(output, 0, 0x94000000u32, 0) == 6);
+    mutable image: |arm_pe|::Pe64Arm64Image;
+    require_true(|arm_pe|::emit_pe64_arm64(output, 11, @mutable image) && image.ok);
+    output.dll_imp_mask = 2;
+    require_true(!|arm_pe|::emit_pe64_arm64(output, 11, @mutable image) && !image.ok);
+    body.insts[2].imm = |psi|::IO_CONSOLE_WRITE;
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(2, program, body, checked, output));
+    require_true(word_count(output, 0, 0xD4000001u32, 0) == 2);
+    body.insts[4].imm = |psi|::IO_CONSOLE_WRITE_LINE;
+    require_true(!|native|::emit_body(2, program, body, checked, output));
+    body.insts[4].imm = 255;
+    require_true(!|native|::emit_body(2, program, body, checked, output));
+}

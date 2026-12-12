@@ -3969,7 +3969,10 @@ public machine emit_stream_pe64_arm64_leaf(
     out_view: @|slab|::OutputView,
     code: |fs|::File,
     main_off: u64,
-    dll_imp_mask: u64
+    dll_imp_mask: u64,
+    fix_kind: @[u8],
+    fix_pos: @[u32],
+    fix_target: @[u32]
 ) -> i32
     blocks?
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
@@ -3984,9 +3987,18 @@ public machine emit_stream_pe64_arm64_leaf(
         true -> |pe64|::compute_pe64_linked_layout(@spec, clen),
         _ -> |pe64|::compute_pe64_linked_layout(@spec, 0)
     };
+    let dll_ok: bool = pop_ok && lay.ok && main_off < clen && blocks? |stream_code|::patch_imports(
+        code,
+        out_view,
+        @lay,
+        @imp_map,
+        fix_kind,
+        fix_pos,
+        fix_target
+    );
     mutable hdr_buf: [u8; 1024];
     mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
-    let hdr_ok: bool = lay.ok && main_off < clen && |slab|::img_view_zero_range(@mutable hdr_v, @mutable hdr_buf[..], 0, 1024) && |pe64|::write_pe64_linked_headers(
+    let hdr_ok: bool = dll_ok && |slab|::img_view_zero_range(@mutable hdr_v, @mutable hdr_buf[..], 0, 1024) && |pe64|::write_pe64_linked_headers(
         @spec,
         lay,
         @mutable hdr_v,
