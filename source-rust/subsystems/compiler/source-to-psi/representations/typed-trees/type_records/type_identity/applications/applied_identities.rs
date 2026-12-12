@@ -359,13 +359,23 @@ pub(crate) fn local_trait_contract_identity(
     if refinements.is_empty() {
         return Some(base);
     }
-    let mut refinements = refinements.to_vec();
-    refinements.sort();
-    refinements.dedup();
-    let refinements = refinements
-        .iter()
-        .map(|identity| program.type_identity_text(*identity))
-        .collect::<Option<Vec<_>>>()?;
+    let refinements =
+        if refinements.len() == 1 || refinements.windows(2).all(|pair| pair[0] < pair[1]) {
+            refinements
+                .iter()
+                .map(|identity| program.type_identity_text(*identity))
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            let mut sorted = refinements.to_vec();
+            if !sorted.is_sorted() {
+                sorted.sort_unstable();
+            }
+            sorted.dedup();
+            sorted
+                .iter()
+                .map(|identity| program.type_identity_text(*identity))
+                .collect::<Option<Vec<_>>>()?
+        };
     Some(program_intern_type_identity(
         program,
         compound(

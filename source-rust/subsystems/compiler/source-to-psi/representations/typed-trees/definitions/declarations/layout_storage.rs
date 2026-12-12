@@ -143,9 +143,15 @@ impl TypedTrees {
                 let mut seen: Vec<(u32, u32)> = Vec::new();
                 while let Some(symbol) = pending.pop() {
                     let key = (symbol.arena_index(), symbol.generation());
-                    match seen.binary_search(&key) {
-                        Ok(_) => continue,
-                        Err(slot) => seen.insert(slot, key),
+                    match seen.last().map(|existing| existing.cmp(&key)) {
+                        Some(std::cmp::Ordering::Equal) => continue,
+                        None | Some(std::cmp::Ordering::Less) => seen.push(key),
+                        Some(std::cmp::Ordering::Greater) => {
+                            match seen[..seen.len() - 1].binary_search(&key) {
+                                Ok(_) => continue,
+                                Err(slot) => seen.insert(slot, key),
+                            }
+                        }
                     }
                     if self.symbols.builtin_type_atom(symbol).is_some() {
                         continue;

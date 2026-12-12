@@ -180,11 +180,22 @@ impl TypedTrees {
                 .ok_or("an applied service lost its normalized identity")?;
             let symbol = scope.declaration.symbol;
             let key = (symbol.arena_index(), symbol.generation(), identity);
-            let canonical = match known.binary_search_by_key(&key, |&(existing, _)| existing) {
-                Ok(index) => known[index].1,
-                Err(index) => {
-                    known.insert(index, (key, id));
+            let canonical = match known.last().map(|&(existing, _)| existing.cmp(&key)) {
+                Some(std::cmp::Ordering::Equal) => known[known.len() - 1].1,
+                None | Some(std::cmp::Ordering::Less) => {
+                    known.push((key, id));
                     id
+                }
+                Some(std::cmp::Ordering::Greater) => {
+                    match known[..known.len() - 1]
+                        .binary_search_by_key(&key, |&(existing, _)| existing)
+                    {
+                        Ok(index) => known[index].1,
+                        Err(index) => {
+                            known.insert(index, (key, id));
+                            id
+                        }
+                    }
                 }
             };
             let parents = scope

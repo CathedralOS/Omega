@@ -1495,7 +1495,9 @@ impl TypedTrees {
         let mut terms = Vec::new();
         collect_result_dispatch_terms(self, type_reference, &mut terms, &mut Vec::new());
         if terms.len() > 1 {
-            terms.sort();
+            if !terms.is_sorted() {
+                terms.sort_unstable();
+            }
             terms.dedup();
         }
         NormalizedResultDispatchSet { terms }
