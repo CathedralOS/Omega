@@ -2808,7 +2808,7 @@ public machine resolve_base_tid(
             _ -> prog.mods.active_fid
         };
         transition {
-            is_inline_data -> intern_inline_data(prog),
+            is_inline_data -> inline_field_type(prog, max_did, start, len),
             qn.is_qual -> check_qual_data_non_atomic(src, prog, afid, qn),
             _ -> check_bare_data(src, prog, afid, start, len, max_did)
         }
@@ -2839,9 +2839,40 @@ public machine resolve_base_tid(
             _ -> prog.mods.active_fid
         };
         transition {
-            is_inline_data -> intern_inline_data(prog),
+            is_inline_data -> inline_field_type(prog, max_did, start, len),
             qn.is_qual -> check_qual_data(src, prog, afid, qn),
             _ -> check_bare_data(src, prog, afid, start, len, max_did)
+        }
+    }
+    machine inline_field_type(
+        prog: @mutable |pops|::ProgramArena,
+        owner: u64,
+        start: u64,
+        len: u64
+    ) -> u16
+        terminates?
+    {
+        transition owner > 1 && owner < |arena|::MAX_DECLS {
+            true -> find_inline_sum(prog, owner, owner - 1, start, len),
+            _ -> intern_inline_data(prog)
+        }
+    }
+    machine find_inline_sum(
+        prog: @mutable |pops|::ProgramArena,
+        owner: u64,
+        child: u64,
+        start: u64,
+        len: u64
+    ) -> u16
+        requires child < |arena|::MAX_DECLS
+        terminates?
+    {
+        let declaration: |ptab|::Decl = prog.decls[child];
+        transition {
+            child == 0 || declaration.parent_decl != owner || declaration.kind != |arena|::DECL_DATA -> intern_inline_data(prog),
+            declaration.name_start >= start && declaration.name_start - start < len -> intern_rec(prog, child),
+            child > 0 -> find_inline_sum(prog, owner, child - 1, start, len),
+            _ -> 0
         }
     }
     machine intern_inline_data(

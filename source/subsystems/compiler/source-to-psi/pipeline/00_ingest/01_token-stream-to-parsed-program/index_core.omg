@@ -2038,7 +2038,7 @@ public machine find_data_before(
             true -> d.name_start == |arena|::fnv1a_span(src, start, len),
             _ -> spans_eq(src, d.name_start, d.name_len, start, len)
         };
-        transition ord_ok && d.kind == |arena|::DECL_DATA && fid_ok && name_ok {
+        transition ord_ok && d.kind == |arena|::DECL_DATA && d.parent_decl == 0 && fid_ok && name_ok {
             true -> i,
             _ -> walk(src, prog, start, len, max_did, i + 1)
         }

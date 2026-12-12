@@ -49,6 +49,42 @@ public machine decl_has_type_gparam(
     }
 }
 
+machine walk_has_rval_gp(
+    prog: @|pops|::ProgramArena,
+    fg: u64,
+    gc: u64,
+    k: u64
+) -> bool
+    terminates?
+{
+    transition k < gc && fg < |arena|::MAX_GPARAMS && k < |arena|::MAX_GPARAMS - fg {
+        true ->
+            match prog.gparams[fg + k].kind == |arena|::GPARAM_RUNTIME_VAL {
+                true -> true,
+                _ -> walk_has_rval_gp(prog, fg, gc, k + 1)
+            },
+        _ -> false
+    }
+}
+
+public machine decl_has_rval_gparam(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> bool
+    terminates?
+{
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let orig: u64 = match prog.decls[did].mono_origin_decl > 0 && prog.decls[did].mono_origin_decl < |arena|::MAX_DECLS {
+                true -> prog.decls[did].mono_origin_decl,
+                _ -> did
+            };
+            walk_has_rval_gp(prog, prog.decls[orig].first_gparam, prog.decls[orig].gparam_count, 0)
+        },
+        _ -> false
+    }
+}
+
 public machine extract_data_rval_subst(
     prog: @|pops|::ProgramArena,
     mono: @|mcor|::MonoTable,
@@ -95,7 +131,7 @@ public machine emit_data_construction_reqs(
         true -> {
             let d: |ptab|::Decl = prog.decls[did];
             let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
-            let skip_sum_ty: bool = is_sum && decl_has_type_gparam(prog, did);
+            let skip_sum_ty: bool = is_sum && decl_has_type_gparam(prog, did) && !decl_has_rval_gparam(prog, did);
             match d.contract_count > 0 && !skip_sum_ty {
                 true -> {
                     let sub: |mcor|::TypeSubst = extract_data_rval_subst(prog, mono, did);

@@ -5307,3 +5307,21 @@ public machine data_or_ls_decl_id(
         }
     }
 }
+
+public machine pure_closed_machine(
+    program: @|pops|::ProgramArena,
+    declaration: u64
+) -> bool
+    terminates?
+{
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+        true -> {
+            let row: |ptab|::Decl = program.decls[declaration];
+            row.kind == |arena|::DECL_MACHINE && row.gparam_count == 0 && row.req_count == 0 && row.parent_decl == 0 && (row.flags & |arena|::FLAG_HAS_BODY) != 0
+                && (row.flags & |arena|::FLAG_BOUNDARY_OP) == 0 && program.effects.decl_reaches[declaration] == 0 && program.effects.decl_crashes[declaration] == 0
+                && program.effects.decl_invokes[declaration] == 0 && (program.effects.decl_op_flags[declaration] & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0
+                && (program.term.has_terminates[declaration] & |arena|::TERM_OPT_OUT) == 0
+        },
+        _ -> false
+    }
+}

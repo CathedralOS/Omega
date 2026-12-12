@@ -938,8 +938,62 @@ public machine scan_data(
         transition {
             (|icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE || is_tagged_case) && cur_v < |arena|::MAX_VARIANTS - 1 ->
                 variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            cur_m < |arena|::MAX_MEMBERS -> fields(src, ts, first_i, name_idx, flags, cur_m + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            cur_m < |arena|::MAX_MEMBERS -> {
+                // Allocate inline variants before opening the contiguous record member range.
+                let before: u64 = prog.decl_count;
+                let ready: bool = index_inline_sums(src, ts, first_i, prog);
+                let members: u64 = prog.member_count;
+                transition ready && members < |arena|::MAX_MEMBERS && before < |arena|::MAX_DECLS && prog.decl_count < |arena|::MAX_DECLS - 1 {
+                    true -> {
+                        let owner: u64 = prog.decl_count + 1;
+                        bind_inline_sums(prog, before + 1, owner);
+                        fields(src, ts, first_i, name_idx, flags, members + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog)
+                    },
+                    _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
+                }
+            },
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
+        }
+    }
+
+    machine index_inline_sums(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        token: u64,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        let kind: u16 = |icor|::tok_kind(ts, token);
+        transition {
+            kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_EOF || token >= 4093 -> true,
+            kind == |lex|::TOK_COLON && token < 4089 && |icor|::tok_kind(ts, token + 1) == |lex|::TOK_DATA && |icor|::tok_kind(ts, token + 2) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, token + 3) == |lex|::TOK_LBRACE && |icor|::tok_kind(ts, token + 4) == |lex|::TOK_CASE && prog.variant_count < |arena|::MAX_VARIANTS - 1 -> {
+                let first_variant: u64 = prog.variant_count + 1;
+                let after: u64 = variants(src, ts, token + 4, token + 2, |arena|::FLAG_IS_SUM, first_variant, 0, 0, 0, 0, 0, 0, 0, prog);
+                transition after > token && |icor|::tok_kind(ts, after) == |lex|::TOK_SEMI {
+                    true -> index_inline_sums(src, ts, after, prog),
+                    _ -> false
+                }
+            },
+            token < 4093 -> index_inline_sums(src, ts, token + 1, prog),
+            _ -> false
+        }
+    }
+
+    machine bind_inline_sums(
+        prog: @mutable |pops|::ProgramArena,
+        child: u64,
+        owner: u64
+    )
+        terminates?
+    {
+        transition child < owner && child < |arena|::MAX_DECLS {
+            true -> {
+                prog.decls[child].parent_decl = owner;
+                bind_inline_sums(prog, child + 1, owner)
+            },
+            _ -> {
+            }
         }
     }
 

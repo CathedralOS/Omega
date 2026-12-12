@@ -8,6 +8,7 @@ use representations/mono_core.omg as mcor;
 use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_quotient.omg as quotient;
 
 // Private to lowering. Resolve the declaration in the same target environment as
 // runtime constants before the machine reaches the checker.
@@ -1612,7 +1613,7 @@ machine lower_contract_plain_leaf(
         transition {
             lp > 0 && lp < 128 -> emit_local_rd(prog, i + 1, lp, exp_ty, pos, ir),
             is_sum && data_did > 0 && data_did < |arena|::MAX_DECLS && pid > 0 && pid < |psi|::MAX_PLACES ->
-                try_sum_df(src, prog, i, pos, len, exp_ty, data_did, pid, ir),
+                try_sum_df(src, prog, i, pos, len, exp_ty, data_did, pid, rval_sub, ir),
             !is_sum -> try_rec_df(src, prog, i, pos, len, exp_ty, data_did, pid, res_vid, rval_sub, ir),
             _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, data_did, rval_sub, ir)
         }
@@ -1625,6 +1626,7 @@ machine lower_contract_plain_leaf(
             exp_ty: u16,
             data_did: u64,
             pid: u64,
+            rval_sub: @|mcor|::TypeSubst,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires i < |lex|::TOK_LAST, data_did < |arena|::MAX_DECLS, pid < |psi|::MAX_PLACES
@@ -1636,7 +1638,7 @@ machine lower_contract_plain_leaf(
                 true -> hint - 1,
                 _ -> 0
             };
-            walk_sv(src, prog, i, pos, len, exp_ty, pid, d.first_member, d.member_count, ir, start_vk)
+            walk_sv(src, prog, i, pos, len, exp_ty, data_did, pid, d.first_member, d.member_count, rval_sub, ir, start_vk)
             machine walk_sv(
                 src: @[u8],
                 prog: @|pops|::ProgramArena,
@@ -1644,9 +1646,11 @@ machine lower_contract_plain_leaf(
                 pos: u64,
                 len: u64,
                 exp_ty: u16,
+                data_did: u64,
                 pid: u64,
                 fv: u64,
                 vc: u64,
+                rval_sub: @|mcor|::TypeSubst,
                 ir: @mutable |psi|::TerminalMachine,
                 vk: u64
             ) -> |lcor|::ExprResult
@@ -1654,8 +1658,8 @@ machine lower_contract_plain_leaf(
                 terminates?
             {
                 transition vk < vc && fv <= |arena|::MAX_VARIANTS && vk < 64 && fv + vk < |arena|::MAX_VARIANTS {
-                    true -> walk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, prog.variants[fv + vk], 0),
-                    _ -> |lcor|::err_expr_d(ir, 112, pos)
+                    true -> walk_sp(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk, prog.variants[fv + vk], 0),
+                    _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, data_did, rval_sub, ir)
                 }
             }
             machine walk_sp(
@@ -1665,9 +1669,11 @@ machine lower_contract_plain_leaf(
                 pos: u64,
                 len: u64,
                 exp_ty: u16,
+                data_did: u64,
                 pid: u64,
                 fv: u64,
                 vc: u64,
+                rval_sub: @|mcor|::TypeSubst,
                 ir: @mutable |psi|::TerminalMachine,
                 vk: u64,
                 v: |ptab|::Variant,
@@ -1677,8 +1683,8 @@ machine lower_contract_plain_leaf(
                 terminates?
             {
                 transition pk < v.field_count && v.first_field <= |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS - v.first_field {
-                    true -> chk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, v, pk, v.first_field + pk),
-                    _ -> walk_sv(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk + 1)
+                    true -> chk_sp(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk, v, pk, v.first_field + pk),
+                    _ -> walk_sv(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk + 1)
                 }
             }
             machine chk_sp(
@@ -1688,9 +1694,11 @@ machine lower_contract_plain_leaf(
                 pos: u64,
                 len: u64,
                 exp_ty: u16,
+                data_did: u64,
                 pid: u64,
                 fv: u64,
                 vc: u64,
+                rval_sub: @|mcor|::TypeSubst,
                 ir: @mutable |psi|::TerminalMachine,
                 vk: u64,
                 v: |ptab|::Variant,
@@ -1712,7 +1720,7 @@ machine lower_contract_plain_leaf(
                 };
                 transition eq && pvid > 0 && pvid < |psi|::MAX_VALS {
                     true -> ret_res(prog, i + 1, pvid, exp_ty, pos, ir),
-                    _ -> walk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, v, pk + 1)
+                    _ -> walk_sp(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk, v, pk + 1)
                 }
             }
         }
@@ -3465,8 +3473,13 @@ machine try_qual_call(
                 },
             _ -> 0
         };
-        let written_type: u16 = match has_type_args && type_end > type_start {
-            true -> |llfp|::resolve_type_in_file(src, prog, scope_file, type_start, type_end - type_start),
+        let projection: |quotient|::IdentityQuotient = match has_type_args && type_end > type_start && arg_i < 126 && |lcor|::ctok_kind(ts, arg_i + 1) == |lex|::TOK_AS {
+            true -> |quotient|::resolve_identity_quotient(src, prog, scope_file, type_start, type_end - type_start),
+            _ -> |quotient|::IdentityQuotient { .. }
+        };
+        let written_type: u16 = match {
+            projection.declaration > 0 -> projection.carrier,
+            has_type_args && type_end > type_start -> |llfp|::resolve_type_in_file(src, prog, scope_file, type_start, type_end - type_start),
             _ -> |psi|::TY_NONE
         };
         let supported: bool = inferred || supports_identity_carrier(written_type);
@@ -3474,12 +3487,14 @@ machine try_qual_call(
             true -> lower_qarg(src, prog, ts, arg_i, written_type, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         };
-        let has_c: bool = a.val_id > 0 && a.next_tok < 4094 && |lcor|::ctok_kind(ts, a.next_tok) == |lex|::TOK_COMMA;
+        let comma: u64 = after_projection(src, prog, ts, base, projection.declaration, a.next_tok);
+        let has_c: bool = a.val_id > 0 && comma > 0 && comma < 4094 && |lcor|::ctok_kind(ts, comma) == |lex|::TOK_COMMA;
         let b: |lcor|::ExprResult = match has_c {
-            true -> lower_qarg(src, prog, ts, a.next_tok + 1, a.type_id, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
+            true -> lower_qarg(src, prog, ts, comma + 1, a.type_id, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr(ir, pos)
         };
-        let ok_rp: bool = b.val_id > 0 && b.next_tok < 4095 && |lcor|::ctok_kind(ts, b.next_tok) == |lex|::TOK_RPAREN;
+        let close: u64 = after_projection(src, prog, ts, base, projection.declaration, b.next_tok);
+        let ok_rp: bool = b.val_id > 0 && close > 0 && close < 4095 && |lcor|::ctok_kind(ts, close) == |lex|::TOK_RPAREN;
         let a_data_decl: u64 = |psi|::data_decl_id(a.type_id);
         let written_data_decl: u64 = |psi|::data_decl_id(written_type);
         let written_matches: bool = inferred || a.type_id == written_type || (|psi|::is_data_type(a.type_id) && |psi|::is_data_type(written_type)
@@ -3500,13 +3515,26 @@ machine try_qual_call(
             _ -> 0
         };
         ir.erased_mode = old_erasure;
-        transition vid > 0 && b.next_tok < 4095 {
-            true -> |lcor|::ExprResult {
-                    val_id: vid,
-                    type_id: |psi|::TY_BOOL,
-                    next_tok: b.next_tok + 1
-                },
+        transition vid > 0 && close < 4095 {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_BOOL, next_tok: close + 1 },
             _ -> |lcor|::err_expr(ir, pos)
+        }
+    }
+    machine after_projection(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        base: u64,
+        declaration: u64,
+        token: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            declaration == 0 -> token,
+            declaration < |arena|::MAX_DECLS && token < 126 && |lcor|::ctok_kind(tokens, token) == |lex|::TOK_AS && |lcor|::ctok_kind(tokens, token + 1) == |lex|::TOK_IDENT && |lcor|::spans_equal(source, program.decls[declaration].name_start, program.decls[declaration].name_len, |lcor|::ctok_abs_start(tokens, token + 1, base), |lcor|::ctok_len(tokens, token + 1)) ->
+                (token + 2),
+            _ -> 0
         }
     }
     machine supports_identity_carrier(

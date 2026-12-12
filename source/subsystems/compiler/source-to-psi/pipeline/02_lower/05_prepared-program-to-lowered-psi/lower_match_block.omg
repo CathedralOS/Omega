@@ -7193,6 +7193,155 @@ machine lower_case_argument(
 }
 
 // Standalone acyclic helper: lower one `{ field: expr }` entry for a sum variant -> next_tok (0 = fail).
+machine is_rval_indexed_data_ty(
+    prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
+    ty: u16
+) -> bool
+    terminates?
+{
+    let base_ty: u16 = |psi|::strip_domains(prog, ty);
+    let did: u64 = match |psi|::is_data_type(base_ty) {
+        true -> |psi|::data_decl_id(base_ty),
+        _ -> 0
+    };
+    transition did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].mono_origin_decl > 0 {
+        true -> {
+            let sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, did);
+            has_rval_arg(@sub, 0)
+        },
+        _ -> false
+    }
+    machine has_rval_arg(
+        sub: @|mcor|::TypeSubst,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            slot >= 16 || slot >= (sub.arg_count as u64) -> false,
+            sub.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL -> true,
+            _ -> has_rval_arg(sub, slot + 1)
+        }
+    }
+}
+
+// A dependent payload refers to earlier constructor arguments. Match those
+// values, including the other type and constant arguments of the family.
+machine indexed_payload_matches(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
+    ir: @|psi|::TerminalMachine,
+    variant: |lcor|::VariantInfo,
+    values: @[u64; 16],
+    offsets: @[u64; 16],
+    count: u64,
+    actual_ty: u16,
+    expected_ty: u16
+) -> bool
+    terminates?
+{
+    let same_dom: bool = |psi|::type_domain_mask(prog, actual_ty) == |psi|::type_domain_mask(prog, expected_ty);
+    let a_base: u16 = |psi|::strip_domains(prog, actual_ty);
+    let e_base: u16 = |psi|::strip_domains(prog, expected_ty);
+    let a_did: u64 = match |psi|::is_data_type(a_base) {
+        true -> |psi|::data_decl_id(a_base),
+        _ -> 0
+    };
+    let e_did: u64 = match |psi|::is_data_type(e_base) {
+        true -> |psi|::data_decl_id(e_base),
+        _ -> 0
+    };
+    transition same_dom && a_did > 0 && a_did < |arena|::MAX_DECLS && e_did > 0 && e_did < |arena|::MAX_DECLS && prog.decls[a_did].mono_origin_decl > 0
+            && prog.decls[a_did].mono_origin_decl == prog.decls[e_did].mono_origin_decl {
+        true -> {
+            let a_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, a_did);
+            let e_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, e_did);
+            a_sub.template_decl > 0 && a_sub.template_decl == e_sub.template_decl && a_sub.arg_count == e_sub.arg_count && a_sub.arg_count <= 16
+                && type_args_match(src, prog, ir, variant, values, offsets, count, @a_sub, @e_sub, 0)
+        },
+        _ -> false
+    }
+    machine type_args_match(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        variant: |lcor|::VariantInfo,
+        values: @[u64; 16],
+        offsets: @[u64; 16],
+        count: u64,
+        a_sub: @|mcor|::TypeSubst,
+        e_sub: @|mcor|::TypeSubst,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            slot >= (a_sub.arg_count as u64) -> true,
+            slot < 16 -> {
+                let expected: u64 = e_sub.arg_consts[slot];
+                let actual: u64 = a_sub.arg_consts[slot];
+                let matches: bool = match e_sub.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
+                    true -> {
+                        let field: u64 = |lcor|::find_variant_field(src, prog, variant, expected >> 32, expected & 0xFFFF_FFFF);
+                        field > 0 && field < |arena|::MAX_MEMBERS && (prog.member_flags[field] & |arena|::MEMBER_ERASED) == 0 && index_matches(
+                            src,
+                            ir,
+                            values,
+                            offsets,
+                            count,
+                            prog.members[field].byte_offset,
+                            a_sub.arg_kinds[slot],
+                            actual,
+                            0
+                        )
+                    },
+                    _ -> a_sub.arg_kinds[slot] == e_sub.arg_kinds[slot] && a_sub.arg_types[slot] == e_sub.arg_types[slot] && actual == expected
+                };
+                transition matches {
+                    true -> type_args_match(src, prog, ir, variant, values, offsets, count, a_sub, e_sub, slot + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine index_matches(
+        src: @[u8],
+        ir: @|psi|::TerminalMachine,
+        values: @[u64; 16],
+        offsets: @[u64; 16],
+        count: u64,
+        offset: u64,
+        kind: u8,
+        actual: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index < count && index < 16 && offsets[index] != offset -> index_matches(src, ir, values, offsets, count, offset, kind, actual, index + 1),
+            index < count && index < 16 -> {
+                let definition: u64 = |psi|::defining_inst(ir, values[index], |psi|::MAX_INSTS);
+                transition definition > 0 && definition < |psi|::MAX_INSTS {
+                    true -> {
+                        let instruction: |psi|::Inst = ir.insts[definition];
+                        match {
+                            kind == |arena|::GPARAM_CONST -> instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.imm == actual,
+                            kind == |arena|::GPARAM_RUNTIME_VAL && instruction.op == |psi|::OP_READ && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_PLACES ->
+                                ir.places[instruction.arg0].mutable_flag == 0 && |lcor|::lookup_place(src, ir, actual >> 32, actual & 0xFFFF_FFFF) == instruction.arg0,
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine lower_one_sum_brace_field(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -7200,6 +7349,7 @@ machine lower_one_sum_brace_field(
     prov: @|ptab|::ProviderTable,
     ts: @|lex|::TokenStream,
     cur: u64,
+    vi: |lcor|::VariantInfo,
     m_slot: u64,
     k: u64,
     arg_vals: @mutable [u64; 16],
@@ -7212,7 +7362,7 @@ machine lower_one_sum_brace_field(
     terminates?
 {
     transition |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
-        true -> eval_bf(src, prog, mono, prov, ts, cur + 2, k, m_slot, arg_vals, arg_offs, pos, base, ir),
+        true -> eval_bf(src, prog, mono, prov, ts, cur + 2, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 188, pos)
     }
     machine eval_bf(
@@ -7222,6 +7372,7 @@ machine lower_one_sum_brace_field(
         prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
         expr_i: u64,
+        vi: |lcor|::VariantInfo,
         k: u64,
         m_slot: u64,
         arg_vals: @mutable [u64; 16],
@@ -7239,14 +7390,31 @@ machine lower_one_sum_brace_field(
             _ -> prog.mods.active_fid
         };
         let exp_ty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
-        let e: |lcor|::ExprResult = lower_case_argument(src, prog, mono, prov, ts, expr_i, base, m.type_id, exp_ty, pos, ir);
+        let rval_indexed: bool = is_rval_indexed_data_ty(prog, mono, exp_ty);
+        let arg_exp: u16 = match rval_indexed {
+            true -> |psi|::TY_NONE,
+            _ -> exp_ty
+        };
+        let e: |lcor|::ExprResult = lower_case_argument(src, prog, mono, prov, ts, expr_i, base, m.type_id, arg_exp, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
             true -> e.next_tok + 1,
             _ -> e.next_tok
         };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
-        transition e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) {
+        let ty_ok: bool = |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) || (rval_indexed && indexed_payload_matches(
+            src,
+            prog,
+            mono,
+            ir,
+            vi,
+            arg_vals,
+            arg_offs,
+            k,
+            e.type_id,
+            exp_ty
+        ));
+        transition e.val_id > 0 && ty_ok {
             true -> next_i,
             _ -> |lcor|::fail_zero_d(ir, 188, pos)
         }
@@ -7325,14 +7493,31 @@ machine lower_sum_paren_fields(
             _ -> prog.mods.active_fid
         };
         let exp_ty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
-        let e: |lcor|::ExprResult = lower_case_argument(src, prog, mono, prov, ts, cur, base, m.type_id, exp_ty, pos, ir);
+        let rval_indexed: bool = is_rval_indexed_data_ty(prog, mono, exp_ty);
+        let arg_exp: u16 = match rval_indexed {
+            true -> |psi|::TY_NONE,
+            _ -> exp_ty
+        };
+        let e: |lcor|::ExprResult = lower_case_argument(src, prog, mono, prov, ts, cur, base, m.type_id, arg_exp, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
             true -> e.next_tok + 1,
             _ -> e.next_tok
         };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
-        transition e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) {
+        let ty_ok: bool = |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) || (rval_indexed && indexed_payload_matches(
+            src,
+            prog,
+            mono,
+            ir,
+            vi,
+            arg_vals,
+            arg_offs,
+            k,
+            e.type_id,
+            exp_ty
+        ));
+        transition e.val_id > 0 && ty_ok {
             true -> walk(src, prog, mono, prov, ts, next_i, pid, vi, k + 1, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 189, pos)
         }
@@ -7454,7 +7639,7 @@ machine lower_sum_brace_fields(
     {
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
         let next_i: u64 = match m_slot > 0 && !contains_field(seen, k, m_slot) {
-            true -> lower_one_sum_brace_field(src, prog, mono, prov, ts, cur, m_slot, k, arg_vals, arg_offs, pos, base, ir),
+            true -> lower_one_sum_brace_field(src, prog, mono, prov, ts, cur, vi, m_slot, k, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 188, pos)
         };
         transition next_i > 0 {
