@@ -389,10 +389,18 @@ struct ClosureIndex {
     candidates_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>,
     callback_targets: Vec<(MachineId, OperationId, MachineId)>,
     service_reaches_excluded: Vec<bool>,
+    target_plan_fingerprints: Vec<(usize, u64)>,
+    components_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>,
 }
 
 impl ClosureIndex {
-    fn build(module: &TerminalModule, exclusions: &BehaviorExclusions) -> Self {
+    fn build(
+        module: &TerminalModule,
+        exclusions: &BehaviorExclusions,
+        selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
+        deployment_target: &str,
+        verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
+    ) -> Self {
         let candidates_by_boundary = if module.interfaces.provider_candidates.len() > 8 {
             let mut rows: Vec<(BoundaryMachineId, usize)> = module
                 .interfaces
@@ -409,6 +417,39 @@ impl ClosureIndex {
 
         let callback_targets = if module.interfaces.callback_applications.is_empty() {
             Vec::new()
+        } else if module.machines.len() > 8 {
+            let mut machines_by_callable: Vec<_> = module
+                .machines
+                .iter()
+                .enumerate()
+                .filter_map(|(index, machine)| {
+                    machine
+                        .declaration
+                        .as_ref()
+                        .map(|declaration| (declaration.callable, index))
+                })
+                .collect();
+            machines_by_callable.sort_unstable_by_key(|&(callable, _)| callable);
+            let mut targets = Vec::new();
+            for callback in &module.interfaces.callback_applications {
+                let callable = callback.body.callable;
+                let start = machines_by_callable.partition_point(|&(key, _)| key < callable);
+                for &(key, machine_index) in &machines_by_callable[start..] {
+                    if key != callable {
+                        break;
+                    }
+                    let candidate = &module.machines[machine_index];
+                    if candidate.declaration.as_ref() == Some(&callback.body) {
+                        targets.push((
+                            callback.registrar_machine,
+                            callback.registrar,
+                            candidate.id,
+                        ));
+                    }
+                }
+            }
+            targets.sort_by_key(|&(machine, operation, _)| (machine, operation));
+            targets
         } else {
             let mut targets = Vec::new();
             for callback in &module.interfaces.callback_applications {
@@ -424,6 +465,27 @@ impl ClosureIndex {
             }
             targets.sort_by_key(|&(machine, operation, _)| (machine, operation));
             targets
+        };
+
+        let target_plan_fingerprints: Vec<(usize, u64)> = selected_provider_plans
+            .plans()
+            .iter()
+            .enumerate()
+            .filter(|(_, plan)| plan.target == deployment_target)
+            .map(|(plan_index, plan)| (plan_index, plan.report_fingerprint()))
+            .collect();
+
+        let components_by_boundary = if verified_components.len() > 8 {
+            let mut rows: Vec<(BoundaryMachineId, usize)> = verified_components
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (row.boundary, index))
+                .collect();
+            // Stable sort preserves first-entry semantics when duplicate boundaries appear.
+            rows.sort_by_key(|&(boundary, _)| boundary);
+            Some(rows)
+        } else {
+            None
         };
 
         let services = &module.interfaces.services;
@@ -463,6 +525,25 @@ impl ClosureIndex {
             candidates_by_boundary,
             callback_targets,
             service_reaches_excluded,
+            target_plan_fingerprints,
+            components_by_boundary,
+        }
+    }
+
+    fn verified_component_for<'a>(
+        &self,
+        verified_components: &'a [VerifiedComponentBoundaryExclusion<'a>],
+        boundary: BoundaryMachineId,
+    ) -> Option<&'a VerifiedComponentBoundaryExclusion<'a>> {
+        if let Some(rows) = &self.components_by_boundary {
+            let start = rows.partition_point(|&(row_boundary, _)| row_boundary < boundary);
+            rows.get(start)
+                .filter(|&&(row_boundary, _)| row_boundary == boundary)
+                .map(|&(_, index)| &verified_components[index])
+        } else {
+            verified_components
+                .iter()
+                .find(|row| row.boundary == boundary)
         }
     }
 
@@ -492,26 +573,27 @@ impl ClosureIndex {
             .any(|&service| self.service_can_reach_excluded(module, exclusions, service))
     }
 
-    fn candidates_for_boundary<'module>(
+    fn fill_candidates_for_boundary<'module>(
         &self,
         module: &'module TerminalModule,
         boundary: BoundaryMachineId,
-    ) -> Vec<&'module ProviderCandidateConformance> {
+        out: &mut Vec<&'module ProviderCandidateConformance>,
+    ) {
+        out.clear();
         let all = &module.interfaces.provider_candidates;
         if let Some(rows) = &self.candidates_by_boundary {
             let start = rows.partition_point(|&(row_boundary, _)| row_boundary < boundary);
-            let mut matched = Vec::new();
             for &(row_boundary, index) in &rows[start..] {
                 if row_boundary != boundary {
                     break;
                 }
-                matched.push(&all[index]);
+                out.push(&all[index]);
             }
-            matched
         } else {
-            all.iter()
-                .filter(|candidate| candidate.boundary == boundary)
-                .collect()
+            out.extend(
+                all.iter()
+                    .filter(|candidate| candidate.boundary == boundary),
+            );
         }
     }
 
@@ -548,8 +630,15 @@ pub fn establish_behavior_exclusions_with_components(
     if !exclusions.has_semantic_exclusions() {
         return report;
     }
-    let index = ClosureIndex::build(module, exclusions);
+    let index = ClosureIndex::build(
+        module,
+        exclusions,
+        selected_provider_plans,
+        deployment_target,
+        verified_components,
+    );
     let mut visited = VisitedMachines::new(module.machines.len());
+    let mut candidates_buf = Vec::new();
     for &entry in entries {
         if visited.contains(entry) {
             continue;
@@ -597,6 +686,7 @@ pub fn establish_behavior_exclusions_with_components(
                 deployment_target,
                 verified_components,
                 &open_callable_contracts,
+                &mut candidates_buf,
                 &mut report,
                 &mut pending,
             );
@@ -607,10 +697,10 @@ pub fn establish_behavior_exclusions_with_components(
 
 fn boundary_realization_coverage(
     module: &TerminalModule,
+    index: &ClosureIndex,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
     candidates: &[&ProviderCandidateConformance],
     selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
-    deployment_target: &str,
 ) -> Result<(Vec<MachineId>, bool), String> {
     let mut bodies = Vec::new();
     let mut needs_contract = candidates.is_empty();
@@ -631,24 +721,23 @@ fn boundary_realization_coverage(
         identities.dedup();
         identities
     };
+    let plans = selected_provider_plans.plans();
     for requirement_identity in requirement_identities {
         let mut constrained = false;
         let specialization =
             selected_provider_plans.specialized_requirement_row(requirement_identity);
-        for plan in selected_provider_plans.plans() {
-            if plan.target != deployment_target {
-                continue;
-            }
+        for &(plan_index, plan_fingerprint) in &index.target_plan_fingerprints {
             if specialization
-                .is_some_and(|row| row.provider_plan_report_identity != plan.report_fingerprint())
+                .is_some_and(|row| row.provider_plan_report_identity != plan_fingerprint)
             {
                 continue;
             }
+            let plan = &plans[plan_index];
             for row in &plan.rows {
                 let row_matches = selected_provider_plans.selected_row_matches_requirement(
                     requirement_identity,
                     plan.identities.text(row.requirement_identity),
-                    plan.report_fingerprint(),
+                    plan_fingerprint,
                 );
                 if !row_matches {
                     continue;
@@ -733,6 +822,7 @@ fn inspect_machine<'module>(
     deployment_target: &str,
     verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
     open_callable_contracts: &[semantic_vocabulary::CallableContractId],
+    candidates_buf: &mut Vec<&'module ProviderCandidateConformance>,
     report: &mut BehaviorExclusionReport,
     pending: &mut VecDeque<&'module UnoptimizedMachineBehavior>,
 ) {
@@ -771,6 +861,7 @@ fn inspect_machine<'module>(
                     selected_provider_plans,
                     deployment_target,
                     verified_components,
+                    candidates_buf,
                     report,
                     pending,
                 );
@@ -971,6 +1062,7 @@ fn inspect_boundary<'module>(
     selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
     deployment_target: &str,
     verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
+    candidates_buf: &mut Vec<&'module ProviderCandidateConformance>,
     report: &mut BehaviorExclusionReport,
     pending: &mut VecDeque<&'module UnoptimizedMachineBehavior>,
 ) {
@@ -1028,22 +1120,21 @@ fn inspect_boundary<'module>(
             }
         }
     }
-    let component_verified = verified_components
-        .iter()
-        .find(|row| row.boundary == boundary)
+    let component_verified = index
+        .verified_component_for(verified_components, boundary)
         .is_some_and(|component| {
             component_receipt_covers_exclusions(module, exclusions, component)
         });
     let (realizations, needs_contract) = if component_verified {
         (Vec::new(), false)
     } else {
-        let candidates = index.candidates_for_boundary(module, boundary);
+        index.fill_candidates_for_boundary(module, boundary, candidates_buf);
         match boundary_realization_coverage(
             module,
+            index,
             declaration,
-            &candidates,
+            candidates_buf,
             selected_provider_plans,
-            deployment_target,
         ) {
             Ok(coverage) => coverage,
             Err(reason) => {
@@ -1384,8 +1475,9 @@ mod boundary_reach_tests {
     ) -> BehaviorExclusionReport {
         let exclusions =
             BehaviorExclusions::from_selections([BehaviorExclusion::Service(excluded)]);
-        let index = ClosureIndex::build(module, &exclusions);
+        let index = ClosureIndex::build(module, &exclusions, providers, "linux_x86_64", &[]);
         let mut report = BehaviorExclusionReport::default();
+        let mut candidates_buf = Vec::new();
         inspect_boundary(
             module,
             &index,
@@ -1398,6 +1490,7 @@ mod boundary_reach_tests {
             providers,
             "linux_x86_64",
             &[],
+            &mut candidates_buf,
             &mut report,
             &mut VecDeque::new(),
         );
@@ -1423,7 +1516,8 @@ mod boundary_reach_tests {
         let parent = ServiceId::new(2).unwrap();
         let child = ServiceId::new(3).unwrap();
         let exclusions = BehaviorExclusions::from_selections([BehaviorExclusion::Service(parent)]);
-        let index = ClosureIndex::build(&module, &exclusions);
+        let empty_providers = build_providers::selections::SelectedProviderPlanFacts::default();
+        let index = ClosureIndex::build(&module, &exclusions, &empty_providers, "", &[]);
         assert!(!index.service_can_reach_excluded(&module, &exclusions, owner));
         assert!(index.service_can_reach_excluded(&module, &exclusions, parent));
         assert!(index.service_can_reach_excluded(&module, &exclusions, child));

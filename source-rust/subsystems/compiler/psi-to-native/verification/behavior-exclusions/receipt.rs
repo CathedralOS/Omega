@@ -173,14 +173,47 @@ impl CanonicalBehaviorExclusionSet {
         for &class in &self.physical_authority_classes {
             selections.push(BehaviorExclusion::PhysicalAuthorityClass(class));
         }
+        let services_by_identity =
+            if self.service_identities.len() > 1 && module.interfaces.services.len() > 8 {
+                let mut rows: Vec<(&str, _)> = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .filter_map(|service| {
+                        module
+                            .identities
+                            .text(service.identity)
+                            .map(|text| (text, service.id))
+                    })
+                    .collect();
+                rows.sort_unstable_by_key(|&(text, _)| text);
+                Some(rows)
+            } else {
+                None
+            };
         for identity in &self.service_identities {
-            let mut matches = module
-                .interfaces
-                .services
-                .iter()
-                .filter(|service| module.identities.text(service.identity) == Some(identity));
-            match (matches.next(), matches.next()) {
-                (Some(service), None) => selections.push(BehaviorExclusion::Service(service.id)),
+            let resolved = if let Some(rows) = &services_by_identity {
+                let start = rows.partition_point(|&(text, _)| text < identity.as_str());
+                let first = rows
+                    .get(start)
+                    .filter(|&&(text, _)| text == identity.as_str())
+                    .map(|&(_, id)| id);
+                let second = rows
+                    .get(start + 1)
+                    .filter(|&&(text, _)| text == identity.as_str())
+                    .map(|&(_, id)| id);
+                (first, second)
+            } else {
+                let mut matches = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .filter(|service| module.identities.text(service.identity) == Some(identity))
+                    .map(|service| service.id);
+                (matches.next(), matches.next())
+            };
+            match resolved {
+                (Some(service_id), None) => selections.push(BehaviorExclusion::Service(service_id)),
                 (Some(_), Some(_)) => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has ambiguous declarations in the selected Psi artifact"
