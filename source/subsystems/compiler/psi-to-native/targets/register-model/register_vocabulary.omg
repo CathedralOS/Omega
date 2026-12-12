@@ -263,9 +263,31 @@ public machine sort_dedup_u16(
 {
     transition len <= 1u64 {
         true -> len,
-        _ -> {
-            sort_outer(vals, len, 1u64);
-            dedup_walk(vals, len, 1u64, 1u64)
+        _ ->
+            match is_strictly_sorted(@vals[..], len, 1u64) {
+                true -> len,
+                _ -> {
+                    sort_outer(vals, len, 1u64);
+                    dedup_walk(vals, len, 1u64, 1u64)
+                }
+            }
+    }
+
+    machine is_strictly_sorted(
+        vals: @[u16],
+        len: u64,
+        element_index: u64
+    ) -> bool
+        requires len <= vals.length && element_index >= 1u64 && element_index <= len
+        terminates by len - element_index
+    {
+        transition element_index < len {
+            true ->
+                match vals[element_index - 1u64] < vals[element_index] {
+                    true -> is_strictly_sorted(vals, len, element_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 
@@ -274,14 +296,19 @@ public machine sort_dedup_u16(
         len: u64,
         element_index: u64
     )
-        requires len <= vals.length && element_index <= len
+        requires len <= vals.length && element_index >= 1u64 && element_index <= len
         terminates by len - element_index
     {
         transition element_index < len {
             true -> {
                 let key: u16 = vals[element_index];
-                sort_shift(vals, key, element_index);
-                sort_outer(vals, len, element_index + 1u64)
+                match vals[element_index - 1u64] <= key {
+                    true -> sort_outer(vals, len, element_index + 1u64),
+                    _ -> {
+                        sort_shift(vals, key, element_index);
+                        sort_outer(vals, len, element_index + 1u64)
+                    }
+                }
             },
             _ -> {
             }
