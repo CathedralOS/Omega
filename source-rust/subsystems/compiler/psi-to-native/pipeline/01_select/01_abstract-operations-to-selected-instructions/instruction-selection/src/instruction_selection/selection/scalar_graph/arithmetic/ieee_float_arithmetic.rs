@@ -654,49 +654,54 @@ impl ScalarFloatPlan {
         }
 
         // 3. Propagate whether any path from function entry to each block's entry
-        //    crosses a vector-clobbering barrier.
+        //    crosses a vector-clobbering barrier in O(B + E) using a worklist.
         let mut after_barrier_at_entry = vec![false; block_count];
         if !entry_candidates.is_empty() && any_block_barrier {
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for (block_index, block) in source.blocks.iter().enumerate() {
-                    if !(after_barrier_at_entry[block_index] || block_has_barrier[block_index]) {
-                        continue;
+            let mut queued = vec![false; block_count];
+            let mut worklist = Vec::with_capacity(block_count);
+            for (block_index, &has_barrier) in block_has_barrier.iter().enumerate() {
+                if has_barrier {
+                    queued[block_index] = true;
+                    worklist.push(block_index);
+                }
+            }
+            let mut head_index = 0usize;
+            while head_index < worklist.len() {
+                let block_index = worklist[head_index];
+                head_index += 1;
+                let mut mark_target = |target_id: BlockId| {
+                    if let Some(target_block_index) = source.block_index(target_id) {
+                        after_barrier_at_entry[target_block_index] = true;
+                        if !queued[target_block_index] {
+                            queued[target_block_index] = true;
+                            worklist.push(target_block_index);
+                        }
                     }
-                    let mut mark_target = |target_id: BlockId| {
-                        if let Some(pos) = source.block_index(target_id)
-                            && !after_barrier_at_entry[pos]
-                        {
-                            after_barrier_at_entry[pos] = true;
-                            changed = true;
-                        }
-                    };
-                    match &block.terminator {
-                        LegalizedScalarTerminator::Jump { successor, .. } => {
-                            mark_target(successor.target);
-                        }
-                        LegalizedScalarTerminator::Conditional {
-                            when_true,
-                            when_false,
-                            ..
-                        } => {
-                            mark_target(when_true.target);
-                            mark_target(when_false.target);
-                        }
-                        LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                            for case in cases {
-                                mark_target(case.target);
-                            }
-                        }
-                        LegalizedScalarTerminator::EliminateEmpty { .. }
-                        | LegalizedScalarTerminator::InvokeNoNormal { .. }
-                        | LegalizedScalarTerminator::ExternalCompletion { .. }
-                        | LegalizedScalarTerminator::Crash { .. }
-                        | LegalizedScalarTerminator::PrivilegeExit { .. }
-                        | LegalizedScalarTerminator::Return(_)
-                        | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
+                };
+                match &source.blocks[block_index].terminator {
+                    LegalizedScalarTerminator::Jump { successor, .. } => {
+                        mark_target(successor.target);
                     }
+                    LegalizedScalarTerminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        mark_target(when_true.target);
+                        mark_target(when_false.target);
+                    }
+                    LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                        for case in cases {
+                            mark_target(case.target);
+                        }
+                    }
+                    LegalizedScalarTerminator::EliminateEmpty { .. }
+                    | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                    | LegalizedScalarTerminator::ExternalCompletion { .. }
+                    | LegalizedScalarTerminator::Crash { .. }
+                    | LegalizedScalarTerminator::PrivilegeExit { .. }
+                    | LegalizedScalarTerminator::Return(_)
+                    | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
                 }
             }
         }
@@ -1182,28 +1187,22 @@ fn analyze_float64_values(
         }
     }
 
-    // Propagate FP-native usage backward across block-parameter bindings so
-    // call results or computed floats feeding FP-resident loop parameters stay
-    // in `FLOAT64` across the backedge.
+    // Propagate FP-native usage backward across block-parameter bindings in
+    // O(C + E) via flat CSR reverse adjacency + worklist BFS so call results or
+    // computed floats feeding FP-resident loop parameters stay in `FLOAT64`
+    // across the backedge.
     if !binding_edges.is_empty()
         && candidates
             .iter()
             .any(|candidate| !candidate.unsupported && candidate.has_fp_use)
     {
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &(arg_slot, param_slot) in &binding_edges {
-                if !candidates[arg_slot].unsupported
-                    && !candidates[param_slot].unsupported
-                    && candidates[param_slot].has_fp_use
-                    && !candidates[arg_slot].has_fp_use
-                {
-                    candidates[arg_slot].has_fp_use = true;
-                    changed = true;
-                }
-            }
-        }
+        propagate_float64_fp_uses_csr(
+            &binding_edges,
+            &mut candidates,
+            |candidate| candidate.unsupported,
+            |candidate| candidate.has_fp_use,
+            |candidate| candidate.has_fp_use = true,
+        );
     }
 
     let (max_block_params, max_intra_block, max_entry_params) = match target.architecture {
@@ -2695,5 +2694,82 @@ mod tests {
         assert!(win_x64_plan.is_float64(v_loop));
         assert!(win_x64_plan.is_float64(v_called));
         assert!(win_x64_plan.is_vec_only(v_sum));
+    }
+
+    #[test]
+    fn csr_backward_fp_use_propagation_handles_chains_cycles_and_unsupported_stops() {
+        // Tuple: (has_fp_use, unsupported)
+        let mut candidates = vec![
+            (false, false),
+            (false, false),
+            (true, false),
+            (false, true),
+            (false, false),
+        ];
+        // Chain 0 -> 1 -> 2 (seeded), cycle 1 -> 0, blocked 4 -> 3 -> 2 (3 is unsupported).
+        let binding_edges = [(0, 1), (1, 2), (1, 0), (3, 2), (4, 3)];
+        propagate_float64_fp_uses_csr(
+            &binding_edges,
+            &mut candidates,
+            |candidate| candidate.1,
+            |candidate| candidate.0,
+            |candidate| candidate.0 = true,
+        );
+        assert!(candidates[0].0);
+        assert!(candidates[1].0);
+        assert!(candidates[2].0);
+        assert!(!candidates[3].0);
+        assert!(!candidates[4].0);
+    }
+}
+
+fn propagate_float64_fp_uses_csr<T>(
+    binding_edges: &[(usize, usize)],
+    candidates: &mut [T],
+    is_unsupported: impl Fn(&T) -> bool,
+    has_fp_use: impl Fn(&T) -> bool,
+    mark_fp_use: impl Fn(&mut T),
+) {
+    let candidate_count = candidates.len();
+    let mut reverse_offsets = vec![0usize; candidate_count + 1];
+    let mut valid_edge_count = 0usize;
+    for &(arg_slot, param_slot) in binding_edges {
+        if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
+            reverse_offsets[param_slot + 1] += 1;
+            valid_edge_count += 1;
+        }
+    }
+    if valid_edge_count == 0 {
+        return;
+    }
+    for candidate_index in 0..candidate_count {
+        reverse_offsets[candidate_index + 1] += reverse_offsets[candidate_index];
+    }
+    let mut reverse_cursors = reverse_offsets[..candidate_count].to_vec();
+    let mut reverse_args = vec![0usize; valid_edge_count];
+    for &(arg_slot, param_slot) in binding_edges {
+        if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
+            let write_slot = reverse_cursors[param_slot];
+            reverse_args[write_slot] = arg_slot;
+            reverse_cursors[param_slot] = write_slot + 1;
+        }
+    }
+    let mut worklist = Vec::new();
+    for (candidate_index, candidate) in candidates.iter().enumerate() {
+        if !is_unsupported(candidate) && has_fp_use(candidate) {
+            worklist.push(candidate_index);
+        }
+    }
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let param_slot = worklist[head_index];
+        head_index += 1;
+        for &arg_slot in &reverse_args[reverse_offsets[param_slot]..reverse_offsets[param_slot + 1]]
+        {
+            if !has_fp_use(&candidates[arg_slot]) {
+                mark_fp_use(&mut candidates[arg_slot]);
+                worklist.push(arg_slot);
+            }
+        }
     }
 }
