@@ -60,21 +60,28 @@ pub(crate) fn settle_native_lifecycles<'execution>(
         })
         .map(|plan| (plan.boundary, plan))
         .collect();
-    primitive_plans.sort_by_key(|(boundary, _)| *boundary);
-    let mut write = 0;
-    for read in 0..primitive_plans.len() {
-        if write > 0 && primitive_plans[write - 1].0 == primitive_plans[read].0 {
-            primitive_plans[write - 1] = primitive_plans[read];
-        } else {
-            primitive_plans[write] = primitive_plans[read];
-            write += 1;
+    if primitive_plans.len() > 1 {
+        if !primitive_plans.is_sorted_by_key(|(boundary, _)| *boundary) {
+            primitive_plans.sort_by_key(|(boundary, _)| *boundary);
         }
+        let mut write = 0;
+        for read in 0..primitive_plans.len() {
+            if write > 0 && primitive_plans[write - 1].0 == primitive_plans[read].0 {
+                primitive_plans[write - 1] = primitive_plans[read];
+            } else {
+                primitive_plans[write] = primitive_plans[read];
+                write += 1;
+            }
+        }
+        primitive_plans.truncate(write);
     }
-    primitive_plans.truncate(write);
     if primitive_plans.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let mut graph = None;
+    let graph_cell = std::cell::OnceCell::new();
+    let mut descriptor_analysis: Option<DescriptorAnalysis<'_>> = None;
+    let mut verified_plan_images = vec![false; primitive_plans.len()];
+    let mut settled_plans = vec![false; primitive_plans.len()];
     let mut settlements = Vec::new();
     let mut mechanisms = Vec::new();
     for machine in &module.machines {
@@ -116,10 +123,18 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                         ),
                     ]
                 };
-                require_image_contract(module, plan).map_err(fail)?;
+                if !verified_plan_images[plan_index] {
+                    require_image_contract(module, plan).map_err(fail)?;
+                    verified_plan_images[plan_index] = true;
+                }
                 {
-                    let graph = graph.get_or_insert_with(|| {
-                        descriptor_results::terminal_reference_graph(module)
+                    let graph = graph_cell
+                        .get_or_init(|| descriptor_results::terminal_reference_graph(module));
+                    let analysis = descriptor_analysis.get_or_insert_with(|| {
+                        DescriptorAnalysis::with_reference_slots(
+                            &module.types.structural_types,
+                            graph,
+                        )
                     });
                     let position = (
                         block.id,
@@ -131,19 +146,17 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                     })?;
                     bind_profile(
                         module,
+                        machine,
                         graph,
+                        analysis,
                         installation,
-                        machine.id,
                         position,
                         plan,
                         structural_arguments,
                     )
                     .map_err(fail)?;
                 }
-                if settlements
-                    .iter()
-                    .any(|row: &AdmittedBoundarySettlement<'_>| row.boundary == plan.boundary)
-                {
+                if settled_plans[plan_index] {
                     continue;
                 }
                 let mechanism =
@@ -161,6 +174,7 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                             machine.id, operation.id,
                         )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                     })?;
+                settled_plans[plan_index] = true;
                 settlements.push(AdmittedBoundarySettlement {
                     boundary: plan.boundary,
                     execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
@@ -203,8 +217,12 @@ pub(crate) fn settle_empty_releases<'execution>(
             _ => None,
         })
         .collect();
-    reached.sort_unstable();
-    reached.dedup();
+    if reached.len() > 1 {
+        if !reached.is_sorted() {
+            reached.sort_unstable();
+        }
+        reached.dedup();
+    }
     for boundary_id in reached {
         let Some(boundary) = module.boundary_machine(boundary_id) else {
             return Err(vec![
@@ -424,6 +442,26 @@ pub(crate) fn settle_native_accessors<'execution>(
     if module.access.access_view_plans.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    let mut unsettled_accessor_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
+        .access
+        .access_view_plans
+        .iter()
+        .flat_map(|plan| {
+            plan.fields
+                .iter()
+                .flat_map(|field| field.operations.iter().map(|operation| operation.boundary))
+        })
+        .filter(|boundary| !already_settled.iter().any(|row| row.boundary == *boundary))
+        .collect();
+    if unsettled_accessor_boundaries.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    if unsettled_accessor_boundaries.len() > 1 {
+        if !unsettled_accessor_boundaries.is_sorted() {
+            unsettled_accessor_boundaries.sort_unstable();
+        }
+        unsettled_accessor_boundaries.dedup();
+    }
     let mut candidate_boundaries = Vec::new();
     for machine in &module.machines {
         let first = reached.partition_point(|(id, _)| *id < machine.id);
@@ -437,28 +475,34 @@ pub(crate) fn settle_native_accessors<'execution>(
                 let OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
                     continue;
                 };
+                if unsettled_accessor_boundaries
+                    .binary_search(boundary)
+                    .is_err()
+                {
+                    continue;
+                }
                 if operations
                     .binary_search_by_key(&operation.id, |(_, id)| *id)
                     .is_err()
                 {
                     continue;
                 }
-                if is_generated_accessor_boundary(module, *boundary)
-                    && !already_settled.iter().any(|row| row.boundary == *boundary)
-                {
-                    candidate_boundaries.push(*boundary);
-                }
+                candidate_boundaries.push(*boundary);
             }
         }
     }
-    candidate_boundaries.sort_unstable();
-    candidate_boundaries.dedup();
     if candidate_boundaries.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    if candidate_boundaries.len() > 1 {
+        if !candidate_boundaries.is_sorted() {
+            candidate_boundaries.sort_unstable();
+        }
+        candidate_boundaries.dedup();
+    }
     let access_origin_rows = std::cell::OnceCell::new();
-    let mut settlements = Vec::new();
-    let mut mechanisms = Vec::new();
+    let mut settlements = Vec::with_capacity(candidate_boundaries.len());
+    let mut mechanisms = Vec::with_capacity(candidate_boundaries.len());
     for boundary in candidate_boundaries {
         let demand = terminal_semantics::accessor_scalar_boundary_demand(
             &module.types.structural_types,
@@ -560,41 +604,50 @@ fn require_image_contract(
     {
         return Err("native lifecycle image field is absent");
     }
-    require_runtime_value(module, plan.schema, &mut Vec::new())
+    require_runtime_value(module, plan.schema, &mut Vec::new(), &mut Vec::new())
 }
 
 fn require_runtime_value(
     module: &TerminalModule,
     root: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
+    verified_types: &mut Vec<StructuralTypeId>,
 ) -> Result<(), &'static str> {
     if active.contains(&root) {
         return Err("native lifecycle value has cyclic inline storage");
+    }
+    if verified_types.binary_search(&root).is_ok() {
+        return Ok(());
     }
     active.push(root);
     let declaration = module
         .structural_type(root)
         .ok_or("native lifecycle value declaration is absent")?;
     match &declaration.shape {
-        StructuralTypeShape::Record { fields, .. } => require_fields(module, fields, active)?,
+        StructuralTypeShape::Record { fields, .. } => {
+            require_fields(module, fields, active, verified_types)?
+        }
         StructuralTypeShape::Sum { cases } => {
             for case in cases {
-                require_fields(module, &case.fields, active)?;
+                require_fields(module, &case.fields, active, verified_types)?;
             }
         }
         StructuralTypeShape::Mixed { fields, cases }
         | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-            require_fields(module, fields, active)?;
+            require_fields(module, fields, active, verified_types)?;
             for case in cases {
-                require_fields(module, &case.fields, active)?;
+                require_fields(module, &case.fields, active, verified_types)?;
             }
         }
         StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
-            require_runtime_value(module, *element, active)?
+            require_runtime_value(module, *element, active, verified_types)?
         }
         _ => {}
     }
     active.pop();
+    if let Err(insert_index) = verified_types.binary_search(&root) {
+        verified_types.insert(insert_index, root);
+    }
     Ok(())
 }
 
@@ -602,6 +655,7 @@ fn require_fields(
     module: &TerminalModule,
     fields: &[StructuralFieldDeclaration],
     active: &mut Vec<StructuralTypeId>,
+    verified_types: &mut Vec<StructuralTypeId>,
 ) -> Result<(), &'static str> {
     for field in fields {
         if field.relevance.is_erased() {
@@ -619,17 +673,31 @@ fn require_fields(
                     "native lifecycle non-runtime fields require an authored custody agreement",
                 );
             }
-            require_runtime_value(module, child, active)?;
+            require_runtime_value(module, child, active, verified_types)?;
         }
     }
     Ok(())
 }
 
+fn find_block_operation(
+    machine: &terminal_psi::TerminalMachine,
+    position: DescriptorPosition,
+) -> Option<&terminal_psi::Operation> {
+    machine
+        .blocks
+        .get(position.0.get() as usize)
+        .filter(|block| block.id == position.0)
+        .or_else(|| machine.blocks.iter().find(|block| block.id == position.0))
+        .and_then(|block| block.operations.get(position.1 as usize))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn bind_profile(
     module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
     graph: &[DescriptorMachine],
+    analysis: &mut DescriptorAnalysis<'_>,
     installation: &AdmittedProviderInstallation,
-    caller: MachineId,
     position: DescriptorPosition,
     plan: &TerminalAccessLifecyclePlan,
     arguments: &[StructuralArgument],
@@ -645,6 +713,26 @@ fn bind_profile(
     if profile_requirements.len() != operands.len() {
         return Err("lifecycle lost its complete supply-role roster");
     }
+    let caller = machine.id;
+    let graph_machine = graph
+        .iter()
+        .find(|entry| entry.id == caller)
+        .ok_or("produced payload machine is absent")?;
+    let storage_access = if plan.operation == TerminalAccessLifecycleOperation::View {
+        module
+            .boundary_machine(plan.boundary)
+            .and_then(|boundary| boundary.structural_parameters.first())
+            .filter(|parameter| {
+                matches!(
+                    parameter.access,
+                    terminal_psi::reading_borrow_pair_pattern!()
+                )
+            })
+            .ok_or("borrowed placement lost its declared storage loan")?
+            .access
+    } else {
+        StructuralAccess::Owned
+    };
     for (operand, requirement) in operands.iter().zip(profile_requirements) {
         let storage = arguments
             .get(operand.storage)
@@ -652,36 +740,20 @@ fn bind_profile(
         let profile = arguments
             .get(operand.profile)
             .ok_or("lifecycle lost its profile input")?;
-        let storage_access = if plan.operation == TerminalAccessLifecycleOperation::View {
-            module
-                .boundary_machine(plan.boundary)
-                .and_then(|boundary| boundary.structural_parameters.first())
-                .filter(|parameter| {
-                    matches!(
-                        parameter.access,
-                        terminal_psi::reading_borrow_pair_pattern!()
-                    )
-                })
-                .ok_or("borrowed placement lost its declared storage loan")?
-                .access
-        } else {
-            StructuralAccess::Owned
-        };
         if storage.access != storage_access || profile.access != StructuralAccess::SharedBorrow {
             return Err("placement operation lost its storage access or original profile borrow");
         }
-        let query = argument_query(module, graph, caller, profile)?;
-        let original = resolve_unchanged_profile_producer(module, graph, caller, position, &query)?;
-        let machine = module
-            .machines
-            .iter()
-            .find(|machine| machine.id == caller)
-            .ok_or("profile consumer machine is absent")?;
-        let producer = machine
-            .blocks
-            .iter()
-            .find(|block| block.id == original.producer.0)
-            .and_then(|block| block.operations.get(original.producer.1 as usize))
+        let query = argument_query(module, graph_machine, profile)?;
+        let original = resolve_unchanged_profile_producer(
+            module,
+            machine,
+            graph,
+            graph_machine,
+            analysis,
+            position,
+            query,
+        )?;
+        let producer = find_block_operation(machine, original.producer)
             .ok_or("profile producer operation is absent")?;
         let call = selected_profile_call(
             &installation.installed_calls,
@@ -704,12 +776,10 @@ fn bind_profile(
         {
             return Err("profile call differs from its shared extent contract");
         }
-        let mut analysis =
-            DescriptorAnalysis::with_reference_slots(&module.types.structural_types, graph);
         let supplied = argument_storage(
             module,
-            graph,
-            &mut analysis,
+            graph_machine,
+            analysis,
             caller,
             original.producer,
             borrowed_storage,
@@ -724,11 +794,12 @@ fn bind_profile(
         }
         let (consumed, observed_position) = resolve_unchanged_consumed_storage(
             module,
+            machine,
             graph,
-            &mut analysis,
-            caller,
+            graph_machine,
+            analysis,
             position,
-            &backing,
+            backing,
             &supplied,
         )?;
         if supplied != consumed {
@@ -752,31 +823,24 @@ fn bind_profile(
 /// Each stepped place must be produced by a unique owned `MoveStructuralValue` and
 /// remain unchanged from that move to the observation site; the caller then verifies
 /// the underlying storage remained unchanged from the profile call to the move.
+#[allow(clippy::too_many_arguments)]
 fn resolve_unchanged_consumed_storage(
     module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
     graph: &[DescriptorMachine],
+    graph_machine: &DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
-    caller: MachineId,
     position: DescriptorPosition,
-    backing: &StructuralArgument,
+    mut current_backing: StructuralArgument,
     supplied: &DescriptorPayloadTarget,
 ) -> Result<(DescriptorPayloadTarget, DescriptorPosition), &'static str> {
-    let machine = module
-        .machines
-        .iter()
-        .find(|machine| machine.id == caller)
-        .ok_or("profile consumer machine is absent")?;
-    let graph_machine = graph
-        .iter()
-        .find(|machine| machine.id == caller)
-        .ok_or("produced payload machine is absent")?;
+    let caller = machine.id;
     let mut visited = Vec::new();
     let mut current_position = position;
-    let mut current_backing = backing.clone();
     loop {
         let consumed = argument_storage(
             module,
-            graph,
+            graph_machine,
             analysis,
             caller,
             current_position,
@@ -816,13 +880,8 @@ fn resolve_unchanged_consumed_storage(
         if producers.next().is_some() {
             return Ok((consumed, current_position));
         }
-        let Some(OperationKind::MoveStructuralValue { source }) = machine
-            .blocks
-            .get(move_pos.0.get() as usize)
-            .filter(|block| block.id == move_pos.0)
-            .or_else(|| machine.blocks.iter().find(|block| block.id == move_pos.0))
-            .and_then(|block| block.operations.get(move_pos.1 as usize))
-            .map(|op| &op.kind)
+        let Some(OperationKind::MoveStructuralValue { source }) =
+            find_block_operation(machine, move_pos).map(|op| &op.kind)
         else {
             return Ok((consumed, current_position));
         };
@@ -856,25 +915,16 @@ fn resolve_unchanged_consumed_storage(
 /// store to the observation site.
 fn resolve_unchanged_profile_producer(
     module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
     graph: &[DescriptorMachine],
-    caller: MachineId,
+    graph_machine: &DescriptorMachine,
+    analysis: &mut DescriptorAnalysis<'_>,
     position: DescriptorPosition,
-    query: &descriptor_results::DescriptorContentsQuery,
+    mut current_query: descriptor_results::DescriptorContentsQuery,
 ) -> Result<descriptor_results::ProducedPayloadVersion, &'static str> {
-    let machine = module
-        .machines
-        .iter()
-        .find(|machine| machine.id == caller)
-        .ok_or("profile consumer machine is absent")?;
-    let graph_machine = graph
-        .iter()
-        .find(|machine| machine.id == caller)
-        .ok_or("produced payload machine is absent")?;
-    let mut analysis =
-        DescriptorAnalysis::with_reference_slots(&module.types.structural_types, graph);
+    let caller = machine.id;
     let mut visited = Vec::new();
     let mut current_position = position;
-    let mut current_query = query.clone();
     loop {
         match descriptor_results::unchanged_payload_producer(
             &module.types.structural_types,
@@ -920,17 +970,7 @@ fn resolve_unchanged_profile_producer(
                 if producers.next().is_some() {
                     return Err(error);
                 }
-                let is_structural_local = machine
-                    .blocks
-                    .get(local_producer.0.get() as usize)
-                    .filter(|block| block.id == local_producer.0)
-                    .or_else(|| {
-                        machine
-                            .blocks
-                            .iter()
-                            .find(|block| block.id == local_producer.0)
-                    })
-                    .and_then(|block| block.operations.get(local_producer.1 as usize))
+                let is_structural_local = find_block_operation(machine, local_producer)
                     .is_some_and(|op| {
                         matches!(op.kind, OperationKind::EstablishStructuralLocal {})
                     });
@@ -976,7 +1016,7 @@ fn resolve_unchanged_profile_producer(
                     &DescriptorPayloadTarget::current(location.clone()),
                 )?;
                 current_position = store_pos;
-                current_query = argument_query(module, graph, caller, value)?;
+                current_query = argument_query(module, graph_machine, value)?;
             }
         }
     }
@@ -1002,14 +1042,12 @@ fn selected_profile_call(
 
 fn argument_query(
     module: &TerminalModule,
-    graph: &[DescriptorMachine],
-    caller: MachineId,
+    graph_machine: &DescriptorMachine,
     argument: &StructuralArgument,
 ) -> Result<descriptor_results::DescriptorContentsQuery, &'static str> {
-    let root = graph
-        .iter()
-        .find(|machine| machine.id == caller)
-        .and_then(|machine| machine.place_types.get(&argument.place))
+    let root = graph_machine
+        .place_types
+        .get(&argument.place)
         .ok_or("profile/extent argument has no retained root type")?;
     descriptor_results::descriptor_contents_query(
         &module.types.structural_types,
@@ -1023,7 +1061,7 @@ fn argument_query(
 
 fn argument_storage(
     module: &TerminalModule,
-    graph: &[DescriptorMachine],
+    graph_machine: &DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
     caller: MachineId,
     position: DescriptorPosition,
@@ -1033,7 +1071,7 @@ fn argument_storage(
         .payload_targets(
             caller,
             position,
-            &argument_query(module, graph, caller, argument)?,
+            &argument_query(module, graph_machine, argument)?,
         )
         .ok_or("profile extent input has unresolved backing")?;
     let [storage] = targets.as_slice() else {
