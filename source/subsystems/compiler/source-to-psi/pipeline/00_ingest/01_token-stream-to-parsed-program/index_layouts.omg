@@ -518,47 +518,38 @@ public machine scan_terminates_clause(
     }
 }
 
-// Strict 2-state loop for `(p0: T0, p1: T1, ...)` starting at token after `(`.
+// Start after '('. Only an immediately closing ')' denotes an empty list.
+// Each parameter appends one row. Use that range for every declaration kind.
 public machine scan_param_list(
     src: @[u8],
     ts: @|lex|::TokenStream,
     start_i: u64,
     prog: @mutable |pops|::ProgramArena
 ) -> |icor|::ParamListRes {
-    let cur_p: u64 = prog.param_count;
-    transition cur_p < |arena|::MAX_PARAMS - 1 && start_i <= 4096 {
-        true -> walk(src, ts, start_i, cur_p + 1, 0, prog),
-        _ -> |icor|::ParamListRes { next_tok: 0, first_p: 0, p_cnt: 0 }
+    let base: u64 = prog.param_count;
+    transition {
+        base >= |arena|::MAX_PARAMS - 1 || start_i >= |lex|::TOK_LAST -> fail_pl(prog, |icor|::tok_start(ts, start_i)),
+        |icor|::tok_kind(ts, start_i) == |lex|::TOK_RPAREN -> |icor|::ParamListRes { next_tok: start_i + 1, first_p: base + 1, p_cnt: 0 },
+        _ -> walk(src, ts, start_i, base, prog)
     }
     machine walk(
         src: @[u8],
         ts: @|lex|::TokenStream,
-        cur: u64,
-        fp: u64,
-        pc: u64,
+        cursor: u64,
+        base: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> |icor|::ParamListRes
-        requires cur <= 4096
-        terminates by 4096u64 - cur
+        requires cursor < |lex|::TOK_LAST, base < |arena|::MAX_PARAMS - 1
+        terminates by |lex|::TOK_LAST - cursor
     {
-        let k: u16 = |icor|::tok_kind(ts, cur);
+        let delimiter: u64 = |ityp|::scan_one_param(src, ts, cursor, prog);
         transition {
-            k == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> |icor|::ParamListRes { next_tok: cur + 1, first_p: fp, p_cnt: pc },
-            cur <= ts.count && cur < 4092 && pc < 64 -> {
-                let next_i: u64 = match k == |lex|::TOK_COMMA {
-                    true -> cur + 1,
-                    _ -> |ityp|::scan_one_param(src, ts, cur, prog)
-                };
-                let inc: u64 = match k == |lex|::TOK_COMMA {
-                    true -> 0,
-                    _ -> 1
-                };
-                transition next_i > cur && next_i <= 4096 && (4096u64 - next_i) < (4096u64 - cur) {
-                    true -> walk(src, ts, next_i, fp, pc + inc, prog),
-                    _ -> |icor|::ParamListRes { next_tok: 0, first_p: 0, p_cnt: 0 }
-                }
-            },
-            _ -> fail_pl(prog, |icor|::tok_start(ts, cur))
+            delimiter == 0 -> |icor|::ParamListRes { next_tok: 0, first_p: 0, p_cnt: 0 },
+            delimiter > cursor && delimiter < |lex|::TOK_LAST - 1 && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_COMMA ->
+                walk(src, ts, delimiter + 1, base, prog),
+            delimiter < |lex|::TOK_LAST && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_RPAREN && prog.param_count > base ->
+                |icor|::ParamListRes { next_tok: delimiter + 1, first_p: base + 1, p_cnt: prog.param_count - base },
+            _ -> fail_pl(prog, |icor|::tok_start(ts, delimiter))
         }
     }
     machine fail_pl(
