@@ -5466,6 +5466,33 @@ machine check_m6_data_aliases_and_property_bounds(
     require_true(test_check_m6_data_aliases_and_property_bounds(ts, prog, mono, ir, cs));
 }
 
+machine check_type_equality_clause_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let later_alternative: [u8; 238] = "data Bucket<Value, const Capacity: u64> { items: [Value; Capacity]; } data Header { id: u32; } machine visit<Kind>() -> u64 requires Kind == i32 || Kind == Bucket<i32, 4> || Kind == Header { 7 } machine main() -> u64 { visit::<Header>() }";
+    require_true(compile_and_check_mono(@later_alternative[..], ts, prog, mono, ir, cs));
+    let nested_application: [u8; 231] = "data Pair<Left, Right> { first: Left; second: Right; } data Box<Value> { value: Value; } machine visit<Kind>() -> u64 requires Kind == Box<Pair<u32, u64>> || Kind == u8 { 7 } machine main() -> u64 { visit::<Box<Pair<u32, u64>>>() }";
+    require_true(compile_and_check_mono(@nested_application[..], ts, prog, mono, ir, cs));
+    let wrong_extent: [u8; 246] = "data Bucket<Value, const Capacity: u64> { items: [Value; Capacity]; } data Header { id: u32; } machine visit<Kind>() -> u64 requires Kind == i32 || Kind == Bucket<i32, 4> || Kind == Header { 7 } machine main() -> u64 { visit::<Bucket<i32, 5>>() }";
+    require_true(!compile_and_check_mono(@wrong_extent[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TYPE_EQ_FAILED);
+    let separate_requirement: [u8; 188] = "data Pair<Left, Right> { first: Left; second: Right; } machine visit<Kind>() -> u64 requires Kind == Pair<u32, u64> || Kind == u8, Kind == u64 { 7 } machine main() -> u64 { visit::<u8>() }";
+    require_true(!compile_and_check_mono(@separate_requirement[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TYPE_EQ_FAILED);
+    let ordinary_comparison: [u8; 125] = "machine accept<Kind>(value: u64) -> u64 requires value < 10, Kind == u32 { value } machine main() -> u64 { accept::<u32>(1) }";
+    require_true(compile_and_check_mono(@ordinary_comparison[..], ts, prog, mono, ir, cs));
+    let at_limit: [u8; 100] = "machine visit<Kind>() requires Kind == Box<Box<Box<Box<Box<Box<Box<Box<u64>>>>>>>> || Kind == u32 {}";
+    require_true(|index|::scan_file(@at_limit[..], ts, prog) && prog.req_count == 2);
+    let over_limit: [u8; 105] = "machine visit<Kind>() requires Kind == Box<Box<Box<Box<Box<Box<Box<Box<Box<u64>>>>>>>>> || Kind == u32 {}";
+    require_true(!|index|::scan_file(@over_limit[..], ts, prog));
+}
+
 machine check_m6_type_eq_nested_shr_and_depth_cap(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

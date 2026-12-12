@@ -212,7 +212,11 @@ public machine scan_one_contract_clause(
     grp_id: u64,
     prog: @mutable |pops|::ProgramArena
 ) -> |icor|::OneClauseRes {
-    let end_i: u64 = |icor|::find_contract_end_ex(ts, i, allow_semi);
+    let type_equality: bool = kind == |arena|::CONTRACT_REQUIRES && gpc > 0 && i < 4092 && |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |icor|::tok_kind(
+        ts,
+        i + 1
+    ) == |lex|::TOK_EQ2 && |icor|::find_type_gparam_idx(src, prog, fgp, gpc, ts.tokens[i].start, ts.tokens[i].len) > 0;
+    let end_i: u64 = |icor|::find_clause_end(ts, i, allow_semi, type_equality);
     transition end_i > i && end_i < |lex|::TOK_LAST {
         true -> push_clause(src, ts, i, end_i, kind, first_p, p_cnt, fgp, gpc, grp_id, prog),
         _ -> err_oc(prog, |icor|::tok_start(ts, i))
