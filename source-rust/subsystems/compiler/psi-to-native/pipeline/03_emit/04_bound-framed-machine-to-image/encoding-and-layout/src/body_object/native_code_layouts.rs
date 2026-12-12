@@ -15,7 +15,7 @@ pub fn place(
     object: &mut ObjectPlan,
     data: &mut Vec<u8>,
 ) -> Result<Option<NativeCodeLayoutPool>, Error> {
-    let addresses = addresses
+    let layout_address_count = addresses
         .iter()
         .filter(|address| {
             matches!(
@@ -23,17 +23,28 @@ pub fn place(
                 SelectedImageAddressReference::NativeCodeLayout { .. }
             )
         })
-        .copied()
-        .collect::<Vec<_>>();
-    if addresses.is_empty() {
+        .count();
+    if layout_address_count == 0 {
         return Ok(None);
     }
     let data_start = data.len();
     if !data_start.is_multiple_of(8) {
         return Err(Error::Mismatch("native metadata data alignment changed"));
     }
-    let mut layouts: Vec<NativeLayoutObject> = Vec::new();
-    for address in &addresses {
+    let mut matched_addresses = Vec::with_capacity(layout_address_count);
+    matched_addresses.extend(
+        addresses
+            .iter()
+            .filter(|address| {
+                matches!(
+                    address.reference,
+                    SelectedImageAddressReference::NativeCodeLayout { .. }
+                )
+            })
+            .copied(),
+    );
+    let mut layouts: Vec<NativeLayoutObject> = Vec::with_capacity(matched_addresses.len());
+    for address in &matched_addresses {
         let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
             unreachable!()
         };
@@ -43,17 +54,15 @@ pub fn place(
         let mut matching = native_layouts
             .iter()
             .filter(|layout| layout.machine == machine);
-        let layout = matching
-            .next()
-            .ok_or(Error::Mismatch(
-                "native metadata lacks its final code layout",
-            ))?
-            .clone();
+        let matched = matching.next().ok_or(Error::Mismatch(
+            "native metadata lacks its final code layout",
+        ))?;
         if matching.next().is_some() {
             return Err(Error::Mismatch(
                 "native metadata has competing final code layouts",
             ));
         }
+        let layout = matched.clone();
         let data_offset = data.len();
         let byte_count = 24usize
             .checked_add(
@@ -109,7 +118,7 @@ pub fn place(
         });
     }
     Ok(Some(NativeCodeLayoutPool {
-        addresses,
+        addresses: matched_addresses,
         layouts,
         data_start,
     }))
@@ -119,7 +128,12 @@ pub fn records(
     pool: &NativeCodeLayoutPool,
     functions: &[impl AsRef<ObjectFunctionLocation>],
 ) -> Result<Vec<RelocationRecord>, Error> {
-    let mut rows = Vec::new();
+    let layout_relocation_count: usize = pool
+        .layouts
+        .iter()
+        .map(|descriptor| 2 + descriptor.layout.regions.len())
+        .sum();
+    let mut rows = Vec::with_capacity(layout_relocation_count + pool.addresses.len());
     for descriptor in &pool.layouts {
         let function = functions
             .iter()
@@ -128,6 +142,8 @@ pub fn records(
             .ok_or(Error::Mismatch(
                 "native descriptor exact function is absent",
             ))?;
+        let function_text_offset =
+            u64::try_from(function.text_offset).map_err(|_| Error::Overflow)?;
         let mut data_pointer = |offset, symbol_handle, addend| {
             rows.push(RelocationRecord {
                 origin: RelocationOrigin::Materialization {
@@ -146,7 +162,7 @@ pub fn records(
         for (ordinal, region) in descriptor.layout.regions.iter().enumerate() {
             let offset = region
                 .section_offset
-                .checked_sub(u64::try_from(function.text_offset).map_err(|_| Error::Overflow)?)
+                .checked_sub(function_text_offset)
                 .ok_or(Error::Mismatch(
                     "native region is outside its selected function attribution",
                 ))?;
