@@ -1,6 +1,7 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // effect-free, single-block machine using scalar values.
 use {wire}/cursor.omg;
+use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
@@ -159,6 +160,248 @@ machine value_decl(
     transition id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok && qualifications.value == 0 {
         true -> ScalarValue { id: id.value, scalar_type: scalar_type },
         _ -> ScalarValue { id: 0, scalar_type: unknown_type() }
+    }
+}
+
+public data ScalarBlock [copy] {
+    id: u64;
+    first_op: u64;
+    op_count: u64;
+    return_edge: u64;
+    return_value: u64;
+}
+
+machine scalar_type_to_wire(
+    scalar_type: ScalarType
+) -> |places|::ScalarTypeWire {
+    transition is_boolean(scalar_type) {
+        true -> |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_BOOLEAN,
+                sub_tag: 0u8,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
+        _ -> {
+            let sub_tag: u8 = match scalar_type.signed {
+                true -> 1u8,
+                _ -> 2u8
+            };
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: sub_tag,
+                width_bits: scalar_type.width,
+                contract_id: 0u64
+            }
+        }
+    }
+}
+
+public machine write_value_decl(
+    out: @mutable [u8],
+    offset: u64,
+    value: ScalarValue
+) -> |codec_bytes|::WriteResult {
+    let w_id: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, value.id);
+    transition !w_id.ok {
+        true -> w_id,
+        _ -> {
+            mutable writer: |wire|::WireWriter = |wire|::writer_new();
+            writer.offset = w_id.next_pos;
+            let st: u8 = |places|::encode_scalar_type_wire(@mutable writer, out, scalar_type_to_wire(value.scalar_type));
+            transition st == |err|::CODEC_OK {
+                true -> |codec_bytes|::write_u64(out, writer.offset, 0u64),
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            }
+        }
+    }
+}
+
+public machine write_block(
+    rows: @[ScalarOperation],
+    arguments: @[u64],
+    out: @mutable [u8],
+    offset: u64,
+    block: ScalarBlock
+) -> |codec_bytes|::WriteResult {
+    transition {
+        block.op_count > 4294967295 || block.first_op > rows.length || block.op_count > rows.length - block.first_op ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let header: |blocks|::WireCursor = |blocks|::encode_block_header(
+                out,
+                offset,
+                |blocks|::BlockHeader {
+                    block_id: block.id,
+                    param_count: 0,
+                    erased_scalar_count: 0,
+                    erased_proof_count: 0,
+                    structural_param_count: 0,
+                    operation_count: block.op_count as u32
+                }
+            );
+            let operations: |codec_bytes|::WriteResult = match header.code == |blocks|::OK {
+                true -> write_operations(rows, arguments, out, header.offset, block.first_op, block.op_count, 0),
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            };
+            transition operations.ok {
+                true -> write_terminator(out, operations.next_pos, block),
+                _ -> operations
+            }
+        }
+    }
+}
+
+machine write_operations(
+    rows: @[ScalarOperation],
+    arguments: @[u64],
+    out: @mutable [u8],
+    offset: u64,
+    first_op: u64,
+    count: u64,
+    op_offset: u64
+) -> |codec_bytes|::WriteResult
+    requires op_offset <= count, first_op <= rows.length, count <= rows.length - first_op
+    terminates by count - op_offset
+{
+    transition op_offset == count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let op: ScalarOperation = rows[first_op + op_offset];
+            let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
+                out,
+                offset,
+                |blocks|::OperationPrefix {
+                    operation_id: op.id,
+                    has_static_reach_binding: false,
+                    static_reach_binding: 0,
+                    has_required_contract: false,
+                    required_contract: 0,
+                    result_tag: |blocks|::TAG_OP_RESULT_SCALAR
+                }
+            );
+            let w2: |codec_bytes|::WriteResult = match prefix.code == |blocks|::OK {
+                true -> write_value_decl(out, prefix.offset, op.result),
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            };
+            let w3: |codec_bytes|::WriteResult = match w2.ok {
+                true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
+                _ -> w2
+            };
+            let w4: |codec_bytes|::WriteResult = match w3.ok {
+                true -> write_op_operands(arguments, out, w3.next_pos, op),
+                _ -> w3
+            };
+            let w5: |codec_bytes|::WriteResult = match w4.ok {
+                true -> |codec_bytes|::write_byte(out, w4.next_pos, 0u8),
+                _ -> w4
+            };
+            transition w5.ok {
+                true -> write_operations(rows, arguments, out, w5.next_pos, first_op, count, op_offset + 1u64),
+                _ -> w5
+            }
+        }
+    }
+}
+
+machine write_op_operands(
+    arguments: @[u64],
+    out: @mutable [u8],
+    offset: u64,
+    op: ScalarOperation
+) -> |codec_bytes|::WriteResult {
+    transition {
+        op.kind == INTEGER_CONSTANT -> {
+            let lit_tag: u8 = match op.result.scalar_type.signed {
+                true -> 1u8,
+                _ -> 2u8
+            };
+            let high: u64 = match op.result.scalar_type.signed && op.constant > 9223372036854775807u64 {
+                true -> 18446744073709551615u64,
+                _ -> 0u64
+            };
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, lit_tag);
+            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                true -> |codec_bytes|::write_u64(out, w0.next_pos, op.constant),
+                _ -> w0
+            };
+            match w1.ok {
+                true -> |codec_bytes|::write_u64(out, w1.next_pos, high),
+                _ -> w1
+            }
+        },
+        op.kind == WRAPPING_INTEGER_ADD || op.kind == INTEGER_EQUAL -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.left);
+            match w0.ok {
+                true -> |codec_bytes|::write_u64(out, w0.next_pos, op.right),
+                _ -> w0
+            }
+        },
+        op.kind == SCALAR_CALL -> {
+            transition op.argument_count > 4294967295 || op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start {
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                _ -> {
+                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.callee);
+                    let w1: |codec_bytes|::WriteResult = match w0.ok {
+                        true -> |codec_bytes|::write_u32(out, w0.next_pos, op.argument_count as u32),
+                        _ -> w0
+                    };
+                    let w2: |codec_bytes|::WriteResult = match w1.ok {
+                        true -> write_call_args(arguments, out, w1.next_pos, op.argument_start, op.argument_count, 0u64),
+                        _ -> w1
+                    };
+                    match w2.ok {
+                        true -> {
+                            let empty_lists: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                            |codec_bytes|::write_bytes(out, w2.next_pos, @empty_lists[..])
+                        },
+                        _ -> w2
+                    }
+                }
+            }
+        },
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+machine write_call_args(
+    arguments: @[u64],
+    out: @mutable [u8],
+    offset: u64,
+    arg_start: u64,
+    count: u64,
+    arg_offset: u64
+) -> |codec_bytes|::WriteResult
+    requires arg_offset <= count, arg_start <= arguments.length, count <= arguments.length - arg_start
+    terminates by count - arg_offset
+{
+    transition arg_offset == count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, arguments[arg_start + arg_offset]);
+            transition w0.ok {
+                true -> write_call_args(arguments, out, w0.next_pos, arg_start, count, arg_offset + 1u64),
+                _ -> w0
+            }
+        }
+    }
+}
+
+machine write_terminator(
+    out: @mutable [u8],
+    offset: u64,
+    block: ScalarBlock
+) -> |codec_bytes|::WriteResult {
+    mutable head: |terminator|::TerminatorHead = |terminator|::empty_terminator_head();
+    head.tag = match block.return_value == 0 {
+        true -> |terminator|::TAG_RETURN_UNIT,
+        _ -> |terminator|::TAG_RETURN
+    };
+    head.primary_id = block.return_edge;
+    head.secondary_id = block.return_value;
+    let result: |terminator|::WireCursor = |terminator|::encode_terminator_head(out, offset, head);
+    transition result.code == |terminator|::OK {
+        true -> |codec_bytes|::write_byte(out, result.offset, 0), // no assembly exit
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
