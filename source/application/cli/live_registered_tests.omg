@@ -213,11 +213,8 @@ machine machine_matches_any_group_or_adapter(
     }
 }
 
-// Compute deferred subject declarations for ordinary Product builds:
-// matches Rust `deferred_subject_machines` in `registered_tests.rs`.
-// Every registered test root, adapter, and private machine in their computation
-// closure is deferred; if the Product calls any of them, `drain_needed` pulls
-// them back into the checker.
+// Defer registered test roots, adapters and their direct private helper
+// closure. Product calls bring these declarations back through drain_needed.
 public machine compute_deferred_test_decls(
     pool: @|pl_pool|::ProjectPool,
     source: @[u8],
@@ -332,7 +329,7 @@ public machine compute_deferred_test_decls(
                 let body_slice: @[u8] = @source[decl.body_start..decl.body_start + decl.body_len];
                 let lexed: bool = |lex|::lex_slice(body_slice, tokens);
                 match lexed {
-                    true -> mark_ident_callees(source, body_slice, program, tokens, in_closure, 1),
+                    true -> mark_direct_callees(source, program, decl_id, tokens, in_closure, 1),
                     false -> {
                     }
                 };
@@ -343,58 +340,55 @@ public machine compute_deferred_test_decls(
         };
     }
 
-    machine mark_ident_callees(
+    // Only direct calls can defer a private helper. A variable, qualified
+    // name or same-named declaration in a different file is not a call edge.
+    machine mark_direct_callees(
         source: @[u8],
-        body_slice: @[u8],
         program: @|pops|::ProgramArena,
+        caller_id: u64,
         tokens: @|lex|::TokenStream,
         in_closure: @mutable [bool; 4096],
         token_index: u64
     )
-        requires token_index <= |lex|::TOK_CAP
+        requires caller_id < |arena|::MAX_DECLS, token_index <= |lex|::TOK_CAP
         terminates by |lex|::TOK_CAP - token_index
     {
-        transition token_index <= tokens.count && token_index < |lex|::TOK_CAP {
+        transition token_index > 0 && token_index < tokens.count && token_index + 1 < |lex|::TOK_CAP {
             true -> {
                 let token: |lex|::Token = tokens.tokens[token_index];
-                match token.kind == |lex|::TOK_IDENT && token.start <= body_slice.length && token.len <= body_slice.length - token.start {
+                let previous: u16 = tokens.tokens[token_index - 1].kind;
+                let direct: bool = token.kind == |lex|::TOK_IDENT && tokens.tokens[token_index + 1].kind == |lex|::TOK_LPAREN && previous != |lex|::TOK_DOT
+                    && previous != |lex|::TOK_COLON2 && previous != |lex|::TOK_MACHINE;
+                let caller: |ptab|::Decl = program.decls[caller_id];
+                match direct && caller.body_start <= source.length && token.start <= source.length - caller.body_start {
                     true -> {
-                        let ident: @[u8] = @body_slice[token.start..token.start + token.len];
-                        mark_matching_root_machines(source, program, ident, in_closure, 1);
+                        let name_start: u64 = caller.body_start + token.start;
+                        let nested: u64 = |arena|::lookup_decl_scoped(
+                            source,
+                            program,
+                            caller_id,
+                            caller.file_id,
+                            |arena|::DECL_MACHINE,
+                            false,
+                            name_start,
+                            token.len
+                        );
+                        let callee: u64 = match nested == 0 {
+                            true -> |arena|::lookup_decl_scoped(source, program, 0, caller.file_id, |arena|::DECL_MACHINE, false, name_start, token.len),
+                            false -> nested
+                        };
+                        match callee > 0 && callee < |arena|::MAX_DECLS {
+                            true -> {
+                                in_closure[callee] = true;
+                            },
+                            false -> {
+                            }
+                        };
                     },
                     false -> {
                     }
                 };
-                mark_ident_callees(source, body_slice, program, tokens, in_closure, token_index + 1)
-            },
-            false -> {
-            }
-        }
-    }
-
-    machine mark_matching_root_machines(
-        source: @[u8],
-        program: @|pops|::ProgramArena,
-        callee_name: @[u8],
-        in_closure: @mutable [bool; 4096],
-        candidate_id: u64
-    )
-        requires candidate_id <= |arena|::MAX_DECLS
-        terminates by |arena|::MAX_DECLS - candidate_id
-    {
-        transition candidate_id <= program.decl_count && candidate_id < |arena|::MAX_DECLS {
-            true -> {
-                let candidate: |ptab|::Decl = program.decls[candidate_id];
-                let in_root: bool = candidate.kind == |arena|::DECL_MACHINE && candidate.file_id > 0 && candidate.file_id <= program.file_count
-                    && candidate.file_id < |arena|::MAX_FILES && program.mods.file_pkg_id[candidate.file_id] == |arena|::PKG_ROOT;
-                match in_root && !in_closure[candidate_id] && slices_equal(src_slice(source, candidate.name_start, candidate.name_len), callee_name) {
-                    true -> {
-                        in_closure[candidate_id] = true;
-                    },
-                    false -> {
-                    }
-                };
-                mark_matching_root_machines(source, program, callee_name, in_closure, candidate_id + 1)
+                mark_direct_callees(source, program, caller_id, tokens, in_closure, token_index + 1)
             },
             false -> {
             }

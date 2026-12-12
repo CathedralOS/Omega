@@ -20,6 +20,7 @@ are allocated only inside their own leaf group machines so frames never nest sim
 */
 
 use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -1342,4 +1343,56 @@ machine m27_g10_repeated_selectors_intersect_and_exclude(
     mutable selected: [bool; 32];
     |registered_tests|::select_test_groups(argv, @plan, @pool, @mutable selected);
     |fix|::require_true(status == 0 && !selected[0] && selected[1] && !selected[2] && !selected[3]);
+}
+
+machine m27_g10_defer_only_private_callees(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+{
+    // The test calls helper in file 1. Its local shadow and another file's
+    // private helper must still be checked by ordinary product builds.
+    let source: @[u8] = "test S::run helper shadow helper { let shadow: u64 = 0; helper(); }";
+    mutable pool: |pl_pool|::ProjectPool;
+    pool.test_group_count = 1;
+    pool.test_group_name_len[0] = 6;
+    pool.buf[0] = 83;
+    pool.buf[1] = 58;
+    pool.buf[2] = 58;
+    pool.buf[3] = 114;
+    pool.buf[4] = 117;
+    pool.buf[5] = 110;
+    program.decl_count = 4;
+    program.file_count = 2;
+    program.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    program.mods.file_pkg_id[2] = |arena|::PKG_ROOT;
+    program.decls[1].kind = |arena|::DECL_MACHINE;
+    program.decls[1].flags = |arena|::FLAG_HAS_BODY;
+    program.decls[1].file_id = 1;
+    program.decls[1].name_len = 4;
+    program.decls[1].alias_type_start = 5;
+    program.decls[1].alias_type_len = 6;
+    program.decls[1].body_start = 33;
+    program.decls[1].body_len = 34;
+    program.decls[2].kind = |arena|::DECL_MACHINE;
+    program.decls[2].file_id = 1;
+    program.decls[2].name_start = 12;
+    program.decls[2].name_len = 6;
+    program.decls[3].kind = |arena|::DECL_MACHINE;
+    program.decls[3].file_id = 1;
+    program.decls[3].name_start = 19;
+    program.decls[3].name_len = 6;
+    program.decls[4].kind = |arena|::DECL_MACHINE;
+    program.decls[4].file_id = 2;
+    program.decls[4].name_start = 26;
+    program.decls[4].name_len = 6;
+    let root: bool = |arena|::index_decl(source, program, 1);
+    let called: bool = |arena|::index_decl(source, program, 2);
+    let shadow: bool = |arena|::index_decl(source, program, 3);
+    let other: bool = |arena|::index_decl(source, program, 4);
+    mutable deferred: [bool; 4096];
+    |registered_tests|::compute_deferred_test_decls(@pool, source, program, tokens, @mutable deferred);
+    |fix|::require_true(root && called && shadow && other && deferred[1] && deferred[2] && !deferred[3] && !deferred[4]);
 }

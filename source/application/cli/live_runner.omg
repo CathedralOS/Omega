@@ -1335,8 +1335,10 @@ public machine run_os_argv(
     };
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
         true ->
-            match plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT {
-                true -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
+            match {
+                plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
+                !plan.run_tests && !plan.compare_tests && (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
+                    fail_usage(parse_rc as i32, "--group, --tag and --exclude-tag require --tests or --compare-tests"),
                 _ ->
                     fail_usage(
                         parse_rc as i32,
