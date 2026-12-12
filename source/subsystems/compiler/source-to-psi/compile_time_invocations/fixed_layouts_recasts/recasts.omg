@@ -1,0 +1,346 @@
+// Pure Omega port of fixed-layout recast storage discovery.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/recasts.rs`
+
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_CONSTRAINED: u8 = 1u8;
+public const KIND_FIXED_ARRAY: u8 = 2u8;
+public const KIND_DATA: u8 = 3u8;
+
+public const RECAST_OK: u8 = 0u8;
+public const RECAST_ERR_CAPACITY: u8 = 1u8;
+
+public data TypeRefNode [copy] {
+    kind: u8;
+    // For KIND_CONSTRAINED and KIND_FIXED_ARRAY: target/element type index.
+    inner: u32;
+    // For KIND_DATA: member range in `members[member_start..member_start + member_count]`.
+    member_start: u32;
+    member_count: u32;
+    // Layout storage metadata attached to this type reference.
+    has_layout_storage: bool;
+    can_be_planned: bool;
+    semantic_type: u32;
+    storage_id: u32;
+}
+
+public data MemberField [copy] {
+    type_ref: u32;
+    is_erased: bool;
+}
+
+public data RecastOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+data PushMembersOutcome [copy] {
+    ok: bool;
+    has_current: bool;
+    current: u32;
+    top: u64;
+}
+
+// Follows `KIND_CONSTRAINED` wrappers with a bounded hop count so cyclic
+// constrained chains fail closed without looping.
+public machine unconstrained_type_ref(
+    nodes: @[TypeRefNode],
+    start: u32
+) -> u32 {
+    let cap: u64 = match nodes.length <= 128u64 {
+        true -> nodes.length,
+        _ -> 128u64
+    };
+    unwrap_loop(nodes, start, cap)
+
+    machine unwrap_loop(
+        nodes: @[TypeRefNode],
+        cur: u32,
+        rem_hops: u64
+    ) -> u32
+        requires rem_hops <= 128u64
+        terminates by rem_hops
+    {
+        let idx: u64 = cur as u64;
+        match rem_hops == 0u64 || idx >= nodes.length {
+            true -> cur,
+            _ ->
+                match nodes[idx].kind == KIND_CONSTRAINED {
+                    true -> unwrap_loop(nodes, nodes[idx].inner, rem_hops - 1u64),
+                    _ -> cur
+                }
+        }
+    }
+}
+
+// Mirrors `recasts::storage` 1:1: follows only the storage composing a
+// borrow's representation, skipping erased fields and stopping at unplannable
+// layout storage applications, with LIFO traversal order and zero heap allocation.
+public machine collect_recast_storage(
+    nodes: @[TypeRefNode],
+    members: @[MemberField],
+    root: u32,
+    visited: @mutable [u8],
+    pending: @mutable [u32],
+    out_storage: @mutable [u32]
+) -> RecastOutcome {
+    let node_cap: u64 = match nodes.length <= 128u64 {
+        true -> nodes.length,
+        _ -> 128u64
+    };
+    let pend_cap: u64 = match pending.length <= 128u64 {
+        true -> pending.length,
+        _ -> 128u64
+    };
+    match visited.length < node_cap {
+        true -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: 0u64 },
+        _ -> {
+            clear_u8(visited, node_cap, 0u64);
+            walk(nodes, members, node_cap, pend_cap, visited, pending, 0u64, 1u64, root, node_cap, out_storage, 0u64)
+        }
+    }
+
+    machine clear_u8(
+        buf: @mutable [u8],
+        len: u64,
+        idx: u64
+    )
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {
+            },
+            _ -> {
+                buf[idx] = 0u8;
+                clear_u8(buf, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_data_members(
+        members: @[MemberField],
+        end_idx: u64,
+        idx: u64,
+        pending: @mutable [u32],
+        pend_cap: u64,
+        top: u64,
+        has_last: bool,
+        last_ref: u32
+    ) -> PushMembersOutcome
+        requires end_idx <= members.length && idx <= end_idx && pend_cap <= pending.length && pend_cap <= 128u64 && top <= pend_cap
+        ensures result.top <= pend_cap
+        terminates by end_idx - idx
+    {
+        match idx >= end_idx {
+            true -> PushMembersOutcome { ok: true, has_current: has_last, current: last_ref, top: top },
+            _ -> {
+                let m: MemberField = members[idx];
+                match m.is_erased {
+                    true -> push_data_members(members, end_idx, idx + 1u64, pending, pend_cap, top, has_last, last_ref),
+                    _ ->
+                        match has_last {
+                            false -> push_data_members(members, end_idx, idx + 1u64, pending, pend_cap, top, true, m.type_ref),
+                            true ->
+                                match top >= pend_cap {
+                                    true -> PushMembersOutcome { ok: false, has_current: false, current: 0u32, top: top },
+                                    _ -> {
+                                        pending[top] = last_ref;
+                                        push_data_members(members, end_idx, idx + 1u64, pending, pend_cap, top + 1u64, true, m.type_ref)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[TypeRefNode],
+        members: @[MemberField],
+        node_cap: u64,
+        pend_cap: u64,
+        visited: @mutable [u8],
+        pending: @mutable [u32],
+        top: u64,
+        has_cur: u64,
+        current: u32,
+        rem_unvisited: u64,
+        out_storage: @mutable [u32],
+        out_len: u64
+    ) -> RecastOutcome
+        requires node_cap <= nodes.length
+            && node_cap <= visited.length
+            && node_cap <= 128u64
+            && pend_cap <= pending.length
+            && pend_cap <= 128u64
+            && top <= pend_cap
+            && has_cur <= 1u64
+            && rem_unvisited <= 128u64
+            && out_len <= out_storage.length
+        terminates by 258u64 * rem_unvisited + 2u64 * top + has_cur
+    {
+        match has_cur == 0u64 {
+            true ->
+                match top == 0u64 {
+                    true -> RecastOutcome { status: RECAST_OK, count: out_len },
+                    _ -> {
+                        let nt: u64 = top - 1u64;
+                        let popped: u32 = pending[nt];
+                        walk(nodes, members, node_cap, pend_cap, visited, pending, nt, 1u64, popped, rem_unvisited, out_storage, out_len)
+                    }
+                },
+            _ -> {
+                let resolved: u32 = unconstrained_type_ref(nodes, current);
+                let r_idx: u64 = resolved as u64;
+                match r_idx >= node_cap {
+                    true -> walk(nodes, members, node_cap, pend_cap, visited, pending, top, 0u64, 0u32, rem_unvisited, out_storage, out_len),
+                    _ ->
+                        match visited[r_idx] != 0u8 {
+                            true -> walk(nodes, members, node_cap, pend_cap, visited, pending, top, 0u64, 0u32, rem_unvisited, out_storage, out_len),
+                            _ ->
+                                match rem_unvisited == 0u64 {
+                                    true -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: out_len },
+                                    _ -> {
+                                        visited[r_idx] = 1u8;
+                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                        let node: TypeRefNode = nodes[r_idx];
+                                        match node.has_layout_storage {
+                                            true ->
+                                                match node.can_be_planned {
+                                                    true ->
+                                                        match out_len >= out_storage.length {
+                                                            true -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: out_len },
+                                                            _ -> {
+                                                                out_storage[out_len] = node.storage_id;
+                                                                walk(
+                                                                    nodes,
+                                                                    members,
+                                                                    node_cap,
+                                                                    pend_cap,
+                                                                    visited,
+                                                                    pending,
+                                                                    top,
+                                                                    1u64,
+                                                                    node.semantic_type,
+                                                                    next_rem,
+                                                                    out_storage,
+                                                                    out_len + 1u64
+                                                                )
+                                                            }
+                                                        },
+                                                    _ ->
+                                                        walk(
+                                                            nodes,
+                                                            members,
+                                                            node_cap,
+                                                            pend_cap,
+                                                            visited,
+                                                            pending,
+                                                            top,
+                                                            0u64,
+                                                            0u32,
+                                                            next_rem,
+                                                            out_storage,
+                                                            out_len
+                                                        )
+                                                },
+                                            _ ->
+                                                match node.kind == KIND_FIXED_ARRAY {
+                                                    true ->
+                                                        walk(
+                                                            nodes,
+                                                            members,
+                                                            node_cap,
+                                                            pend_cap,
+                                                            visited,
+                                                            pending,
+                                                            top,
+                                                            1u64,
+                                                            node.inner,
+                                                            next_rem,
+                                                            out_storage,
+                                                            out_len
+                                                        ),
+                                                    _ ->
+                                                        match node.kind == KIND_DATA {
+                                                            true -> {
+                                                                let start: u64 = node.member_start as u64;
+                                                                let count: u64 = node.member_count as u64;
+                                                                match start <= members.length && count <= members.length - start {
+                                                                    true -> {
+                                                                        let pushed: PushMembersOutcome = push_data_members(
+                                                                            members,
+                                                                            start + count,
+                                                                            start,
+                                                                            pending,
+                                                                            pend_cap,
+                                                                            top,
+                                                                            false,
+                                                                            0u32
+                                                                        );
+                                                                        let next_has: u64 = match pushed.has_current {
+                                                                            true -> 1u64,
+                                                                            _ -> 0u64
+                                                                        };
+                                                                        match pushed.ok && 258u64 * next_rem + 2u64 * pushed.top + next_has < 258u64 * rem_unvisited + 2u64 * top + has_cur {
+                                                                            false -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: out_len },
+                                                                            _ ->
+                                                                                walk(
+                                                                                    nodes,
+                                                                                    members,
+                                                                                    node_cap,
+                                                                                    pend_cap,
+                                                                                    visited,
+                                                                                    pending,
+                                                                                    pushed.top,
+                                                                                    next_has,
+                                                                                    pushed.current,
+                                                                                    next_rem,
+                                                                                    out_storage,
+                                                                                    out_len
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    _ ->
+                                                                        walk(
+                                                                            nodes,
+                                                                            members,
+                                                                            node_cap,
+                                                                            pend_cap,
+                                                                            visited,
+                                                                            pending,
+                                                                            top,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            next_rem,
+                                                                            out_storage,
+                                                                            out_len
+                                                                        )
+                                                                }
+                                                            },
+                                                            _ ->
+                                                                walk(
+                                                                    nodes,
+                                                                    members,
+                                                                    node_cap,
+                                                                    pend_cap,
+                                                                    visited,
+                                                                    pending,
+                                                                    top,
+                                                                    0u64,
+                                                                    0u32,
+                                                                    next_rem,
+                                                                    out_storage,
+                                                                    out_len
+                                                                )
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
