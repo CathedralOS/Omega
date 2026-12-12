@@ -92,28 +92,93 @@ fn sorted_is_subset_of<T: Ord>(needle: &[T], haystack: &[T]) -> bool {
     true
 }
 
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    slice[1..last_index]
+        .binary_search_by(compare)
+        .ok()
+        .map(|offset| offset + 1)
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    lookup_sorted_by(slice, |entry| entry.cmp(target)).is_some()
+}
+
+fn lookup_sorted_insert<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match last.cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match slice[0].cmp(target) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match slice[1..last_index].binary_search(target) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
 fn lookup_sorted_plan_index(
     sorted_plans: &[(u64, usize)],
     report_fingerprint: u64,
 ) -> Option<usize> {
-    let &(first, first_plan) = sorted_plans.first()?;
-    if report_fingerprint < first {
-        return None;
-    }
-    if report_fingerprint == first {
-        return Some(first_plan);
-    }
-    let &(last, last_plan) = sorted_plans.last()?;
-    if report_fingerprint > last {
-        return None;
-    }
-    if report_fingerprint == last {
-        return Some(last_plan);
-    }
-    sorted_plans
-        .binary_search_by_key(&report_fingerprint, |&(fingerprint, _)| fingerprint)
-        .ok()
-        .map(|slot| sorted_plans[slot].1)
+    lookup_sorted_by(sorted_plans, |&(fingerprint, _)| {
+        fingerprint.cmp(&report_fingerprint)
+    })
+    .map(|slot| sorted_plans[slot].1)
 }
 
 fn earliest_duplicate_key_index<K: Ord>(keys: impl ExactSizeIterator<Item = K>) -> Option<usize> {
@@ -347,9 +412,14 @@ impl SelectedProviderPlanFacts {
         self.plan_report_fingerprints.insert(position, identity);
         self.plan_digests.insert(position, plan_digest);
         self.plan_schema_digests.insert(position, schema_digest);
-        if let Err(insert_at) = self.toolchain_settled_identities.binary_search(&identity) {
-            self.toolchain_settled_identities
-                .insert(insert_at, identity);
+        if let Err(insert_at) = lookup_sorted_insert(&self.toolchain_settled_identities, &identity)
+        {
+            if insert_at == self.toolchain_settled_identities.len() {
+                self.toolchain_settled_identities.push(identity);
+            } else {
+                self.toolchain_settled_identities
+                    .insert(insert_at, identity);
+            }
         }
         self.refresh_report_fingerprint();
         Ok(self)
@@ -363,10 +433,7 @@ impl SelectedProviderPlanFacts {
             .iter()
             .zip(&self.plan_report_fingerprints)
             .any(|(member, &fingerprint)| {
-                self.toolchain_settled_identities
-                    .binary_search(&fingerprint)
-                    .is_ok()
-                    && member == plan
+                contains_sorted(&self.toolchain_settled_identities, &fingerprint) && member == plan
             })
     }
 
@@ -482,8 +549,8 @@ impl SelectedProviderPlanFacts {
                         plan.schema
                             .identity_text(plan.schema.declaration.trait_name),
                     );
-                    if existing_fps.binary_search(&plan_fingerprint).is_ok()
-                        || existing_slots.binary_search(&slot).is_ok()
+                    if contains_sorted(&existing_fps, &plan_fingerprint)
+                        || contains_sorted(&existing_slots, &slot)
                     {
                         return Err(format!(
                             "direct boundary callable `{}` collides with an existing selected plan",
@@ -725,7 +792,7 @@ impl SelectedProviderPlanFacts {
                 self.identities.text(resolution.requirement_identity),
             ) {
                 (Some(table), Some(requirement_text)) => {
-                    table.binary_search(&(plan_index, requirement_text)).is_ok()
+                    contains_sorted(table, &(plan_index, requirement_text))
                 }
                 (Some(_), None) => false,
                 (None, requirement_text) => plan.rows.iter().any(|row| {
@@ -876,7 +943,7 @@ impl SelectedProviderPlanFacts {
                 self.identities.text(row.selected_requirement_identity),
             ) {
                 (Some(table), Some(selected_requirement_text)) => {
-                    let start = table.partition_point(|&(entry_plan, entry_req, _)| {
+                    let start = first_sorted_index_by(table, |&(entry_plan, entry_req, _)| {
                         (entry_plan, entry_req) < (plan_index, selected_requirement_text)
                     });
                     table[start..]
@@ -940,12 +1007,13 @@ impl SelectedProviderPlanFacts {
                 else {
                     return true;
                 };
-                checked_adapter_rows
-                    .binary_search(&(
+                !contains_sorted(
+                    &checked_adapter_rows,
+                    &(
                         specialization.provider_plan_report_identity,
                         requirement_text,
-                    ))
-                    .is_err()
+                    ),
+                )
             });
         } else {
             self.specialized_requirement_rows.retain(|specialization| {
@@ -975,13 +1043,10 @@ impl SelectedProviderPlanFacts {
         &self,
         requirement_identity: &str,
     ) -> Option<&SelectedRequirementSpecialization> {
-        let index = self
-            .specialized_requirement_rows
-            .binary_search_by(|row| {
-                self.identity_text(row.requirement_identity)
-                    .cmp(requirement_identity)
-            })
-            .ok()?;
+        let index = lookup_sorted_by(&self.specialized_requirement_rows, |row| {
+            self.identity_text(row.requirement_identity)
+                .cmp(requirement_identity)
+        })?;
         Some(&self.specialized_requirement_rows[index])
     }
 
@@ -1109,13 +1174,10 @@ impl SelectedProviderPlanFacts {
         &self,
         requirement: &str,
     ) -> Option<&SelectedExternalRequirementApplication> {
-        let index = self
-            .external_requirement_applications
-            .binary_search_by(|row| {
-                self.identity_text(row.requirement_identity)
-                    .cmp(requirement)
-            })
-            .ok()?;
+        let index = lookup_sorted_by(&self.external_requirement_applications, |row| {
+            self.identity_text(row.requirement_identity)
+                .cmp(requirement)
+        })?;
         Some(&self.external_requirement_applications[index])
     }
 
@@ -1208,7 +1270,7 @@ impl SelectedProviderPlanFacts {
                 self.identities.text(row.selected_requirement_identity),
             ) {
                 (Some(table), Some(selected_requirement_text)) => {
-                    let start = table.partition_point(|&(entry_plan, entry_req, _)| {
+                    let start = first_sorted_index_by(table, |&(entry_plan, entry_req, _)| {
                         (entry_plan, entry_req) < (plan_index, selected_requirement_text)
                     });
                     let matches = &table[start..];
@@ -1257,7 +1319,7 @@ impl SelectedProviderPlanFacts {
             let _ = selected;
             let requirement = self.identity_text(row.requirement_identity);
             let conflicts_with_plan_row = match &all_plan_requirements {
-                Some(table) => table.binary_search(&requirement).is_ok(),
+                Some(table) => contains_sorted(table, &requirement),
                 None => self.plans.iter().any(|candidate| {
                     candidate.rows.iter().any(|selected| {
                         candidate.identities.text(selected.requirement_identity) == requirement
@@ -1281,11 +1343,9 @@ impl SelectedProviderPlanFacts {
         requirement_identity: &str,
     ) -> Option<&InstallationReachResolution> {
         let requirement_identity = self.selected_requirement_identity(requirement_identity);
-        let start = self
-            .installation_reach_resolutions
-            .partition_point(|resolution| {
-                self.identity_text(resolution.requirement_identity) < requirement_identity
-            });
+        let start = first_sorted_index_by(&self.installation_reach_resolutions, |resolution| {
+            self.identity_text(resolution.requirement_identity) < requirement_identity
+        });
         let first = self.installation_reach_resolutions.get(start)?;
         if self.identity_text(first.requirement_identity) != requirement_identity {
             return None;
@@ -1365,13 +1425,12 @@ impl SelectedProviderPlanFacts {
                         });
                     let position = match dense_pos {
                         Some(idx) => idx,
-                        None => module
-                            .interfaces
-                            .services
-                            .binary_search_by_key(id, |service| service.id)
-                            .map_err(|_| {
-                                format!("root installation reach names an absent service {id:?}")
-                            })?,
+                        None => lookup_sorted_by(&module.interfaces.services, |service| {
+                            service.id.cmp(id)
+                        })
+                        .ok_or_else(|| {
+                            format!("root installation reach names an absent service {id:?}")
+                        })?,
                     };
                     service_identity(&module.interfaces.services[position])
                 })
@@ -1389,11 +1448,11 @@ impl SelectedProviderPlanFacts {
                 ));
             }
             for name in &row.resolved_row {
-                let position = services
-                    .binary_search_by_key(&name.as_str(), |(identity, _)| *identity)
-                    .map_err(|_| {
-                        format!("root installation reach has no declared service `{name}`")
-                    })?;
+                let position =
+                    lookup_sorted_by(&services, |(identity, _)| (*identity).cmp(name.as_str()))
+                        .ok_or_else(|| {
+                            format!("root installation reach has no declared service `{name}`")
+                        })?;
                 resolved.push(services[position].1);
             }
         }
@@ -1412,9 +1471,8 @@ impl SelectedProviderPlanFacts {
         provider_plan_report_identity: u64,
     ) -> Result<&InstallationReachResolution, String> {
         let selected_identity = self.selected_requirement_identity(requirement_identity);
-        let range_start = self
-            .installation_reach_resolutions
-            .partition_point(|resolution| {
+        let range_start =
+            first_sorted_index_by(&self.installation_reach_resolutions, |resolution| {
                 self.identity_text(resolution.requirement_identity) < selected_identity
             });
         let range_end = range_start
@@ -1430,11 +1488,11 @@ impl SelectedProviderPlanFacts {
             ));
         }
         let matching_slice = &self.installation_reach_resolutions[range_start..range_end];
-        if let Ok(exact_offset) = matching_slice
-            .binary_search_by_key(&provider_plan_report_identity, |resolution| {
-                resolution.provider_plan_report_identity
-            })
-        {
+        if let Some(exact_offset) = lookup_sorted_by(matching_slice, |resolution| {
+            resolution
+                .provider_plan_report_identity
+                .cmp(&provider_plan_report_identity)
+        }) {
             return Ok(&matching_slice[exact_offset]);
         }
         if matching_slice.len() == 1 {
@@ -1454,11 +1512,10 @@ impl SelectedProviderPlanCandidate {
             let mut ordinary = Vec::with_capacity(self.plans.len());
             let mut toolchain = Vec::new();
             for plan in &self.plans {
-                if self
-                    .toolchain_settled_identities
-                    .binary_search(&plan.report_fingerprint())
-                    .is_ok()
-                {
+                if contains_sorted(
+                    &self.toolchain_settled_identities,
+                    &plan.report_fingerprint(),
+                ) {
                     toolchain.push(plan.clone());
                 } else {
                     ordinary.push(plan.clone());
