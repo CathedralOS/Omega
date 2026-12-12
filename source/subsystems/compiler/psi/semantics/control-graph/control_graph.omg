@@ -95,14 +95,14 @@ public machine validate_control_graph(
     match dup {
         true -> ERR_DUPLICATE_BLOCK,
         _ -> {
-            let entry_idx: u64 = find_id(sorted_block_ids, count, entry_id, 0u64);
-            match entry_idx >= count {
+            let entry_index: u64 = find_sorted_block_id(sorted_block_ids, entry_id, 0u64, count, count);
+            match entry_index >= count {
                 true -> ERR_MISSING_ENTRY,
                 _ ->
                     match has_unknown_target(succ_masks, count, 0u64) {
                         true -> ERR_UNKNOWN_TARGET,
                         _ -> {
-                            let reached: u64 = reach_from(succ_masks, count, |dom|::bit_u64(entry_idx));
+                            let reached: u64 = reach_from(succ_masks, count, |dom|::bit_u64(entry_index));
                             let all_mask: u64 = match count == 64u64 {
                                 true -> 18446744073709551615u64,
                                 _ -> (1u64 << count) - 1u64
@@ -120,37 +120,52 @@ public machine validate_control_graph(
     machine has_duplicate(
         ids: @[u64],
         count: u64,
-        i: u64
+        block_index: u64
     ) -> bool
-        requires count <= ids.length && i >= 1u64 && i <= count
-        terminates by count - i
+        requires count <= ids.length && block_index >= 1u64 && block_index <= count
+        terminates by count - block_index
     {
-        transition i < count {
+        transition block_index < count {
             true ->
-                match ids[i - 1u64] == ids[i] {
+                match ids[block_index - 1u64] == ids[block_index] {
                     true -> true,
-                    _ -> has_duplicate(ids, count, i + 1u64)
+                    _ -> has_duplicate(ids, count, block_index + 1u64)
                 },
             _ -> false
         }
     }
 
-    machine find_id(
+    machine find_sorted_block_id(
         ids: @[u64],
-        count: u64,
-        target: u64,
-        i: u64
+        target_id: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
     ) -> u64
-        requires count <= ids.length && i <= count
-        terminates by count - i
+        requires low_index <= high_index
+        requires high_index <= ids.length
+        terminates by remaining_steps
     {
-        transition i < count {
-            true ->
-                match ids[i] == target {
-                    true -> i,
-                    _ -> find_id(ids, count, target, i + 1u64)
-                },
-            _ -> count
+        transition remaining_steps == 0u64 || low_index >= high_index {
+            true -> ids.length,
+            false -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                transition mid_index >= low_index && mid_index < high_index {
+                    false -> ids.length,
+                    true -> {
+                        let mid_id: u64 = ids[mid_index];
+                        transition mid_id == target_id {
+                            true -> mid_index,
+                            false -> {
+                                transition mid_id < target_id {
+                                    true -> find_sorted_block_id(ids, target_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                    false -> find_sorted_block_id(ids, target_id, low_index, mid_index, remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -361,5 +376,516 @@ public machine classify_invocation_on_return(
                 true -> INVOC_BYPASSED,
                 _ -> INVOC_REQUIRED
             }
+    }
+}
+
+// 1:1 Omega mirror of Rust's flat CSR graph transpose (`cyclic_components_from`),
+// stack DFS reachability (`validate_indexed_control_graph`), and iterative
+// postorder DFS (`finished_indices`) in `execution/control_graph/control_graph.rs`.
+
+machine csr_zero_u64_loop(
+    values: @mutable [u64],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= values.length
+    requires slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            values[slot_index] = 0u64;
+            csr_zero_u64_loop(values, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine csr_count_incoming_loop(
+    target_slots: @[u64],
+    edge_count: u64,
+    block_count: u64,
+    incoming_offsets: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= target_slots.length
+    requires block_count < incoming_offsets.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let target_block: u64 = target_slots[edge_index];
+            match target_block < block_count {
+                true -> {
+                    let count_slot: u64 = target_block + 1u64;
+                    match count_slot < incoming_offsets.length {
+                        true -> {
+                            match incoming_offsets[count_slot] < edge_count {
+                                true -> {
+                                    incoming_offsets[count_slot] = incoming_offsets[count_slot] + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            csr_count_incoming_loop(target_slots, edge_count, block_count, incoming_offsets, edge_index + 1u64)
+        }
+    }
+}
+
+machine csr_prefix_sum_loop(
+    incoming_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    block_count: u64,
+    edge_count: u64,
+    block_index: u64
+)
+    requires block_count < incoming_offsets.length
+    requires block_count <= write_cursors.length
+    requires block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index >= block_count {
+        true -> {
+        },
+        false -> {
+            let base_offset: u64 = incoming_offsets[block_index];
+            write_cursors[block_index] = base_offset;
+            let next_slot: u64 = block_index + 1u64;
+            let degree: u64 = incoming_offsets[next_slot];
+            match base_offset <= edge_count && degree <= edge_count - base_offset {
+                true -> {
+                    incoming_offsets[next_slot] = base_offset + degree;
+                },
+                false -> {
+                    incoming_offsets[next_slot] = edge_count;
+                }
+            };
+            csr_prefix_sum_loop(incoming_offsets, write_cursors, block_count, edge_count, block_index + 1u64)
+        }
+    }
+}
+
+machine csr_scatter_block_edges_loop(
+    target_slots: @[u64],
+    source_block: u64,
+    block_count: u64,
+    edge_cursor: u64,
+    edge_end: u64,
+    write_cursors: @mutable [u64],
+    incoming_slots: @mutable [u64]
+)
+    requires block_count <= write_cursors.length
+    requires edge_cursor <= edge_end
+    requires edge_end <= target_slots.length
+    terminates by edge_end - edge_cursor
+{
+    transition edge_cursor >= edge_end {
+        true -> {
+        },
+        false -> {
+            let target_block: u64 = target_slots[edge_cursor];
+            match target_block < block_count && target_block < write_cursors.length {
+                true -> {
+                    let write_slot: u64 = write_cursors[target_block];
+                    match write_slot < incoming_slots.length {
+                        true -> {
+                            incoming_slots[write_slot] = source_block;
+                            write_cursors[target_block] = write_slot + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            csr_scatter_block_edges_loop(target_slots, source_block, block_count, edge_cursor + 1u64, edge_end, write_cursors, incoming_slots)
+        }
+    }
+}
+
+machine csr_scatter_all_blocks_loop(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    edge_count: u64,
+    write_cursors: @mutable [u64],
+    incoming_slots: @mutable [u64],
+    source_block: u64
+)
+    requires block_count < target_offsets.length
+    requires edge_count <= target_slots.length
+    requires block_count <= write_cursors.length
+    requires source_block <= block_count
+    terminates by block_count - source_block
+{
+    transition source_block >= block_count {
+        true -> {
+        },
+        false -> {
+            let edge_start: u64 = target_offsets[source_block];
+            let edge_end: u64 = target_offsets[source_block + 1u64];
+            match edge_start <= edge_end && edge_end <= edge_count && edge_end <= target_slots.length {
+                true -> {
+                    csr_scatter_block_edges_loop(target_slots, source_block, block_count, edge_start, edge_end, write_cursors, incoming_slots);
+                },
+                false -> {
+                }
+            };
+            csr_scatter_all_blocks_loop(target_offsets, target_slots, block_count, edge_count, write_cursors, incoming_slots, source_block + 1u64)
+        }
+    }
+}
+
+/// Two-pass counting-sort transpose of a flat CSR control-flow graph.
+public machine csr_build_incoming(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    edge_count: u64,
+    incoming_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    incoming_slots: @mutable [u64]
+)
+    requires block_count < target_offsets.length
+    requires block_count < incoming_offsets.length
+    requires block_count <= write_cursors.length
+    requires edge_count <= target_slots.length
+    requires edge_count <= incoming_slots.length
+{
+    csr_zero_u64_loop(incoming_offsets, block_count + 1u64, 0u64);
+    csr_count_incoming_loop(target_slots, edge_count, block_count, incoming_offsets, 0u64);
+    csr_prefix_sum_loop(incoming_offsets, write_cursors, block_count, edge_count, 0u64);
+    csr_scatter_all_blocks_loop(target_offsets, target_slots, block_count, edge_count, write_cursors, incoming_slots, 0u64)
+}
+
+machine csr_zero_bool_loop(
+    flags: @mutable [bool],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= flags.length
+    requires slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            flags[slot_index] = false;
+            csr_zero_bool_loop(flags, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine csr_push_unreached_edges_loop(
+    target_slots: @[u64],
+    block_count: u64,
+    edge_cursor: u64,
+    edge_end: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64],
+    stack_length: u64
+) -> u64
+    requires block_count <= reached.length
+    requires edge_cursor <= edge_end
+    requires edge_end <= target_slots.length
+    requires stack_length <= pending_stack.length
+    ensures result <= pending_stack.length
+    terminates by edge_end - edge_cursor
+{
+    transition edge_cursor >= edge_end {
+        true -> stack_length,
+        false -> {
+            let target_block: u64 = target_slots[edge_cursor];
+            transition target_block < block_count && target_block < reached.length {
+                false -> csr_push_unreached_edges_loop(target_slots, block_count, edge_cursor + 1u64, edge_end, reached, pending_stack, stack_length),
+                true -> {
+                    transition !reached[target_block] && stack_length < pending_stack.length {
+                        true -> {
+                            reached[target_block] = true;
+                            pending_stack[stack_length] = target_block;
+                            csr_push_unreached_edges_loop(target_slots, block_count, edge_cursor + 1u64, edge_end, reached, pending_stack, stack_length + 1u64)
+                        },
+                        false -> csr_push_unreached_edges_loop(target_slots, block_count, edge_cursor + 1u64, edge_end, reached, pending_stack, stack_length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_reach_drain_loop(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64],
+    stack_length: u64,
+    reached_count: u64,
+    remaining_steps: u64
+) -> u64
+    requires block_count < target_offsets.length
+    requires block_count <= reached.length
+    requires stack_length <= pending_stack.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || stack_length == 0u64 {
+        true -> reached_count,
+        false -> {
+            let popped_length: u64 = stack_length - 1u64;
+            let current_block: u64 = pending_stack[popped_length];
+            let next_reached_count: u64 = match reached_count < block_count {
+                true -> reached_count + 1u64,
+                false -> reached_count
+            };
+            transition current_block < block_count {
+                false ->
+                    csr_reach_drain_loop(
+                        target_offsets,
+                        target_slots,
+                        block_count,
+                        reached,
+                        pending_stack,
+                        popped_length,
+                        next_reached_count,
+                        remaining_steps - 1u64
+                    ),
+                true -> {
+                    let edge_start: u64 = target_offsets[current_block];
+                    let edge_end: u64 = target_offsets[current_block + 1u64];
+                    transition edge_start <= edge_end && edge_end <= target_slots.length {
+                        false ->
+                            csr_reach_drain_loop(
+                                target_offsets,
+                                target_slots,
+                                block_count,
+                                reached,
+                                pending_stack,
+                                popped_length,
+                                next_reached_count,
+                                remaining_steps - 1u64
+                            ),
+                        true -> {
+                            let next_length: u64 = csr_push_unreached_edges_loop(
+                                target_slots,
+                                block_count,
+                                edge_start,
+                                edge_end,
+                                reached,
+                                pending_stack,
+                                popped_length
+                            );
+                            csr_reach_drain_loop(
+                                target_offsets,
+                                target_slots,
+                                block_count,
+                                reached,
+                                pending_stack,
+                                next_length,
+                                next_reached_count,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Stack-based DFS reachability over a flat CSR graph, returning reached block count.
+public machine csr_reachable_from(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    entry_index: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> u64
+    requires block_count < target_offsets.length
+    requires block_count <= reached.length
+    requires block_count <= pending_stack.length
+{
+    csr_zero_bool_loop(reached, block_count, 0u64);
+    transition entry_index < block_count && entry_index < reached.length && block_count > 0u64 {
+        false -> 0u64,
+        true -> {
+            reached[entry_index] = true;
+            pending_stack[0u64] = entry_index;
+            csr_reach_drain_loop(target_offsets, target_slots, block_count, reached, pending_stack, 1u64, 0u64, block_count)
+        }
+    }
+}
+
+machine csr_postorder_step_loop(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    entered: @mutable [bool],
+    stack_blocks: @mutable [u64],
+    stack_edge_cursors: @mutable [u64],
+    stack_depth: u64,
+    finished_out: @mutable [u64],
+    finished_count: u64,
+    remaining_steps: u64
+) -> u64
+    requires block_count < target_offsets.length
+    requires block_count <= entered.length
+    requires block_count <= stack_blocks.length
+    requires block_count <= stack_edge_cursors.length
+    requires block_count <= finished_out.length
+    requires stack_depth <= block_count
+    requires finished_count <= block_count
+    ensures result <= block_count
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || stack_depth == 0u64 {
+        true -> finished_count,
+        false -> {
+            let top_slot: u64 = stack_depth - 1u64;
+            let current_block: u64 = stack_blocks[top_slot];
+            let edge_cursor: u64 = stack_edge_cursors[top_slot];
+            transition current_block < block_count {
+                false ->
+                    csr_postorder_step_loop(
+                        target_offsets,
+                        target_slots,
+                        block_count,
+                        entered,
+                        stack_blocks,
+                        stack_edge_cursors,
+                        top_slot,
+                        finished_out,
+                        finished_count,
+                        remaining_steps - 1u64
+                    ),
+                true -> {
+                    let edge_end: u64 = target_offsets[current_block + 1u64];
+                    transition edge_cursor >= edge_end || edge_cursor >= target_slots.length {
+                        true -> {
+                            let next_finished: u64 = match finished_count < block_count {
+                                true -> {
+                                    finished_out[finished_count] = current_block;
+                                    finished_count + 1u64
+                                },
+                                false -> finished_count
+                            };
+                            csr_postorder_step_loop(
+                                target_offsets,
+                                target_slots,
+                                block_count,
+                                entered,
+                                stack_blocks,
+                                stack_edge_cursors,
+                                top_slot,
+                                finished_out,
+                                next_finished,
+                                remaining_steps - 1u64
+                            )
+                        },
+                        false -> {
+                            let target_block: u64 = target_slots[edge_cursor];
+                            stack_edge_cursors[top_slot] = edge_cursor + 1u64;
+                            transition target_block < block_count && target_block < entered.length && target_block < target_offsets.length {
+                                false ->
+                                    csr_postorder_step_loop(
+                                        target_offsets,
+                                        target_slots,
+                                        block_count,
+                                        entered,
+                                        stack_blocks,
+                                        stack_edge_cursors,
+                                        stack_depth,
+                                        finished_out,
+                                        finished_count,
+                                        remaining_steps - 1u64
+                                    ),
+                                true -> {
+                                    transition !entered[target_block] && stack_depth < block_count {
+                                        true -> {
+                                            entered[target_block] = true;
+                                            stack_blocks[stack_depth] = target_block;
+                                            stack_edge_cursors[stack_depth] = target_offsets[target_block];
+                                            csr_postorder_step_loop(
+                                                target_offsets,
+                                                target_slots,
+                                                block_count,
+                                                entered,
+                                                stack_blocks,
+                                                stack_edge_cursors,
+                                                stack_depth + 1u64,
+                                                finished_out,
+                                                finished_count,
+                                                remaining_steps - 1u64
+                                            )
+                                        },
+                                        false ->
+                                            csr_postorder_step_loop(
+                                                target_offsets,
+                                                target_slots,
+                                                block_count,
+                                                entered,
+                                                stack_blocks,
+                                                stack_edge_cursors,
+                                                stack_depth,
+                                                finished_out,
+                                                finished_count,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Iterative postorder DFS (`finished_indices` mirror) over flat CSR, returning finished count.
+public machine csr_postorder_from(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    edge_count: u64,
+    entry_index: u64,
+    entered: @mutable [bool],
+    stack_blocks: @mutable [u64],
+    stack_edge_cursors: @mutable [u64],
+    finished_out: @mutable [u64]
+) -> u64
+    requires block_count < target_offsets.length
+    requires edge_count <= target_slots.length
+    requires block_count <= entered.length
+    requires block_count <= stack_blocks.length
+    requires block_count <= stack_edge_cursors.length
+    requires block_count <= finished_out.length
+    requires block_count <= 1000000u64 && edge_count <= 1000000u64
+    ensures result <= block_count
+{
+    csr_zero_bool_loop(entered, block_count, 0u64);
+    transition entry_index < block_count && block_count > 0u64 {
+        false -> 0u64,
+        true -> {
+            entered[entry_index] = true;
+            stack_blocks[0u64] = entry_index;
+            stack_edge_cursors[0u64] = target_offsets[entry_index];
+            let step_budget: u64 = block_count + edge_count + 1u64;
+            csr_postorder_step_loop(target_offsets, target_slots, block_count, entered, stack_blocks, stack_edge_cursors, 1u64, finished_out, 0u64, step_budget)
+        }
     }
 }
