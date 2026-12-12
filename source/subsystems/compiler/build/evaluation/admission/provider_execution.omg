@@ -177,14 +177,13 @@ machine binary_search_u64(
     sorted_values: @[u64],
     low_index: u64,
     high_index: u64,
-    target_value: u64,
-    remaining_steps: u64
+    target_value: u64
 ) -> bool
     requires high_index <= sorted_values.length
     requires low_index <= high_index
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match low_index == high_index {
         true -> false,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -193,8 +192,18 @@ machine binary_search_u64(
                 true -> true,
                 false ->
                     match value < target_value {
-                        true -> binary_search_u64(sorted_values, middle_index + 1u64, high_index, target_value, remaining_steps - 1u64),
-                        false -> binary_search_u64(sorted_values, low_index, middle_index, target_value, remaining_steps - 1u64)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> binary_search_u64(sorted_values, next_low_index, high_index, target_value),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_u64(sorted_values, low_index, middle_index, target_value),
+                                false -> false
+                            }
                     }
             }
         }
@@ -206,16 +215,15 @@ machine binary_search_binding_index(
     binding_count: u64,
     low_index: u64,
     high_index: u64,
-    target_boundary: u64,
-    remaining_steps: u64
+    target_boundary: u64
 ) -> u64
     requires binding_count <= sorted_bindings.length
     requires high_index <= binding_count
     requires low_index <= high_index
     ensures result <= binding_count
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match low_index == high_index {
         true -> binding_count,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -224,16 +232,18 @@ machine binary_search_binding_index(
                 true -> middle_index,
                 false ->
                     match entry.boundary_identity < target_boundary {
-                        true ->
-                            binary_search_binding_index(
-                                sorted_bindings,
-                                binding_count,
-                                middle_index + 1u64,
-                                high_index,
-                                target_boundary,
-                                remaining_steps - 1u64
-                            ),
-                        false -> binary_search_binding_index(sorted_bindings, binding_count, low_index, middle_index, target_boundary, remaining_steps - 1u64)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> binary_search_binding_index(sorted_bindings, binding_count, next_low_index, high_index, target_boundary),
+                                false -> binding_count
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_binding_index(sorted_bindings, binding_count, low_index, middle_index, target_boundary),
+                                false -> binding_count
+                            }
                     }
             }
         }
@@ -264,7 +274,7 @@ machine settle_demanded_imports_step(
     match import_index < demanded_count {
         true -> {
             let slot: u64 = demanded_imports[import_index];
-            let is_awaited: bool = binary_search_u64(sorted_awaited, 0u64, awaited_count, slot, 64u64);
+            let is_awaited: bool = binary_search_u64(sorted_awaited, 0u64, awaited_count, slot);
             match is_awaited {
                 true ->
                     settle_demanded_imports_step(
@@ -280,7 +290,7 @@ machine settle_demanded_imports_step(
                         missing_count
                     ),
                 false -> {
-                    let candidate_index: u64 = binary_search_binding_index(sorted_candidates, candidate_count, 0u64, candidate_count, slot, 64u64);
+                    let candidate_index: u64 = binary_search_binding_index(sorted_candidates, candidate_count, 0u64, candidate_count, slot);
                     match candidate_index < candidate_count {
                         true -> {
                             match missing_count == 0u64 {

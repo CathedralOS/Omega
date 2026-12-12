@@ -35,16 +35,15 @@ machine binary_search_field_path(
     field_count: u64,
     low_index: u64,
     high_index: u64,
-    target_path_key: u64,
-    remaining_steps: u64
+    target_path_key: u64
 ) -> u64
     requires field_count <= field_path_keys.length
     requires high_index <= field_count
     requires low_index <= high_index
     ensures result <= field_count
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match low_index == high_index {
         true -> field_count,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -53,8 +52,18 @@ machine binary_search_field_path(
                 true -> middle_index,
                 false ->
                     match key < target_path_key {
-                        true -> binary_search_field_path(field_path_keys, field_count, middle_index + 1u64, high_index, target_path_key, remaining_steps - 1u64),
-                        false -> binary_search_field_path(field_path_keys, field_count, low_index, middle_index, target_path_key, remaining_steps - 1u64)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> binary_search_field_path(field_path_keys, field_count, next_low_index, high_index, target_path_key),
+                                false -> field_count
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_field_path(field_path_keys, field_count, low_index, middle_index, target_path_key),
+                                false -> field_count
+                            }
                     }
             }
         }
@@ -89,7 +98,7 @@ public machine validate_original_test_group_loan(
                         disabled_field_index: 0u64
                     },
                 true -> {
-                    let found_index: u64 = binary_search_field_path(field_path_keys, field_count, 0u64, field_count, disabled_path_key, 64u64);
+                    let found_index: u64 = binary_search_field_path(field_path_keys, field_count, 0u64, field_count, disabled_path_key);
                     match found_index < field_count {
                         true -> OriginalGroupLoanValidation { status: GROUP_LOAN_OK, disabled_field_index: found_index },
                         false -> OriginalGroupLoanValidation {
