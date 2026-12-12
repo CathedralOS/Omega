@@ -462,16 +462,31 @@ pub fn attach_accepted_obligation_facts(
     if facts.iter().any(|fact| !fact.has_canonical_identity()) {
         return Err(AcceptedObligationFactIndexError::InvalidFactIdentity);
     }
-    if facts.len() > 1
-        && !facts.is_sorted_by_key(|fact| (fact.machine, fact.owner, fact.obligation))
-    {
-        facts.sort_unstable_by_key(|fact| (fact.machine, fact.owner, fact.obligation));
-    }
-    if facts.windows(2).any(|pair| {
-        (pair[0].machine, pair[0].owner, pair[0].obligation)
-            == (pair[1].machine, pair[1].owner, pair[1].obligation)
-    }) {
-        return Err(AcceptedObligationFactIndexError::DuplicateOwner);
+    if facts.len() > 1 {
+        let mut unsorted = false;
+        for pair in facts.windows(2) {
+            let left = (pair[0].machine, pair[0].owner, pair[0].obligation);
+            let right = (pair[1].machine, pair[1].owner, pair[1].obligation);
+            match left.cmp(&right) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(AcceptedObligationFactIndexError::DuplicateOwner);
+                }
+                std::cmp::Ordering::Greater => {
+                    unsorted = true;
+                    break;
+                }
+            }
+        }
+        if unsorted {
+            facts.sort_unstable_by_key(|fact| (fact.machine, fact.owner, fact.obligation));
+            if facts.windows(2).any(|pair| {
+                (pair[0].machine, pair[0].owner, pair[0].obligation)
+                    == (pair[1].machine, pair[1].owner, pair[1].obligation)
+            }) {
+                return Err(AcceptedObligationFactIndexError::DuplicateOwner);
+            }
+        }
     }
     unit.accepted_obligation_facts = facts;
     unit.identity = super::recompute_psi_optimization_unit_identity(&unit);

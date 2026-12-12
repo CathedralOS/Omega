@@ -84,9 +84,13 @@ machine find_block_pos(
     match count == 0u64 {
         true -> DomLookup { found: false, position: 0u64 },
         _ ->
-            match target < count && blocks[target] == target {
-                true -> DomLookup { found: true, position: target },
-                _ -> find_block_pos_span(blocks, count, target, 0u64, count)
+            match target > 0u64 && target -1u64 < count && blocks[target -1u64] == target {
+                true -> DomLookup { found: true, position: target -1u64 },
+                _ ->
+                    match target < count && blocks[target] == target {
+                        true -> DomLookup { found: true, position: target },
+                        _ -> find_block_pos_span(blocks, count, target, 0u64, count)
+                    }
             }
     }
 }
@@ -193,8 +197,7 @@ machine zero_out_offsets(
             scratch.out_offsets[i] = 0u64;
             zero_out_offsets(scratch, i + 1u64, limit)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -218,17 +221,14 @@ machine count_pred_edges(
                         true -> {
                             scratch.out_offsets[next_slot] = scratch.out_offsets[next_slot] + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             count_pred_edges(block_count, inc_sources, e + 1u64, end, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -250,13 +250,11 @@ machine count_all_degrees(
                 true -> {
                     count_pred_edges(block_count, inc_sources, start, end, scratch);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             count_all_degrees(block_count, inc_offsets, inc_sources, target + 1u64, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -308,17 +306,14 @@ machine scatter_pred_edges(
                             scratch.out_targets[pos] = target;
                             scratch.out_cursor[pred] = pos + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             scatter_pred_edges(block_count, target, inc_sources, e + 1u64, end, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -340,13 +335,11 @@ machine scatter_all_targets(
                 true -> {
                     scatter_pred_edges(block_count, target, inc_sources, start, end, scratch);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             scatter_all_targets(block_count, inc_offsets, inc_sources, target + 1u64, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -436,8 +429,7 @@ machine init_rpo_arrays(
             scratch.order[i] = i;
             init_rpo_arrays(block_count, i + 1u64, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -475,12 +467,10 @@ machine reverse_order_loop(
             scratch.order[right] = tmp;
             match left + 1u64 < right {
                 true -> reverse_order_loop(scratch, left + 1u64, right - 1u64),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -507,8 +497,7 @@ machine copy_blocks_loop(
             out.blocks[i] = blocks[i];
             copy_blocks_loop(blocks, n, i + 1u64, out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -531,13 +520,11 @@ machine init_row_words(
                         _ -> U64_ALL_ONES
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             init_row_words(base, wc, w + 1u64, last_mask, out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -558,8 +545,7 @@ machine init_all_rows(
             scratch.dirty[row_i] = true;
             init_all_rows(n, wc, row_i + 1u64, last_mask, scratch, out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -578,13 +564,11 @@ machine zero_entry_row(
                 true -> {
                     out.rows[ebase + w] = 0u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             zero_entry_row(ebase, wc, w + 1u64, out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -606,8 +590,7 @@ machine copy_row_to_next(
             };
             copy_row_to_next(fbase, wc, w + 1u64, out, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -630,8 +613,7 @@ machine intersect_row_into_next(
             scratch.next_row[w] = scratch.next_row[w] & pword;
             intersect_row_into_next(pbase, wc, w + 1u64, out, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -654,13 +636,11 @@ machine intersect_preds_loop(
                 true -> {
                     intersect_row_into_next(pred * wc, wc, 0u64, out, scratch);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             intersect_preds_loop(n, wc, inc_sources, pe + 1u64, p_end, out, scratch)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -796,8 +776,7 @@ machine sweep_order_loop(
                         true -> {
                             scratch.next_row[self_word] = scratch.next_row[self_word] | word_bit(self_bit);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let changed: bool = commit_next_row(pos * wc, wc, 0u64, false, scratch, out);
                     match changed {
@@ -838,8 +817,7 @@ machine fixed_point_loop(
             let next_pending: u64 = sweep_order_loop(n, wc, inc_offsets, inc_sources, 0u64, pending, scratch, out);
             fixed_point_loop(n, wc, inc_offsets, inc_sources, next_pending, rem - 1u64, scratch, out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -885,8 +863,7 @@ public machine dom_solve(
                         true -> {
                             reverse_order_loop(scratch, 0u64, finished - 1u64);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let rem_bits: u64 = n % 64u64;
                     let last_mask: u64 = match rem_bits == 0u64 {
@@ -905,8 +882,7 @@ public machine dom_solve(
                                 true -> {
                                     out.rows[ebase + eword] = word_bit(ebit);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             scratch.dirty[ep] = false;
                             n - 1u64

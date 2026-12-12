@@ -245,19 +245,13 @@ pub fn reconstruct_psi_optimization_function_seed(
         });
     }
 
-    if declared_places.len() > 1 && !declared_places.is_sorted() {
-        declared_places.sort_unstable();
-    }
-    declared_places.dedup();
+    super::structural_places::sort_and_dedup_strict(&mut declared_places);
     let mut entry_claims = function
         .entry_claims
         .iter()
         .map(|claim| claim.claim)
         .collect::<Vec<_>>();
-    if entry_claims.len() > 1 && !entry_claims.is_sorted() {
-        entry_claims.sort_unstable();
-    }
-    entry_claims.dedup();
+    super::structural_places::sort_and_dedup_strict(&mut entry_claims);
 
     Ok(PsiOptimizationFunction {
         machine: function.machine,

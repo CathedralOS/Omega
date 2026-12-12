@@ -311,8 +311,7 @@ public machine accepted_obligation_fact_identity(
             |de|::dde_raw(enc, @recv_domain[..]);
             |de|::dde_raw(enc, receiving_bytes);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     |de|::dde_finish(enc)
 }
@@ -421,6 +420,35 @@ machine insert_fact_shift(
     }
 }
 
+const FACTS_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const FACTS_ORDER_DUPLICATE: u8 = 1u8;
+const FACTS_ORDER_UNSORTED: u8 = 2u8;
+
+machine classify_facts_order(
+    out_sorted: @[AcceptedObligationFactRecord; 64],
+    scan_index: u64,
+    limit: u64
+) -> u8
+    requires limit < MAX_FACTS && scan_index <= limit
+    terminates by limit - scan_index
+{
+    transition scan_index < limit {
+        true -> {
+            let left_fact: AcceptedObligationFactRecord = out_sorted[scan_index];
+            let right_fact: AcceptedObligationFactRecord = out_sorted[scan_index + 1u64];
+            match fact_key_lt(left_fact, right_fact) {
+                true -> classify_facts_order(out_sorted, scan_index + 1u64, limit),
+                _ ->
+                    match fact_key_eq(left_fact, right_fact) {
+                        true -> FACTS_ORDER_DUPLICATE,
+                        _ -> FACTS_ORDER_UNSORTED
+                    }
+            }
+        },
+        _ -> FACTS_ORDER_STRICTLY_ASCENDING
+    }
+}
+
 machine sort_facts_loop(
     out_sorted: @mutable [AcceptedObligationFactRecord; 64],
     s: u64,
@@ -432,12 +460,16 @@ machine sort_facts_loop(
     transition s < n {
         true -> {
             let key: AcceptedObligationFactRecord = out_sorted[s];
-            let dst: u64 = insert_fact_shift(out_sorted, key, s);
-            out_sorted[dst] = key;
+            match s > 0u64 && fact_key_lt(key, out_sorted[s - 1u64]) {
+                true -> {
+                    let dst: u64 = insert_fact_shift(out_sorted, key, s);
+                    out_sorted[dst] = key;
+                },
+                _ -> {}
+            };
             sort_facts_loop(out_sorted, s + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -483,10 +515,20 @@ public machine attach_accepted_obligation_facts(
                         _ ->
                             match n > 1u64 {
                                 true -> {
-                                    sort_facts_loop(out_sorted, 1u64, n);
-                                    match check_dup_facts(out_sorted, 0u64, n - 1u64) {
-                                        true -> ATTACH_DUPLICATE_OWNER,
-                                        _ -> ATTACH_OK
+                                    let order_kind: u8 = classify_facts_order(out_sorted, 0u64, n - 1u64);
+                                    match order_kind == FACTS_ORDER_STRICTLY_ASCENDING {
+                                        true -> ATTACH_OK,
+                                        _ ->
+                                            match order_kind == FACTS_ORDER_DUPLICATE {
+                                                true -> ATTACH_DUPLICATE_OWNER,
+                                                _ -> {
+                                                    sort_facts_loop(out_sorted, 1u64, n);
+                                                    match check_dup_facts(out_sorted, 0u64, n - 1u64) {
+                                                        true -> ATTACH_DUPLICATE_OWNER,
+                                                        _ -> ATTACH_OK
+                                                    }
+                                                }
+                                            }
                                     }
                                 },
                                 _ -> ATTACH_OK
