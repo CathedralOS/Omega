@@ -222,3 +222,86 @@ public machine test_generic_data_template_unique_binary_search()
     );
     assert_equal_u32(missing.status, |machine_satisfaction_and_origins|::TEMPLATE_LOOKUP_MISSING);
 }
+
+// 5. Satisfaction work planner gates requirement-family probes and empty argument passes.
+public machine test_machine_satisfaction_work_and_owner_scope_gates()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+{
+    let plain: |machine_satisfaction_and_origins|::SatisfactionWorkPlan = |machine_satisfaction_and_origins|::plan_machine_satisfaction_work(
+        true,
+        false,
+        0u64,
+        true
+    );
+    assert_equal_bool(plain.probe_requirement_family, false);
+    assert_equal_bool(plain.assign_arguments, false);
+    assert_equal_bool(plain.assign_trait_extra_slots, false);
+
+    let generic_trait: |machine_satisfaction_and_origins|::SatisfactionWorkPlan = |machine_satisfaction_and_origins|::plan_machine_satisfaction_work(
+        true,
+        true,
+        2u64,
+        true
+    );
+    assert_equal_bool(generic_trait.probe_requirement_family, true);
+    assert_equal_bool(generic_trait.assign_arguments, true);
+    assert_equal_bool(generic_trait.assign_trait_extra_slots, true);
+
+    let generic_req: |machine_satisfaction_and_origins|::SatisfactionWorkPlan = |machine_satisfaction_and_origins|::plan_machine_satisfaction_work(
+        true,
+        true,
+        1u64,
+        false
+    );
+    assert_equal_bool(generic_req.probe_requirement_family, true);
+    assert_equal_bool(generic_req.assign_arguments, true);
+    assert_equal_bool(generic_req.assign_trait_extra_slots, false);
+
+    assert_equal_bool(|machine_satisfaction_and_origins|::should_merge_owner_type_parameters(false, 2u64), false);
+    assert_equal_bool(|machine_satisfaction_and_origins|::should_merge_owner_type_parameters(true, 0u64), false);
+    assert_equal_bool(|machine_satisfaction_and_origins|::should_merge_owner_type_parameters(true, 1u64), true);
+}
+
+// 6. In-place generic-data origin binding skips non-source origins and binds unique matches directly.
+public machine test_generic_data_origin_in_place_binding()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+{
+    let templates: [|machine_satisfaction_and_origins|::MachineTemplateSpanRow; 1] = [|machine_satisfaction_and_origins|::MachineTemplateSpanRow { source_id: 7u32, span_start: 100u32, span_end: 120u32, template_symbol: 700u32 }];
+
+    let skipped: |machine_satisfaction_and_origins|::InPlaceOriginBinding = |machine_satisfaction_and_origins|::bind_generic_data_origin_in_place(
+        @templates[..],
+        false,
+        7u32,
+        100u32,
+        120u32,
+        55u32
+    );
+    assert_equal_bool(skipped.updated, false);
+    assert_equal_bool(skipped.emit_defect, false);
+
+    let bound: |machine_satisfaction_and_origins|::InPlaceOriginBinding = |machine_satisfaction_and_origins|::bind_generic_data_origin_in_place(
+        @templates[..],
+        true,
+        7u32,
+        100u32,
+        120u32,
+        55u32
+    );
+    assert_equal_bool(bound.updated, true);
+    assert_equal_bool(bound.emit_defect, false);
+    assert_equal_u32(bound.template_symbol, 700u32);
+    assert_equal_u32(bound.closed_owner, 55u32);
+
+    let defect: |machine_satisfaction_and_origins|::InPlaceOriginBinding = |machine_satisfaction_and_origins|::bind_generic_data_origin_in_place(
+        @templates[..],
+        true,
+        7u32,
+        1u32,
+        2u32,
+        55u32
+    );
+    assert_equal_bool(defect.updated, false);
+    assert_equal_bool(defect.emit_defect, true);
+}

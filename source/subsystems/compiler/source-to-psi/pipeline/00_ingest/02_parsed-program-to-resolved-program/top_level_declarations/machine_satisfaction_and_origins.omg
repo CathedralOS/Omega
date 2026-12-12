@@ -221,3 +221,87 @@ public machine lookup_unique_generic_data_template(
         }
     }
 }
+
+public data SatisfactionWorkPlan [copy] {
+    probe_requirement_family: bool;
+    assign_arguments: bool;
+    assign_trait_extra_slots: bool;
+}
+
+public data InPlaceOriginBinding [copy] {
+    updated: bool;
+    emit_defect: bool;
+    template_symbol: u32;
+    closed_owner: u32;
+}
+
+/*
+    Plans per-clause work in `assign_machine_symbols`: skips the top-level
+    requirement family symbol lookup when the program declares no top-level
+    `boundary requirement` machines, and skips all generic argument passes when
+    a `satisfies` clause carries zero arguments.
+*/
+public machine plan_machine_satisfaction_work(
+    has_requirement: bool,
+    has_top_level_requirements: bool,
+    arg_count: u64,
+    target_is_trait: bool
+) -> SatisfactionWorkPlan {
+    let has_args: bool = arg_count > 0u64;
+    SatisfactionWorkPlan {
+        probe_requirement_family: has_requirement && has_top_level_requirements,
+        assign_arguments: has_args,
+        assign_trait_extra_slots: has_args && target_is_trait
+    }
+}
+
+/*
+    Gates the extra `declaration_type_scope` merge for attached-data owners:
+    non-generic owners contribute no type parameters.
+*/
+public machine should_merge_owner_type_parameters(
+    has_owner: bool,
+    owner_type_param_count: u64
+) -> bool {
+    has_owner && owner_type_param_count > 0u64
+}
+
+/*
+    Binds `generic_data_origin` directly during the in-place `machines` pass
+    using the sorted template span index, avoiding an intermediate `origins`
+    vector sized to every machine in the program.
+*/
+public machine bind_generic_data_origin_in_place(
+    templates: @[MachineTemplateSpanRow],
+    is_source_backed: bool,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32,
+    attached_data_symbol: u32
+) -> InPlaceOriginBinding {
+    match is_source_backed {
+        false -> InPlaceOriginBinding {
+                updated: false,
+                emit_defect: false,
+                template_symbol: 0u32,
+                closed_owner: 0u32
+            },
+        true -> {
+            let found: TemplateOriginLookupResult = lookup_unique_generic_data_template(templates, source_id, span_start, span_end);
+            match found.status == TEMPLATE_LOOKUP_UNIQUE {
+                true -> InPlaceOriginBinding {
+                        updated: true,
+                        emit_defect: false,
+                        template_symbol: found.template_symbol,
+                        closed_owner: attached_data_symbol
+                    },
+                false -> InPlaceOriginBinding {
+                        updated: false,
+                        emit_defect: true,
+                        template_symbol: 0u32,
+                        closed_owner: 0u32
+                    }
+            }
+        }
+    }
+}
