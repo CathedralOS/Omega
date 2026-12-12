@@ -367,66 +367,64 @@ pub(super) fn module_machine(
         ))
 }
 
+fn cleanup_actions_agree(
+    actual: &TerminalAffineCleanupAction,
+    expected: &TerminalAffineCleanupAction,
+) -> bool {
+    match (actual, expected) {
+        (
+            TerminalAffineCleanupAction::InvokeOwned(actual),
+            TerminalAffineCleanupAction::InvokeOwned(expected),
+        ) => {
+            // The claim walk checks each transfer against live custody.
+            // The call checker checks the requirement obligations.
+            actual.subject == expected.subject
+                && actual.structural_type == expected.structural_type
+                && actual.cleanup_machine == expected.cleanup_machine
+        }
+        _ => actual == expected,
+    }
+}
+
 pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<Plan, Error> {
     for block in &machine.blocks {
         for (edge, actions) in block.terminator.cleanup_rosters() {
+            let mut expected = plan
+                .cleanup
+                .binary_search_by_key(&edge, |(edge, _)| *edge)
+                .ok()
+                .map(|position| plan.cleanup[position].1.as_slice())
+                .unwrap_or(&[])
+                .iter();
+            let mut agrees = true;
             for action in actions {
+                let root = action.place();
                 if machine
                     .structural_places
-                    .get(index(action.place().get())?)
-                    .is_none_or(|place| place.id != action.place())
+                    .get(index(root.get())?)
+                    .is_none_or(|place| place.id != root)
                 {
                     return Err(Error::malformed("cleanup root is outside the machine"));
                 }
                 // Retirement can end a copyable binding. Whole-root discard
                 // consumes an affine obligation from the schedule below.
-                if !plan.affine_roots.contains(action.place())
+                if !plan.affine_roots.contains(root)
                     && (!matches!(action, TerminalAffineCleanupAction::RetireHome(_))
-                        || !plan.copyable_owned_roots.contains(action.place()))
+                        || !plan.copyable_owned_roots.contains(root))
                 {
                     return Err(Error::malformed(
                         "disposal of storage the affine schedule does not own",
                     )
                     .at(Site::Edge(edge)));
                 }
-            }
-            let expected = plan
-                .cleanup
-                .binary_search_by_key(&edge, |(edge, _)| *edge)
-                .ok()
-                .map(|position| plan.cleanup[position].1.as_slice())
-                .unwrap_or(&[]);
-            let mut matched = 0usize;
-            for action in actions {
-                if !plan.scheduled_roots.contains(action.place()) {
-                    continue;
+                // Validate all roots on this edge before reporting a mismatch.
+                if agrees && plan.scheduled_roots.contains(root) {
+                    agrees = expected
+                        .next()
+                        .is_some_and(|planned| cleanup_actions_agree(action, planned));
                 }
-                let Some(expected_action) = expected.get(matched) else {
-                    return Err(Error::malformed(
-                        "normal edge affine disposal differs from its canonical schedule",
-                    ));
-                };
-                let agrees = match (action, expected_action) {
-                    (
-                        TerminalAffineCleanupAction::InvokeOwned(actual),
-                        TerminalAffineCleanupAction::InvokeOwned(expected),
-                    ) => {
-                        // The claim walk checks each transfer against live custody.
-                        // The call checker checks the requirement obligations.
-                        actual.subject == expected.subject
-                            && actual.structural_type == expected.structural_type
-                            && actual.cleanup_machine == expected.cleanup_machine
-                    }
-                    _ => action == expected_action,
-                };
-                if !agrees {
-                    return Err(Error::malformed(
-                        "normal edge affine disposal differs from its canonical schedule",
-                    ));
-                }
-                matched += 1;
             }
-            if matched != expected.len() {
+            if !agrees || expected.next().is_some() {
                 return Err(Error::malformed(
                     "normal edge affine disposal differs from its canonical schedule",
                 ));
