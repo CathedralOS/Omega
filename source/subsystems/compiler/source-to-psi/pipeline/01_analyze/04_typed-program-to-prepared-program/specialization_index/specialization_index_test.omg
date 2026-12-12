@@ -433,3 +433,19 @@ public machine test_case_branches_guarded_canonicalization_and_search()
     assert_true(|spec_index|::contains_case_branch(@branches[..], dedup_count, s5_g2));
     assert_true(!|spec_index|::contains_case_branch(@branches[..], dedup_count, s7));
 }
+
+public machine test_preparation_growth_and_entry_arity_fast_paths()
+    satisfies Stage04SpecializationIndexTests::run
+    crashes? Trap
+{
+    assert_true(!|spec_index|::should_prepare_new_types(12u64, 12u64));
+    assert_true(!|spec_index|::should_prepare_new_types(12u64, 10u64));
+    assert_true(|spec_index|::should_prepare_new_types(12u64, 15u64));
+
+    assert_true(!|spec_index|::should_materialize_values_owned(0u64));
+    assert_true(|spec_index|::should_materialize_values_owned(2u64));
+
+    assert_true(!|spec_index|::can_close_entry_arguments(0u64, 0u64));
+    assert_true(!|spec_index|::can_close_entry_arguments(2u64, 1u64));
+    assert_true(|spec_index|::can_close_entry_arguments(2u64, 2u64));
+}

@@ -42,9 +42,9 @@ pub(super) fn prepare_registrar(
     site: Site,
     installer: &Applied,
 ) -> Served<()> {
-    if call_installed_interrupt(program, site).is_none() {
+    let Some(request_ref) = call_installed_interrupt(program, site) else {
         return Ok(());
-    }
+    };
     let declaration = program
         .machine_by_own_or_state_symbol(installer.target)
         .ok_or(unserved(
@@ -59,9 +59,7 @@ pub(super) fn prepare_registrar(
             "interrupt registration does not belong to the sealed installer",
         ));
     }
-    let request = call_installed_interrupt(program, site)
-        .cloned()
-        .expect("checked installed_interrupt_operation above");
+    let request = request_ref.clone();
     let caller = program
         .expression_table
         .static_machine_application(installer.application)
@@ -99,7 +97,6 @@ pub(super) fn prepare_registrar(
         ));
     }
     let target = requirement.symbol;
-    let method_arguments = method.map_or_else(Vec::new, |applied| applied.arguments.to_vec());
     let (method_owner, header) = program
         .trait_machine_signature(target)
         .ok_or(unserved("interrupt registrar has no original requirement"))?;
@@ -112,6 +109,7 @@ pub(super) fn prepare_registrar(
     let header_has_binders =
         !header.type_parameters.is_empty() || !header.lifetime_parameters.is_empty();
     let method_name = request.prepared.is_none().then(|| header.name.clone());
+    let method_arguments = method.map_or_else(Vec::new, |applied| applied.arguments.to_vec());
     let trait_arguments = if let Some(receiver) = receiver {
         let mut resolved = Vec::with_capacity(receiver.arguments.len());
         for argument in &receiver.arguments {
@@ -125,9 +123,11 @@ pub(super) fn prepare_registrar(
     } else {
         Vec::new()
     };
-    program
-        .require_owned_application_operands(&trait_arguments, caller)
-        .map_err(unserved)?;
+    if !trait_arguments.is_empty() {
+        program
+            .require_owned_application_operands(&trait_arguments, caller)
+            .map_err(unserved)?;
+    }
     let receiving = program
         .trait_definition_by_symbol(request.registrar_trait)
         .ok_or(unserved("interrupt registrar lost its receiving trait"))?;

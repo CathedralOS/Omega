@@ -116,7 +116,7 @@ pub fn prepare_typed_trees<'a>(
         mut specialized,
         demanded,
     } = values.into();
-    let mut values = materialized.to_vec();
+    let mut values = std::borrow::Cow::Borrowed(materialized);
     passes::integer_families::prepare(&mut program).map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -164,14 +164,16 @@ pub fn prepare_typed_trees<'a>(
     })?;
     // Substituting a provider's receiver creates fresh type occurrences in its
     // parameters and result. Lowering needs the data declaration at each one.
-    typed_trees::data_applications::prepare_from(&mut program, first_requirement_type).map_err(
-        |reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
-            ]
-        },
-    )?;
+    if program.type_reference_table.type_reference_count() > first_requirement_type {
+        typed_trees::data_applications::prepare_from(&mut program, first_requirement_type)
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason).with_refusal_kind(
+                        PreparationRefusalKind::DataApplicationPreparationFailed,
+                    ),
+                ]
+            })?;
+    }
     program.settle_applied_service_lineage().map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -193,7 +195,7 @@ pub fn prepare_typed_trees<'a>(
                     prepared_source::PreparedValue::StaticArgument { .. }
                 )
             });
-            values.extend(settled);
+            values.to_mut().extend(settled);
             if had_static_argument {
                 let signatures =
                     program.applied_callable_signature_requests(program.applied_trait_roots());
@@ -218,14 +220,17 @@ pub fn prepare_typed_trees<'a>(
     )?;
     // Applying a domain substitutes its carrier and the types used by its predicates.
     // Retain the data members at those new occurrences while the typed trees are mutable.
-    typed_trees::data_applications::prepare_from(&mut program, first_domain_type).map_err(
-        |reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
-            ]
-        },
-    )?;
+    if program.type_reference_table.type_reference_count() > first_domain_type {
+        typed_trees::data_applications::prepare_from(&mut program, first_domain_type).map_err(
+            |reason| {
+                vec![
+                    Diagnostic::error(reason).with_refusal_kind(
+                        PreparationRefusalKind::DataApplicationPreparationFailed,
+                    ),
+                ]
+            },
+        )?;
+    }
     if let Some(complete) = specialized
         && let Some(layouts) = complete.evaluate_layouts(&program, &entries)?
     {
