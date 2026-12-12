@@ -1,0 +1,832 @@
+// CSR domain conflict graph (`PreparedConflicts`), 29+3 bit packed neighbor
+// relations (`PreparedNeighbor`), `REV_MASK` reversal, sort/merge deduplication,
+// and precomputed per-view physical conflict bitmasks (`[u64; 8]`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/prepared_conflicts.rs` 1:1.
+
+public const MASK_INTERFERES: u8 = 1u8;
+public const MASK_LEFT_DEFINES: u8 = 2u8;
+public const MASK_RIGHT_DEFINES: u8 = 4u8;
+
+const REV_MASK: [u8; 8] = [0u8, 1u8, 4u8, 5u8, 2u8, 3u8, 6u8, 7u8];
+
+const BIT64: [u64; 64] = [
+    1u64,
+    2u64,
+    4u64,
+    8u64,
+    16u64,
+    32u64,
+    64u64,
+    128u64,
+    256u64,
+    512u64,
+    1024u64,
+    2048u64,
+    4096u64,
+    8192u64,
+    16384u64,
+    32768u64,
+    65536u64,
+    131072u64,
+    262144u64,
+    524288u64,
+    1048576u64,
+    2097152u64,
+    4194304u64,
+    8388608u64,
+    16777216u64,
+    33554432u64,
+    67108864u64,
+    134217728u64,
+    268435456u64,
+    536870912u64,
+    1073741824u64,
+    2147483648u64,
+    4294967296u64,
+    8589934592u64,
+    17179869184u64,
+    34359738368u64,
+    68719476736u64,
+    137438953472u64,
+    274877906944u64,
+    549755813888u64,
+    1099511627776u64,
+    2199023255552u64,
+    4398046511104u64,
+    8796093022208u64,
+    17592186044416u64,
+    35184372088832u64,
+    70368744177664u64,
+    140737488355328u64,
+    281474976710656u64,
+    562949953421312u64,
+    1125899906842624u64,
+    2251799813685248u64,
+    4503599627370496u64,
+    9007199254740992u64,
+    18014398509481984u64,
+    36028797018963968u64,
+    72057594037927936u64,
+    144115188075855872u64,
+    288230376151711744u64,
+    576460752303423488u64,
+    1152921504606846976u64,
+    2305843009213693952u64,
+    4611686018427387904u64,
+    9223372036854775808u64
+];
+
+public data DomainPair [copy] {
+    interferes: bool;
+    left_defines: bool;
+    right_defines: bool;
+}
+
+public data ConflictEdgeDesc [copy] {
+    left_domain: u32;
+    right_domain: u32;
+    pair: DomainPair;
+}
+
+public data ViewUnitMasks [copy] {
+    read_units: u64;
+    write_units: u64;
+}
+
+public data PhysicalConflictSummary [copy] {
+    max_any_physical_conflicts: u16;
+    uniform_physical_conflicts: bool;
+}
+
+// =========================================================================
+// `DomainPair` and 29+3 bit `PreparedNeighbor` packing
+// =========================================================================
+
+public machine domain_pair_to_mask(
+    p: DomainPair
+) -> u8 {
+    let m0: u8 = match p.interferes {
+        true -> MASK_INTERFERES,
+        _ -> 0u8
+    };
+    let m1: u8 = match p.left_defines {
+        true -> MASK_LEFT_DEFINES,
+        _ -> 0u8
+    };
+    let m2: u8 = match p.right_defines {
+        true -> MASK_RIGHT_DEFINES,
+        _ -> 0u8
+    };
+    m0 | m1 | m2
+}
+
+public machine domain_pair_from_mask(
+    mask: u8
+) -> DomainPair {
+    DomainPair {
+        interferes: (mask & MASK_INTERFERES) != 0u8,
+        left_defines: (mask & MASK_LEFT_DEFINES) != 0u8,
+        right_defines: (mask & MASK_RIGHT_DEFINES) != 0u8
+    }
+}
+
+public machine domain_pair_reversed(
+    p: DomainPair
+) -> DomainPair {
+    DomainPair {
+        interferes: p.interferes,
+        left_defines: p.right_defines,
+        right_defines: p.left_defines
+    }
+}
+
+public machine pack_neighbor(
+    neighbor: u32,
+    pair: DomainPair
+) -> u32 {
+    let low_n: u32 = neighbor & 536870911u32;
+    (low_n << 3u32) | (domain_pair_to_mask(pair) as u32)
+}
+
+public machine neighbor_id(
+    packed: u32
+) -> u32 {
+    packed >> 3u32
+}
+
+public machine neighbor_rel_mask(
+    packed: u32
+) -> u8 {
+    (packed & 7u32) as u8
+}
+
+public machine neighbor_rev_rel_mask(
+    packed: u32
+) -> u8 {
+    let idx: u64 = (packed & 7u32) as u64;
+    REV_MASK[idx]
+}
+
+public machine neighbor_pair(
+    packed: u32
+) -> DomainPair {
+    domain_pair_from_mask(neighbor_rel_mask(packed))
+}
+
+public machine merge_neighbors(
+    existing: u32,
+    other: u32
+) -> u32 {
+    existing | (other & 7u32)
+}
+
+// =========================================================================
+// Row sorting & duplicate-neighbor merging
+// =========================================================================
+
+machine insert_packed_step(
+    row: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < row.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: u32 = row[pos - 1u64];
+            match prev > key {
+                true -> {
+                    row[pos] = prev;
+                    insert_packed_step(row, pos - 1u64, key)
+                },
+                _ -> {
+                    row[pos] = key;
+                }
+            }
+        },
+        _ -> {
+            row[0u64] = key;
+        }
+    }
+}
+
+machine sort_packed_range_loop(
+    row: @mutable [u32],
+    idx: u64
+)
+    requires idx <= row.length
+    terminates by row.length - idx
+{
+    transition idx < row.length {
+        true -> {
+            let key: u32 = row[idx];
+            insert_packed_step(row, idx, key);
+            sort_packed_range_loop(row, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_merge_range_loop(
+    row: @mutable [u32],
+    idx: u64,
+    kept: u64
+) -> u64
+    requires row.length > 0u64 && idx <= row.length && kept < row.length
+    ensures result <= row.length
+    terminates by row.length - idx
+{
+    transition idx < row.length {
+        true -> {
+            let cur: u32 = row[idx];
+            let prev: u32 = row[kept];
+            match neighbor_id(prev) == neighbor_id(cur) {
+                true -> {
+                    row[kept] = merge_neighbors(prev, cur);
+                    dedup_merge_range_loop(row, idx + 1u64, kept)
+                },
+                _ -> {
+                    let next_kept: u64 = kept + 1u64;
+                    transition next_kept < row.length {
+                        true -> {
+                            row[next_kept] = cur;
+                            dedup_merge_range_loop(row, idx + 1u64, next_kept)
+                        },
+                        _ -> next_kept
+                    }
+                }
+            }
+        },
+        _ -> {
+            kept + 1u64
+        }
+    }
+}
+
+public machine sort_and_merge_conflict_row(
+    entries: @mutable [u32],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= entries.length
+    ensures result <= end - start
+{
+    let len: u64 = end - start;
+    transition len > 1u64 {
+        true -> {
+            let sub: @mutable [u32] = @mutable entries[start..end];
+            sort_packed_range_loop(sub, 1u64);
+            dedup_merge_range_loop(sub, 1u64, 0u64)
+        },
+        _ -> len
+    }
+}
+
+// =========================================================================
+// Two-pass symmetric CSR domain conflict graph builder
+// =========================================================================
+
+machine zero_u32_loop(
+    arr: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= arr.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            arr[idx] = 0u32;
+            zero_u32_loop(arr, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_inc_u32(
+    arr: @mutable [u32],
+    slot: u64
+)
+    requires slot < arr.length
+{
+    let cur: u32 = arr[slot];
+    transition cur < 4294967295u32 {
+        true -> {
+            arr[slot] = cur + 1u32;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine count_edges_loop(
+    edges: @[ConflictEdgeDesc],
+    domain_count: u64,
+    idx: u64,
+    offsets: @mutable [u32]
+)
+    requires idx <= edges.length && offsets.length > domain_count
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: ConflictEdgeDesc = edges[idx];
+            let l: u64 = e.left_domain as u64;
+            let r: u64 = e.right_domain as u64;
+            transition l != r && l < domain_count && r < domain_count {
+                true -> {
+                    maybe_inc_u32(offsets, l + 1u64);
+                    maybe_inc_u32(offsets, r + 1u64);
+                    count_edges_loop(edges, domain_count, idx + 1u64, offsets)
+                },
+                _ -> count_edges_loop(edges, domain_count, idx + 1u64, offsets)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_add_prefix_u32(
+    offsets: @mutable [u32],
+    slot: u64,
+    prev: u32
+)
+    requires slot < offsets.length
+{
+    let cur: u32 = offsets[slot];
+    transition cur <= 4294967295u32 - prev {
+        true -> {
+            offsets[slot] = cur + prev;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine prefix_sum_u32_loop(
+    offsets: @mutable [u32],
+    domain_count: u64,
+    idx: u64
+)
+    requires idx <= domain_count && offsets.length > domain_count
+    terminates by domain_count - idx
+{
+    transition idx < domain_count {
+        true -> {
+            let prev: u32 = offsets[idx];
+            maybe_add_prefix_u32(offsets, idx + 1u64, prev);
+            prefix_sum_u32_loop(offsets, domain_count, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_u32_loop(
+    src: @[u32],
+    len: u64,
+    idx: u64,
+    dst: @mutable [u32]
+)
+    requires idx <= len && len <= src.length && len <= dst.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u32_loop(src, len, idx + 1u64, dst)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_write_neighbor(
+    cursors: @mutable [u32],
+    entries: @mutable [u32],
+    slot: u64,
+    packed: u32
+)
+    requires slot < cursors.length
+{
+    let pos: u32 = cursors[slot];
+    let pos64: u64 = pos as u64;
+    transition pos64 < entries.length && pos < 4294967295u32 {
+        true -> {
+            entries[pos64] = packed;
+            cursors[slot] = pos + 1u32;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine scatter_edges_loop(
+    edges: @[ConflictEdgeDesc],
+    domain_count: u64,
+    idx: u64,
+    cursors: @mutable [u32],
+    entries: @mutable [u32]
+)
+    requires idx <= edges.length && domain_count <= cursors.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: ConflictEdgeDesc = edges[idx];
+            let l: u64 = e.left_domain as u64;
+            let r: u64 = e.right_domain as u64;
+            transition l != r && l < domain_count && r < domain_count {
+                true -> {
+                    maybe_write_neighbor(cursors, entries, l, pack_neighbor(e.right_domain, e.pair));
+                    maybe_write_neighbor(cursors, entries, r, pack_neighbor(e.left_domain, domain_pair_reversed(e.pair)));
+                    scatter_edges_loop(edges, domain_count, idx + 1u64, cursors, entries)
+                },
+                _ -> scatter_edges_loop(edges, domain_count, idx + 1u64, cursors, entries)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine normalize_all_rows_loop(
+    offsets: @[u32],
+    domain_count: u64,
+    idx: u64,
+    row_ends: @mutable [u32],
+    entries: @mutable [u32]
+)
+    requires idx <= domain_count && domain_count <= offsets.length && domain_count <= row_ends.length
+    terminates by domain_count - idx
+{
+    transition idx < domain_count {
+        true -> {
+            let start: u64 = offsets[idx] as u64;
+            let end: u64 = row_ends[idx] as u64;
+            transition start <= end && end <= entries.length {
+                true -> {
+                    let kept: u64 = sort_and_merge_conflict_row(entries, start, end);
+                    let new_end: u64 = start + kept;
+                    match new_end <= 4294967295u64 {
+                        true -> {
+                            row_ends[idx] = new_end as u32;
+                            normalize_all_rows_loop(offsets, domain_count, idx + 1u64, row_ends, entries)
+                        },
+                        _ -> normalize_all_rows_loop(offsets, domain_count, idx + 1u64, row_ends, entries)
+                    }
+                },
+                _ -> normalize_all_rows_loop(offsets, domain_count, idx + 1u64, row_ends, entries)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine build_domain_conflict_csr(
+    domain_count: u64,
+    edges: @[ConflictEdgeDesc],
+    offsets: @mutable [u32],
+    row_ends: @mutable [u32],
+    entries: @mutable [u32]
+)
+    requires offsets.length > domain_count && row_ends.length >= domain_count
+{
+    zero_u32_loop(offsets, domain_count + 1u64, 0u64);
+    count_edges_loop(edges, domain_count, 0u64, offsets);
+    prefix_sum_u32_loop(offsets, domain_count, 0u64);
+    copy_u32_loop(offsets, domain_count, 0u64, row_ends);
+    scatter_edges_loop(edges, domain_count, 0u64, row_ends, entries);
+    normalize_all_rows_loop(offsets, domain_count, 0u64, row_ends, entries);
+}
+
+// Binary search for `(left, right)` relation pair in sorted CSR row.
+machine lookup_row_bsearch(
+    entries: @[u32],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> DomainPair
+    requires lo <= entries.length && span <= entries.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition rem >= 1u64 {
+                        true -> {
+                            let right_span: u64 = rem - 1u64;
+                            let nid: u32 = neighbor_id(entries[mid]);
+                            match nid == target {
+                                true -> neighbor_pair(entries[mid]),
+                                _ ->
+                                    match nid < target {
+                                        true -> lookup_row_bsearch(entries, target, mid + 1u64, right_span),
+                                        _ -> lookup_row_bsearch(entries, target, lo, half)
+                                    }
+                            }
+                        },
+                        _ -> DomainPair { interferes: false, left_defines: false, right_defines: false }
+                    }
+                },
+                _ -> DomainPair { interferes: false, left_defines: false, right_defines: false }
+            }
+        },
+        _ -> DomainPair { interferes: false, left_defines: false, right_defines: false }
+    }
+}
+
+public machine lookup_domain_pair(
+    offsets: @[u32],
+    row_ends: @[u32],
+    entries: @[u32],
+    left: u64,
+    right: u32
+) -> DomainPair {
+    match left < offsets.length && left < row_ends.length {
+        false -> DomainPair { interferes: false, left_defines: false, right_defines: false },
+        _ -> {
+            let start: u64 = offsets[left] as u64;
+            let end: u64 = row_ends[left] as u64;
+            transition start <= end && end <= entries.length {
+                true -> {
+                    let row: @[u32] = @entries[start..end];
+                    lookup_row_bsearch(row, right, 0u64, row.length)
+                },
+                _ -> DomainPair { interferes: false, left_defines: false, right_defines: false }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Precomputed physical view conflict bitmasks (`[u64; 8]` per view, flat)
+// and O(1) per-function `physical_counts` via `AND` + `popcount`
+// =========================================================================
+
+machine popcount64_loop(
+    x: u64,
+    bit: u64,
+    acc: u16
+) -> u16
+    requires bit <= 64u64 && acc <= 64u16
+    ensures result <= 64u16
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        true -> {
+            let next_acc: u16 = match (x & BIT64[bit]) != 0u64 && acc < 64u16 {
+                true -> {
+                    acc + 1u16
+                },
+                _ -> acc
+            };
+            popcount64_loop(x, bit + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine popcount64(
+    x: u64
+) -> u16 {
+    popcount64_loop(x, 0u64, 0u16)
+}
+
+machine zero_u64_loop(
+    arr: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= arr.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            arr[idx] = 0u64;
+            zero_u64_loop(arr, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine fill_view_pair_inner(
+    views: @[ViewUnitMasks],
+    view_count: u64,
+    left_idx: u64,
+    right_idx: u64,
+    left_u: u64,
+    left_w: u64,
+    left_all: u64,
+    any_acc: u64,
+    conflict_masks_flat: @mutable [u64]
+) -> u64
+    requires left_idx < view_count
+        && right_idx <= view_count
+        && view_count <= views.length
+        && view_count <= 64u64
+        && conflict_masks_flat.length >= view_count * 8u64
+    terminates by view_count - right_idx
+{
+    transition right_idx < view_count {
+        true -> {
+            let rv: ViewUnitMasks = views[right_idx];
+            let right_all: u64 = rv.read_units | rv.write_units;
+            let interferes: bool = (left_all & right_all) != 0u64;
+            let left_defines: bool = (left_w & rv.read_units) != 0u64;
+            let right_defines: bool = (rv.write_units & left_u) != 0u64;
+            let left_bit: u64 = BIT64[left_idx];
+            let base: u64 = right_idx * 8u64;
+            let has_any: bool = interferes || left_defines || right_defines;
+            let next_any: u64 = match has_any {
+                true -> {
+                    any_acc | BIT64[right_idx]
+                },
+                _ -> any_acc
+            };
+            transition conflict_masks_flat.length >= 8u64 && base <= conflict_masks_flat.length - 8u64 {
+                true -> {
+                    let end: u64 = base + 8u64;
+                    let slot: @mutable [u64] = @mutable conflict_masks_flat[base..end];
+                    let m1: u64 = match interferes {
+                        true -> {
+                            slot[1u64] | left_bit
+                        },
+                        _ -> slot[1u64]
+                    };
+                    let m2: u64 = match left_defines {
+                        true -> {
+                            slot[2u64] | left_bit
+                        },
+                        _ -> slot[2u64]
+                    };
+                    let m4: u64 = match right_defines {
+                        true -> {
+                            slot[4u64] | left_bit
+                        },
+                        _ -> slot[4u64]
+                    };
+                    slot[1u64] = m1;
+                    slot[2u64] = m2;
+                    slot[4u64] = m4;
+                    fill_view_pair_inner(views, view_count, left_idx, right_idx + 1u64, left_u, left_w, left_all, next_any, conflict_masks_flat)
+                },
+                _ -> next_any
+            }
+        },
+        _ -> any_acc
+    }
+}
+
+machine fill_view_pair_outer(
+    views: @[ViewUnitMasks],
+    view_count: u64,
+    left_idx: u64,
+    any_conflict_mask: @mutable [u64],
+    conflict_masks_flat: @mutable [u64]
+)
+    requires left_idx <= view_count
+        && view_count <= views.length
+        && view_count <= any_conflict_mask.length
+        && view_count <= 64u64
+        && conflict_masks_flat.length >= view_count * 8u64
+    terminates by view_count - left_idx
+{
+    transition left_idx < view_count {
+        true -> {
+            let lv: ViewUnitMasks = views[left_idx];
+            let left_all: u64 = lv.read_units | lv.write_units;
+            let any_m: u64 = fill_view_pair_inner(views, view_count, left_idx, 0u64, lv.read_units, lv.write_units, left_all, 0u64, conflict_masks_flat);
+            any_conflict_mask[left_idx] = any_m;
+            fill_view_pair_outer(views, view_count, left_idx + 1u64, any_conflict_mask, conflict_masks_flat)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine combine_conflict_masks_loop(
+    view_count: u64,
+    idx: u64,
+    conflict_masks_flat: @mutable [u64]
+)
+    requires idx <= view_count && view_count <= 64u64 && conflict_masks_flat.length >= view_count * 8u64
+    terminates by view_count - idx
+{
+    transition idx < view_count {
+        true -> {
+            let base: u64 = idx * 8u64;
+            transition conflict_masks_flat.length >= 8u64 && base <= conflict_masks_flat.length - 8u64 {
+                true -> {
+                    let end: u64 = base + 8u64;
+                    let slot: @mutable [u64] = @mutable conflict_masks_flat[base..end];
+                    let m1: u64 = slot[1u64];
+                    let m2: u64 = slot[2u64];
+                    let m4: u64 = slot[4u64];
+                    slot[3u64] = m1 | m2;
+                    slot[5u64] = m1 | m4;
+                    slot[6u64] = m2 | m4;
+                    slot[7u64] = m1 | m2 | m4;
+                    combine_conflict_masks_loop(view_count, idx + 1u64, conflict_masks_flat)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine precompute_physical_conflict_tables(
+    views: @[ViewUnitMasks],
+    any_conflict_mask: @mutable [u64],
+    conflict_masks_flat: @mutable [u64]
+)
+    requires views.length <= 64u64 && views.length <= any_conflict_mask.length && conflict_masks_flat.length >= views.length * 8u64
+{
+    let vc: u64 = views.length;
+    zero_u64_loop(conflict_masks_flat, vc * 8u64, 0u64);
+    fill_view_pair_outer(views, vc, 0u64, any_conflict_mask, conflict_masks_flat);
+    combine_conflict_masks_loop(vc, 0u64, conflict_masks_flat);
+}
+
+machine summarize_counts_loop(
+    any_conflict_mask: @[u64],
+    view_count: u64,
+    used_views_mask: u64,
+    idx: u64,
+    max_c: u16,
+    has_first: bool,
+    first_c: u16,
+    uniform: bool,
+    out_counts: @mutable [u16]
+) -> PhysicalConflictSummary
+    requires idx <= view_count && view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64
+    terminates by view_count - idx
+{
+    transition idx < view_count {
+        true -> {
+            match (used_views_mask & BIT64[idx]) != 0u64 {
+                true -> {
+                    let c: u16 = popcount64(any_conflict_mask[idx] & used_views_mask);
+                    out_counts[idx] = c;
+                    let next_max: u16 = match c > max_c {
+                        true -> c,
+                        _ -> max_c
+                    };
+                    let next_uniform: bool = match has_first {
+                        true -> uniform && c == first_c,
+                        _ -> uniform
+                    };
+                    let next_first: u16 = match has_first {
+                        true -> first_c,
+                        _ -> c
+                    };
+                    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, idx + 1u64, next_max, true, next_first, next_uniform, out_counts)
+                },
+                _ -> {
+                    out_counts[idx] = 0u16;
+                    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, idx + 1u64, max_c, has_first, first_c, uniform, out_counts)
+                }
+            }
+        },
+        _ -> PhysicalConflictSummary {
+                max_any_physical_conflicts: max_c,
+                uniform_physical_conflicts: uniform
+            }
+    }
+}
+
+public machine compute_used_physical_counts(
+    any_conflict_mask: @[u64],
+    view_count: u64,
+    used_views_mask: u64,
+    out_counts: @mutable [u16]
+) -> PhysicalConflictSummary
+    requires view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64
+{
+    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, 0u64, 0u16, false, 0u16, true, out_counts)
+}
+
+public machine query_conflict_mask(
+    conflict_masks_flat: @[u64],
+    pair: DomainPair,
+    other_view: u16
+) -> u64 {
+    let idx: u64 = (other_view as u64) * 8u64 + (domain_pair_to_mask(pair) as u64);
+    match idx < conflict_masks_flat.length {
+        true -> conflict_masks_flat[idx],
+        _ -> 0u64
+    }
+}
