@@ -30,25 +30,26 @@ machine walk_chain_for_insert_loop(
     ref_slot: u64,
     ref_gen: u64,
     link: u64,
-    last_plus_one: u64,
-    fuel: u64
+    last_plus_one: u64
 ) -> u64
     requires row_count <= rows.length
     requires row_count < 1000000u64
-    terminates by fuel
+    requires link <= row_count
+    terminates by row_count - link
 {
-    match fuel == 0u64 || link == 0u64 {
+    match link == 0u64 {
         true -> last_plus_one,
         false -> {
             let idx: u64 = link - 1u64;
-            match idx < row_count {
-                false -> last_plus_one,
-                true -> {
-                    let row: ScopedRow = rows[idx];
-                    match row.owner == owner && row.ref_slot == ref_slot && row.ref_gen == ref_gen {
-                        // Sentinel row_count + 1 indicates duplicate found.
-                        true -> row_count + 1u64,
-                        false -> walk_chain_for_insert_loop(rows, row_count, owner, ref_slot, ref_gen, row.next_link, link, fuel - 1u64)
+            let row: ScopedRow = rows[idx];
+            match row.owner == owner && row.ref_slot == ref_slot && row.ref_gen == ref_gen {
+                // Sentinel row_count + 1 indicates duplicate found.
+                true -> row_count + 1u64,
+                false -> {
+                    let next_link: u64 = row.next_link;
+                    match next_link > link && next_link <= row_count && row_count - next_link < row_count - link {
+                        true -> walk_chain_for_insert_loop(rows, row_count, owner, ref_slot, ref_gen, next_link, link),
+                        false -> link
                     }
                 }
             }
@@ -69,7 +70,10 @@ public machine scoped_occurrences_insert(
     requires row_count < 1000000u64
 {
     let head_link: u64 = heads[ref_slot];
-    let tail_link: u64 = walk_chain_for_insert_loop(rows, row_count, owner, ref_slot, ref_gen, head_link, 0u64, row_count + 1u64);
+    let tail_link: u64 = match head_link <= row_count {
+        true -> walk_chain_for_insert_loop(rows, row_count, owner, ref_slot, ref_gen, head_link, 0u64),
+        false -> 0u64
+    };
     match tail_link == row_count + 1u64 {
         true -> InsertScopedResult { inserted: false, new_row_count: row_count },
         false ->
@@ -146,13 +150,13 @@ machine classify_owners_loop(
     ref_gen: u64,
     link: u64,
     found_count: u64,
-    first_owner: u64,
-    fuel: u64
+    first_owner: u64
 ) -> OwnerCardinalityResult
     requires row_count <= rows.length
-    terminates by fuel
+    requires link <= row_count
+    terminates by row_count - link
 {
-    match fuel == 0u64 || link == 0u64 {
+    match link == 0u64 {
         true ->
             OwnerCardinalityResult {
                 cardinality: match found_count == 0u64 {
@@ -163,23 +167,29 @@ machine classify_owners_loop(
             },
         false -> {
             let idx: u64 = link - 1u64;
-            match idx < row_count {
-                false ->
-                    OwnerCardinalityResult {
-                        cardinality: match found_count == 0u64 {
-                            true -> OWNER_CARD_NONE,
-                            false -> OWNER_CARD_SINGLE
-                        },
-                        first_owner: first_owner
-                    },
-                true -> {
-                    let row: ScopedRow = rows[idx];
-                    match row.ref_slot == ref_slot && row.ref_gen == ref_gen {
-                        false -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, row.next_link, found_count, first_owner, fuel - 1u64),
-                        true ->
-                            match found_count == 0u64 {
-                                true -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, row.next_link, 1u64, row.owner, fuel - 1u64),
-                                false -> OwnerCardinalityResult { cardinality: OWNER_CARD_MULTI, first_owner: first_owner }
+            let row: ScopedRow = rows[idx];
+            let matched: bool = row.ref_slot == ref_slot && row.ref_gen == ref_gen;
+            match matched && found_count != 0u64 {
+                true -> OwnerCardinalityResult { cardinality: OWNER_CARD_MULTI, first_owner: first_owner },
+                false -> {
+                    let next_found: u64 = match matched {
+                        true -> 1u64,
+                        false -> found_count
+                    };
+                    let next_first: u64 = match matched {
+                        true -> row.owner,
+                        false -> first_owner
+                    };
+                    let next_link: u64 = row.next_link;
+                    match next_link > link && next_link <= row_count && row_count - next_link < row_count - link {
+                        true -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, next_link, next_found, next_first),
+                        false ->
+                            OwnerCardinalityResult {
+                                cardinality: match next_found == 0u64 {
+                                    true -> OWNER_CARD_NONE,
+                                    false -> OWNER_CARD_SINGLE
+                                },
+                                first_owner: next_first
                             }
                     }
                 }
@@ -200,6 +210,12 @@ public machine classify_handle_owners(
 {
     match ref_slot < heads.length {
         false -> OwnerCardinalityResult { cardinality: OWNER_CARD_NONE, first_owner: 0u64 },
-        true -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, heads[ref_slot], 0u64, 0u64, row_count + 1u64)
+        true -> {
+            let head: u64 = heads[ref_slot];
+            match head <= row_count {
+                true -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, head, 0u64, 0u64),
+                false -> OwnerCardinalityResult { cardinality: OWNER_CARD_NONE, first_owner: 0u64 }
+            }
+        }
     }
 }
