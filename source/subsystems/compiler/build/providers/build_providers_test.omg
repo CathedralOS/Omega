@@ -813,3 +813,86 @@ public machine test_sorted_subset_and_installation_reach_lookup(
     let hit_missing: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 300u64, 11u64);
     require_true(hit_missing.status == |sel|::REACH_ERR_UNRESOLVED);
 }
+
+public machine test_root_service_reach_and_earliest_duplicate(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    bufs.plan_a.row_count = 0u64;
+
+    // 1. earliest_duplicate_key_index returns smallest repeated index or length when unique.
+    let unique_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    require_true(|sel|::earliest_duplicate_key_index(@unique_keys[..]) == 4u64);
+    let dup_keys: [u64; 5] = [5u64, 9u64, 7u64, 9u64, 5u64];
+    require_true(|sel|::earliest_duplicate_key_index(@dup_keys[..]) == 3u64);
+
+    // 2. O(1) dense probe (service_id 1, 2) + binary-search fallback (sparse service_id 5).
+    let services: [|sel|::ServiceCatalogEntry; 3] = [
+        |sel|::ServiceCatalogEntry { service_id: 1u64, identity_tag: 101u64 },
+        |sel|::ServiceCatalogEntry { service_id: 2u64, identity_tag: 102u64 },
+        |sel|::ServiceCatalogEntry { service_id: 5u64, identity_tag: 105u64 }
+    ];
+    require_true(|sel|::lookup_service_by_id(@services[..], 1u64) == 0u64);
+    require_true(|sel|::lookup_service_by_id(@services[..], 2u64) == 1u64);
+    require_true(|sel|::lookup_service_by_id(@services[..], 5u64) == 2u64);
+    require_true(|sel|::lookup_service_by_id(@services[..], 4u64) == 3u64);
+
+    // 3. resolve_root_service_reach merges concrete + resolved dependencies, deduplicated & sorted.
+    let concrete: [u64; 1] = [5u64];
+    let deps: [|sel|::RootInstallationDependency; 1] = [|sel|::RootInstallationDependency { requirement_id: 77u64, upper_start: 0u64, upper_end: 2u64 }];
+    let dep_upper_ids: [u64; 2] = [5u64, 1u64];
+    let res_pool: [u64; 4] = [101u64, 105u64, 101u64, 105u64];
+    let res_rows: [|sel|::ReachResolutionRow; 1] = [|sel|::ReachResolutionRow { requirement_id: 77u64, plan_fingerprint: 11u64, upper_start: 0u64, upper_end: 2u64, resolved_start: 2u64, resolved_end: 4u64 }];
+    let no_specs: [|sel|::SpecializedRequirementRow; 0] = [];
+    let no_exts: [|sel|::ExternalRequirementRow; 0] = [];
+    mutable out: [u64; 6];
+    let ok: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+        @services[..],
+        @concrete[..],
+        @deps[..],
+        @dep_upper_ids[..],
+        @res_rows[..],
+        @res_pool[..],
+        @no_specs[..],
+        @no_exts[..],
+        @mutable out[..]
+    );
+    require_true(ok.status == |sel|::ROOT_REACH_OK);
+    require_true(ok.count == 2u64);
+    require_true(out[0u64] == 1u64 && out[1u64] == 5u64);
+
+    // 4. Mismatched upper bound rejects cleanly.
+    let bad_upper_ids: [u64; 2] = [2u64, 1u64];
+    let bad_bound: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+        @services[..],
+        @concrete[..],
+        @deps[..],
+        @bad_upper_ids[..],
+        @res_rows[..],
+        @res_pool[..],
+        @no_specs[..],
+        @no_exts[..],
+        @mutable out[..]
+    );
+    require_true(bad_bound.status == |sel|::ROOT_REACH_ERR_BOUND_MISMATCH);
+
+    // 5. Competing service identities reject cleanly.
+    let dup_services: [|sel|::ServiceCatalogEntry; 2] = [
+        |sel|::ServiceCatalogEntry { service_id: 1u64, identity_tag: 101u64 },
+        |sel|::ServiceCatalogEntry { service_id: 2u64, identity_tag: 101u64 }
+    ];
+    let competing: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+        @dup_services[..],
+        @concrete[..],
+        @deps[..],
+        @dep_upper_ids[..],
+        @res_rows[..],
+        @res_pool[..],
+        @no_specs[..],
+        @no_exts[..],
+        @mutable out[..]
+    );
+    require_true(competing.status == |sel|::ROOT_REACH_ERR_COMPETING_SERVICE);
+}

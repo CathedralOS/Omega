@@ -107,7 +107,9 @@ fn earliest_duplicate_key_index<K: Ord>(keys: impl ExactSizeIterator<Item = K>) 
         return None;
     }
     let mut indexed: Vec<(K, usize)> = keys.enumerate().map(|(index, key)| (key, index)).collect();
-    indexed.sort_unstable();
+    if !indexed.is_sorted() {
+        indexed.sort_unstable();
+    }
     let mut earliest: Option<usize> = None;
     for pair in indexed.windows(2) {
         if pair[0].0 == pair[1].0 {
@@ -440,7 +442,9 @@ impl SelectedProviderPlanFacts {
                 }
             } else {
                 let mut existing_fps = self.plan_report_fingerprints.clone();
-                existing_fps.sort_unstable();
+                if existing_fps.len() > 1 && !existing_fps.is_sorted() {
+                    existing_fps.sort_unstable();
+                }
                 let mut existing_slots: Vec<_> = self
                     .plans
                     .iter()
@@ -453,7 +457,9 @@ impl SelectedProviderPlanFacts {
                         )
                     })
                     .collect();
-                existing_slots.sort_unstable();
+                if existing_slots.len() > 1 && !existing_slots.is_sorted() {
+                    existing_slots.sort_unstable();
+                }
                 for (plan, &plan_fingerprint) in
                     checked.plans.iter().zip(&checked.plan_report_fingerprints)
                 {
@@ -473,7 +479,7 @@ impl SelectedProviderPlanFacts {
                 }
             }
         }
-        let mut identities = self.identities.clone().into_builder();
+        let mut identities = std::mem::take(&mut self.identities).into_builder();
         for plan in &checked.plans {
             for row in &plan.rows {
                 identities.intern(plan.identities.text(row.requirement_identity));
@@ -497,9 +503,16 @@ impl SelectedProviderPlanFacts {
                     .map(|(((plan, fp), digest), schema_digest)| (plan, fp, digest, schema_digest)),
             )
             .collect();
-        entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
-            left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
-        });
+        if entries.len() > 1
+            && !entries.is_sorted_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
+                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
+                    != std::cmp::Ordering::Greater
+            })
+        {
+            entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
+                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
+            });
+        }
         self.plans = Vec::with_capacity(entries.len());
         self.plan_report_fingerprints = Vec::with_capacity(entries.len());
         self.plan_digests = Vec::with_capacity(entries.len());
@@ -599,7 +612,7 @@ impl SelectedProviderPlanFacts {
             return Ok(self);
         }
         if !resolutions.is_empty() {
-            let mut identities = self.identities.clone().into_builder();
+            let mut identities = std::mem::take(&mut self.identities).into_builder();
             for resolution in &mut resolutions {
                 resolution.requirement_identity = identities.intern(identity_text(
                     resolution_identities,
@@ -609,14 +622,20 @@ impl SelectedProviderPlanFacts {
             self.identities = identities.build();
         }
         if resolutions.len() > 1 {
-            resolutions.sort_by(|left, right| {
+            let order = |left: &InstallationReachResolution,
+                         right: &InstallationReachResolution| {
                 self.identity_text(left.requirement_identity)
                     .cmp(self.identity_text(right.requirement_identity))
                     .then_with(|| {
                         left.provider_plan_report_identity
                             .cmp(&right.provider_plan_report_identity)
                     })
-            });
+            };
+            if !resolutions
+                .is_sorted_by(|left, right| order(left, right) != std::cmp::Ordering::Greater)
+            {
+                resolutions.sort_by(order);
+            }
             for pair in resolutions.windows(2) {
                 if pair[0].requirement_identity == pair[1].requirement_identity
                     && pair[0].provider_plan_report_identity
@@ -725,7 +744,7 @@ impl SelectedProviderPlanFacts {
             return Ok(self);
         }
         if !rows.is_empty() {
-            let mut identities = self.identities.clone().into_builder();
+            let mut identities = std::mem::take(&mut self.identities).into_builder();
             for row in &mut rows {
                 row.selected_requirement_identity = identities.intern(identity_text(
                     row_identities,
@@ -741,7 +760,8 @@ impl SelectedProviderPlanFacts {
             self.identities = identities.build();
         }
         if rows.len() > 1 {
-            rows.sort_by(|left, right| {
+            let order = |left: &SelectedRequirementSpecialization,
+                         right: &SelectedRequirementSpecialization| {
                 self.identity_text(left.requirement_identity)
                     .cmp(self.identity_text(right.requirement_identity))
                     .then_with(|| {
@@ -752,7 +772,10 @@ impl SelectedProviderPlanFacts {
                         self.identity_text(left.machine_identity)
                             .cmp(self.identity_text(right.machine_identity))
                     })
-            });
+            };
+            if !rows.is_sorted_by(|left, right| order(left, right) != std::cmp::Ordering::Greater) {
+                rows.sort_by(order);
+            }
             for pair in rows.windows(2) {
                 if pair[0].requirement_identity == pair[1].requirement_identity {
                     return Err(format!(
@@ -990,7 +1013,9 @@ impl SelectedProviderPlanFacts {
         if identities.is_empty() {
             identities.push(row_requirement_identity);
         } else if identities.len() > 1 {
-            identities.sort_unstable();
+            if !identities.is_sorted() {
+                identities.sort_unstable();
+            }
             identities.dedup();
         }
         identities
@@ -1089,7 +1114,7 @@ impl SelectedProviderPlanFacts {
             return Ok(self);
         }
         if !rows.is_empty() {
-            let mut identities = self.identities.clone().into_builder();
+            let mut identities = std::mem::take(&mut self.identities).into_builder();
             for row in &mut rows {
                 row.selected_requirement_identity = identities.intern(identity_text(
                     row_identities,
@@ -1101,10 +1126,15 @@ impl SelectedProviderPlanFacts {
             self.identities = identities.build();
         }
         if rows.len() > 1 {
-            rows.sort_by(|left, right| {
+            if !rows.is_sorted_by(|left, right| {
                 self.identity_text(left.requirement_identity)
-                    .cmp(self.identity_text(right.requirement_identity))
-            });
+                    <= self.identity_text(right.requirement_identity)
+            }) {
+                rows.sort_by(|left, right| {
+                    self.identity_text(left.requirement_identity)
+                        .cmp(self.identity_text(right.requirement_identity))
+                });
+            }
             for pair in rows.windows(2) {
                 if pair[0].requirement_identity == pair[1].requirement_identity {
                     return Err(
@@ -1309,13 +1339,26 @@ impl SelectedProviderPlanFacts {
                 .upper_bound
                 .iter()
                 .map(|id| {
-                    let position = module
-                        .interfaces
-                        .services
-                        .binary_search_by_key(id, |service| service.id)
-                        .map_err(|_| {
-                            format!("root installation reach names an absent service {id:?}")
-                        })?;
+                    let dense_pos = usize::try_from(id.get())
+                        .ok()
+                        .and_then(|raw| raw.checked_sub(1))
+                        .filter(|&idx| {
+                            module
+                                .interfaces
+                                .services
+                                .get(idx)
+                                .is_some_and(|service| service.id == *id)
+                        });
+                    let position = match dense_pos {
+                        Some(idx) => idx,
+                        None => module
+                            .interfaces
+                            .services
+                            .binary_search_by_key(id, |service| service.id)
+                            .map_err(|_| {
+                                format!("root installation reach names an absent service {id:?}")
+                            })?,
+                    };
                     service_identity(&module.interfaces.services[position])
                 })
                 .collect::<Result<Vec<_>, _>>()?;

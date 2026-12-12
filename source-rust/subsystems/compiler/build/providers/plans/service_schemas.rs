@@ -143,7 +143,7 @@ impl ServiceSchema {
                 .iter()
                 .filter(|application| application.requirement == requirement),
         );
-        if out.len() > 1 {
+        if out.len() > 1 && !out.is_sorted_by(|left, right| left.abi <= right.abi) {
             out.sort_unstable_by(|left, right| left.abi.cmp(&right.abi));
         }
     }

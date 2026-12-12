@@ -856,3 +856,614 @@ public machine resolve_installation_requirement(
         }
     }
 }
+
+// Root service reach resolution outcomes (`resolve_root_service_reach`).
+public const ROOT_REACH_OK: u8 = 0u8;
+public const ROOT_REACH_ERR_COMPETING_SERVICE: u8 = 1u8;
+public const ROOT_REACH_ERR_MISSING_ROW: u8 = 2u8;
+public const ROOT_REACH_ERR_ABSENT_SERVICE: u8 = 3u8;
+public const ROOT_REACH_ERR_BOUND_MISMATCH: u8 = 4u8;
+public const ROOT_REACH_ERR_CAPACITY: u8 = 5u8;
+
+public data ServiceCatalogEntry [copy] {
+    service_id: u64;
+    identity_tag: u64;
+}
+
+public data RootInstallationDependency [copy] {
+    requirement_id: u64;
+    upper_start: u64;
+    upper_end: u64;
+}
+
+public data RootServiceReachResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Mirrors `selections.rs::earliest_duplicate_key_index`: returns the smallest
+// 0-based index of any repeated key in `keys`, or `keys.length` when unique.
+public machine earliest_duplicate_key_index(
+    keys: @[u64]
+) -> u64
+    reaches none
+{
+    match keys.length <= 1u64 {
+        true -> keys.length,
+        false -> scan_outer(keys, 1u64)
+    }
+
+    machine scan_outer(
+        ks: @[u64],
+        i: u64
+    ) -> u64
+        requires i <= ks.length
+        terminates by ks.length - i
+    {
+        transition i < ks.length {
+            false -> ks.length,
+            true ->
+                match seen_before(ks, ks[i], 0u64, i) {
+                    true -> i,
+                    false -> scan_outer(ks, i + 1u64)
+                }
+        }
+    }
+
+    machine seen_before(
+        ks: @[u64],
+        target: u64,
+        j: u64,
+        limit: u64
+    ) -> bool
+        requires j <= limit && limit <= ks.length
+        terminates by limit - j
+    {
+        transition j < limit {
+            false -> false,
+            true ->
+                match ks[j] == target {
+                    true -> true,
+                    false -> seen_before(ks, target, j + 1u64, limit)
+                }
+        }
+    }
+}
+
+// O(1) dense 1-based probe + O(log S) binary-search fallback on `services`
+// sorted by ascending `service_id`. Mirrors `resolve_root_service_reach`
+// service lookup in `selections.rs`.
+public machine lookup_service_by_id(
+    services: @[ServiceCatalogEntry],
+    service_id: u64
+) -> u64
+    reaches none
+{
+    match service_id > 0u64 {
+        true -> {
+            let dense_idx: u64 = service_id - 1u64;
+            match dense_idx < services.length && services[dense_idx].service_id == service_id {
+                true -> dense_idx,
+                false -> bsearch(services, service_id, 0u64, services.length)
+            }
+        },
+        false -> bsearch(services, service_id, 0u64, services.length)
+    }
+
+    machine bsearch(
+        rows: @[ServiceCatalogEntry],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> rows.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> rows.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < rows.length {
+                            false -> rows.length,
+                            true -> {
+                                let cur: u64 = rows[mid].service_id;
+                                transition {
+                                    cur == target -> mid,
+                                    cur < target ->
+                                        match rem >= 1u64 {
+                                            true -> bsearch(rows, target, mid + 1u64, rem - 1u64),
+                                            false -> rows.length
+                                        },
+                                    _ -> bsearch(rows, target, lo, half)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selections.rs::resolve_root_service_reach`:
+// - validates service identities are unique (no competing service identities),
+// - for each root installation dependency, looks up the unique reach resolution
+//   row (through `specializations`/`externals`), verifies its upper bound equals
+//   the row's sorted `upper_bound` pool slice, and resolves every `resolved_row`
+//   service identity into a concrete `ServiceId`,
+// - merges with `concrete` and returns the deduplicated sorted `ServiceId`s in `out`.
+public machine resolve_root_service_reach(
+    services: @[ServiceCatalogEntry],
+    concrete: @[u64],
+    dependencies: @[RootInstallationDependency],
+    dep_upper_ids: @[u64],
+    resolutions: @[ReachResolutionRow],
+    resolution_pool: @[u64],
+    specializations: @[SpecializedRequirementRow],
+    externals: @[ExternalRequirementRow],
+    out: @mutable [u64]
+) -> RootServiceReachResult
+    reaches none
+{
+    match dependencies.length == 0u64 {
+        true -> copy_concrete(concrete, out, 0u64),
+        false ->
+            match has_competing_identity(services, 0u64) {
+                true -> RootServiceReachResult { status: ROOT_REACH_ERR_COMPETING_SERVICE, count: 0u64 },
+                false -> {
+                    let base: RootServiceReachResult = copy_concrete(concrete, out, 0u64);
+                    match base.status != ROOT_REACH_OK {
+                        true -> base,
+                        false -> {
+                            transition base.count <= out.length {
+                                true ->
+                                    process_deps(
+                                        services,
+                                        dependencies,
+                                        dep_upper_ids,
+                                        resolutions,
+                                        resolution_pool,
+                                        specializations,
+                                        externals,
+                                        out,
+                                        base.count,
+                                        0u64
+                                    ),
+                                _ -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine copy_concrete(
+        src: @[u64],
+        dst: @mutable [u64],
+        i: u64
+    ) -> RootServiceReachResult
+        requires i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            false -> RootServiceReachResult { status: ROOT_REACH_OK, count: i },
+            true -> {
+                transition i < dst.length {
+                    true -> {
+                        dst[i] = src[i];
+                        copy_concrete(src, dst, i + 1u64)
+                    },
+                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: i }
+                }
+            }
+        }
+    }
+
+    machine has_competing_identity(
+        rows: @[ServiceCatalogEntry],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> false,
+            true ->
+                match rows[i].identity_tag == 0u64 || identity_dup_after(rows, rows[i].identity_tag, i + 1u64) {
+                    true -> true,
+                    false -> has_competing_identity(rows, i + 1u64)
+                }
+        }
+    }
+
+    machine identity_dup_after(
+        rows: @[ServiceCatalogEntry],
+        tag: u64,
+        j: u64
+    ) -> bool
+        requires j <= rows.length
+        terminates by rows.length - j
+    {
+        transition j < rows.length {
+            false -> false,
+            true ->
+                match rows[j].identity_tag == tag {
+                    true -> true,
+                    false -> identity_dup_after(rows, tag, j + 1u64)
+                }
+        }
+    }
+
+    machine find_unique_resolution(
+        rows: @[ReachResolutionRow],
+        req_id: u64,
+        i: u64,
+        found_idx: u64,
+        found_count: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false ->
+                match found_count == 1u64 {
+                    true -> found_idx,
+                    false -> rows.length
+                },
+            true ->
+                match rows[i].requirement_id == req_id {
+                    true ->
+                        match found_count < 2u64 {
+                            true -> find_unique_resolution(rows, req_id, i + 1u64, i, found_count + 1u64),
+                            false -> rows.length
+                        },
+                    false -> find_unique_resolution(rows, req_id, i + 1u64, found_idx, found_count)
+                }
+        }
+    }
+
+    machine lookup_service_by_identity(
+        rows: @[ServiceCatalogEntry],
+        tag: u64,
+        i: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> rows.length,
+            true ->
+                match rows[i].identity_tag == tag {
+                    true -> i,
+                    false -> lookup_service_by_identity(rows, tag, i + 1u64)
+                }
+        }
+    }
+
+    // Checks that every service ID in `dep_upper_ids[u_start..u_end]` exists in
+    // `services` and that the resolved identity tags match `res_pool[r_start..r_end]`
+    // as a set of equal cardinality (the Rust code sorts `upper` and compares to
+    // the deduplicated sorted `row.upper_bound`).
+    machine upper_bounds_match(
+        svcs: @[ServiceCatalogEntry],
+        dep_ids: @[u64],
+        u_start: u64,
+        u_end: u64,
+        res_pool: @[u64],
+        r_start: u64,
+        r_end: u64
+    ) -> u8 {
+        match u_start <= u_end && u_end <= dep_ids.length && r_start <= r_end && r_end <= res_pool.length {
+            false -> ROOT_REACH_ERR_BOUND_MISMATCH,
+            true -> {
+                let u_len: u64 = u_end - u_start;
+                let r_len: u64 = r_end - r_start;
+                let st_a: u8 = check_dep_in_row(svcs, dep_ids, u_start, u_end, res_pool, r_start, r_end);
+                match st_a != ROOT_REACH_OK {
+                    true -> st_a,
+                    false ->
+                        match u_len == r_len && check_row_in_dep(svcs, dep_ids, u_start, u_end, res_pool, r_start, r_end) {
+                            true -> ROOT_REACH_OK,
+                            false -> ROOT_REACH_ERR_BOUND_MISMATCH
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_dep_in_row(
+        svcs: @[ServiceCatalogEntry],
+        dep_ids: @[u64],
+        idx: u64,
+        u_end: u64,
+        res_pool: @[u64],
+        r_start: u64,
+        r_end: u64
+    ) -> u8
+        requires idx <= u_end && u_end <= dep_ids.length && r_start <= r_end && r_end <= res_pool.length
+        terminates by u_end - idx
+    {
+        transition idx < u_end {
+            false -> ROOT_REACH_OK,
+            true -> {
+                let s_idx: u64 = lookup_service_by_id(svcs, dep_ids[idx]);
+                match s_idx < svcs.length {
+                    false -> ROOT_REACH_ERR_ABSENT_SERVICE,
+                    true ->
+                        match pool_contains(res_pool, svcs[s_idx].identity_tag, r_start, r_end) {
+                            false -> ROOT_REACH_ERR_BOUND_MISMATCH,
+                            true -> check_dep_in_row(svcs, dep_ids, idx + 1u64, u_end, res_pool, r_start, r_end)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_row_in_dep(
+        svcs: @[ServiceCatalogEntry],
+        dep_ids: @[u64],
+        u_start: u64,
+        u_end: u64,
+        res_pool: @[u64],
+        r_idx: u64,
+        r_end: u64
+    ) -> bool
+        requires u_start <= u_end && u_end <= dep_ids.length && r_idx <= r_end && r_end <= res_pool.length
+        terminates by r_end - r_idx
+    {
+        transition r_idx < r_end {
+            false -> true,
+            true ->
+                match dep_contains_tag(svcs, dep_ids, res_pool[r_idx], u_start, u_end) {
+                    false -> false,
+                    true -> check_row_in_dep(svcs, dep_ids, u_start, u_end, res_pool, r_idx + 1u64, r_end)
+                }
+        }
+    }
+
+    machine dep_contains_tag(
+        svcs: @[ServiceCatalogEntry],
+        dep_ids: @[u64],
+        tag: u64,
+        idx: u64,
+        u_end: u64
+    ) -> bool
+        requires idx <= u_end && u_end <= dep_ids.length
+        terminates by u_end - idx
+    {
+        transition idx < u_end {
+            false -> false,
+            true -> {
+                let s_idx: u64 = lookup_service_by_id(svcs, dep_ids[idx]);
+                match s_idx < svcs.length && svcs[s_idx].identity_tag == tag {
+                    true -> true,
+                    false -> dep_contains_tag(svcs, dep_ids, tag, idx + 1u64, u_end)
+                }
+            }
+        }
+    }
+
+    machine pool_contains(
+        pool: @[u64],
+        tag: u64,
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end && end <= pool.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> false,
+            true ->
+                match pool[idx] == tag {
+                    true -> true,
+                    false -> pool_contains(pool, tag, idx + 1u64, end)
+                }
+        }
+    }
+
+    machine append_resolved_services(
+        svcs: @[ServiceCatalogEntry],
+        res_pool: @[u64],
+        idx: u64,
+        end: u64,
+        dst: @mutable [u64],
+        count: u64
+    ) -> RootServiceReachResult
+        requires idx <= end && end <= res_pool.length && count <= dst.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> RootServiceReachResult { status: ROOT_REACH_OK, count: count },
+            true -> {
+                let s_idx: u64 = lookup_service_by_identity(svcs, res_pool[idx], 0u64);
+                match s_idx < svcs.length {
+                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_ABSENT_SERVICE, count: count },
+                    true -> {
+                        transition count < dst.length {
+                            true -> {
+                                dst[count] = svcs[s_idx].service_id;
+                                append_resolved_services(svcs, res_pool, idx + 1u64, end, dst, count + 1u64)
+                            },
+                            false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_sorted_u64(
+        arr: @[u64],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= count && count <= arr.length
+        terminates by count - i
+    {
+        transition i < count {
+            false -> true,
+            true ->
+                match arr[i - 1u64] > arr[i] {
+                    true -> false,
+                    false -> is_sorted_u64(arr, count, i + 1u64)
+                }
+        }
+    }
+
+    machine insert_u64(
+        arr: @mutable [u64],
+        key: u64,
+        j: u64
+    )
+        requires j < arr.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                transition arr[prev] > key {
+                    true -> {
+                        arr[j] = arr[prev];
+                        insert_u64(arr, key, prev)
+                    },
+                    _ -> {
+                        arr[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                arr[0u64] = key;
+            }
+        }
+    }
+
+    machine sort_u64(
+        arr: @mutable [u64],
+        count: u64,
+        i: u64
+    )
+        requires i >= 1u64 && i <= count && count <= arr.length
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let key: u64 = arr[i];
+                insert_u64(arr, key, i);
+                sort_u64(arr, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine dedup_sorted_u64(
+        arr: @mutable [u64],
+        count: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires write >= 1u64 && write <= read && read <= count && count <= arr.length
+        terminates by count - read
+    {
+        transition read < count {
+            false -> write,
+            true -> {
+                let val: u64 = arr[read];
+                transition arr[write - 1u64] == val {
+                    true -> dedup_sorted_u64(arr, count, read + 1u64, write),
+                    _ -> {
+                        arr[write] = val;
+                        dedup_sorted_u64(arr, count, read + 1u64, write + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_resolved(
+        dst: @mutable [u64],
+        count: u64
+    ) -> RootServiceReachResult
+        requires count <= dst.length
+    {
+        transition count > 1u64 {
+            true -> {
+                transition is_sorted_u64(@dst[..], count, 1u64) {
+                    true -> {
+                        let unique_count: u64 = dedup_sorted_u64(dst, count, 1u64, 1u64);
+                        RootServiceReachResult { status: ROOT_REACH_OK, count: unique_count }
+                    },
+                    _ -> {
+                        sort_u64(dst, count, 1u64);
+                        let unique_count: u64 = dedup_sorted_u64(dst, count, 1u64, 1u64);
+                        RootServiceReachResult { status: ROOT_REACH_OK, count: unique_count }
+                    }
+                }
+            },
+            _ -> RootServiceReachResult { status: ROOT_REACH_OK, count: count }
+        }
+    }
+
+    machine process_deps(
+        svcs: @[ServiceCatalogEntry],
+        deps: @[RootInstallationDependency],
+        dep_ids: @[u64],
+        res_rows: @[ReachResolutionRow],
+        res_pool: @[u64],
+        specs: @[SpecializedRequirementRow],
+        exts: @[ExternalRequirementRow],
+        dst: @mutable [u64],
+        count: u64,
+        i: u64
+    ) -> RootServiceReachResult
+        requires i <= deps.length && count <= dst.length
+        terminates by deps.length - i
+    {
+        transition i < deps.length {
+            false -> finalize_resolved(dst, count),
+            true -> {
+                let dep: RootInstallationDependency = deps[i];
+                let target: TargetRequirementResult = resolve_selected_requirement(specs, exts, dep.requirement_id);
+                let row_idx: u64 = find_unique_resolution(res_rows, target.selected_requirement_id, 0u64, res_rows.length, 0u64);
+                match row_idx < res_rows.length {
+                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_MISSING_ROW, count: count },
+                    true -> {
+                        let row: ReachResolutionRow = res_rows[row_idx];
+                        let bound_st: u8 = upper_bounds_match(svcs, dep_ids, dep.upper_start, dep.upper_end, res_pool, row.upper_start, row.upper_end);
+                        match bound_st != ROOT_REACH_OK {
+                            true -> RootServiceReachResult { status: bound_st, count: count },
+                            false ->
+                                match row.resolved_start <= row.resolved_end && row.resolved_end <= res_pool.length {
+                                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_BOUND_MISMATCH, count: count },
+                                    true -> {
+                                        let appended: RootServiceReachResult = append_resolved_services(
+                                            svcs,
+                                            res_pool,
+                                            row.resolved_start,
+                                            row.resolved_end,
+                                            dst,
+                                            count
+                                        );
+                                        match appended.status != ROOT_REACH_OK {
+                                            true -> appended,
+                                            false -> {
+                                                transition appended.count <= dst.length {
+                                                    true -> process_deps(svcs, deps, dep_ids, res_rows, res_pool, specs, exts, dst, appended.count, i + 1u64),
+                                                    _ -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: count }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
