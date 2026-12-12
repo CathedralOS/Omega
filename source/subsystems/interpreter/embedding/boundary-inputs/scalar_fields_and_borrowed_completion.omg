@@ -79,17 +79,18 @@ machine binary_search_type_requirement_loop(
 
 machine probe_type_requirement_at(
     sorted_table: @[TypeRequirementEntry],
-    count: u64,
+    last_index: u64,
     probe_index: u64,
     target_type_id: u64
 ) -> TypeRequirementLookup
-    requires count <= sorted_table.length
-    requires probe_index < count
+    requires last_index < sorted_table.length
+    requires 1u64 <= last_index
+    requires probe_index < last_index
 {
     let entry: TypeRequirementEntry = sorted_table[probe_index];
     match entry.structural_type_id == target_type_id {
         true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
-        false -> binary_search_type_requirement_loop(sorted_table, count, target_type_id, 0u64, count)
+        false -> binary_search_type_requirement_loop(sorted_table, last_index, target_type_id, 1u64, last_index - 1u64)
     }
 }
 
@@ -111,19 +112,31 @@ machine lookup_type_requirement(
                     match target_type_id == first.structural_type_id {
                         true -> TypeRequirementLookup { found: true, requires_contents: first.requires_contents },
                         false -> {
-                            let last: TypeRequirementEntry = sorted_table[count - 1u64];
+                            let last_index: u64 = count - 1u64;
+                            let last: TypeRequirementEntry = sorted_table[last_index];
                             match target_type_id > last.structural_type_id {
                                 true -> missing,
                                 false ->
                                     match target_type_id == last.structural_type_id {
                                         true -> TypeRequirementLookup { found: true, requires_contents: last.requires_contents },
-                                        false -> {
-                                            let offset: u64 = target_type_id - first.structural_type_id;
-                                            match offset < count {
-                                                true -> probe_type_requirement_at(sorted_table, count, offset, target_type_id),
-                                                false -> binary_search_type_requirement_loop(sorted_table, count, target_type_id, 0u64, count)
+                                        false ->
+                                            match last_index <= 1u64 {
+                                                true -> missing,
+                                                false -> {
+                                                    let offset: u64 = target_type_id - first.structural_type_id;
+                                                    match offset < last_index {
+                                                        true -> probe_type_requirement_at(sorted_table, last_index, offset, target_type_id),
+                                                        false ->
+                                                            binary_search_type_requirement_loop(
+                                                                sorted_table,
+                                                                last_index,
+                                                                target_type_id,
+                                                                1u64,
+                                                                last_index - 1u64
+                                                            )
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
