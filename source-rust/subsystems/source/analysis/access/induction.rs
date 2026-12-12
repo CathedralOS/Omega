@@ -1,4 +1,5 @@
 //! Identify a possible unit-step recurrence without inferring any trip count.
+use super::super::timings::bytes;
 use semantic_vocabulary::{BlockId, IntegerValue, ValueId};
 use terminal_psi::{OperationKind, TerminalMachine};
 
@@ -11,7 +12,7 @@ struct Transfer {
 pub(super) struct Transfers(Vec<Transfer>);
 
 impl Transfers {
-    pub(super) fn collect(machine: &TerminalMachine, cycle: &[BlockId]) -> Self {
+    pub(super) fn collect(machine: &TerminalMachine, cycle: &[BlockId], peak: &mut usize) -> Self {
         let blocks = cycle.iter().filter_map(|block| machine.block(block));
         let mut units: Vec<_> = blocks
             .clone()
@@ -61,14 +62,26 @@ impl Transfers {
             }
         }
         edges.sort_unstable_by_key(|edge| edge.result);
+        *peak = bytes(&units) + bytes(&edges);
         Self(edges)
     }
 
     // Walk backwards through forwarded arguments. A path must return to
     // this index through exactly one +/- 1, excluding unchanged arguments.
-    pub(super) fn steps(&self, index: ValueId) -> bool {
+    pub(super) fn steps(&self, index: ValueId, peak: &mut usize) -> bool {
         let mut pending = vec![(index, false)];
         let mut seen = vec![[false; 2]; self.0.len()];
+        let found = self.search(index, &mut pending, &mut seen);
+        *peak = (*peak).max(bytes(&self.0) + bytes(&pending) + bytes(&seen));
+        found
+    }
+
+    fn search(
+        &self,
+        index: ValueId,
+        pending: &mut Vec<(ValueId, bool)>,
+        seen: &mut [[bool; 2]],
+    ) -> bool {
         while let Some((value, stepped)) = pending.pop() {
             let start = self.0.partition_point(|edge| edge.result < value);
             let Some(visited) = seen.get_mut(start) else {
@@ -140,7 +153,11 @@ mod tests {
                 let expected = transfers.0.iter().any(|edge| {
                     edge.unit_step && forwarded(index, edge.result) && forwarded(edge.source, index)
                 });
-                assert_eq!(transfers.steps(index), expected, "graph {graph}, {index:?}");
+                assert_eq!(
+                    transfers.steps(index, &mut 0),
+                    expected,
+                    "graph {graph}, {index:?}"
+                );
             }
         }
     }
@@ -167,12 +184,12 @@ mod tests {
                 unit_step: false,
             },
         ]);
-        assert!(!transfers.steps(second));
+        assert!(!transfers.steps(second, &mut 0));
         transfers.0[0].unit_step = true;
-        assert!(transfers.steps(second));
+        assert!(transfers.steps(second, &mut 0));
         transfers.0[2].unit_step = true;
-        assert!(!transfers.steps(second));
+        assert!(!transfers.steps(second, &mut 0));
         transfers.0[2].source = third;
-        assert!(!transfers.steps(first));
+        assert!(!transfers.steps(first, &mut 0));
     }
 }

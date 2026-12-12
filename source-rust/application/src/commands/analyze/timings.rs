@@ -1,0 +1,74 @@
+//! The start line survives a timeout. The nested analysis rows share one walk
+//! and are already included in the elapsed time of their parent.
+use omega_source::analysis::{Config, Rule, Stage, Timings};
+use std::time::Instant;
+
+pub(super) struct Trace {
+    start: Option<Instant>,
+    current: Option<(&'static str, Instant)>,
+}
+
+impl Trace {
+    pub(super) fn new(enabled: bool) -> Self {
+        Self {
+            start: enabled.then(Instant::now),
+            current: None,
+        }
+    }
+
+    pub(super) fn begin(&mut self, name: &'static str) {
+        if self.start.is_some() {
+            self.end();
+            eprintln!("analysis begin {name}");
+            self.current = Some((name, Instant::now()));
+        }
+    }
+
+    fn end(&mut self) {
+        if let Some((name, start)) = self.current.take() {
+            eprintln!(
+                "analysis end {name} elapsed_ns={}",
+                start.elapsed().as_nanos()
+            );
+        }
+    }
+
+    pub(super) fn finish(mut self, timings: Option<Timings>, config: Config) {
+        self.end();
+        if let Some(start) = self.start {
+            let elapsed = start.elapsed();
+            if let Some(times) = timings {
+                if config.padding || config.sparse {
+                    row("layout", &times.layout, false);
+                }
+                if config.sparse || config.allocations {
+                    row("control_flow", &times.cycles, false);
+                }
+                for (rule, stage) in [
+                    (Rule::Padding, times.padding),
+                    (Rule::Sparse, times.sparse),
+                    (Rule::Allocation, times.allocations),
+                ] {
+                    if rule.selected(&config) {
+                        row(rule.id(), &stage, true);
+                    }
+                }
+                row("report", &times.report, false);
+            }
+            eprintln!("analysis total elapsed_ns={}", elapsed.as_nanos());
+        }
+    }
+}
+
+fn row(name: &str, stage: &Stage, scratch: bool) {
+    let elapsed = stage.elapsed.as_nanos();
+    let calls = stage.calls;
+    if scratch {
+        eprintln!(
+            "analysis part {name} elapsed_ns={elapsed} calls={calls} peak_scratch_bytes={}",
+            stage.peak_scratch_bytes
+        );
+    } else {
+        eprintln!("analysis part {name} elapsed_ns={elapsed} calls={calls}");
+    }
+}

@@ -26,6 +26,10 @@ pub(crate) struct AllocationIndex<'module> {
 }
 
 impl<'module> AllocationIndex<'module> {
+    pub(super) fn scratch_bytes(&self) -> usize {
+        super::timings::bytes(&self.claims)
+    }
+
     pub(crate) fn new(module: &'module Psi) -> Self {
         let mut claims = Vec::new();
         for machine in &module.machines {

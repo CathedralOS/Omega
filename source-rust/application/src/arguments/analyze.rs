@@ -16,6 +16,7 @@ pub(super) const USAGE: &str =
   --summary | --details | --finding <number>
                                   Counts only, all evidence, or one finding
   --wire <new-file>               Save the complete binary report
+  --timings                       Show stage progress, time and rule scratch on stderr
   --max-psi-input-bytes <bytes>   Limit --artifact input";
 
 pub(crate) enum View {
@@ -35,6 +36,7 @@ pub(crate) struct Request {
     pub config: Config,
     pub view: View,
     pub wire: Option<PathBuf>,
+    pub timings: bool,
 }
 
 fn number<Value: std::str::FromStr>(
@@ -57,6 +59,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
     let mut target = None;
     let mut view = None;
     let mut wire = None;
+    let mut timings = false;
     let mut root = None;
     let mut artifact = None;
     let mut limit = None;
@@ -74,6 +77,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
             "--artifact" => artifact = Some(PathBuf::from(take_value(arguments, flag)?)),
             "--max-psi-input-bytes" => parse_byte_limit(arguments, flag, &mut limit)?,
             "--wire" => wire = Some(PathBuf::from(take_value(arguments, flag)?)),
+            "--timings" => timings = true,
             "--target" => target = Some(take_text(arguments, flag)?),
             "--all" => all = true,
             "--padding" => config.padding = true,
@@ -120,5 +124,6 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
         config,
         view: view.unwrap_or(View::Brief),
         wire,
+        timings,
     }))
 }

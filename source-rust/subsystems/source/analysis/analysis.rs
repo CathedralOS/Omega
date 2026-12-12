@@ -4,6 +4,8 @@ mod access;
 mod allocation;
 mod layout;
 mod model;
+mod timings;
+pub use timings::{Stage, Timings};
 pub mod wire;
 pub use model::*;
 use semantic_vocabulary::{BlockId, MachineId, OperationId, StructuralTypeId};
@@ -103,23 +105,58 @@ pub fn analyze(
     origins: &dyn Origins,
     config: Config,
 ) -> Result<Report, String> {
+    run(module, target, origins, config, false).map(|(report, _)| report)
+}
+
+/// Time the same traversal as `analyze`, including shared work only once.
+pub fn analyze_timed(
+    module: &Psi,
+    target: TargetProfile,
+    origins: &dyn Origins,
+    config: Config,
+) -> Result<(Report, Timings), String> {
+    run(module, target, origins, config, true)
+}
+
+fn run(
+    module: &Psi,
+    target: TargetProfile,
+    origins: &dyn Origins,
+    config: Config,
+    timed: bool,
+) -> Result<(Report, Timings), String> {
     config.validate()?;
+    let mut times = Timings::default();
     let mut findings = Vec::new();
     let layouts = (config.padding || config.sparse)
-        .then(|| layout::Layouts::new(module, target))
+        .then(|| {
+            times
+                .layout
+                .measure(timed, |_| layout::Layouts::new(module, target))
+        })
         .transpose()?;
     if config.padding
         && let Some(layouts) = &layouts
     {
-        layout::findings(module, layouts, origins, &config, &mut findings);
+        times.padding.measure(timed, |peak| {
+            layout::findings(module, layouts, origins, &config, &mut findings, peak);
+        });
     }
-    let allocations = config
-        .allocations
-        .then(|| allocation::AllocationIndex::new(module));
+    let allocations = config.allocations.then(|| {
+        times.allocations.measure(timed, |peak| {
+            let index = allocation::AllocationIndex::new(module);
+            *peak = index.scratch_bytes();
+            index
+        })
+    });
     let mut cycles = 0;
     if config.sparse || config.allocations {
         for machine in &module.machines {
-            let regions = terminal_semantics::control_graph::control_cycle_members(machine)
+            let regions = times
+                .cycles
+                .measure(timed, |_| {
+                    terminal_semantics::control_graph::control_cycle_members(machine)
+                })
                 .map_err(|error| {
                     format!(
                         "cannot inspect cycles in machine #{}: {error:?}",
@@ -131,40 +168,48 @@ pub fn analyze(
                 if config.sparse
                     && let Some(layouts) = &layouts
                 {
-                    access::findings(
-                        module,
-                        machine,
-                        region,
-                        layouts,
-                        origins,
-                        &config,
-                        &mut findings,
-                    );
+                    times.sparse.measure(timed, |peak| {
+                        let bytes = access::findings(
+                            module,
+                            machine,
+                            region,
+                            layouts,
+                            origins,
+                            &config,
+                            &mut findings,
+                        );
+                        *peak = (*peak).max(bytes);
+                    });
                 }
                 if let Some(index) = &allocations {
-                    index.findings(machine, region, origins, &config, &mut findings);
+                    times.allocations.measure(timed, |_| {
+                        index.findings(machine, region, origins, &config, &mut findings);
+                    });
                 }
             }
         }
     }
-    let before = findings.len();
-    findings.sort_unstable_by(|left, right| {
-        left.order()
-            .cmp(&right.order())
-            .then_with(|| left.evidence.cmp(&right.evidence))
-            .then_with(|| left.cmp(right))
+    let report = times.report.measure(timed, |_| {
+        let before = findings.len();
+        findings.sort_unstable_by(|left, right| {
+            left.order()
+                .cmp(&right.order())
+                .then_with(|| left.evidence.cmp(&right.evidence))
+                .then_with(|| left.cmp(right))
+        });
+        findings.dedup_by(|later, first| duplicate(module, origins, first, later));
+        Report {
+            target: target.target_name().into(),
+            config,
+            types: module.types.structural_types.len() as u64,
+            machines: module.machines.len() as u64,
+            cycles,
+            source_lines: origins.source_lines(),
+            duplicates: (before - findings.len()) as u64,
+            findings,
+        }
     });
-    findings.dedup_by(|later, first| duplicate(module, origins, first, later));
-    Ok(Report {
-        target: target.target_name().into(),
-        config,
-        types: module.types.structural_types.len() as u64,
-        machines: module.machines.len() as u64,
-        cycles,
-        source_lines: origins.source_lines(),
-        duplicates: (before - findings.len()) as u64,
-        findings,
-    })
+    Ok((report, times))
 }
 
 // A mutually recursive family can publish the same cycle under several
