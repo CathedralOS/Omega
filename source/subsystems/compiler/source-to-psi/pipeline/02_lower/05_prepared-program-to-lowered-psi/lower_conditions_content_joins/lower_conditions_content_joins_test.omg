@@ -248,3 +248,22 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
     let r_eff: |jr|::IncomingReadResult = |jr|::incoming_read(@mutable join, 5u64, true, 1u64, 2u64, @steps, 0u64, @eff_block, @places, 3u64, @writes, 3u64);
     assert_true((!r_eff.emitted) && r_eff.cleared_join_reads && (!join.active));
 }
+
+public machine test_content_contract_side_canonicalization_and_covered_probe()
+    satisfies Stage05LowerConditionsContentJoinsTests::run
+    crashes? Trap
+{
+    let left: [u64; 2] = [3u64, 9u64];
+    let right: [u64; 1] = [1u64];
+    let swapped: |eq|::CanonicalSidesResult = |eq|::canonicalize_content_contract_sides(@left[..], 2u64, @right[..], 1u64);
+    let ordered: |eq|::CanonicalSidesResult = |eq|::canonicalize_content_contract_sides(@right[..], 1u64, @left[..], 2u64);
+    assert_true(swapped.swapped && !ordered.swapped);
+    assert_true(swapped.first_digest == ordered.first_digest && swapped.second_digest == ordered.second_digest);
+
+    let covered: [u64; 4] = [2u64, 7u64, 15u64, 42u64];
+    assert_true(!|eq|::is_machine_covered_sorted(@covered[..], 0u64, 7u64));
+    assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 2u64));
+    assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 15u64));
+    assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 42u64));
+    assert_true(!|eq|::is_machine_covered_sorted(@covered[..], 4u64, 16u64));
+}

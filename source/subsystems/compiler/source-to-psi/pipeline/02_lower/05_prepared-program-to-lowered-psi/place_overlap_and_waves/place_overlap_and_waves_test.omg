@@ -210,3 +210,62 @@ public machine test_polymorphic_effect_merging()
     let mismatch: |specialization_waves|::MergedPolymorphicEffects = |specialization_waves|::merge_polymorphic_instance_effects(@instances[..]);
     assert_equal_u32(mismatch.status, |specialization_waves|::MERGE_STATUS_COMMITMENT_MISMATCH);
 }
+
+// 5. TemplateCommitments uses O(1) monotonic-tail fast path and falls back to sorted insert on out-of-order keys.
+public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|specialization_waves|::should_run_specialization_fixpoint(0u64), false);
+    assert_equal_bool(|specialization_waves|::should_run_specialization_fixpoint(2u64), true);
+
+    let zero: |specialization_waves|::TemplateCommitmentEntry = |specialization_waves|::TemplateCommitmentEntry {
+        arena_index: 0u32,
+        generation: 0u32,
+        commitment_hash: 0u64
+    };
+    mutable entries: [|specialization_waves|::TemplateCommitmentEntry; 4] = [zero, zero, zero, zero];
+    // Monotonic append into empty and growing tail.
+    let r0: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(@mutable entries[..], 0u64, 2u32, 1u32, 100u64);
+    assert_equal_u32(r0.kind, |specialization_waves|::TEMPLATE_INSERT_APPENDED_TAIL);
+    let r1: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+        @mutable entries[..],
+        r0.new_count,
+        5u32,
+        1u32,
+        500u64
+    );
+    assert_equal_u32(r1.kind, |specialization_waves|::TEMPLATE_INSERT_APPENDED_TAIL);
+    // Tail overwrite hits O(1) path.
+    let r2: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+        @mutable entries[..],
+        r1.new_count,
+        5u32,
+        1u32,
+        555u64
+    );
+    assert_equal_u32(r2.kind, |specialization_waves|::TEMPLATE_INSERT_UPDATED_TAIL);
+    // Out-of-order insert shifts into sorted position.
+    let r3: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+        @mutable entries[..],
+        r2.new_count,
+        3u32,
+        0u32,
+        300u64
+    );
+    assert_equal_u32(r3.kind, |specialization_waves|::TEMPLATE_INSERT_BINARY_INSERTED);
+    // Out-of-order overwrite updates in place.
+    let r4: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+        @mutable entries[..],
+        r3.new_count,
+        3u32,
+        0u32,
+        333u64
+    );
+    assert_equal_u32(r4.kind, |specialization_waves|::TEMPLATE_INSERT_BINARY_UPDATED);
+    assert_equal_bool(r4.new_count == 3u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 2u32, 1u32) == 100u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 3u32, 0u32) == 333u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 5u32, 1u32) == 555u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 4u32, 0u32) == 0u64, true);
+}
