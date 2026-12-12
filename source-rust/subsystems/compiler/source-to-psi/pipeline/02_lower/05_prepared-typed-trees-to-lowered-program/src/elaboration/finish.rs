@@ -184,10 +184,14 @@ pub(super) fn finish_reading_into<'source>(
     program.finish_operational_envelopes(&bodies, &components)?;
     program.finish_declarations(diagnostic)?;
     program.prepare_external_providers(diagnostic)?;
-    program.requirements.sort_unstable();
-    program.requirements.dedup();
-    for requirement in program.requirements.clone() {
-        program.retain_requirement_schema(requirement)?;
+    if !program.requirements.is_empty() {
+        if program.requirements.len() > 1 {
+            program.requirements.sort_unstable();
+            program.requirements.dedup();
+        }
+        for requirement in program.requirements.clone() {
+            program.retain_requirement_schema(requirement)?;
+        }
     }
     program.begin_declaration_storage(diagnostic, bodies.len())?;
     let declarations = program.declaration_metadata.clone();
@@ -296,9 +300,11 @@ pub(super) fn finish_reading_into<'source>(
     let declaration_error = |reason| foreign(diagnostic, reason);
     elaboration.static_reach_parameters =
         program.static_reach_contexts(&mut elaboration.module, &source.calls)?;
-    elaboration
-        .static_reach_applications
-        .sort_unstable_by_key(|row| (row.caller, row.site));
+    if elaboration.static_reach_applications.len() > 1 {
+        elaboration
+            .static_reach_applications
+            .sort_unstable_by_key(|row| (row.caller, row.site));
+    }
     publish_forwarded_callback_relations(&program, &mut elaboration);
     // Real typed bodies retain their actual declarations in check forms too.
     // A synthetic frame has no such declaration and is recorded as undeclared.
@@ -316,16 +322,20 @@ pub(super) fn finish_reading_into<'source>(
         &mut caller_entries,
     )
     .map_err(|error| error.into_refusal(diagnostic, &program, &elaboration))?;
-    let mut requirements = elaboration.requirements.clone();
-    requirements.sort_unstable();
-    for slot in &mut elaboration.module.execution.callables.machine_envelopes {
-        // An abstract header retains its static bounds, never an executable
-        // declaration or a synthetic checked body.
-        if slot
-            .as_ref()
-            .is_some_and(|row| requirements.binary_search(&row.machine).is_ok())
-        {
-            *slot = None;
+    if !elaboration.requirements.is_empty() {
+        let mut requirements = elaboration.requirements.clone();
+        if requirements.len() > 1 {
+            requirements.sort_unstable();
+        }
+        for slot in &mut elaboration.module.execution.callables.machine_envelopes {
+            // An abstract header retains its static bounds, never an executable
+            // declaration or a synthetic checked body.
+            if slot
+                .as_ref()
+                .is_some_and(|row| requirements.binary_search(&row.machine).is_ok())
+            {
+                *slot = None;
+            }
         }
     }
     if let Some(typed) = declared {
@@ -458,17 +468,19 @@ pub(super) fn finish_reading_into<'source>(
             .task_activation_demands
             .push(demand);
     }
-    elaboration
-        .module
-        .execution
-        .task_activation_demands
-        .sort_unstable_by_key(|demand| {
-            (
-                demand.report_fingerprint,
-                demand.machine_callable_identity,
-                demand.entry,
-            )
-        });
+    if elaboration.module.execution.task_activation_demands.len() > 1 {
+        elaboration
+            .module
+            .execution
+            .task_activation_demands
+            .sort_unstable_by_key(|demand| {
+                (
+                    demand.report_fingerprint,
+                    demand.machine_callable_identity,
+                    demand.entry,
+                )
+            });
+    }
     source.review_requirements = program.review_requirements(diagnostic, &elaboration.module);
     program.publish_machine_rows(&mut elaboration);
     elaboration.machines = program.symbols;

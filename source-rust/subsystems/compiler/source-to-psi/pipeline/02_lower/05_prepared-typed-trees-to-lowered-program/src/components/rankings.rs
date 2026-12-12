@@ -19,6 +19,9 @@ pub(super) fn carry(
             pending.push(machine);
         }
     }
+    if pending.is_empty() {
+        return Ok(());
+    }
     let mut forward = 0;
     let mut reverse = 0;
     loop {
@@ -122,11 +125,15 @@ fn carry_ranking(
         .iter()
         .map(&mut translate)
         .collect::<Option<Vec<_>>>()?;
-    let fixed_bounds = ranking
-        .fixed_bounds
-        .iter()
-        .map(&mut translate)
-        .collect::<Option<Vec<_>>>()?;
+    let fixed_bounds = if ranking.fixed_bounds.is_empty() {
+        Vec::new()
+    } else {
+        ranking
+            .fixed_bounds
+            .iter()
+            .map(&mut translate)
+            .collect::<Option<Vec<_>>>()?
+    };
     let mut carried = Ranking::without_range(measures);
     carried.fixed_bounds = fixed_bounds;
     Some(carried)
@@ -139,6 +146,9 @@ fn forwarded_inputs(
     target: &Signature,
     arguments: &[Expression],
 ) -> Vec<(usize, Option<Expression>)> {
+    if arguments.is_empty() {
+        return Vec::new();
+    }
     let mut bindings = Vec::with_capacity(arguments.len());
     for (position, argument) in arguments.iter().enumerate() {
         // Lending a whole formal again, as `head(items)` does with a view
@@ -165,12 +175,22 @@ fn forwarded_inputs(
         {
             continue;
         }
-        let mut formal = argument.clone();
-        formal.kind = ExpressionKind::Slot(position);
-        formal.result = Some(*received);
-        bindings.push((slot, formal));
+        bindings.push((
+            slot,
+            Expression {
+                call_context: argument.call_context,
+                kind: ExpressionKind::Slot(position),
+                result: Some(*received),
+                source: argument.source,
+            },
+        ));
     }
-    bindings.sort_unstable_by_key(|(slot, _)| *slot);
+    if bindings.is_empty() {
+        return Vec::new();
+    }
+    if bindings.len() > 1 {
+        bindings.sort_unstable_by_key(|(slot, _)| *slot);
+    }
     let mut inputs: Vec<(usize, Option<Expression>)> = Vec::with_capacity(bindings.len());
     for (slot, formal) in bindings {
         if let Some((previous, input)) = inputs.last_mut()
@@ -190,8 +210,7 @@ fn substitute(
     caller: &Signature,
     actuals: impl Fn(usize) -> Option<Expression> + Copy,
 ) -> Option<Expression> {
-    let mut result = rank.clone();
-    result.kind = match &rank.kind {
+    let kind = match &rank.kind {
         ExpressionKind::Slot(slot) => {
             let actual = actuals(*slot)?;
             if actual.result != rank.result || !integer_input(&actual, caller) {
@@ -230,7 +249,12 @@ fn substitute(
         },
         _ => return None,
     };
-    Some(result)
+    Some(Expression {
+        call_context: rank.call_context,
+        kind,
+        result: rank.result,
+        source: rank.source,
+    })
 }
 
 fn substitute_place(
@@ -241,10 +265,12 @@ fn substitute_place(
 ) -> Option<Expression> {
     match &place.kind {
         ExpressionKind::Slot(slot) => {
-            let actual = actuals(*slot)?;
-            let actual = match &actual.kind {
-                ExpressionKind::Borrow { place: inner, .. } => inner.as_ref().clone(),
-                _ => actual,
+            let actual = match actuals(*slot)? {
+                Expression {
+                    kind: ExpressionKind::Borrow { place: inner, .. },
+                    ..
+                } => *inner,
+                actual => actual,
             };
             let ExpressionKind::Slot(input) = actual.kind else {
                 return None;
@@ -258,14 +284,15 @@ fn substitute_place(
             }
             Some(actual)
         }
-        ExpressionKind::Field { base, field } => {
-            let mut result = place.clone();
-            result.kind = ExpressionKind::Field {
+        ExpressionKind::Field { base, field } => Some(Expression {
+            call_context: place.call_context,
+            kind: ExpressionKind::Field {
                 base: Box::new(substitute_place(base, owner, caller, actuals)?),
                 field: *field,
-            };
-            Some(result)
-        }
+            },
+            result: place.result,
+            source: place.source,
+        }),
         _ => None,
     }
 }
