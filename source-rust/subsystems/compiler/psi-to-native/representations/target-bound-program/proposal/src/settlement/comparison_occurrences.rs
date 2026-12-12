@@ -58,7 +58,7 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         let mut comparisons = module
             .machines
             .iter()
-            .filter(|machine| execution_machines.binary_search(&machine.id).is_ok())
+            .filter(|machine| lookup_execution_machine(execution_machines, machine.id).is_some())
             .flat_map(|machine| {
                 machine.blocks.iter().flat_map(move |block| {
                     block.operations.iter().filter_map(move |operation| {
@@ -79,7 +79,9 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         if occurrences.is_empty() {
             return Ok(());
         }
-        if comparisons.len() > 1 {
+        if comparisons.len() > 1
+            && !comparisons.is_sorted_by_key(|(machine, operation)| (machine.id, operation.id))
+        {
             comparisons.sort_unstable_by_key(|(machine, operation)| (machine.id, operation.id));
         }
         let mut computed_digests: Vec<
@@ -89,22 +91,16 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         } else {
             vec![None; plans.len()]
         };
-        let mut seen = Vec::with_capacity(occurrences.len());
+        let mut seen = FlatUniqueOccurrenceSet::with_capacity(occurrences.len());
         let mut current_scalars: Option<(
             *const terminal_psi::TerminalMachine,
             Vec<(semantic_vocabulary::ValueId, ScalarType)>,
         )> = None;
         for occurrence in occurrences {
-            if execution_machines
-                .binary_search(&occurrence.terminal_machine)
-                .is_err()
-            {
+            if lookup_execution_machine(execution_machines, occurrence.terminal_machine).is_none() {
                 return Err("comparison occurrence belongs to another execution scope");
             }
-            if !insert_unique_sorted(
-                &mut seen,
-                (occurrence.terminal_machine, occurrence.terminal_operation),
-            ) {
+            if !seen.insert((occurrence.terminal_machine, occurrence.terminal_operation)) {
                 return Err("Terminal proposal repeats an IEEE comparison occurrence");
             }
             let digest = plan_digest_at(
@@ -221,7 +217,7 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             .iter()
             .map(|machine| (machine.id, machine))
             .collect::<Vec<_>>();
-        if machines_by_id.len() > 1 {
+        if machines_by_id.len() > 1 && !machines_by_id.is_sorted_by_key(|(id, _)| *id) {
             machines_by_id.sort_unstable_by_key(|(id, _)| *id);
         }
         let mut computed_digests: Vec<
@@ -231,19 +227,13 @@ impl TerminalIntegerComparisonOccurrenceProposal {
         } else {
             vec![None; plans.len()]
         };
-        let mut seen = Vec::with_capacity(occurrences.len());
+        let mut seen = FlatUniqueOccurrenceSet::with_capacity(occurrences.len());
         let mut current_machine: Option<IndexedComparisonMachine<'_>> = None;
         for occurrence in occurrences {
-            if execution_machines
-                .binary_search(&occurrence.terminal_machine)
-                .is_err()
-            {
+            if lookup_execution_machine(execution_machines, occurrence.terminal_machine).is_none() {
                 return Err("comparison occurrence belongs to another execution scope");
             }
-            if !insert_unique_sorted(
-                &mut seen,
-                (occurrence.terminal_machine, occurrence.terminal_operation),
-            ) {
+            if !seen.insert((occurrence.terminal_machine, occurrence.terminal_operation)) {
                 return Err("Terminal proposal repeats an integer comparison occurrence");
             }
             let digest = plan_digest_at(
@@ -371,18 +361,100 @@ impl TerminalIntegerComparisonOccurrenceProposal {
     }
 }
 
-fn insert_unique_sorted<T: Ord>(seen: &mut Vec<T>, item: T) -> bool {
-    if seen.last().is_none_or(|last| *last < item) {
-        seen.push(item);
-        return true;
-    }
-    match seen.binary_search(&item) {
-        Ok(_) => false,
-        Err(position) => {
-            seen.insert(position, item);
-            true
+type OccurrenceKey = (
+    semantic_vocabulary::MachineId,
+    semantic_vocabulary::OperationId,
+);
+
+struct FlatUniqueOccurrenceSet {
+    entries: Vec<OccurrenceKey>,
+    buckets: Vec<usize>,
+}
+
+impl FlatUniqueOccurrenceSet {
+    const EMPTY: usize = usize::MAX;
+
+    fn with_capacity(expected_len: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(expected_len),
+            buckets: Vec::new(),
         }
     }
+
+    fn hash_key(key: OccurrenceKey) -> usize {
+        let mut mixed = key.0.get().wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ key.1.get().wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0x94d0_49bb_1331_11eb);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &entry) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_key(entry) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, item: OccurrenceKey) -> bool {
+        if self.buckets.is_empty() {
+            match self.entries.last() {
+                None => {
+                    self.entries.push(item);
+                    return true;
+                }
+                Some(&last) if last < item => {
+                    self.entries.push(item);
+                    return true;
+                }
+                Some(&last) if last == item => return false,
+                Some(_) => {
+                    let target_buckets = self
+                        .entries
+                        .capacity()
+                        .max(self.entries.len() + 1)
+                        .saturating_mul(2);
+                    self.rebuild_buckets(target_buckets);
+                }
+            }
+        } else if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_key(item) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(item);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == item {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+fn lookup_execution_machine(
+    execution_machines: &[semantic_vocabulary::MachineId],
+    machine: semantic_vocabulary::MachineId,
+) -> Option<usize> {
+    let direct_index = machine.get() as usize;
+    if execution_machines.get(direct_index) == Some(&machine) {
+        return Some(direct_index);
+    }
+    execution_machines.binary_search(&machine).ok()
 }
 
 fn plan_digest_at(
@@ -415,7 +487,7 @@ fn sorted_scalar_declarations(
         )
         .map(|declaration| (declaration.id, declaration.scalar_type))
         .collect::<Vec<_>>();
-    if scalars.len() > 1 {
+    if scalars.len() > 1 && !scalars.is_sorted_by_key(|(id, _)| *id) {
         scalars.sort_unstable_by_key(|(id, _)| *id);
     }
     scalars
@@ -470,13 +542,13 @@ impl<'a> IndexedComparisonMachine<'a> {
                 }
             }
         }
-        if operations.len() > 1 {
+        if operations.len() > 1 && !operations.is_sorted_by_key(|(id, _)| *id) {
             operations.sort_unstable_by_key(|(id, _)| *id);
         }
-        if boolean_nots.len() > 1 {
+        if boolean_nots.len() > 1 && !boolean_nots.is_sorted() {
             boolean_nots.sort_unstable();
         }
-        if scalars.len() > 1 {
+        if scalars.len() > 1 && !scalars.is_sorted_by_key(|(id, _)| *id) {
             scalars.sort_unstable_by_key(|(id, _)| *id);
         }
         Self {
@@ -532,7 +604,7 @@ fn validate_comparison_scope(
     if remaining <= 256 {
         let mut matched = [0u64; 4];
         for machine in &module.machines {
-            if let Ok(position) = execution_machines.binary_search(&machine.id) {
+            if let Some(position) = lookup_execution_machine(execution_machines, machine.id) {
                 let bit = 1u64 << (position & 63);
                 let word = &mut matched[position >> 6];
                 if (*word & bit) == 0 {
@@ -548,7 +620,7 @@ fn validate_comparison_scope(
     }
     let mut matched = vec![0u64; remaining.div_ceil(64)];
     for machine in &module.machines {
-        if let Ok(position) = execution_machines.binary_search(&machine.id) {
+        if let Some(position) = lookup_execution_machine(execution_machines, machine.id) {
             let bit = 1u64 << (position & 63);
             let word = &mut matched[position >> 6];
             if (*word & bit) == 0 {

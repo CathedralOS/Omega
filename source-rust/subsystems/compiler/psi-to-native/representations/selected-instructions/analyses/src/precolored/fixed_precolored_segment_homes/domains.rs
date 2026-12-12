@@ -77,9 +77,15 @@ pub(super) fn build(
                     )?,
                     FixedPrecoloredSourceSegmentOpening::IncomingSourceEdgeV1 { connector } => {
                         let domain = closing_by_block
-                            .binary_search_by_key(&connector.source, |&(block, _)| block)
-                            .ok()
-                            .map(|pos| closing_by_block[pos].1)
+                            .get(connector.source.0 as usize)
+                            .filter(|&&(block, _)| block == connector.source)
+                            .map(|&(_, domain)| domain)
+                            .or_else(|| {
+                                closing_by_block
+                                    .binary_search_by_key(&connector.source, |&(block, _)| block)
+                                    .ok()
+                                    .map(|pos| closing_by_block[pos].1)
+                            })
                             .ok_or(FixedPrecoloredSegmentHomeError::MissingIncomingDomain {
                                 function,
                                 register: register.virtual_register.0,
@@ -118,9 +124,21 @@ pub(super) fn build(
                 register: register.virtual_register.0,
                 segment: 0,
             })?;
-            match closing_by_block.binary_search_by_key(&fragment.block, |&(block, _)| block) {
-                Ok(pos) => closing_by_block[pos].1 = current,
-                Err(pos) => closing_by_block.insert(pos, (fragment.block, current)),
+            if let Some(last) = closing_by_block.last_mut() {
+                if last.0 < fragment.block {
+                    closing_by_block.push((fragment.block, current));
+                } else if last.0 == fragment.block {
+                    last.1 = current;
+                } else {
+                    match closing_by_block
+                        .binary_search_by_key(&fragment.block, |&(block, _)| block)
+                    {
+                        Ok(pos) => closing_by_block[pos].1 = current,
+                        Err(pos) => closing_by_block.insert(pos, (fragment.block, current)),
+                    }
+                }
+            } else {
+                closing_by_block.push((fragment.block, current));
             }
         }
     }
@@ -165,7 +183,9 @@ fn intersect(
     current: &mut Vec<RegisterViewId>,
     incoming: &[RegisterViewId],
 ) -> Result<(), FixedPrecoloredSegmentHomeError> {
-    current.retain(|candidate| incoming.binary_search(candidate).is_ok());
+    if current.as_slice() != incoming {
+        current.retain(|candidate| incoming.binary_search(candidate).is_ok());
+    }
     if current.is_empty() {
         return Err(FixedPrecoloredSegmentHomeError::EmptyDomain {
             function,

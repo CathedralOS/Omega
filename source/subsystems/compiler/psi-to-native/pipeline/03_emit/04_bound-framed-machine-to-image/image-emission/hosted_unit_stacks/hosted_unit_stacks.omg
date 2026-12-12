@@ -1,0 +1,814 @@
+// 1:1 port of image-emission hosted unit stack & loader entry verifiers:
+// - entries/hosted/hosted_loader.rs (`matches_entry` across all 6 hosted targets)
+// - entries/hosted_entry_storage.rs (`place_hosted_entry_partitions`, `validate_hosted_entry_partitions`)
+// - entries/hosted_unit_entry/loader_stack.rs (`validate_loader_stack_entry`)
+// - entries/hosted_unit_entry/owned_stack.rs (`call_overhead`, `expected_owned_stack_bytes`, `validate_x86_64_owned_stack_bytes`, `validate_owned_stack_entry`)
+
+public const TARGET_LINUX_X64: u32 = 0u32;
+public const TARGET_WINDOWS_X64: u32 = 1u32;
+public const TARGET_MACOS_X64: u32 = 2u32;
+public const TARGET_LINUX_ARM64: u32 = 3u32;
+public const TARGET_WINDOWS_ARM64: u32 = 4u32;
+public const TARGET_MACOS_ARM64: u32 = 5u32;
+
+public const ENTRY_SCHEMA_OTHER: u32 = 0u32;
+public const ENTRY_SCHEMA_HOSTED_APPLICATION: u32 = 1u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_INVALID_HOSTED_ENTRY: u32 = 1u32;
+public const STATUS_INVALID_FOREIGN_STACK_DEMAND: u32 = 2u32;
+public const STATUS_ENTRY_SPAN_OUT_OF_RANGE: u32 = 3u32;
+public const STATUS_LOADER_BYTES_MISMATCH: u32 = 4u32;
+public const STATUS_CUSTODY_MISMATCH: u32 = 5u32;
+public const STATUS_HEADER_CHECK_FAILED: u32 = 6u32;
+public const STATUS_PARTITIONS_MISMATCH: u32 = 7u32;
+public const STATUS_UNKNOWN_STACK_CEILING: u32 = 8u32;
+public const STATUS_ALIGNMENT_OR_OVERFLOW: u32 = 9u32;
+public const STATUS_X64_OWNED_BYTES_MISMATCH: u32 = 10u32;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data PrivateRamExtent [copy] {
+    alignment: u64;
+    contents_bytes: u64;
+    observation_header_bytes: u64;
+}
+
+public data HostedEntryPartitions [copy] {
+    saved_continuation_offset: u64;
+    stack_offset: u64;
+    stack_byte_count: u64;
+    allocation_offset: u64;
+    end_offset: u64;
+}
+
+public data PartitionPlacementResult [copy] {
+    ok: bool;
+    partitions: HostedEntryPartitions;
+}
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data LoaderStackEntryCheck [copy] {
+    target_kind: u32;
+    has_profile: bool;
+    entry_schema: u32;
+    has_physical_binding: bool;
+    has_hosted_receiver_binding: bool;
+    has_free_unit_entry: bool;
+    demand_requires_host_stack: bool;
+    demand_has_ceiling: bool;
+    artifact_text_len: u64;
+    entry_function_text_offset: u64;
+    shim_matches: bool;
+    object_matches: bool;
+    prefix_text_matches: bool;
+    relocations_match: bool;
+    unique_region_valid: bool;
+    final_text_matches: bool;
+    header_check_valid: bool;
+}
+
+public data OwnedStackEntryCheck [copy] {
+    target_kind: u32;
+    has_stack_plan: bool;
+    demand_psi_matches: bool;
+    demand_target_matches: bool;
+    demand_entry_matches: bool;
+    has_physical_binding: bool;
+    has_hosted_receiver_binding: bool;
+    shim_offset: u64;
+    artifact_text_len: u64;
+    total_text_len: u64;
+    entry_symbol_matches: bool;
+    unique_region_valid: bool;
+    header_check_valid: bool;
+    has_owned_backing: bool;
+    demand_has_ceiling: bool;
+    demand_ceiling_bytes: u64;
+    original_bss_bytes: u64;
+    output_bss_bytes: u64;
+    text_address: u64;
+    entry_function_text_offset: u64;
+    bss_address: u64;
+    plan_partitions: HostedEntryPartitions;
+    layout_stack_byte_count: u64;
+    aarch64_entry_bytes_valid: bool;
+}
+
+machine is_power_of_two(
+    value: u64
+) -> bool
+    terminates by value
+{
+    match value {
+        0u64 -> false,
+        1u64 -> true,
+        _ -> {
+            match (value % 2u64) == 0u64 {
+                true -> is_power_of_two(value / 2u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine checked_add_u64(
+    left: u64,
+    right: u64
+) -> CheckedU64 {
+    match left <= MAX_U64 - right {
+        true -> CheckedU64 { ok: true, value: left + right },
+        _ -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine checked_align_up_u64(
+    value: u64,
+    alignment: u64
+) -> CheckedU64 {
+    match alignment == 0u64 {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        _ -> {
+            let remainder: u64 = value % alignment;
+            match remainder == 0u64 {
+                true -> CheckedU64 { ok: true, value: value },
+                _ -> checked_add_u64(value, alignment - remainder)
+            }
+        }
+    }
+}
+
+public machine call_overhead(
+    target_kind: u32
+) -> u64 {
+    match is_aarch64_target(target_kind) {
+        true -> 0u64,
+        _ -> {
+            match target_kind == TARGET_WINDOWS_X64 {
+                true -> 40u64,
+                _ -> 8u64
+            }
+        }
+    }
+}
+
+public machine expected_owned_stack_bytes(
+    target_kind: u32,
+    demand_ceiling_bytes: u64
+) -> CheckedU64 {
+    let base_bytes: u64 = match demand_ceiling_bytes < 16u64 {
+        true -> 16u64,
+        _ -> demand_ceiling_bytes
+    };
+    let with_overhead: CheckedU64 = checked_add_u64(base_bytes, call_overhead(target_kind));
+    match with_overhead.ok {
+        false -> CheckedU64 { ok: false, value: 0u64 },
+        _ -> checked_align_up_u64(with_overhead.value, 16u64)
+    }
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    byte_offset: u64
+) -> u32
+    requires byte_offset <= MAX_U64 - 4u64 && byte_offset + 4u64 <= bytes.length
+{
+    let byte_0: u32 = bytes[byte_offset] as u32;
+    let byte_1: u32 = bytes[byte_offset + 1u64] as u32;
+    let byte_2: u32 = bytes[byte_offset + 2u64] as u32;
+    let byte_3: u32 = bytes[byte_offset + 3u64] as u32;
+    byte_0 + byte_1 * 256u32 + byte_2 * 65536u32 + byte_3 * 16777216u32
+}
+
+machine bytes_equal_at(
+    bytes: @[u8],
+    byte_offset: u64,
+    expected: @[u8],
+    expected_index: u64
+) -> bool
+    requires expected_index <= expected.length
+    terminates by expected.length - expected_index
+{
+    transition expected_index < expected.length {
+        true -> {
+            let within_bounds: bool = byte_offset <= MAX_U64 - expected_index && byte_offset + expected_index < bytes.length;
+            match within_bounds {
+                false -> false,
+                _ -> {
+                    match bytes[byte_offset + expected_index] == expected[expected_index] {
+                        true -> bytes_equal_at(bytes, byte_offset, expected, expected_index + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine words_equal_at(
+    bytes: @[u8],
+    byte_offset: u64,
+    expected_words: @[u32],
+    word_index: u64
+) -> bool
+    requires word_index <= expected_words.length
+    terminates by expected_words.length - word_index
+{
+    transition word_index < expected_words.length {
+        true -> {
+            let scaled_ok: bool = word_index <= (MAX_U64 / 4u64);
+            match scaled_ok {
+                false -> false,
+                _ -> {
+                    let word_delta: u64 = word_index * 4u64;
+                    let in_range: bool = byte_offset <= MAX_U64 - word_delta && (byte_offset + word_delta) <= MAX_U64 - 4u64 && (byte_offset + word_delta + 4u64) <= bytes.length;
+                    match in_range {
+                        false -> false,
+                        _ -> {
+                            let actual_word: u32 = read_le_u32(bytes, byte_offset + word_delta);
+                            match actual_word == expected_words[word_index] {
+                                true -> words_equal_at(bytes, byte_offset, expected_words, word_index + 1u64),
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine rel32_target_matches(
+    next_pc: u64,
+    raw_displacement: u32,
+    expected_target: u64
+) -> bool {
+    match raw_displacement < 2147483648u32 {
+        true -> {
+            let forward: u64 = raw_displacement as u64;
+            next_pc <= MAX_U64 - forward && (next_pc + forward) == expected_target
+        },
+        _ -> {
+            let backward: u64 = 4294967296u64 - (raw_displacement as u64);
+            next_pc >= backward && (next_pc - backward) == expected_target
+        }
+    }
+}
+
+machine aarch64_bl_target_matches(
+    branch_pc: u64,
+    branch_word: u32,
+    expected_target: u64
+) -> bool {
+    let opcode: u32 = branch_word / 67108864u32;
+    match opcode == 37u32 {
+        false -> false,
+        _ -> {
+            let imm26: u32 = branch_word % 67108864u32;
+            match imm26 < 33554432u32 {
+                true -> {
+                    let forward: u64 = (imm26 as u64) * 4u64;
+                    branch_pc <= MAX_U64 - forward && (branch_pc + forward) == expected_target
+                },
+                _ -> {
+                    let backward: u64 = (67108864u64 - (imm26 as u64)) * 4u64;
+                    branch_pc >= backward && (branch_pc - backward) == expected_target
+                }
+            }
+        }
+    }
+}
+
+public machine matches_hosted_loader_entry(
+    target_kind: u32,
+    start_offset: u64,
+    entry_offset: u64,
+    bytes: @[u8]
+) -> bool {
+    match target_kind == TARGET_LINUX_ARM64 {
+        true -> {
+            let suffix: [u32; 4] = [3531603968u32, 3531606984u32, 3556769793u32, 3558866944u32];
+            match (start_offset % 4u64) == 0u64 && bytes.length == 20u64 {
+                false -> false,
+                _ -> {
+                    let branch_word: u32 = read_le_u32(bytes, 0u64);
+                    aarch64_bl_target_matches(start_offset, branch_word, entry_offset) && words_equal_at(bytes, 4u64, @suffix[..], 0u64)
+                }
+            }
+        },
+        _ -> {
+            match target_kind == TARGET_MACOS_ARM64 || target_kind == TARGET_WINDOWS_ARM64 {
+                true -> {
+                    let prefix: [u32; 2] = [2847898621u32, 2432697341u32];
+                    let suffix: [u32; 3] = [2831252477u32, 1384120320u32, 3596551104u32];
+                    match (start_offset % 4u64) == 0u64 && bytes.length == 24u64 && start_offset <= MAX_U64 - 8u64 {
+                        false -> false,
+                        _ -> {
+                            let branch_word: u32 = read_le_u32(bytes, 8u64);
+                            words_equal_at(bytes, 0u64, @prefix[..], 0u64) && aarch64_bl_target_matches(start_offset + 8u64, branch_word, entry_offset)
+                                && words_equal_at(bytes, 12u64, @suffix[..], 0u64)
+                        }
+                    }
+                },
+                _ -> {
+                    match target_kind == TARGET_LINUX_X64 {
+                        true -> {
+                            let linux_exit_zero: [u8; 14] = [
+                                191u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                184u8,
+                                231u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                15u8,
+                                5u8,
+                                15u8,
+                                11u8
+                            ];
+                            match bytes.length == 19u64 && start_offset <= MAX_U64 - 5u64 {
+                                false -> false,
+                                _ -> {
+                                    let opcode_ok: bool = bytes[0u64] == 232u8;
+                                    let displacement: u32 = read_le_u32(bytes, 1u64);
+                                    opcode_ok && rel32_target_matches(start_offset + 5u64, displacement, entry_offset) && bytes_equal_at(
+                                        bytes,
+                                        5u64,
+                                        @linux_exit_zero[..],
+                                        0u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> {
+                            match target_kind == TARGET_WINDOWS_X64 {
+                                true -> {
+                                    let prefix: [u8; 4] = [72u8, 131u8, 236u8, 40u8];
+                                    let suffix: [u8; 7] = [72u8, 131u8, 196u8, 40u8, 49u8, 192u8, 195u8];
+                                    match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
+                                        false -> false,
+                                        _ -> {
+                                            let opcode_ok: bool = bytes[4u64] == 232u8;
+                                            let displacement: u32 = read_le_u32(bytes, 5u64);
+                                            bytes_equal_at(bytes, 0u64, @prefix[..], 0u64) && opcode_ok && rel32_target_matches(
+                                                start_offset + 9u64,
+                                                displacement,
+                                                entry_offset
+                                            ) && bytes_equal_at(bytes, 9u64, @suffix[..], 0u64)
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    match target_kind == TARGET_MACOS_X64 {
+                                        true -> {
+                                            let prefix: [u8; 4] = [72u8, 131u8, 236u8, 8u8];
+                                            let suffix: [u8; 7] = [72u8, 131u8, 196u8, 8u8, 49u8, 192u8, 195u8];
+                                            match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
+                                                false -> false,
+                                                _ -> {
+                                                    let opcode_ok: bool = bytes[4u64] == 232u8;
+                                                    let displacement: u32 = read_le_u32(bytes, 5u64);
+                                                    bytes_equal_at(bytes, 0u64, @prefix[..], 0u64) && opcode_ok && rel32_target_matches(
+                                                        start_offset + 9u64,
+                                                        displacement,
+                                                        entry_offset
+                                                    ) && bytes_equal_at(bytes, 9u64, @suffix[..], 0u64)
+                                                }
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine place_private_ram_extents(
+    extents: @[PrivateRamExtent],
+    extent_index: u64,
+    end_offset: u64
+) -> CheckedU64
+    requires extent_index <= extents.length
+    terminates by extents.length - extent_index
+{
+    transition extent_index < extents.length {
+        true -> {
+            let extent: PrivateRamExtent = extents[extent_index];
+            match is_power_of_two(extent.alignment) {
+                false -> CheckedU64 { ok: false, value: 0u64 },
+                _ -> {
+                    let aligned: CheckedU64 = checked_align_up_u64(end_offset, extent.alignment);
+                    match aligned.ok {
+                        false -> CheckedU64 { ok: false, value: 0u64 },
+                        _ -> {
+                            let header_offset: CheckedU64 = checked_add_u64(aligned.value, extent.contents_bytes);
+                            match header_offset.ok {
+                                false -> CheckedU64 { ok: false, value: 0u64 },
+                                _ -> {
+                                    let next_end: CheckedU64 = checked_add_u64(header_offset.value, extent.observation_header_bytes);
+                                    match next_end.ok {
+                                        false -> CheckedU64 { ok: false, value: 0u64 },
+                                        _ -> place_private_ram_extents(extents, extent_index + 1u64, next_end.value)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> CheckedU64 { ok: true, value: end_offset }
+    }
+}
+
+public machine compute_hosted_entry_partitions(
+    existing_bss_bytes: u64,
+    stack_byte_count: u64,
+    private_ram_extents: @[PrivateRamExtent]
+) -> PartitionPlacementResult {
+    let empty: HostedEntryPartitions = HostedEntryPartitions {
+        saved_continuation_offset: 0u64,
+        stack_offset: 0u64,
+        stack_byte_count: 0u64,
+        allocation_offset: 0u64,
+        end_offset: 0u64
+    };
+    let saved_continuation: CheckedU64 = checked_align_up_u64(existing_bss_bytes, 16u64);
+    match saved_continuation.ok {
+        false -> PartitionPlacementResult { ok: false, partitions: empty },
+        _ -> {
+            let stack_offset: CheckedU64 = checked_add_u64(saved_continuation.value, 16u64);
+            match stack_offset.ok {
+                false -> PartitionPlacementResult { ok: false, partitions: empty },
+                _ -> {
+                    let allocation_offset: CheckedU64 = checked_add_u64(stack_offset.value, stack_byte_count);
+                    match allocation_offset.ok {
+                        false -> PartitionPlacementResult { ok: false, partitions: empty },
+                        _ -> {
+                            let end_offset: CheckedU64 = place_private_ram_extents(private_ram_extents, 0u64, allocation_offset.value);
+                            match end_offset.ok {
+                                false -> PartitionPlacementResult { ok: false, partitions: empty },
+                                _ ->
+                                    PartitionPlacementResult {
+                                        ok: true,
+                                        partitions: HostedEntryPartitions {
+                                            saved_continuation_offset: saved_continuation.value,
+                                            stack_offset: stack_offset.value,
+                                            stack_byte_count: stack_byte_count,
+                                            allocation_offset: allocation_offset.value,
+                                            end_offset: end_offset.value
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine partitions_equal(
+    left: HostedEntryPartitions,
+    right: HostedEntryPartitions
+) -> bool {
+    left.saved_continuation_offset == right.saved_continuation_offset && left.stack_offset == right.stack_offset && left.stack_byte_count == right.stack_byte_count
+        && left.allocation_offset == right.allocation_offset && left.end_offset == right.end_offset
+}
+
+machine bss_offset_aligned_16(
+    bss_address: u64,
+    offset: u64
+) -> bool {
+    let address: CheckedU64 = checked_add_u64(bss_address, offset);
+    address.ok && (address.value % 16u64) == 0u64
+}
+
+public machine validate_hosted_entry_partitions(
+    partitions: HostedEntryPartitions,
+    demand_has_ceiling: bool,
+    demand_ceiling_bytes: u64,
+    original_bss_bytes: u64,
+    output_bss_bytes: u64,
+    bss_address: u64
+) -> u32 {
+    let continuation_end: CheckedU64 = checked_add_u64(partitions.saved_continuation_offset, 16u64);
+    let stack_end: CheckedU64 = checked_add_u64(partitions.stack_offset, partitions.stack_byte_count);
+    let bss_end: CheckedU64 = checked_add_u64(bss_address, partitions.end_offset);
+    match continuation_end.ok && stack_end.ok && bss_end.ok {
+        false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+        _ -> {
+            match demand_has_ceiling {
+                false -> STATUS_UNKNOWN_STACK_CEILING,
+                _ -> {
+                    let layout_ok: bool = partitions.saved_continuation_offset >= original_bss_bytes && continuation_end.value <= partitions.stack_offset
+                        && partitions.stack_byte_count >= demand_ceiling_bytes && stack_end.value == partitions.allocation_offset && partitions.allocation_offset <= partitions.end_offset
+                        && partitions.end_offset == output_bss_bytes;
+                    match layout_ok {
+                        false -> STATUS_PARTITIONS_MISMATCH,
+                        _ -> {
+                            let aligned_ok: bool = bss_offset_aligned_16(bss_address, partitions.saved_continuation_offset) && bss_offset_aligned_16(
+                                bss_address,
+                                partitions.stack_offset
+                            ) && bss_offset_aligned_16(bss_address, partitions.allocation_offset);
+                            match aligned_ok {
+                                true -> STATUS_OK,
+                                _ -> STATUS_ALIGNMENT_OR_OVERFLOW
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rip_relative_step_matches(
+    bytes: @[u8],
+    shim_address: u64,
+    cursor: u64,
+    opcode: @[u8],
+    expected_target: u64
+) -> CheckedU64 {
+    let after_opcode: CheckedU64 = checked_add_u64(cursor, opcode.length);
+    match after_opcode.ok && bytes_equal_at(bytes, cursor, opcode, 0u64) {
+        false -> CheckedU64 { ok: false, value: 0u64 },
+        _ -> {
+            let next_cursor: CheckedU64 = checked_add_u64(after_opcode.value, 4u64);
+            match next_cursor.ok && next_cursor.value <= bytes.length {
+                false -> CheckedU64 { ok: false, value: 0u64 },
+                _ -> {
+                    let next_pc: CheckedU64 = checked_add_u64(shim_address, next_cursor.value);
+                    match next_pc.ok {
+                        false -> CheckedU64 { ok: false, value: 0u64 },
+                        _ -> {
+                            let within_slice: bool = after_opcode.value <= MAX_U64 - 4u64 && after_opcode.value + 4u64 <= bytes.length;
+                            match within_slice {
+                                false -> CheckedU64 { ok: false, value: 0u64 },
+                                _ -> {
+                                    let displacement: u32 = read_le_u32(bytes, after_opcode.value);
+                                    match rel32_target_matches(next_pc.value, displacement, expected_target) {
+                                        true -> CheckedU64 { ok: true, value: next_cursor.value },
+                                        _ -> CheckedU64 { ok: false, value: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_x86_64_owned_stack_bytes(
+    target_kind: u32,
+    bytes: @[u8],
+    shim_address: u64,
+    entry_address: u64,
+    bss_address: u64,
+    partitions: HostedEntryPartitions
+) -> u32 {
+    let continuation: CheckedU64 = checked_add_u64(bss_address, partitions.saved_continuation_offset);
+    let stack_base: CheckedU64 = checked_add_u64(bss_address, partitions.stack_offset);
+    match continuation.ok && stack_base.ok {
+        false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+        _ -> {
+            let stack_top: CheckedU64 = checked_add_u64(stack_base.value, partitions.stack_byte_count);
+            match stack_top.ok {
+                false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+                _ -> {
+                    let op_save_rsp: [u8; 3] = [72u8, 137u8, 37u8];
+                    let op_lea_rsp: [u8; 3] = [72u8, 141u8, 37u8];
+                    let op_win_shadow: [u8; 4] = [72u8, 131u8, 236u8, 32u8];
+                    let op_call: [u8; 1] = [232u8];
+                    let op_restore_rsp: [u8; 3] = [72u8, 139u8, 37u8];
+                    let linux_exit_zero: [u8; 14] = [
+                        191u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        184u8,
+                        231u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        15u8,
+                        5u8,
+                        15u8,
+                        11u8
+                    ];
+                    let return_zero: [u8; 3] = [49u8, 192u8, 195u8];
+                    let step_1: CheckedU64 = rip_relative_step_matches(bytes, shim_address, 0u64, @op_save_rsp[..], continuation.value);
+                    match step_1.ok {
+                        false -> STATUS_X64_OWNED_BYTES_MISMATCH,
+                        _ -> {
+                            let step_2: CheckedU64 = rip_relative_step_matches(bytes, shim_address, step_1.value, @op_lea_rsp[..], stack_top.value);
+                            match step_2.ok {
+                                false -> STATUS_X64_OWNED_BYTES_MISMATCH,
+                                _ -> {
+                                    let step_3: CheckedU64 = match target_kind == TARGET_WINDOWS_X64 {
+                                        true -> {
+                                            match bytes_equal_at(bytes, step_2.value, @op_win_shadow[..], 0u64) {
+                                                true -> checked_add_u64(step_2.value, 4u64),
+                                                _ -> CheckedU64 { ok: false, value: 0u64 }
+                                            }
+                                        },
+                                        _ -> step_2
+                                    };
+                                    match step_3.ok {
+                                        false -> STATUS_X64_OWNED_BYTES_MISMATCH,
+                                        _ -> {
+                                            let step_4: CheckedU64 = rip_relative_step_matches(bytes, shim_address, step_3.value, @op_call[..], entry_address);
+                                            match step_4.ok {
+                                                false -> STATUS_X64_OWNED_BYTES_MISMATCH,
+                                                _ -> {
+                                                    let step_5: CheckedU64 = rip_relative_step_matches(
+                                                        bytes,
+                                                        shim_address,
+                                                        step_4.value,
+                                                        @op_restore_rsp[..],
+                                                        continuation.value
+                                                    );
+                                                    match step_5.ok {
+                                                        false -> STATUS_X64_OWNED_BYTES_MISMATCH,
+                                                        _ -> {
+                                                            match target_kind == TARGET_LINUX_X64 {
+                                                                true -> {
+                                                                    let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 14u64);
+                                                                    match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
+                                                                            bytes,
+                                                                            step_5.value,
+                                                                            @linux_exit_zero[..],
+                                                                            0u64
+                                                                        ) {
+                                                                        true -> STATUS_OK,
+                                                                        _ -> STATUS_X64_OWNED_BYTES_MISMATCH
+                                                                    }
+                                                                },
+                                                                _ -> {
+                                                                    let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 3u64);
+                                                                    match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
+                                                                            bytes,
+                                                                            step_5.value,
+                                                                            @return_zero[..],
+                                                                            0u64
+                                                                        ) {
+                                                                        true -> STATUS_OK,
+                                                                        _ -> STATUS_X64_OWNED_BYTES_MISMATCH
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_loader_stack_entry(
+    check: LoaderStackEntryCheck,
+    shim_bytes: @[u8]
+) -> u32 {
+    let hosted_entry_ok: bool = check.has_profile && check.entry_schema == ENTRY_SCHEMA_HOSTED_APPLICATION && !check.has_physical_binding && !check.has_hosted_receiver_binding
+        && check.has_free_unit_entry;
+    match hosted_entry_ok {
+        false -> STATUS_INVALID_HOSTED_ENTRY,
+        _ -> {
+            let demand_ok: bool = check.demand_requires_host_stack && !check.demand_has_ceiling;
+            match demand_ok {
+                false -> STATUS_INVALID_FOREIGN_STACK_DEMAND,
+                _ -> {
+                    match matches_hosted_loader_entry(check.target_kind, check.artifact_text_len, check.entry_function_text_offset, shim_bytes) {
+                        false -> STATUS_LOADER_BYTES_MISMATCH,
+                        _ -> {
+                            let custody_ok: bool = check.shim_matches && check.object_matches && check.prefix_text_matches && check.relocations_match
+                                && check.unique_region_valid && check.final_text_matches && check.header_check_valid;
+                            match custody_ok {
+                                true -> STATUS_OK,
+                                _ -> STATUS_CUSTODY_MISMATCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_aarch64_target(
+    target_kind: u32
+) -> bool {
+    target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_WINDOWS_ARM64 || target_kind == TARGET_MACOS_ARM64
+}
+
+public machine validate_owned_stack_entry(
+    check: OwnedStackEntryCheck,
+    private_ram_extents: @[PrivateRamExtent],
+    shim_bytes: @[u8]
+) -> u32 {
+    let identity_ok: bool = check.has_stack_plan && check.demand_psi_matches && check.demand_target_matches && check.demand_entry_matches && !check.has_physical_binding
+        && !check.has_hosted_receiver_binding && check.shim_offset == check.artifact_text_len && check.entry_symbol_matches;
+    match identity_ok {
+        false -> STATUS_CUSTODY_MISMATCH,
+        _ -> {
+            match check.total_text_len < check.shim_offset || !check.unique_region_valid {
+                true -> STATUS_CUSTODY_MISMATCH,
+                _ -> {
+                    let expected_byte_count: u64 = check.total_text_len - check.shim_offset;
+                    match shim_bytes.length != expected_byte_count {
+                        true -> STATUS_ENTRY_SPAN_OUT_OF_RANGE,
+                        _ -> {
+                            match check.header_check_valid {
+                                false -> STATUS_HEADER_CHECK_FAILED,
+                                _ -> {
+                                    match check.has_owned_backing && check.demand_has_ceiling {
+                                        false -> STATUS_CUSTODY_MISMATCH,
+                                        _ -> {
+                                            let computed: PartitionPlacementResult = compute_hosted_entry_partitions(
+                                                check.original_bss_bytes,
+                                                check.layout_stack_byte_count,
+                                                private_ram_extents
+                                            );
+                                            let expected_stack: CheckedU64 = expected_owned_stack_bytes(check.target_kind, check.demand_ceiling_bytes);
+                                            match computed.ok && expected_stack.ok && partitions_equal(computed.partitions, check.plan_partitions)
+                                                    && computed.partitions.stack_byte_count == expected_stack.value {
+                                                false -> STATUS_PARTITIONS_MISMATCH,
+                                                _ -> {
+                                                    let partition_status: u32 = validate_hosted_entry_partitions(
+                                                        computed.partitions,
+                                                        check.demand_has_ceiling,
+                                                        check.demand_ceiling_bytes,
+                                                        check.original_bss_bytes,
+                                                        check.output_bss_bytes,
+                                                        check.bss_address
+                                                    );
+                                                    match partition_status != STATUS_OK {
+                                                        true -> partition_status,
+                                                        _ -> {
+                                                            let shim_address: CheckedU64 = checked_add_u64(check.text_address, check.shim_offset);
+                                                            let entry_address: CheckedU64 = checked_add_u64(
+                                                                check.text_address,
+                                                                check.entry_function_text_offset
+                                                            );
+                                                            match shim_address.ok && entry_address.ok {
+                                                                false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+                                                                _ -> {
+                                                                    match is_aarch64_target(check.target_kind) {
+                                                                        true -> {
+                                                                            match check.aarch64_entry_bytes_valid {
+                                                                                true -> STATUS_OK,
+                                                                                _ -> STATUS_CUSTODY_MISMATCH
+                                                                            }
+                                                                        },
+                                                                        _ ->
+                                                                            validate_x86_64_owned_stack_bytes(
+                                                                                check.target_kind,
+                                                                                shim_bytes,
+                                                                                shim_address.value,
+                                                                                entry_address.value,
+                                                                                check.bss_address,
+                                                                                computed.partitions
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

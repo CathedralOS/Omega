@@ -1,0 +1,8 @@
+use hosted_unit_stacks_test.omg as hustest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_hosted_unit_stacks" };
+    _ = builder.tests.group::<|hustest|::HostedUnitStacksTests::run>();
+}
