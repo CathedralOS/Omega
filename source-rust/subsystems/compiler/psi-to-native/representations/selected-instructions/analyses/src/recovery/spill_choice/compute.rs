@@ -458,8 +458,8 @@ fn first_free(
             .iter()
             .filter(|entry| Some(entry.register) != omitted)
             .any(|entry| {
-                interferes(incoming, entry.register, &ranges.interference)
-                    && view.footprints_overlap(&physical.model().views[usize::from(entry.view.0)])
+                view.footprints_overlap(&physical.model().views[usize::from(entry.view.0)])
+                    && interferes(incoming, entry.register, &ranges.interference)
             });
         if !blocked && !early_clobber_conflicts(incoming, view, seated, ranges, physical) {
             return Ok(Some(*candidate));
@@ -484,5 +484,5 @@ fn interferes(
             higher: left,
         }
     };
-    interference.binary_search(&pair).is_ok()
+    interference.contains_sorted(pair)
 }

@@ -144,4 +144,28 @@ fn compact_edges_match_original_rows_search_debug_identity_and_construction() {
         + dense.lower_ids.len() * std::mem::size_of::<VirtualRegisterId>()
         + dense.run_ends.len() * std::mem::size_of::<usize>();
     assert!(payload < dense.len() * std::mem::size_of::<VirtualInterference>());
+
+    // Strictly-increasing lower runs with unsorted/duplicate highers sort & dedup in place
+    // with zero reallocation of `higher_ids`.
+    let mut strict_lowers: VirtualInterferences = vec![
+        pair(0, 9),
+        pair(0, 3),
+        pair(0, 9),
+        pair(2, 7),
+        pair(2, 7),
+        pair(5, 8),
+        pair(5, 6),
+    ]
+    .into();
+    let ptr_before = strict_lowers.higher_ids.as_ptr();
+    strict_lowers.sort_unstable_and_dedup();
+    assert_eq!(strict_lowers.higher_ids.as_ptr(), ptr_before);
+    assert_eq!(
+        strict_lowers.iter().collect::<Vec<_>>(),
+        vec![pair(0, 3), pair(0, 9), pair(2, 7), pair(5, 6), pair(5, 8)]
+    );
+    assert!(strict_lowers.contains_sorted(pair(0, 3)));
+    assert!(strict_lowers.contains_sorted(pair(2, 7)));
+    assert!(strict_lowers.contains_sorted(pair(5, 8)));
+    assert!(!strict_lowers.contains_sorted(pair(2, 8)));
 }
