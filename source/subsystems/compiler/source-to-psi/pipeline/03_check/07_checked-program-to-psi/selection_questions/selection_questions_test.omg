@@ -1,0 +1,192 @@
+// Parity and behavioral tests for `stage07_selection_questions`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/questions.rs`.
+
+use selection_questions.omg as questions;
+
+public data Trap {}
+
+public trait Stage07SelectionQuestionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_requirement_selections_canonicalize_and_competing_refusal()
+    satisfies Stage07SelectionQuestionsTests::run
+    crashes? Trap
+{
+    mutable rows: [|questions|::RequirementSelectionRow; 16];
+    rows[0u64] = |questions|::RequirementSelectionRow {
+        caller_machine: 2u64,
+        required_contract: 10u64,
+        implementation_machine: 20u64,
+        selection_digest: 777u64
+    };
+    rows[1u64] = |questions|::RequirementSelectionRow {
+        caller_machine: 1u64,
+        required_contract: 5u64,
+        implementation_machine: 15u64,
+        selection_digest: 555u64
+    };
+    rows[2u64] = |questions|::RequirementSelectionRow {
+        caller_machine: 2u64,
+        required_contract: 10u64,
+        implementation_machine: 20u64,
+        selection_digest: 777u64
+    };
+
+    let outcome: |questions|::CanonicalizeOutcome = |questions|::canonicalize_requirement_selections(@mutable rows[..], 3u64);
+    assert_true(outcome.refusal_code == 0u64 && outcome.count == 2u64);
+
+    let hit: |questions|::RequirementLookup = |questions|::lookup_requirement_selection(@rows[..], outcome.count, 2u64, 10u64, 20u64);
+    assert_true(hit.found && hit.selection_digest == 777u64);
+
+    let miss: |questions|::RequirementLookup = |questions|::lookup_requirement_selection(@rows[..], outcome.count, 2u64, 10u64, 21u64);
+    assert_true(!miss.found);
+
+    rows[0u64] = |questions|::RequirementSelectionRow {
+        caller_machine: 1u64,
+        required_contract: 5u64,
+        implementation_machine: 15u64,
+        selection_digest: 100u64
+    };
+    rows[1u64] = |questions|::RequirementSelectionRow {
+        caller_machine: 1u64,
+        required_contract: 5u64,
+        implementation_machine: 15u64,
+        selection_digest: 200u64
+    };
+    let competing: |questions|::CanonicalizeOutcome = |questions|::canonicalize_requirement_selections(@mutable rows[..], 2u64);
+    assert_true(competing.refusal_code == 1u64);
+}
+
+public machine test_build_sites_and_call_origin_uniqueness()
+    satisfies Stage07SelectionQuestionsTests::run
+    crashes? Trap
+{
+    mutable sites: [|questions|::BuildSiteRow; 16];
+    let key_b: |questions|::BuildSiteKey = |questions|::BuildSiteKey {
+        owner_arena: 3u64,
+        owner_generation: 1u64,
+        expression_arena: 12u64,
+        expression_generation: 1u64
+    };
+    let key_a: |questions|::BuildSiteKey = |questions|::BuildSiteKey {
+        owner_arena: 1u64,
+        owner_generation: 1u64,
+        expression_arena: 4u64,
+        expression_generation: 1u64
+    };
+
+    sites[0u64] = |questions|::BuildSiteRow { key: key_b, machine: 2u64, operation: 9u64, boundary: 4u64 };
+    sites[1u64] = |questions|::BuildSiteRow { key: key_a, machine: 1u64, operation: 3u64, boundary: 2u64 };
+    assert_true(|questions|::finalize_build_sites(@mutable sites[..], 2u64) == 0u64);
+
+    let hit: |questions|::BuildSiteLookup = |questions|::lookup_build_site(@sites[..], 2u64, key_b);
+    assert_true(hit.found && hit.machine == 2u64 && hit.operation == 9u64 && hit.boundary == 4u64);
+
+    sites[2u64] = |questions|::BuildSiteRow { key: key_a, machine: 5u64, operation: 6u64, boundary: 7u64 };
+    assert_true(|questions|::finalize_build_sites(@mutable sites[..], 3u64) == 1u64);
+
+    mutable origins: [|questions|::CallOriginRow; 16];
+    origins[0u64] = |questions|::CallOriginRow {
+        machine: 4u64,
+        site_id: 2u64,
+        owner_symbol: 20u64,
+        source_node: 200u64
+    };
+    origins[1u64] = |questions|::CallOriginRow {
+        machine: 1u64,
+        site_id: 8u64,
+        owner_symbol: 10u64,
+        source_node: 100u64
+    };
+    origins[2u64] = |questions|::CallOriginRow {
+        machine: 4u64,
+        site_id: 2u64,
+        owner_symbol: 21u64,
+        source_node: 201u64
+    };
+
+    assert_true(|questions|::sort_call_origins_guarded(@mutable origins[..], 3u64));
+    assert_true(!|questions|::sort_call_origins_guarded(@mutable origins[..], 3u64));
+
+    let unique: |questions|::UniqueCallOriginLookup = |questions|::lookup_unique_call_origin(@origins[..], 3u64, 1u64, 8u64);
+    assert_true(unique.status_code == 0u64 && unique.owner_symbol == 10u64 && unique.source_node == 100u64);
+
+    let competing: |questions|::UniqueCallOriginLookup = |questions|::lookup_unique_call_origin(@origins[..], 3u64, 4u64, 2u64);
+    assert_true(competing.status_code == 2u64);
+
+    let missing: |questions|::UniqueCallOriginLookup = |questions|::lookup_unique_call_origin(@origins[..], 3u64, 9u64, 1u64);
+    assert_true(missing.status_code == 1u64);
+}
+
+public machine test_cleanup_bindings_and_folded_call_join()
+    satisfies Stage07SelectionQuestionsTests::run
+    crashes? Trap
+{
+    mutable bindings: [|questions|::CleanupBindingRow; 16];
+    bindings[0u64] = |questions|::CleanupBindingRow {
+        carrier: 12u64,
+        author: 4u64,
+        question: 40u64,
+        target_machine: 8u64
+    };
+    bindings[1u64] = |questions|::CleanupBindingRow {
+        carrier: 3u64,
+        author: 1u64,
+        question: 10u64,
+        target_machine: 5u64
+    };
+    assert_true(|questions|::finalize_cleanup_bindings(@mutable bindings[..], 2u64) == 0u64);
+
+    let ok_cleanup: |questions|::CleanupLookup = |questions|::verify_cleanup_binding(@bindings[..], 2u64, 12u64, 8u64);
+    assert_true(ok_cleanup.status_code == 0u64 && ok_cleanup.author == 4u64 && ok_cleanup.question == 40u64);
+
+    let wrong_target: |questions|::CleanupLookup = |questions|::verify_cleanup_binding(@bindings[..], 2u64, 12u64, 99u64);
+    assert_true(wrong_target.status_code == 2u64);
+
+    bindings[2u64] = |questions|::CleanupBindingRow {
+        carrier: 3u64,
+        author: 2u64,
+        question: 20u64,
+        target_machine: 6u64
+    };
+    assert_true(|questions|::finalize_cleanup_bindings(@mutable bindings[..], 3u64) == 1u64);
+
+    mutable heads: [|questions|::ComponentHeadRow; 16];
+    heads[0u64] = |questions|::ComponentHeadRow { block_id: 2u64, original_machine: 101u64 };
+    heads[1u64] = |questions|::ComponentHeadRow { block_id: 7u64, original_machine: 102u64 };
+    assert_true(|questions|::validate_component_heads_strict_order(@heads[..], 2u64));
+
+    mutable bad_heads: [|questions|::ComponentHeadRow; 16];
+    bad_heads[0u64] = |questions|::ComponentHeadRow { block_id: 7u64, original_machine: 101u64 };
+    bad_heads[1u64] = |questions|::ComponentHeadRow { block_id: 7u64, original_machine: 102u64 };
+    assert_true(!|questions|::validate_component_heads_strict_order(@bad_heads[..], 2u64));
+
+    mutable edges: [|questions|::SuccessorEdgeRow; 16];
+    edges[0u64] = |questions|::SuccessorEdgeRow { edge_id: 9u64, target_block: 7u64 };
+    edges[1u64] = |questions|::SuccessorEdgeRow { edge_id: 4u64, target_block: 2u64 };
+    edges[2u64] = |questions|::SuccessorEdgeRow { edge_id: 6u64, target_block: 5u64 };
+    assert_true(|questions|::sort_successor_edges_guarded(@mutable edges[..], 3u64));
+    assert_true(!|questions|::sort_successor_edges_guarded(@mutable edges[..], 3u64));
+
+    let joined: |questions|::FoldedTargetLookup = |questions|::resolve_folded_call_target(@edges[..], 3u64, @heads[..], 2u64, 9u64);
+    assert_true(joined.found && joined.head_block == 7u64 && joined.original_machine == 102u64);
+
+    let non_head: |questions|::FoldedTargetLookup = |questions|::resolve_folded_call_target(@edges[..], 3u64, @heads[..], 2u64, 6u64);
+    assert_true(!non_head.found);
+}

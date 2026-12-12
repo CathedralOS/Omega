@@ -828,7 +828,9 @@ impl<'source> Questions<'source> {
                 ))
             })
             .collect::<Vec<_>>();
-        questions.sort_unstable_by_key(|(key, _)| *key);
+        if questions.len() > 1 && !questions.is_sorted_by_key(|(key, _)| *key) {
+            questions.sort_unstable_by_key(|(key, _)| *key);
+        }
         let mut bindings = Vec::new();
         for record in &source.correspondence().records {
             let Some(cleanup) = &record.cleanup else {
@@ -912,14 +914,18 @@ impl<'source> Questions<'source> {
                 target: cleanup.target,
             });
         }
-        bindings.sort_unstable_by_key(|binding| binding.carrier);
-        if bindings
-            .windows(2)
-            .any(|pair| pair[0].carrier == pair[1].carrier)
-        {
-            return Err(refused(
-                "cleanup carrier has competing source application choices",
-            ));
+        if bindings.len() > 1 {
+            if !bindings.is_sorted_by_key(|binding| binding.carrier) {
+                bindings.sort_unstable_by_key(|binding| binding.carrier);
+            }
+            if bindings
+                .windows(2)
+                .any(|pair| pair[0].carrier == pair[1].carrier)
+            {
+                return Err(refused(
+                    "cleanup carrier has competing source application choices",
+                ));
+            }
         }
         Ok(bindings)
     }
@@ -1120,9 +1126,11 @@ impl<'source> Questions<'source> {
                 machine
                     .blocks
                     .iter()
-                    .flat_map(|block| block.terminator.successor_edges()),
+                    .flat_map(|block| block.terminator.successor_edge_iter()),
             );
-            successors.sort_unstable_by_key(|(edge, _)| *edge);
+            if successors.len() > 1 && !successors.is_sorted_by_key(|(edge, _)| *edge) {
+                successors.sort_unstable_by_key(|(edge, _)| *edge);
+            }
             for call in &calls[..count] {
                 let (edge, owner, node) = (call.site, call.owner, call.source);
                 let Ok(position) = successors.binary_search_by_key(&edge, |(edge, _)| *edge) else {
