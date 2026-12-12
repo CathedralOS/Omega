@@ -240,7 +240,8 @@ machine insert_sorted_unique_u64(
 {
     match count > 0u64 {
         true -> {
-            let last_val: u64 = values[count - 1u64];
+            let last_index: u64 = count - 1u64;
+            let last_val: u64 = values[last_index];
             match last_val < key {
                 true ->
                     match count < values.length {
@@ -253,21 +254,46 @@ machine insert_sorted_unique_u64(
                 false ->
                     match last_val == key {
                         true -> SortedInsertOutcome { inserted: false, overflow: false, new_len: count },
-                        false -> {
-                            let slot: u64 = lower_bound_u64(@values[..], 0u64, count, key);
-                            match slot < count && values[slot] == key {
-                                true -> SortedInsertOutcome { inserted: false, overflow: false, new_len: count },
-                                false ->
+                        false ->
+                            match last_index == 0u64 {
+                                true ->
                                     match count < values.length {
                                         true -> {
-                                            let _: u64 = shift_right_u64(values, slot, count);
-                                            values[slot] = key;
+                                            let _: u64 = shift_right_u64(values, 0u64, count);
+                                            values[0u64] = key;
                                             SortedInsertOutcome { inserted: true, overflow: false, new_len: count + 1u64 }
                                         },
                                         false -> SortedInsertOutcome { inserted: false, overflow: true, new_len: count }
+                                    },
+                                false -> {
+                                    let first_val: u64 = values[0u64];
+                                    match first_val == key {
+                                        true -> SortedInsertOutcome { inserted: false, overflow: false, new_len: count },
+                                        false -> {
+                                            let slot: u64 = match key < first_val {
+                                                true -> 0u64,
+                                                false ->
+                                                    match last_index == 1u64 {
+                                                        true -> 1u64,
+                                                        false -> lower_bound_u64(@values[..], 1u64, last_index, key)
+                                                    }
+                                            };
+                                            match slot < count && values[slot] == key {
+                                                true -> SortedInsertOutcome { inserted: false, overflow: false, new_len: count },
+                                                false ->
+                                                    match count < values.length {
+                                                        true -> {
+                                                            let _: u64 = shift_right_u64(values, slot, count);
+                                                            values[slot] = key;
+                                                            SortedInsertOutcome { inserted: true, overflow: false, new_len: count + 1u64 }
+                                                        },
+                                                        false -> SortedInsertOutcome { inserted: false, overflow: true, new_len: count }
+                                                    }
+                                            }
+                                        }
                                     }
+                                }
                             }
-                        }
                     }
             }
         },
