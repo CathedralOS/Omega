@@ -44,7 +44,8 @@ public data InhabitationMeta [copy] {
     case_count: u64;
     // Scratch slots used by the last successful extension. No links survive it.
     link_count: u64;
-    dense: bool;
+    // IDs 1..=dense_count need no slots in sparse_ids.
+    dense_count: u64;
     error_code: u8;
     error_id: u64;
 }
@@ -52,6 +53,7 @@ public data InhabitationMeta [copy] {
 public machine empty_inhabitation_meta(
 ) -> InhabitationMeta
     ensures result.type_count == 0u64
+    ensures result.dense_count == 0u64
     ensures result.case_count == 0u64
     ensures result.link_count == 0u64
 {
@@ -59,91 +61,94 @@ public machine empty_inhabitation_meta(
         type_count: 0u64,
         case_count: 0u64,
         link_count: 0u64,
-        dense: true,
+        dense_count: 0u64,
         error_code: 0u8,
         error_id: 0u64
     }
 }
 
-machine bsearch_ids(
-    ids: @[u64],
+machine search_sparse_ids(
+    sparse_ids: @[u64],
     count: u64,
     target_id: u64,
-    lo: u64,
-    hi: u64,
+    first: u64,
+    end: u64,
     budget: u64
 ) -> u64
-    requires count <= ids.length
-    requires lo <= hi
-    requires hi <= count
+    requires count <= sparse_ids.length
+    requires first <= end
+    requires end <= count
     ensures result <= count
     terminates by budget
 {
-    transition lo == hi || budget == 0u64 {
+    transition first == end || budget == 0u64 {
         true -> count,
         false -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let mid_id: u64 = ids[mid];
-            match mid_id == target_id {
-                true -> mid,
+            let half: u64 = (end - first) / 2u64;
+            let middle: u64 = first + half;
+            let middle_id: u64 = sparse_ids[middle];
+            match middle_id == target_id {
+                true -> middle,
                 false ->
-                    match mid_id < target_id {
-                        true -> bsearch_ids(ids, count, target_id, mid + 1u64, hi, budget - 1u64),
-                        false -> bsearch_ids(ids, count, target_id, lo, mid, budget - 1u64)
+                    match middle_id < target_id {
+                        true -> search_sparse_ids(sparse_ids, count, target_id, middle + 1u64, end, budget - 1u64),
+                        false -> search_sparse_ids(sparse_ids, count, target_id, first, middle, budget - 1u64)
                     }
             }
         }
     }
 }
 
-// O(1) lookup for dense 1..=N type families, binary search for sparse sorted IDs.
-// Returns `count` when not found.
+// IDs 1 through dense_count are implicit. Only the sorted suffix needs
+// storage. Return count when the requested identity is unavailable.
 public machine find_type_index(
-    ids: @[u64],
+    sparse_ids: @[u64],
     count: u64,
-    dense: bool,
+    dense_count: u64,
     target_id: u64
 ) -> u64
-    requires count <= ids.length
     ensures result <= count
 {
-    match dense {
-        true ->
-            match target_id > 0u64 && target_id <= count {
-                true -> target_id - 1u64,
-                false -> count
-            },
-        false -> bsearch_ids(ids, count, target_id, 0u64, count, 64u64)
+    transition {
+        dense_count > count || target_id == 0u64 -> count,
+        target_id <= dense_count -> {
+            target_id - 1u64
+        },
+        dense_count == count || count - dense_count > sparse_ids.length -> count,
+        _ -> {
+            let suffix_count: u64 = count - dense_count;
+            let position: u64 = search_sparse_ids(sparse_ids, suffix_count, target_id, 0u64, suffix_count, 64u64);
+            dense_count + position
+        }
     }
 }
 
-machine bsearch_contracts(
+machine search_contracts(
     contracts: @[TypeContractRow],
     total_len: u64,
     target_id: u64,
-    lo: u64,
-    hi: u64,
+    first: u64,
+    end: u64,
     budget: u64
 ) -> u64
     requires total_len <= contracts.length
-    requires lo <= hi
-    requires hi <= total_len
+    requires first <= end
+    requires end <= total_len
     ensures result <= total_len
     terminates by budget
 {
-    transition lo == hi || budget == 0u64 {
+    transition first == end || budget == 0u64 {
         true -> total_len,
         false -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let mid_id: u64 = contracts[mid].type_id;
-            match mid_id == target_id {
-                true -> mid,
+            let half: u64 = (end - first) / 2u64;
+            let middle: u64 = first + half;
+            let middle_id: u64 = contracts[middle].type_id;
+            match middle_id == target_id {
+                true -> middle,
                 false ->
-                    match mid_id < target_id {
-                        true -> bsearch_contracts(contracts, total_len, target_id, mid + 1u64, hi, budget - 1u64),
-                        false -> bsearch_contracts(contracts, total_len, target_id, lo, mid, budget - 1u64)
+                    match middle_id < target_id {
+                        true -> search_contracts(contracts, total_len, target_id, middle + 1u64, end, budget - 1u64),
+                        false -> search_contracts(contracts, total_len, target_id, first, middle, budget - 1u64)
                     }
             }
         }
@@ -153,19 +158,19 @@ machine bsearch_contracts(
 machine find_in_contracts(
     contracts: @[TypeContractRow],
     total_len: u64,
-    dense: bool,
+    dense_count: u64,
     target_id: u64
 ) -> u64
     requires total_len <= contracts.length
     ensures result <= total_len
 {
-    match dense {
-        true ->
-            match target_id > 0u64 && target_id <= total_len {
-                true -> target_id - 1u64,
-                false -> total_len
-            },
-        false -> bsearch_contracts(contracts, total_len, target_id, 0u64, total_len, 64u64)
+    transition {
+        dense_count > total_len || target_id == 0u64 -> total_len,
+        target_id <= dense_count -> {
+            target_id - 1u64
+        },
+        dense_count == total_len -> total_len,
+        _ -> search_contracts(contracts, total_len, target_id, dense_count, total_len, 64u64)
     }
 }
 
@@ -252,7 +257,7 @@ machine check_ids_step(
     total_len: u64,
     index: u64,
     previous_id: u64,
-    dense: bool,
+    dense_count: u64,
     case_count: u64,
     link_count: u64
 ) -> InhabitationMeta
@@ -263,11 +268,12 @@ machine check_ids_step(
     terminates by total_len - index
 {
     transition index == total_len {
-        true -> InhabitationMeta {
+        true ->
+            InhabitationMeta {
                 type_count: total_len,
                 case_count: case_count,
                 link_count: link_count,
-                dense: dense,
+                dense_count: dense_count,
                 error_code: EXTEND_OK,
                 error_id: 0u64
             },
@@ -279,12 +285,15 @@ machine check_ids_step(
                         type_count: 0u64,
                         case_count: 0u64,
                         link_count: 0u64,
-                        dense: false,
+                        dense_count: 0u64,
                         error_code: EXTEND_UNORDERED_ID,
                         error_id: row.type_id
                     },
                 false -> {
-                    let next_dense: bool = dense && row.type_id == index + 1u64;
+                    let next_dense_count: u64 = match index == dense_count && row.type_id == index + 1u64 {
+                        true -> index + 1u64,
+                        false -> dense_count
+                    };
                     let added_cases: u64 = match row.shape_kind == SHAPE_SUM {
                         true -> row.case_count as u64,
                         false -> 0u64
@@ -300,13 +309,22 @@ machine check_ids_step(
                             }
                     };
                     match added_cases <= MAX_TABLE_COUNT - case_count && added_links <= MAX_TABLE_COUNT - link_count {
-                        true -> check_ids_step(contracts, total_len, index + 1u64, row.type_id, next_dense, case_count + added_cases, link_count + added_links),
+                        true ->
+                            check_ids_step(
+                                contracts,
+                                total_len,
+                                index + 1u64,
+                                row.type_id,
+                                next_dense_count,
+                                case_count + added_cases,
+                                link_count + added_links
+                            ),
                         false ->
                             InhabitationMeta {
                                 type_count: 0u64,
                                 case_count: 0u64,
                                 link_count: 0u64,
-                                dense: false,
+                                dense_count: 0u64,
                                 error_code: EXTEND_CAPACITY,
                                 error_id: row.type_id
                             }
@@ -317,54 +335,40 @@ machine check_ids_step(
     }
 }
 
+// Edge validation reports only the first error. The old table and its
+// dense prefix stay intact until all incoming identities have been checked.
+data EdgeCheck [copy] {
+    error_code: u8;
+    error_id: u64;
+}
+
 machine check_field_slice(
     contracts: @[TypeContractRow],
     total_len: u64,
     fields: @[OwnedFieldEdge],
-    new_dense: bool,
+    dense_count: u64,
     owner_id: u64,
-    is_sum: bool,
     case_count: u32,
-    f_idx: u64,
-    f_end: u64
-) -> InhabitationMeta
+    field_index: u64,
+    field_end: u64
+) -> EdgeCheck
     requires total_len <= contracts.length
-    requires f_end <= fields.length
-    requires f_idx <= f_end
-    terminates by f_end - f_idx
+    requires field_end <= fields.length
+    requires field_index <= field_end
+    terminates by field_end - field_index
 {
-    transition f_idx == f_end {
-        true -> empty_inhabitation_meta(),
+    transition field_index == field_end {
+        true -> EdgeCheck { error_code: EXTEND_OK, error_id: 0u64 },
         false -> {
-            let e: OwnedFieldEdge = fields[f_idx];
-            let bad_case: bool = match is_sum {
-                false -> e.is_case,
-                true -> e.is_case && (e.case_index >= case_count)
-            };
-            match bad_case {
-                true -> InhabitationMeta {
-                        type_count: 0u64,
-                        case_count: 0u64,
-                        link_count: 0u64,
-                        dense: new_dense,
-                        error_code: 3u8,
-                        error_id: owner_id
+            let field: OwnedFieldEdge = fields[field_index];
+            transition {
+                field.is_case && field.case_index >= case_count -> EdgeCheck { error_code: EXTEND_INVALID_CASE, error_id: owner_id },
+                find_in_contracts(contracts, total_len, dense_count, field.child_type_id) == total_len ->
+                    EdgeCheck {
+                        error_code: EXTEND_MISSING_TYPE,
+                        error_id: field.child_type_id
                     },
-                false -> {
-                    let c_idx: u64 = find_in_contracts(contracts, total_len, new_dense, e.child_type_id);
-                    match c_idx == total_len {
-                        true ->
-                            InhabitationMeta {
-                                type_count: 0u64,
-                                case_count: 0u64,
-                                link_count: 0u64,
-                                dense: new_dense,
-                                error_code: 4u8,
-                                error_id: e.child_type_id
-                            },
-                        false -> check_field_slice(contracts, total_len, fields, new_dense, owner_id, is_sum, case_count, f_idx + 1u64, f_end)
-                    }
-                }
+                _ -> check_field_slice(contracts, total_len, fields, dense_count, owner_id, case_count, field_index + 1u64, field_end)
             }
         }
     }
@@ -375,93 +379,41 @@ machine validate_edges_step(
     total_len: u64,
     fields: @[OwnedFieldEdge],
     field_count: u64,
-    new_dense: bool,
-    idx: u64
-) -> InhabitationMeta
+    dense_count: u64,
+    index: u64
+) -> EdgeCheck
     requires total_len <= contracts.length
     requires field_count <= fields.length
-    requires idx <= total_len
-    terminates by total_len - idx
+    requires index <= total_len
+    terminates by total_len - index
 {
-    transition idx == total_len {
-        true -> empty_inhabitation_meta(),
+    transition index == total_len {
+        true -> EdgeCheck { error_code: EXTEND_OK, error_id: 0u64 },
         false -> {
-            let row: TypeContractRow = contracts[idx];
-            match row.shape_kind {
-                2u8 ->
-                    match row.array_length > 0u64 {
-                        false -> validate_edges_step(contracts, total_len, fields, field_count, new_dense, idx + 1u64),
-                        true -> {
-                            let child_idx: u64 = find_in_contracts(contracts, total_len, new_dense, row.element_type_id);
-                            match child_idx == total_len {
-                                true ->
-                                    InhabitationMeta {
-                                        type_count: 0u64,
-                                        case_count: 0u64,
-                                        link_count: 0u64,
-                                        dense: new_dense,
-                                        error_code: 4u8,
-                                        error_id: row.element_type_id
-                                    },
-                                false -> validate_edges_step(contracts, total_len, fields, field_count, new_dense, idx + 1u64)
-                            }
-                        }
+            let row: TypeContractRow = contracts[index];
+            let first: u64 = row.field_start as u64;
+            let end: u64 = row.field_end as u64;
+            let check: EdgeCheck = match {
+                row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM -> {
+                    let case_count: u32 = match row.shape_kind == SHAPE_SUM {
+                        true -> row.case_count,
+                        false -> 0u32
+                    };
+                    match first <= end && end <= field_count {
+                        false -> EdgeCheck { error_code: EXTEND_CAPACITY, error_id: row.type_id },
+                        true -> check_field_slice(contracts, total_len, fields, dense_count, row.type_id, case_count, first, end)
+                    }
+                },
+                row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 && find_in_contracts(contracts, total_len, dense_count, row.element_type_id) == total_len ->
+                    EdgeCheck {
+                        error_code: EXTEND_MISSING_TYPE,
+                        error_id: row.element_type_id
                     },
-                0u8 -> {
-                    let f_start: u64 = row.field_start as u64;
-                    let f_end: u64 = row.field_end as u64;
-                    match f_start <= f_end && f_end <= field_count {
-                        false ->
-                            InhabitationMeta {
-                                type_count: 0u64,
-                                case_count: 0u64,
-                                link_count: 0u64,
-                                dense: new_dense,
-                                error_code: 5u8,
-                                error_id: row.type_id
-                            },
-                        true -> {
-                            let r_err: InhabitationMeta = check_field_slice(contracts, total_len, fields, new_dense, row.type_id, false, 0u32, f_start, f_end);
-                            match r_err.error_code != 0u8 {
-                                true -> r_err,
-                                false -> validate_edges_step(contracts, total_len, fields, field_count, new_dense, idx + 1u64)
-                            }
-                        }
-                    }
-                },
-                1u8 -> {
-                    let f_start: u64 = row.field_start as u64;
-                    let f_end: u64 = row.field_end as u64;
-                    match f_start <= f_end && f_end <= field_count {
-                        false ->
-                            InhabitationMeta {
-                                type_count: 0u64,
-                                case_count: 0u64,
-                                link_count: 0u64,
-                                dense: new_dense,
-                                error_code: 5u8,
-                                error_id: row.type_id
-                            },
-                        true -> {
-                            let s_err: InhabitationMeta = check_field_slice(
-                                contracts,
-                                total_len,
-                                fields,
-                                new_dense,
-                                row.type_id,
-                                true,
-                                row.case_count,
-                                f_start,
-                                f_end
-                            );
-                            match s_err.error_code != 0u8 {
-                                true -> s_err,
-                                false -> validate_edges_step(contracts, total_len, fields, field_count, new_dense, idx + 1u64)
-                            }
-                        }
-                    }
-                },
-                _ -> validate_edges_step(contracts, total_len, fields, field_count, new_dense, idx + 1u64)
+                _ -> EdgeCheck { error_code: EXTEND_OK, error_id: 0u64 }
+            };
+            match check.error_code == EXTEND_OK {
+                true -> validate_edges_step(contracts, total_len, fields, field_count, dense_count, index + 1u64),
+                false -> check
             }
         }
     }
@@ -596,7 +548,8 @@ machine init_types_step(
     index: u64,
     first_case: u64,
     queue_length: u64,
-    ids: @mutable [u64],
+    dense_count: u64,
+    sparse_ids: @mutable [u64],
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     type_first_case: @mutable [u32],
@@ -607,12 +560,13 @@ machine init_types_step(
 ) -> u64
     requires total_len <= contracts.length
     requires total_len <= MAX_TABLE_COUNT
-    requires total_len <= ids.length
-    requires ids.length == type_empty.length
-    requires ids.length == type_cases_left.length
-    requires ids.length == type_first_case.length
-    requires ids.length == type_first_link.length
-    requires ids.length == queue.length
+    requires dense_count <= total_len
+    requires total_len - dense_count <= sparse_ids.length
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
     requires case_owner.length == case_empty.length
     requires index <= total_len
     requires first_case <= case_owner.length
@@ -624,7 +578,13 @@ machine init_types_step(
         true -> queue_length,
         false -> {
             let row: TypeContractRow = contracts[index];
-            ids[index] = row.type_id;
+            match index >= dense_count && index - dense_count < sparse_ids.length {
+                true -> {
+                    sparse_ids[index - dense_count] = row.type_id;
+                },
+                false -> {
+                }
+            };
             type_empty[index] = false;
             let is_sum: bool = row.shape_kind == SHAPE_SUM;
             let declared_cases: u32 = match is_sum {
@@ -647,7 +607,8 @@ machine init_types_step(
                 index + 1u64,
                 next_cases,
                 next_length,
-                ids,
+                dense_count,
+                sparse_ids,
                 type_empty,
                 type_cases_left,
                 type_first_case,
@@ -722,9 +683,9 @@ machine wire_fields(
     owner: u64,
     start: u64,
     total_len: u64,
-    dense: bool,
+    dense_count: u64,
     progress: PropagationState,
-    ids: @[u64],
+    sparse_ids: @[u64],
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     type_first_case: @[u32],
@@ -738,12 +699,11 @@ machine wire_fields(
 ) -> PropagationState
     requires index <= end && end <= fields.length
     requires owner < total_len
-    requires total_len <= ids.length
-    requires ids.length == type_empty.length
-    requires ids.length == type_cases_left.length
-    requires ids.length == type_first_case.length
-    requires ids.length == type_first_link.length
-    requires ids.length == queue.length
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
     requires case_owner.length == case_empty.length
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
@@ -761,7 +721,7 @@ machine wire_fields(
                 true -> (type_first_case[owner] as u64) + (field.case_index as u64),
                 false -> owner
             };
-            let child: u64 = find_type_index(ids, total_len, dense, field.child_type_id);
+            let child: u64 = find_type_index(sparse_ids, total_len, dense_count, field.child_type_id);
             let next: PropagationState = wire_dependency(
                 child,
                 total_len,
@@ -786,9 +746,9 @@ machine wire_fields(
                 owner,
                 start,
                 total_len,
-                dense,
+                dense_count,
                 next,
-                ids,
+                sparse_ids,
                 type_empty,
                 type_cases_left,
                 type_first_case,
@@ -808,11 +768,11 @@ machine wire_row(
     contracts: @[TypeContractRow],
     total_len: u64,
     fields: @[OwnedFieldEdge],
-    dense: bool,
+    dense_count: u64,
     start: u64,
     index: u64,
     progress: PropagationState,
-    ids: @[u64],
+    sparse_ids: @[u64],
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     type_first_case: @[u32],
@@ -826,12 +786,11 @@ machine wire_row(
 ) -> PropagationState
     requires total_len <= contracts.length
     requires index < total_len
-    requires total_len <= ids.length
-    requires ids.length == type_empty.length
-    requires ids.length == type_cases_left.length
-    requires ids.length == type_first_case.length
-    requires ids.length == type_first_link.length
-    requires ids.length == queue.length
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
     requires case_owner.length == case_empty.length
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
@@ -845,7 +804,7 @@ machine wire_row(
     let end: u64 = row.field_end as u64;
     match row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 {
         true -> {
-            let child: u64 = find_type_index(ids, total_len, dense, row.element_type_id);
+            let child: u64 = find_type_index(sparse_ids, total_len, dense_count, row.element_type_id);
             wire_dependency(
                 child,
                 total_len,
@@ -874,9 +833,9 @@ machine wire_row(
                         index,
                         start,
                         total_len,
-                        dense,
+                        dense_count,
                         progress,
-                        ids,
+                        sparse_ids,
                         type_empty,
                         type_cases_left,
                         type_first_case,
@@ -897,11 +856,11 @@ machine wire_types_step(
     contracts: @[TypeContractRow],
     total_len: u64,
     fields: @[OwnedFieldEdge],
-    dense: bool,
+    dense_count: u64,
     start: u64,
     index: u64,
     progress: PropagationState,
-    ids: @[u64],
+    sparse_ids: @[u64],
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     type_first_case: @[u32],
@@ -915,12 +874,11 @@ machine wire_types_step(
 ) -> PropagationState
     requires total_len <= contracts.length
     requires index <= total_len
-    requires total_len <= ids.length
-    requires ids.length == type_empty.length
-    requires ids.length == type_cases_left.length
-    requires ids.length == type_first_case.length
-    requires ids.length == type_first_link.length
-    requires ids.length == queue.length
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
     requires case_owner.length == case_empty.length
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
@@ -937,11 +895,11 @@ machine wire_types_step(
                 contracts,
                 total_len,
                 fields,
-                dense,
+                dense_count,
                 start,
                 index,
                 progress,
-                ids,
+                sparse_ids,
                 type_empty,
                 type_cases_left,
                 type_first_case,
@@ -957,11 +915,11 @@ machine wire_types_step(
                 contracts,
                 total_len,
                 fields,
-                dense,
+                dense_count,
                 start,
                 index + 1u64,
                 next,
-                ids,
+                sparse_ids,
                 type_empty,
                 type_cases_left,
                 type_first_case,
@@ -1092,9 +1050,23 @@ machine propagate_exclusions(
     }
 }
 
+machine last_type_id(
+    sparse_ids: @[u64],
+    suffix_count: u64,
+    type_count: u64
+) -> u64
+    requires suffix_count <= sparse_ids.length
+{
+    match suffix_count > 0u64 {
+        true -> sparse_ids[suffix_count - 1u64],
+        false -> type_count
+    }
+}
+
 // Incremental, transactional extension matching `Inhabitation::extend`.
 // Validates ordering, case indices, missing child types, and buffer capacities
 // before mutating state so a failed extension leaves the table untouched.
+// Keep the first type_count - dense_count sparse IDs between calls, in order.
 // Link heads, links and queue are scratch. No later call reads their old values.
 public machine extend_inhabitation(
     meta: InhabitationMeta,
@@ -1102,7 +1074,7 @@ public machine extend_inhabitation(
     total_len: u64,
     fields: @[OwnedFieldEdge],
     field_count: u64,
-    ids: @mutable [u64],
+    sparse_ids: @mutable [u64],
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     type_first_case: @mutable [u32],
@@ -1116,17 +1088,20 @@ public machine extend_inhabitation(
 ) -> InhabitationMeta
     requires total_len <= contracts.length
     requires field_count <= fields.length
-    requires ids.length == type_empty.length
-    requires ids.length == type_cases_left.length
-    requires ids.length == type_first_case.length
-    requires ids.length == type_first_link.length
-    requires ids.length == queue.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
     requires case_owner.length == case_empty.length
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
-    requires meta.type_count <= ids.length
+    requires meta.type_count <= type_empty.length
+    requires meta.dense_count <= meta.type_count
+    requires meta.type_count - meta.dense_count <= sparse_ids.length
     requires meta.case_count <= case_owner.length
-    ensures result.type_count <= ids.length
+    ensures result.type_count <= type_empty.length
+    ensures result.dense_count <= result.type_count
+    ensures result.type_count - result.dense_count <= sparse_ids.length
     ensures result.case_count <= case_owner.length
     ensures result.error_code != EXTEND_OK || result.link_count <= link_is_case.length
 {
@@ -1137,59 +1112,57 @@ public machine extend_inhabitation(
                 type_count: meta.type_count,
                 case_count: meta.case_count,
                 link_count: meta.link_count,
-                dense: meta.dense,
-                error_code: 1u8,
+                dense_count: meta.dense_count,
+                error_code: EXTEND_CHANGED_FAMILY,
                 error_id: 0u64
             },
         false ->
-            match total_len > ids.length || total_len > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT {
+            match total_len > type_empty.length || total_len > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT {
                 true ->
                     InhabitationMeta {
                         type_count: meta.type_count,
                         case_count: meta.case_count,
                         link_count: meta.link_count,
-                        dense: meta.dense,
-                        error_code: 5u8,
+                        dense_count: meta.dense_count,
+                        error_code: EXTEND_CAPACITY,
                         error_id: 0u64
                     },
                 false -> {
-                    let previous_id: u64 = match start > 0u64 {
-                        true -> ids[start - 1u64],
-                        false -> 0u64
-                    };
-                    let id_check: InhabitationMeta = check_ids_step(contracts, total_len, start, previous_id, meta.dense, meta.case_count, 0u64);
-                    match id_check.error_code != 0u8 {
+                    let previous_id: u64 = last_type_id(sparse_ids, start - meta.dense_count, start);
+                    let id_check: InhabitationMeta = check_ids_step(contracts, total_len, start, previous_id, meta.dense_count, meta.case_count, 0u64);
+                    match id_check.error_code != EXTEND_OK {
                         true ->
                             InhabitationMeta {
                                 type_count: meta.type_count,
                                 case_count: meta.case_count,
                                 link_count: meta.link_count,
-                                dense: meta.dense,
+                                dense_count: meta.dense_count,
                                 error_code: id_check.error_code,
                                 error_id: id_check.error_id
                             },
                         false -> {
-                            let new_dense: bool = id_check.dense;
-                            let capacity_available: bool = id_check.case_count <= case_owner.length && id_check.link_count <= link_is_case.length;
+                            let dense_count: u64 = id_check.dense_count;
+                            let capacity_available: bool = dense_count <= total_len && total_len - dense_count <= sparse_ids.length && id_check.case_count <= case_owner.length
+                                && id_check.link_count <= link_is_case.length;
                             match capacity_available {
                                 false ->
                                     InhabitationMeta {
                                         type_count: meta.type_count,
                                         case_count: meta.case_count,
                                         link_count: meta.link_count,
-                                        dense: meta.dense,
-                                        error_code: 5u8,
+                                        dense_count: meta.dense_count,
+                                        error_code: EXTEND_CAPACITY,
                                         error_id: 0u64
                                     },
                                 true -> {
-                                    let edge_check: InhabitationMeta = validate_edges_step(contracts, total_len, fields, field_count, new_dense, start);
-                                    match edge_check.error_code != 0u8 {
+                                    let edge_check: EdgeCheck = validate_edges_step(contracts, total_len, fields, field_count, dense_count, start);
+                                    match edge_check.error_code != EXTEND_OK {
                                         true ->
                                             InhabitationMeta {
                                                 type_count: meta.type_count,
                                                 case_count: meta.case_count,
                                                 link_count: meta.link_count,
-                                                dense: meta.dense,
+                                                dense_count: meta.dense_count,
                                                 error_code: edge_check.error_code,
                                                 error_id: edge_check.error_id
                                             },
@@ -1200,7 +1173,8 @@ public machine extend_inhabitation(
                                                 start,
                                                 meta.case_count,
                                                 0u64,
-                                                ids,
+                                                dense_count,
+                                                sparse_ids,
                                                 type_empty,
                                                 type_cases_left,
                                                 type_first_case,
@@ -1213,11 +1187,11 @@ public machine extend_inhabitation(
                                                 contracts,
                                                 total_len,
                                                 fields,
-                                                new_dense,
+                                                dense_count,
                                                 start,
                                                 start,
                                                 PropagationState { link_count: 0u64, queue_length: seeded_count },
-                                                ids,
+                                                sparse_ids,
                                                 type_empty,
                                                 type_cases_left,
                                                 type_first_case,
@@ -1247,8 +1221,8 @@ public machine extend_inhabitation(
                                                 type_count: total_len,
                                                 case_count: id_check.case_count,
                                                 link_count: wired.link_count,
-                                                dense: new_dense,
-                                                error_code: 0u8,
+                                                dense_count: dense_count,
+                                                error_code: EXTEND_OK,
                                                 error_id: 0u64
                                             }
                                         }
@@ -1264,21 +1238,17 @@ public machine extend_inhabitation(
 
 public machine query_type_status(
     meta: InhabitationMeta,
-    ids: @[u64],
+    sparse_ids: @[u64],
     type_empty: @[bool],
     type_id: u64
 ) -> u8
-    requires meta.type_count <= ids.length
-    requires ids.length == type_empty.length
+    requires meta.type_count <= type_empty.length
 {
-    let idx: u64 = find_type_index(ids, meta.type_count, meta.dense, type_id);
-    match idx < meta.type_count {
-        false -> 0u8,
-        true ->
-            match type_empty[idx] {
-                true -> 1u8,
-                false -> 0u8
-            }
+    let index: u64 = find_type_index(sparse_ids, meta.type_count, meta.dense_count, type_id);
+    transition {
+        index == meta.type_count -> STATUS_UNKNOWN,
+        type_empty[index] -> STATUS_PROVED_EMPTY,
+        _ -> STATUS_UNKNOWN
     }
 }
 
@@ -1286,19 +1256,18 @@ public machine query_type_status(
 // been excluded. A record or a sum with no cases has an empty range.
 public machine query_case_status(
     meta: InhabitationMeta,
-    ids: @[u64],
+    sparse_ids: @[u64],
     type_empty: @[bool],
     type_first_case: @[u32],
     case_empty: @[bool],
     owner_id: u64,
     case_index: u64
 ) -> u8
-    requires meta.type_count <= ids.length
-    requires ids.length == type_empty.length
-    requires ids.length == type_first_case.length
+    requires meta.type_count <= type_empty.length
+    requires type_empty.length == type_first_case.length
     requires meta.case_count <= case_empty.length
 {
-    let owner: u64 = find_type_index(ids, meta.type_count, meta.dense, owner_id);
+    let owner: u64 = find_type_index(sparse_ids, meta.type_count, meta.dense_count, owner_id);
     transition owner == meta.type_count || case_index > MAX_TABLE_COUNT {
         true -> STATUS_UNKNOWN,
         false -> {
@@ -1319,17 +1288,16 @@ public machine query_case_status(
 
 public machine excludes_result(
     meta: InhabitationMeta,
-    ids: @[u64],
+    sparse_ids: @[u64],
     type_empty: @[bool],
     result_is_record: bool,
     result_type_id: u64
 ) -> bool
-    requires meta.type_count <= ids.length
-    requires ids.length == type_empty.length
+    requires meta.type_count <= type_empty.length
 {
     match result_is_record {
         false -> false,
-        true -> query_type_status(meta, ids, type_empty, result_type_id) == 1u8
+        true -> query_type_status(meta, sparse_ids, type_empty, result_type_id) == STATUS_PROVED_EMPTY
     }
 }
 

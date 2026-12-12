@@ -358,25 +358,14 @@ impl Propagation {
 /// Prepared stage-local scratch, not a proof receipt or an inter-stage product.
 /// Only positive exclusions are cached; an unknown cyclic node can become empty
 /// when another node supplies a false requirement. Queries do no catalog scans.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Inhabitation {
-    ids: Vec<StructuralTypeId>,
-    dense: bool,
+    // Strictly increasing IDs cannot return to the dense sequence after a gap.
+    // The first types.len() - sparse_ids.len() rows have implicit IDs 1..=N.
+    sparse_ids: Vec<StructuralTypeId>,
     types: Vec<Type>,
     cases: Vec<Case>,
     propagation: Propagation,
-}
-
-impl Default for Inhabitation {
-    fn default() -> Self {
-        Self {
-            ids: Vec::new(),
-            dense: true,
-            types: Vec::new(),
-            cases: Vec::new(),
-            propagation: Propagation::default(),
-        }
-    }
 }
 
 impl Inhabitation {
@@ -390,11 +379,14 @@ impl Inhabitation {
 
     #[inline]
     fn find_index(&self, id: StructuralTypeId) -> Option<usize> {
-        if self.dense {
-            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-            return (slot < self.ids.len()).then_some(slot);
+        let dense_count = self.types.len() - self.sparse_ids.len();
+        if id.get() <= dense_count as u64 {
+            return (id.get() as usize).checked_sub(1);
         }
-        self.ids.binary_search(&id).ok()
+        self.sparse_ids
+            .binary_search(&id)
+            .ok()
+            .map(|index| dense_count + index)
     }
 
     /// Append completed contracts. The stage owner guarantees the old prefix is
@@ -402,7 +394,7 @@ impl Inhabitation {
     /// source family incrementally does not repeatedly traverse the whole arena.
     /// A failed extension leaves this cache unchanged.
     pub fn extend(&mut self, contracts: &impl TypeContracts) -> Result<(), Error> {
-        let start = self.ids.len();
+        let start = self.types.len();
         let total = contracts.len();
         if total < start {
             return Err(Error::ChangedFamily);
@@ -410,15 +402,14 @@ impl Inhabitation {
         if total == start {
             return Ok(());
         }
-        let previous_density = self.dense;
+        let previous_sparse_count = self.sparse_ids.len();
         let first_case = self.cases.len();
         let result = self.append(contracts, start, total);
         self.propagation.clear();
         if result.is_err() {
             // A completed prefix cannot depend on a later declaration. All
             // writes, including any immediate exclusions, are in the suffix.
-            self.ids.truncate(start);
-            self.dense = previous_density;
+            self.sparse_ids.truncate(previous_sparse_count);
             self.types.truncate(start);
             self.cases.truncate(first_case);
         }
@@ -431,14 +422,19 @@ impl Inhabitation {
         start: usize,
         total: usize,
     ) -> Result<(), Error> {
-        self.ids.reserve(total - start);
+        let mut previous_id = self.sparse_ids.last().map_or(start as u64, |id| id.get());
         for index in start..total {
             let id = contracts.type_id(index);
-            if self.ids.last().is_some_and(|previous| *previous >= id) {
+            if id.get() <= previous_id {
                 return Err(Error::UnorderedIdentity(id));
             }
-            self.dense &= id.get() == index as u64 + 1;
-            self.ids.push(id);
+            if id.get() != index as u64 + 1 {
+                if index == start || self.sparse_ids.is_empty() {
+                    self.sparse_ids.reserve(total - index);
+                }
+                self.sparse_ids.push(id);
+            }
+            previous_id = id.get();
         }
 
         self.types.reserve(total - start);
@@ -480,7 +476,7 @@ impl Inhabitation {
                     Some(case) if case < cases.len() => Dependent::Case(cases.start + case),
                     Some(case) => {
                         error = Some(Error::InvalidCase {
-                            owner: self.ids[index],
+                            owner: contracts.type_id(index),
                             case,
                         });
                         return;
@@ -1230,6 +1226,39 @@ mod tests {
     }
 
     #[test]
+    fn only_identities_after_the_first_gap_need_storage() {
+        let declarations = [
+            empty(1),
+            declaration(2, record(&[1])),
+            declaration(10, record(&[2])),
+            declaration(u64::MAX, record(&[10])),
+        ];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::new(&declarations[..2]))
+            .unwrap();
+        assert_eq!(query.sparse_ids.capacity(), 0);
+        query
+            .extend(&TerminalContracts::new(&declarations[..3]))
+            .unwrap();
+        let duplicate = TerminalContracts::new(declarations[..3].iter().chain([&declarations[2]]));
+        assert_eq!(
+            query.extend(&duplicate),
+            Err(Error::UnorderedIdentity(id(10)))
+        );
+        assert_eq!(query.status(id(10)), Status::ProvedEmpty);
+        query
+            .extend(&TerminalContracts::new(&declarations))
+            .unwrap();
+        assert_eq!(query.sparse_ids, [id(10), id(u64::MAX)]);
+        assert_eq!(query.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(3)), Status::Unknown);
+        assert_eq!(query.status(id(10)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(11)), Status::Unknown);
+        assert_eq!(query.status(id(u64::MAX)), Status::ProvedEmpty);
+    }
+
+    #[test]
     fn completed_batches_release_dependencies_and_reject_partial_extensions() {
         let prefix = [
             declaration(1, record(&[2])),
@@ -1250,7 +1279,7 @@ mod tests {
         assert_eq!(query.status(id(8)), Status::Unknown);
         assert_eq!(query.status(id(3)), Status::ProvedEmpty);
         assert_eq!(query.status(id(1)), Status::Unknown);
-        assert!(query.dense);
+        assert!(query.sparse_ids.is_empty());
         assert!(query.cases.is_empty());
         assert!(query.propagation.queue.is_empty());
         assert!(query.propagation.links.is_empty());
