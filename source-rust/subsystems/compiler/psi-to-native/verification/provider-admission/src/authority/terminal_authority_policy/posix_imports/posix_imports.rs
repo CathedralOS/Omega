@@ -151,13 +151,15 @@ pub(crate) fn classify_checked_calls(
         let TerminalMechanismIdentity::NormalizedForeign(raw) = leaf.mechanism else {
             continue;
         };
+        if raw.argument_contract()
+            != terminal_authority_receipts::NormalizedForeignArgumentContract::AdmittedPlan
+        {
+            continue;
+        }
         let Some(contract) = Contract::for_import(raw) else {
             continue;
         };
-        if raw.argument_contract()
-            != terminal_authority_receipts::NormalizedForeignArgumentContract::AdmittedPlan
-            || supplied.classify(leaf.mechanism).is_ok()
-        {
+        if supplied.classify(leaf.mechanism).is_ok() {
             continue;
         }
         if let Some(checked) = settlements

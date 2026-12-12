@@ -1,0 +1,8 @@
+use external_mechanisms_test.omg as emtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_external_mechanisms" };
+    _ = builder.tests.group::<|emtest|::ExternalMechanismsTests::run>();
+}

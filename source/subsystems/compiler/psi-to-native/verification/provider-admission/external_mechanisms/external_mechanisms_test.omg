@@ -1,0 +1,191 @@
+use external_mechanisms.omg as em;
+
+public trait ExternalMechanismsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_conservative_syscall_and_normalized_foreign()
+    satisfies ExternalMechanismsTests::run
+    crashes? Trap
+    reaches none
+{
+    let nf_ok: |em|::ForeignMechanismResult = |em|::normalized_foreign_terminal_mechanism(700, 1, 1, 888);
+    require_true(nf_ok.status == |em|::EM_OK);
+    require_true(nf_ok.locator_digest == 700 && nf_ok.contract_commitment == 888);
+
+    let nf_bad: |em|::ForeignMechanismResult = |em|::normalized_foreign_terminal_mechanism(700, 1, 0, 888);
+    require_true(nf_bad.status == |em|::ERR_PLAN_NOT_CANONICAL);
+
+    mutable decls: [|em|::BoundaryDecl; 8];
+    decls[0].id = 10;
+    decls[0].identity = 500;
+    decls[0].requires_count = 0;
+    decls[0].order_len = 2;
+    decls[0].parameter_order[0] = |em|::LANE_SCALAR;
+    decls[0].parameter_order[1] = |em|::LANE_STRUCTURAL;
+    decls[0].scalar_count = 1;
+    decls[0].scalars[0] = |em|::ScalarParamDesc { kind: |em|::SCALAR_INT_FIXED, signed: 0, bits: 64 };
+    decls[0].structural_count = 1;
+    decls[0].structurals[0] = |em|::StructuralParamDesc {
+        position: 0,
+        structural_type: 30,
+        multiplicity: 1,
+        access: 2,
+        has_root_quals: 0,
+        has_projected_quals: 0
+    };
+
+    mutable calls: [|em|::SyscallCallSite; 16];
+    calls[0].boundary = 10;
+    calls[0].scalar_arg_count = 1;
+    calls[0].structural_arg_count = 1;
+    calls[0].structural_accesses[0] = 2;
+
+    mutable types: [|em|::StructuralTypeDecl; 8];
+    types[0] = |em|::StructuralTypeDecl { id: 30, identity: 901 };
+
+    let res: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls,
+        1,
+        @calls,
+        1,
+        @types,
+        1
+    );
+    require_true(res.status == |em|::EM_OK);
+    require_true(res.syscall_number == 1);
+    require_true(res.contract_commitment != 0);
+
+    // Non-Linux target refused.
+    let bad_target: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+        |em|::TARGET_MACOS_ARM64,
+        1,
+        42,
+        42,
+        10,
+        @decls,
+        1,
+        @calls,
+        1,
+        @types,
+        1
+    );
+    require_true(bad_target.status == |em|::ERR_UNSUPPORTED_TARGET);
+
+    // Mismatched access in call site refused.
+    calls[0].structural_accesses[0] = 1;
+    let bad_call: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls,
+        1,
+        @calls,
+        1,
+        @types,
+        1
+    );
+    require_true(bad_call.status == |em|::ERR_CALL_CONTRACT_MISMATCH);
+
+    // Unbounded integer scalar refused.
+    calls[0].structural_accesses[0] = 2;
+    decls[0].scalars[0].kind = |em|::SCALAR_INT_UNBOUNDED;
+    let bad_scalar: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls,
+        1,
+        @calls,
+        1,
+        @types,
+        1
+    );
+    require_true(bad_scalar.status == |em|::ERR_UNBOUNDED_INT_UNSUPPORTED);
+}
+
+public machine test_posix_checked_calls_and_classification()
+    satisfies ExternalMechanismsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable pairs: [|em|::PosixCallPair; 16];
+    pairs[0] = |em|::PosixCallPair {
+        machine_id: 1,
+        block_id: 2,
+        selected_site: 100,
+        original_site: 100,
+        selected_structural_count: 0,
+        original_structural_count: 0,
+        args_admitted: 1
+    };
+
+    let chk: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 0, 1000, 1, 10, @pairs, 1);
+    require_true(chk.status == |em|::EM_OK);
+    require_true(chk.checked_contract_digest != 0);
+
+    // Unmatched original call refused.
+    let chk_unmatched: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 1, 1000, 1, 10, @pairs, 1);
+    require_true(chk_unmatched.status == |em|::ERR_POSIX_CONTRACT_REFUSED);
+
+    // classify_checked_posix_calls upgrades only AdmittedPlan unclassified leaves with a contract.
+    mutable leaves: [|em|::PosixLeaf; 8];
+    leaves[0] = |em|::PosixLeaf {
+        boundary: 10,
+        arg_contract_kind: |em|::FOREIGN_ARG_ADMITTED_PLAN,
+        has_contract: 1,
+        supplied_classified: 0,
+        locator_digest: 11,
+        impl_contract_digest: 22,
+        checked_contract_digest: 0,
+        disposition_mask: 4
+    };
+    leaves[1] = |em|::PosixLeaf {
+        boundary: 11,
+        arg_contract_kind: |em|::FOREIGN_ARG_CHECKED,
+        has_contract: 1,
+        supplied_classified: 0,
+        locator_digest: 12,
+        impl_contract_digest: 23,
+        checked_contract_digest: 99,
+        disposition_mask: 4
+    };
+    let upgraded: u64 = |em|::classify_checked_posix_calls(@mutable leaves, 2, chk.checked_contract_digest, 1);
+    require_true(upgraded == 1);
+    require_true(leaves[0].arg_contract_kind == |em|::FOREIGN_ARG_CHECKED);
+    require_true(leaves[0].checked_contract_digest == chk.checked_contract_digest);
+    require_true(leaves[1].checked_contract_digest == 99);
+}
