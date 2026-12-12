@@ -13,10 +13,50 @@ pub(super) fn placed_calls<'a>(
     if fields.len() != import_call_count {
         return Err(Error::Mismatch("fragment import field roster changed"));
     }
+    if fields.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Index import calls by `(machine, text_offset)` when there are multiple
+    // fields so matching stays O((F + C) log C) instead of O(F * C).
+    let indexed = (fields.len() > 1 && calls.len() > 8).then(|| {
+        let mut rows: Vec<(semantic_vocabulary::MachineId, u64, usize)> = calls
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, call)| {
+                call.binding.import_locator()?;
+                let text_offset = u64::try_from(call.text_offset).ok()?;
+                Some((call.machine, text_offset, idx))
+            })
+            .collect();
+        rows.sort_unstable_by_key(|&(machine, offset, _)| (machine, offset));
+        rows
+    });
     let mut placed = Vec::with_capacity(fields.len());
     for row in fields {
         let field = &row.resolution;
-        let (call, locator) = call_for_import_field(calls, field)?;
+        let (call, locator) = if let Some(index) = indexed.as_deref() {
+            let key = (field.caller, field.field_section_offset);
+            let start = index.partition_point(|&(machine, offset, _)| (machine, offset) < key);
+            let owner = target_vocabulary::CallSiteOwner::from(field.invocation_site);
+            let mut matches = index[start..]
+                .iter()
+                .take_while(|&&(machine, offset, _)| (machine, offset) == key)
+                .filter_map(|&(_, _, idx)| {
+                    let call = &calls[idx];
+                    let locator = call.binding.import_locator()?;
+                    (call.owner == owner).then_some((call, locator))
+                });
+            match (matches.next(), matches.next()) {
+                (Some(found), None) => found,
+                _ => {
+                    return Err(Error::Mismatch(
+                        "fragment import field lacks unique call custody",
+                    ));
+                }
+            }
+        } else {
+            call_for_import_field(calls, field)?
+        };
         let function = super::find_object_function(functions, field.caller)
             .ok_or(Error::Mismatch("fragment import caller is absent"))?;
         placed.push(crate::PlacedImportCall {

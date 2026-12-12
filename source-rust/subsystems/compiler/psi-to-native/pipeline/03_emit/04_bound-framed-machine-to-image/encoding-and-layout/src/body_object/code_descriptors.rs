@@ -38,6 +38,13 @@ pub fn place(
             "code descriptor addresses have no retained catalog",
         ));
     }
+    // `selected` is strictly deduplicated so generated descriptor names cannot
+    // collide with each other; check once whether any existing symbol shares the prefix.
+    let has_existing_descriptor_symbol = object
+        .layout
+        .symbols
+        .iter()
+        .any(|(_, s)| s.name.starts_with("omega_machine_descriptor_"));
     let mut data = Vec::new();
     let mut descriptors = Vec::with_capacity(selected.len());
     for descriptor in selected {
@@ -52,7 +59,9 @@ pub fn place(
             0,
         );
         let name = format!("omega_machine_descriptor_{}", descriptor.get());
-        refuse_symbol_collision(object, &name, "code descriptor symbol collision")?;
+        if has_existing_descriptor_symbol {
+            refuse_symbol_collision(object, &name, "code descriptor symbol collision")?;
+        }
         let symbol = object.layout.symbols.insert(SymbolPlan {
             name,
             section: SymbolSection::Section(SectionKind::Data),
@@ -121,14 +130,30 @@ pub fn records_for_symbols(
             });
         }
     }
+    let descriptor_key = |source: CodeDescriptorSource| match source {
+        CodeDescriptorSource::Machine(id) => id,
+    };
+    let descriptors_sorted = pool
+        .descriptors
+        .is_sorted_by_key(|descriptor| descriptor_key(descriptor.source));
     for address in &pool.addresses {
-        let table = pool
-            .descriptors
-            .iter()
-            .find(|descriptor| Some(descriptor.source) == address_source(address))
-            .ok_or(Error::Mismatch(
-                "code descriptor address names an absent cell",
-            ))?;
+        let target_source = address_source(address).ok_or(Error::Mismatch(
+            "code descriptor address names an absent cell",
+        ))?;
+        let table = if descriptors_sorted {
+            let key = descriptor_key(target_source);
+            pool.descriptors
+                .binary_search_by_key(&key, |descriptor| descriptor_key(descriptor.source))
+                .ok()
+                .map(|idx| &pool.descriptors[idx])
+        } else {
+            pool.descriptors
+                .iter()
+                .find(|descriptor| descriptor.source == target_source)
+        }
+        .ok_or(Error::Mismatch(
+            "code descriptor address names an absent cell",
+        ))?;
         let symbol = symbol_for_machine(address.machine)
             .ok_or(Error::Mismatch("code descriptor address owner is absent"))?;
         let origin = RelocationOrigin::SemanticOperation {

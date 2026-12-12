@@ -1,4 +1,5 @@
 use body_object_pools.omg as bop;
+use descriptors_and_imports.omg as di;
 
 public trait BodyObjectPoolsTests {
     machine run()
@@ -78,4 +79,122 @@ public machine test_image_addresses_residence_and_layout_metadata()
     let written: u64 = |bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
     assert_true(written == 56u64);
     assert_true(meta_buf[16u64] == 2u8 && meta_buf[32u64] == 32u8 && meta_buf[48u64] == 64u8);
+}
+
+public machine test_code_descriptors_imports_and_o1_function_lookup()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    // 1. O(1) dense probe + linear fallback for find_object_function.
+    let fns: [|di|::FunctionLocationRow; 3] = [
+        |di|::FunctionLocationRow {
+            machine_id: 1u64,
+            symbol_handle: 101u64,
+            text_offset: 0u64,
+            byte_count: 16u64
+        },
+        |di|::FunctionLocationRow {
+            machine_id: 2u64,
+            symbol_handle: 102u64,
+            text_offset: 16u64,
+            byte_count: 32u64
+        },
+        |di|::FunctionLocationRow {
+            machine_id: 5u64,
+            symbol_handle: 105u64,
+            text_offset: 48u64,
+            byte_count: 16u64
+        }
+    ];
+    let hit1: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 1u64);
+    let hit5: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 5u64);
+    let miss: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 3u64);
+    assert_true(hit1.found && hit1.symbol_handle == 101u64);
+    assert_true(hit5.found && hit5.symbol_handle == 105u64 && hit5.text_offset == 48u64);
+    assert_true(!miss.found);
+
+    // 2. Sort + dedup descriptor IDs, place descriptor pool, emit table + address relocations.
+    mutable raw_desc: [u64; 3] = [20u64, 10u64, 20u64];
+    let uniq_len: u64 = |di|::sort_and_dedup_descriptor_ids(@mutable raw_desc[..], 3u64);
+    assert_true(uniq_len == 2u64 && raw_desc[0u64] == 10u64 && raw_desc[1u64] == 20u64);
+
+    let sorted_ids: [u64; 2] = [10u64, 20u64];
+    let entry_counts: [u64; 2] = [2u64, 1u64];
+    mutable placed_descs: [|di|::PlacedDescriptorRow; 2];
+    let p_res: |di|::DescriptorPlaceResult = |di|::place_code_descriptor_pool(@sorted_ids[..], @entry_counts[..], 500u64, false, @mutable placed_descs[..]);
+    assert_true(p_res.error == |di|::BO_OK && p_res.descriptor_count == 2u64 && p_res.data_len == 24u64);
+    assert_true(placed_descs[0u64].data_offset == 0u64 && placed_descs[0u64].byte_count == 16u64 && placed_descs[0u64].symbol_handle == 500u64);
+    assert_true(placed_descs[1u64].data_offset == 16u64 && placed_descs[1u64].byte_count == 8u64 && placed_descs[1u64].symbol_handle == 501u64);
+
+    let slot_starts: [u64; 2] = [0u64, 2u64];
+    let slot_counts: [u64; 2] = [2u64, 1u64];
+    let slot_targets: [|di|::DescriptorSlotTarget; 3] = [
+        |di|::DescriptorSlotTarget { present: true, machine_id: 1u64 },
+        |di|::DescriptorSlotTarget { present: false, machine_id: 0u64 },
+        |di|::DescriptorSlotTarget { present: true, machine_id: 5u64 }
+    ];
+    let addrs: [|di|::DescriptorAddressRow; 1] = [|di|::DescriptorAddressRow { machine_id: 2u64, descriptor_id: 20u64, fields_kind: |bop|::FIELDS_AARCH64_PAGE_ADDR, offset0: 24u64, offset1: 28u64 }];
+    mutable relocs: [|bop|::AddressRelocRow; 6];
+    let r_res: |di|::DescriptorRelocResult = |di|::emit_code_descriptor_relocations(
+        @placed_descs[..],
+        @slot_starts[..],
+        @slot_counts[..],
+        @slot_targets[..],
+        @addrs[..],
+        @fns[..],
+        @mutable relocs[..]
+    );
+    // 2 table relocs (desc 10 slot 0 -> fn 1 at off 0; desc 20 slot 0 -> fn 5 at off 16) + 2 AArch64 page relocs = 4 total.
+    assert_true(r_res.error == |di|::BO_OK && r_res.reloc_count == 4u64);
+    assert_true(relocs[0u64].offset == 0u64 && relocs[0u64].symbol_handle == 101u64 && relocs[0u64].kind == |di|::RELOC_ABSOLUTE64);
+    assert_true(relocs[1u64].offset == 16u64 && relocs[1u64].symbol_handle == 105u64 && relocs[1u64].kind == |di|::RELOC_ABSOLUTE64);
+    assert_true(relocs[2u64].offset == 24u64 && relocs[2u64].symbol_handle == 501u64 && relocs[2u64].kind == |bop|::RELOC_AARCH64_PAGE21);
+    assert_true(relocs[3u64].offset == 28u64 && relocs[3u64].symbol_handle == 501u64 && relocs[3u64].kind == |bop|::RELOC_AARCH64_PAGEOFF12);
+
+    // 3. Import call matching & roster count check.
+    let calls: [|di|::ImportCallRow; 3] = [
+        |di|::ImportCallRow {
+            has_import_locator: false,
+            machine_id: 1u64,
+            owner_kind: 0u8,
+            owner_id: 1u64,
+            text_offset: 4u64,
+            locator_id: 0u64
+        },
+        |di|::ImportCallRow {
+            has_import_locator: true,
+            machine_id: 2u64,
+            owner_kind: 0u8,
+            owner_id: 7u64,
+            text_offset: 20u64,
+            locator_id: 88u64
+        },
+        |di|::ImportCallRow {
+            has_import_locator: true,
+            machine_id: 5u64,
+            owner_kind: 1u8,
+            owner_id: 9u64,
+            text_offset: 52u64,
+            locator_id: 99u64
+        }
+    ];
+    let fields: [|di|::ImportFieldRow; 2] = [
+        |di|::ImportFieldRow {
+            caller: 5u64,
+            owner_kind: 1u8,
+            owner_id: 9u64,
+            field_section_offset: 52u64
+        },
+        |di|::ImportFieldRow {
+            caller: 2u64,
+            owner_kind: 0u8,
+            owner_id: 7u64,
+            field_section_offset: 20u64
+        }
+    ];
+    mutable placed_imports: [|di|::PlacedImportOut; 2];
+    let i_res: |di|::PlacedImportsResult = |di|::place_import_calls(@fns[..], @calls[..], @fields[..], @mutable placed_imports[..]);
+    assert_true(i_res.error == |di|::BO_OK && i_res.placed_count == 2u64);
+    assert_true(placed_imports[0u64].caller_symbol == 105u64 && placed_imports[0u64].locator_id == 99u64);
+    assert_true(placed_imports[1u64].caller_symbol == 102u64 && placed_imports[1u64].locator_id == 88u64);
 }

@@ -21,6 +21,12 @@ fn find_object_function(
     functions: &[impl AsRef<ObjectFunctionLocation>],
     machine: MachineId,
 ) -> Option<&ObjectFunctionLocation> {
+    let probe = machine.get().saturating_sub(1) as usize;
+    if let Some(row) = functions.get(probe).map(AsRef::as_ref)
+        && row.machine == machine
+    {
+        return Some(row);
+    }
     functions
         .iter()
         .map(AsRef::as_ref)
