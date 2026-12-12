@@ -89,7 +89,7 @@ public machine find_field_qual_row(
                                 false ->
                                     match field_id == last {
                                         true -> last_idx,
-                                        false -> bsearch(sorted_rows, field_id, 0u64, sorted_rows.length, 64u64)
+                                        false -> bsearch(sorted_rows, field_id, 0u64, sorted_rows.length)
                                     }
                             }
                         }
@@ -102,26 +102,26 @@ public machine find_field_qual_row(
         rows: @[FieldQualRow],
         needle: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
+        requires lo <= hi
         ensures result <= rows.length
-        terminates by fuel
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true -> rows.length,
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= rows.length {
-                    true -> rows.length,
-                    false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < rows.length {
+                    false -> rows.length,
+                    true -> {
                         let cur: u64 = rows[mid].field_id;
                         match cur == needle {
                             true -> mid,
                             false ->
                                 match cur < needle {
-                                    true -> bsearch(rows, needle, mid +% 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(rows, needle, lo, mid, fuel - 1u64)
+                                    true -> bsearch(rows, needle, mid + 1u64, hi),
+                                    false -> bsearch(rows, needle, lo, mid)
                                 }
                         }
                     }
@@ -262,7 +262,7 @@ public machine contains_membership(
     mutable pending: [u64; 64];
     mutable visited: [u64; 64];
     pending[0u64] = root_type_id;
-    walk(nodes, edges, sorted_field_rows, @mutable pending[..], 1u64, @mutable visited[..], 0u64, 512u64)
+    walk(nodes, edges, sorted_field_rows, @mutable pending[..], 1u64, @mutable visited[..], 0u64, 64u64)
 
     machine find_node(
         nodes: @[TypeGraphNode],
@@ -374,74 +374,69 @@ public machine contains_membership(
         p_len: u64,
         visited: @mutable [u64],
         v_len: u64,
-        fuel: u64
+        rem_v: u64
     ) -> MembershipCheck
+        requires pending.length <= 64u64
+        requires visited.length <= 64u64
         requires p_len <= pending.length
+        requires p_len <= 64u64
         requires v_len <= visited.length
-        terminates by fuel
+        requires rem_v <= 64u64
+        terminates by 65u64 * rem_v + p_len
     {
         match p_len == 0u64 {
             true -> MembershipCheck { code: ERR_OK, found: false },
-            false ->
-                match fuel == 0u64 {
-                    true -> MembershipCheck { code: ERR_CAPACITY, found: false },
-                    false -> {
-                        let next_p: u64 = p_len - 1u64;
-                        let current: u64 = pending[next_p];
-                        match is_visited(visited, v_len, current, 0u64) {
-                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, v_len, fuel - 1u64),
-                            false ->
-                                match v_len >= visited.length {
-                                    true -> MembershipCheck { code: ERR_CAPACITY, found: false },
+            false -> {
+                let next_p: u64 = p_len - 1u64;
+                let current: u64 = pending[next_p];
+                match is_visited(visited, v_len, current, 0u64) {
+                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, v_len, rem_v),
+                    false ->
+                        match v_len >= visited.length || rem_v == 0u64 {
+                            true -> MembershipCheck { code: ERR_CAPACITY, found: false },
+                            false -> {
+                                visited[v_len] = current;
+                                let next_v: u64 = v_len + 1u64;
+                                let next_rem_v: u64 = rem_v - 1u64;
+                                let n_idx: u64 = find_node(nodes, current, 0u64);
+                                match n_idx >= nodes.length {
+                                    true -> MembershipCheck { code: ERR_INTERP_LOST_STORED_TYPE, found: false },
                                     false -> {
-                                        visited[v_len] = current;
-                                        let next_v: u64 = v_len + 1u64;
-                                        let n_idx: u64 = find_node(nodes, current, 0u64);
-                                        match n_idx >= nodes.length {
-                                            true -> MembershipCheck { code: ERR_INTERP_LOST_STORED_TYPE, found: false },
-                                            false -> {
-                                                let node: TypeGraphNode = nodes[n_idx];
-                                                match node.shape_kind == TYPE_SHAPE_FIXED_ARRAY {
-                                                    true ->
-                                                        match node.array_is_zero_len {
-                                                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, fuel - 1u64),
-                                                            false -> {
-                                                                pending[next_p] = node.elem_type_id;
-                                                                walk(nodes, edges, sorted_field_rows, pending, next_p + 1u64, visited, next_v, fuel - 1u64)
-                                                            }
-                                                        },
+                                        let node: TypeGraphNode = nodes[n_idx];
+                                        match node.shape_kind == TYPE_SHAPE_FIXED_ARRAY {
+                                            true ->
+                                                match node.array_is_zero_len {
+                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, next_rem_v),
+                                                    false -> {
+                                                        pending[next_p] = node.elem_type_id;
+                                                        walk(nodes, edges, sorted_field_rows, pending, next_p + 1u64, visited, next_v, next_rem_v)
+                                                    }
+                                                },
+                                            false ->
+                                                match node.shape_kind != TYPE_SHAPE_COMPOSITE {
+                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, next_rem_v),
                                                     false ->
-                                                        match node.shape_kind != TYPE_SHAPE_COMPOSITE {
-                                                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, fuel - 1u64),
+                                                        match node.field_start > edges.length {
+                                                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, next_rem_v),
                                                             false ->
-                                                                match node.field_start > edges.length {
-                                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, fuel - 1u64),
-                                                                    false ->
-                                                                        match node.field_count > edges.length - node.field_start {
-                                                                            true ->
-                                                                                walk(
-                                                                                    nodes,
-                                                                                    edges,
-                                                                                    sorted_field_rows,
-                                                                                    pending,
-                                                                                    next_p,
-                                                                                    visited,
-                                                                                    next_v,
-                                                                                    fuel - 1u64
-                                                                                ),
-                                                                            false -> {
-                                                                                let er: EdgeScan = scan_edges(
-                                                                                    edges,
-                                                                                    sorted_field_rows,
-                                                                                    pending,
-                                                                                    next_p,
-                                                                                    node.field_start,
-                                                                                    node.field_count,
-                                                                                    0u64
-                                                                                );
-                                                                                match er.code != ERR_OK || er.found {
-                                                                                    true -> MembershipCheck { code: er.code, found: er.found },
-                                                                                    false ->
+                                                                match node.field_count > edges.length - node.field_start {
+                                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, next_rem_v),
+                                                                    false -> {
+                                                                        let er: EdgeScan = scan_edges(
+                                                                            edges,
+                                                                            sorted_field_rows,
+                                                                            pending,
+                                                                            next_p,
+                                                                            node.field_start,
+                                                                            node.field_count,
+                                                                            0u64
+                                                                        );
+                                                                        match er.code != ERR_OK || er.found {
+                                                                            true -> MembershipCheck { code: er.code, found: er.found },
+                                                                            false ->
+                                                                                match er.next_p_len <= 64u64 && 65u64 * next_rem_v + er.next_p_len < 65u64 * rem_v + p_len {
+                                                                                    false -> MembershipCheck { code: ERR_CAPACITY, found: false },
+                                                                                    true ->
                                                                                         walk(
                                                                                             nodes,
                                                                                             edges,
@@ -450,21 +445,21 @@ public machine contains_membership(
                                                                                             er.next_p_len,
                                                                                             visited,
                                                                                             next_v,
-                                                                                            fuel - 1u64
+                                                                                            next_rem_v
                                                                                         )
                                                                                 }
-                                                                            }
                                                                         }
+                                                                    }
                                                                 }
                                                         }
                                                 }
-                                            }
                                         }
                                     }
                                 }
+                            }
                         }
-                    }
                 }
+            }
         }
     }
 }
