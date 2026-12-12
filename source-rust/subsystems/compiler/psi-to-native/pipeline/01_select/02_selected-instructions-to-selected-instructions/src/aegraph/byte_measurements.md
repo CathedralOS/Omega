@@ -48,10 +48,10 @@ manifest=samples/programs/arithmetic/dot_product/build.omg
 timeout 120 target/debug/omega build --target linux_x86_64 --build-dir target/x64-probe "$manifest" < /dev/null 2>target/x64.trace &&
 timeout 120 target/debug/omega build --target linux_arm64 --build-dir target/arm-probe "$manifest" < /dev/null 2>target/arm.trace &&
 export OMEGA_DAG_TRACES="$PWD/target/x64.trace:$PWD/target/arm.trace" &&
-timeout 600 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --ignored --nocapture < /dev/null
+timeout 600 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
 ```
 
-Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
+Without a path list the test replays the [paired dot product fixture](../../tests/fixtures/byte_oracle/positive/dot_product/selection.trace) captured in the first run. Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
 
 Set `OMEGA_DAG_ENFORCE=1` for qualification. Each architecture needs at least one million distinct captured graphs, 99% coverage, 99.7% optimal selections among solved cases and no more than 0.1% excess bytes. Both unique and visit-weighted scores must pass, for proposals and for certified regions. Invalid comparisons fail even without enforcement. Qualification also requires an independent corpus manifest check for missing builds and semantic tests. A trace alone cannot count a build that never started.
 

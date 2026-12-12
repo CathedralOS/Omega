@@ -272,9 +272,12 @@ impl Corpus {
 }
 
 #[test]
-#[ignore = "provide successful x86-64 and Arm64 compiler traces in OMEGA_DAG_TRACES"]
 fn compare_production_traces() {
-    let traces = std::env::var_os("OMEGA_DAG_TRACES").expect("missing OMEGA_DAG_TRACES");
+    let traces = std::env::var_os("OMEGA_DAG_TRACES").unwrap_or_else(|| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/byte_oracle/positive/dot_product/selection.trace")
+            .into_os_string()
+    });
     let mut x86 = Corpus::default();
     let mut arm = Corpus::default();
     for path in std::env::split_paths(&traces) {
