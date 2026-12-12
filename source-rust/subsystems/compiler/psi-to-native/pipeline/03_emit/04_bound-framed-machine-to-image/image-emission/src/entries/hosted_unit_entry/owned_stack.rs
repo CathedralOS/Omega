@@ -45,6 +45,15 @@ pub(super) fn validate(
     {
         return Err(invalid());
     }
+    let context = artifact
+        .hosted_entry
+        .as_ref()
+        .ok_or_else(invalid)?
+        .context();
+    let physical_recipes::hosted_program::HostedStackBacking::Owned(layout) = &context.backing
+    else {
+        return Err(invalid());
+    };
     let byte_count = text.len().checked_sub(offset).ok_or_else(invalid)?;
     if !super::unique_region(object, symbol, offset, byte_count, output) {
         return Err(invalid());
@@ -59,15 +68,6 @@ pub(super) fn validate(
     }
     let demand = &plan.demand;
     let original_bss = artifact.original_bss_bytes()?;
-    let context = artifact
-        .hosted_entry
-        .as_ref()
-        .ok_or_else(invalid)?
-        .context();
-    let physical_recipes::hosted_program::HostedStackBacking::Owned(layout) = &context.backing
-    else {
-        return Err(invalid());
-    };
     let partitions =
         crate::entries::hosted_entry_storage::partitions(target, layout, original_bss)?;
     // The byte verifier checks the target calling convention independently
@@ -127,6 +127,16 @@ fn validate_x86_64(
     bss: u64,
     partitions: HostedEntryPartitions,
 ) -> Result<(), Diagnostic> {
+    let is_windows = target == target::NativeTarget::windows_x64();
+    let tail: &[u8] = if target == target::NativeTarget::linux_x64() {
+        crate::hosted_loader::LINUX_X64_EXIT_ZERO
+    } else {
+        &[0x31, 0xc0, 0xc3]
+    };
+    let expected_len = 26 + usize::from(is_windows) * 4 + tail.len();
+    if bytes.len() != expected_len {
+        return Err(invalid());
+    }
     let continuation = bss
         .checked_add(partitions.saved_continuation_offset)
         .ok_or_else(invalid)?;
@@ -143,7 +153,7 @@ fn validate_x86_64(
         continuation,
     )?;
     read_pointer(bytes, address, &mut cursor, &[0x48, 0x8d, 0x25], stack_top)?;
-    if target == target::NativeTarget::windows_x64() {
+    if is_windows {
         read_exact(bytes, &mut cursor, &[0x48, 0x83, 0xec, 0x20])?;
     }
     read_pointer(bytes, address, &mut cursor, &[0xe8], entry)?;
@@ -154,27 +164,22 @@ fn validate_x86_64(
         &[0x48, 0x8b, 0x25],
         continuation,
     )?;
-    let tail = if target == target::NativeTarget::linux_x64() {
-        crate::hosted_loader::LINUX_X64_EXIT_ZERO
-    } else {
-        &[0x31, 0xc0, 0xc3]
-    };
     read_exact(bytes, &mut cursor, tail)?;
-    if cursor != bytes.len() {
-        return Err(invalid());
-    }
+    debug_assert_eq!(cursor, bytes.len());
     Ok(())
 }
 
+#[inline]
 fn read_exact(bytes: &[u8], cursor: &mut usize, expected: &[u8]) -> Result<(), Diagnostic> {
-    let end = cursor.checked_add(expected.len()).ok_or_else(invalid)?;
-    if bytes.get(*cursor..end) != Some(expected) {
+    let end = *cursor + expected.len();
+    if &bytes[*cursor..end] != expected {
         return Err(invalid());
     }
     *cursor = end;
     Ok(())
 }
 
+#[inline]
 fn read_pointer(
     bytes: &[u8],
     address: u64,
@@ -183,8 +188,13 @@ fn read_pointer(
     expected: u64,
 ) -> Result<(), Diagnostic> {
     read_exact(bytes, cursor, opcode)?;
-    let displacement = crate::codec_bytes::u32_at(bytes, *cursor).ok_or_else(invalid)? as i32;
-    *cursor = cursor.checked_add(4).ok_or_else(invalid)?;
+    let end = *cursor + 4;
+    let displacement = i32::from_le_bytes(
+        bytes[*cursor..end]
+            .try_into()
+            .expect("4-byte displacement slice"),
+    );
+    *cursor = end;
     if address
         .checked_add(*cursor as u64)
         .and_then(|v| v.checked_add_signed(i64::from(displacement)))

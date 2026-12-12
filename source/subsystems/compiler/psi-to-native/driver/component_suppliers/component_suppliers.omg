@@ -52,40 +52,43 @@ public machine binary_search_u64(
 ) -> SearchResult
     requires len <= keys.length
 {
-    bs_loop(keys, 0u64, len, target, len)
+    match len == 0u64 {
+        true -> SearchResult { found: false, pos: 0u64 },
+        false -> bs_span(keys, 0u64, len, target)
+    }
 }
 
-machine bs_loop(
+machine bs_span(
     keys: @[u64],
     lo: u64,
-    hi: u64,
-    target: u64,
-    steps: u64
+    span: u64,
+    target: u64
 ) -> SearchResult
-    requires lo <= hi
-    requires hi <= keys.length
-    terminates by steps
+    requires lo <= keys.length
+    requires span <= keys.length - lo
+    terminates by span
 {
-    match lo < hi {
-        false -> SearchResult { found: false, pos: lo },
-        true ->
-            match steps == 0u64 {
-                true -> SearchResult { found: false, pos: lo },
-                false -> {
-                    let span: u64 = hi - lo;
-                    let half: u64 = span / 2u64;
+    match span == 0u64 {
+        true -> SearchResult { found: false, pos: lo },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < keys.length - lo {
+                false -> SearchResult { found: false, pos: lo },
+                true -> {
                     let mid: u64 = lo + half;
                     let v: u64 = keys[mid];
                     match v == target {
                         true -> SearchResult { found: true, pos: mid },
                         false ->
                             match v < target {
-                                true -> bs_loop(keys, mid + 1u64, hi, target, steps - 1u64),
-                                false -> bs_loop(keys, lo, mid, target, steps - 1u64)
+                                true -> bs_span(keys, mid + 1u64, span_m1 - half, target),
+                                false -> bs_span(keys, lo, half, target)
                             }
                     }
                 }
             }
+        }
     }
 }
 
@@ -208,6 +211,16 @@ machine find_publication_by_key(
                 true -> SearchResult { found: true, pos: idx },
                 false -> find_publication_by_key(pub_requested_keys, idx + 1u64, target)
             }
+    }
+}
+
+machine lookup_publication_by_key(
+    pub_requested_keys: @[u64],
+    target: u64
+) -> SearchResult {
+    match target < pub_requested_keys.length && pub_requested_keys[target] == target {
+        true -> SearchResult { found: true, pos: target },
+        false -> find_publication_by_key(pub_requested_keys, 0u64, target)
     }
 }
 
@@ -408,7 +421,7 @@ machine verify_loop(
                                                         false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
                                                         true -> {
                                                             _ = insert_sorted_u64(open_keys, open_len, in_open.pos, pkg);
-                                                            let found_pub: SearchResult = find_publication_by_key(pub_requested_keys, 0u64, pkg);
+                                                            let found_pub: SearchResult = lookup_publication_by_key(pub_requested_keys, pkg);
                                                             match found_pub.found {
                                                                 false -> VerifySuppliersResult { code: ERR_UNKNOWN_PUBLICATION, verified_len: verified_len },
                                                                 true -> {
