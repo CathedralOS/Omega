@@ -147,26 +147,110 @@ pub(super) fn collect_binder_mentions(
                 syntax,
                 syntax.items.state_signature(*signature),
             );
+            let mut nested = Vec::new();
             for (scope, reference) in &inputs.types {
-                let mut nested = Vec::new();
+                nested.clear();
                 collect_binder_mentions(syntax, *reference, parameters, &mut nested);
                 mentions.extend(
                     nested
-                        .into_iter()
+                        .iter()
+                        .copied()
                         .filter(|index| !inputs.hides_type(*scope, &parameters[*index])),
                 );
             }
             for (scope, expression) in &inputs.expressions {
-                let mut nested = Vec::new();
+                nested.clear();
                 collect_expression_binder_mentions(syntax, *expression, parameters, &mut nested);
                 mentions.extend(
                     nested
-                        .into_iter()
+                        .iter()
+                        .copied()
                         .filter(|index| !inputs.hides_value(*scope, &parameters[*index])),
                 );
             }
         }
         TypeReferenceNode::SomeOpening(_) | TypeReferenceNode::Unit => {}
+    }
+}
+
+fn has_binder_mention(
+    syntax: &SyntaxTrees,
+    reference: TypeReferenceHandle,
+    parameters: &[String],
+) -> bool {
+    let has_name = |name: &str| parameters.iter().any(|parameter| parameter == name);
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(name) => has_name(name.as_str(syntax)),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => {
+            let length_mentions = match length {
+                FixedArrayLength::ConstParameter(name) | FixedArrayLength::ConstCall(name) => {
+                    has_name(name.as_str(syntax))
+                }
+                FixedArrayLength::Expression(reference) => {
+                    has_binder_mention(syntax, *reference, parameters)
+                }
+                FixedArrayLength::Literal(_) => false,
+            };
+            length_mentions || has_binder_mention(syntax, *element_type, parameters)
+        }
+        TypeReferenceNode::Reference {
+            referee, lifetime, ..
+        } => {
+            lifetime
+                .as_ref()
+                .is_some_and(|lifetime| has_name(lifetime.as_str(syntax)))
+                || has_binder_mention(syntax, *referee, parameters)
+        }
+        TypeReferenceNode::Slice { element_type } => {
+            has_binder_mention(syntax, *element_type, parameters)
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } => {
+            has_name(base_name.as_str(syntax))
+                || syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .iter()
+                    .any(|argument| has_binder_mention(syntax, *argument, parameters))
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            has_binder_mention(syntax, *base_type, parameters)
+                || syntax
+                    .type_references
+                    .constraints(*constraints)
+                    .iter()
+                    .any(|constraint| match constraint {
+                        TypeConstraintNode::Domain(domain) => {
+                            has_name(domain.name.as_str(syntax))
+                                || syntax_type_references(syntax)
+                                    .type_reference_handles(domain.arguments)
+                                    .iter()
+                                    .any(|argument| {
+                                        has_binder_mention(syntax, *argument, parameters)
+                                    })
+                        }
+                        TypeConstraintNode::Named(name) => has_name(name.as_str(syntax)),
+                        TypeConstraintNode::ArithmeticDomain(_) => false,
+                    })
+        }
+        TypeReferenceNode::SomeOpening(_) | TypeReferenceNode::Unit => false,
+        TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::Callable { .. } => {
+            let mut mentions = Vec::new();
+            collect_binder_mentions(syntax, reference, parameters, &mut mentions);
+            !mentions.is_empty()
+        }
     }
 }
 
@@ -208,16 +292,30 @@ impl Solver<'_, '_> {
     ) -> Result<TypeReferenceHandle, Diagnostic> {
         use syntax_trees::expression::ExpressionNode;
         use syntax_trees::identifier::Identifier;
-        match self.syntax.expressions.expression(expression).clone() {
-            ExpressionNode::TypeExpression(reference) => Ok(reference),
+        enum Action {
+            TypeExpression(TypeReferenceHandle),
+            Name(arena::HandleSpan<Identifier>),
+            Borrow(
+                syntax_trees::expression::ExpressionHandle,
+                language_core::ReferenceAccess,
+            ),
+            ArrayLiteral(arena::HandleSpan<syntax_trees::expression::ExpressionHandle>),
+            Other,
+        }
+        let action = match self.syntax.expressions.expression(expression) {
+            ExpressionNode::TypeExpression(reference) => Action::TypeExpression(*reference),
             ExpressionNode::Name {
                 members: path,
-                application: path_application,
-            } if path_application.is_none() => {
-                let parts = self
-                    .syntax
-                    .expressions
-                    .identifier_path_members(path.to_owned());
+                application: None,
+            } => Action::Name(*path),
+            ExpressionNode::Borrow(borrow) => Action::Borrow(borrow.target, borrow.access),
+            ExpressionNode::ArrayLiteral(elements) => Action::ArrayLiteral(*elements),
+            _ => Action::Other,
+        };
+        match action {
+            Action::TypeExpression(reference) => Ok(reference),
+            Action::Name(path) => {
+                let parts = self.syntax.expressions.identifier_path_members(path);
                 let Some(first) = parts.first() else {
                     return Err(self.type_structure_error("lost its element type name", span));
                 };
@@ -231,14 +329,14 @@ impl Solver<'_, '_> {
                     .type_references
                     .insert(TypeReferenceNode::Named(name)))
             }
-            ExpressionNode::Borrow(borrow) => {
-                let referee = self.type_operand_reference(borrow.target, span)?;
+            Action::Borrow(target, access) => {
+                let referee = self.type_operand_reference(target, span)?;
                 Ok(self
                     .syntax
                     .type_references
-                    .insert_reference(referee, borrow.access))
+                    .insert_reference(referee, access))
             }
-            ExpressionNode::ArrayLiteral(elements) => {
+            Action::ArrayLiteral(elements) => {
                 let [element] = self.syntax.expressions.expression_handles(elements) else {
                     return Err(
                         self.type_structure_error("requires exactly one slice element type", span)
@@ -250,7 +348,7 @@ impl Solver<'_, '_> {
                     .type_references
                     .insert(TypeReferenceNode::Slice { element_type }))
             }
-            _ => Err(self.type_structure_error(
+            Action::Other => Err(self.type_structure_error(
                 "cannot use a value as a reference or slice element type",
                 span,
             )),
@@ -338,101 +436,151 @@ impl Solver<'_, '_> {
         actual: TypeReferenceHandle,
         span: SourceSpan,
     ) -> Result<(), Diagnostic> {
-        match self.syntax.type_references.type_reference(pattern).clone() {
+        enum PatternKind {
+            Reference {
+                referee: TypeReferenceHandle,
+                access: language_core::ReferenceAccess,
+            },
+            Slice(TypeReferenceHandle),
+            Named(Option<(usize, bool)>),
+            FixedArray {
+                element_type: TypeReferenceHandle,
+            },
+            Application,
+            Other,
+        }
+        let kind = match self.syntax.type_references.type_reference(pattern) {
             TypeReferenceNode::Reference {
                 referee,
                 access,
                 lifetime,
             } => {
                 if let Some(lifetime) = lifetime {
-                    self.require_invocation_lifetime(&lifetime, span)?;
+                    self.require_invocation_lifetime(lifetime, span)?;
                 }
+                PatternKind::Reference {
+                    referee: *referee,
+                    access: *access,
+                }
+            }
+            TypeReferenceNode::Slice { element_type } => PatternKind::Slice(*element_type),
+            TypeReferenceNode::Named(name) => {
+                PatternKind::Named(self.parameter_position(name.as_str(self.syntax)))
+            }
+            TypeReferenceNode::FixedArray { element_type, .. } => PatternKind::FixedArray {
+                element_type: *element_type,
+            },
+            TypeReferenceNode::Generic { .. } => PatternKind::Application,
+            TypeReferenceNode::Constrained { constraints, .. }
+                if matches!(
+                    self.syntax.type_references.constraints(*constraints),
+                    [TypeConstraintNode::Domain(_)]
+                ) =>
+            {
+                PatternKind::Application
+            }
+            _ => PatternKind::Other,
+        };
+        match kind {
+            PatternKind::Reference { referee, access } => {
                 let TypeReferenceNode::Reference {
                     referee: actual_referee,
                     access: actual_access,
                     lifetime: None,
-                } = self.syntax.type_references.type_reference(actual).clone()
+                } = self.syntax.type_references.type_reference(actual)
                 else {
                     return Err(self.type_structure_error(
                         "requires the same reference constructor with an elided actual region",
                         span,
                     ));
                 };
+                let (actual_referee, actual_access) = (*actual_referee, *actual_access);
                 if access != actual_access {
                     return Err(self.type_structure_error("has conflicting reference access", span));
                 }
                 self.match_type_structure(referee, actual_referee, span)
             }
-            TypeReferenceNode::Slice { element_type } => {
+            PatternKind::Slice(element_type) => {
                 let TypeReferenceNode::Slice {
                     element_type: actual_element,
-                } = self.syntax.type_references.type_reference(actual).clone()
+                } = self.syntax.type_references.type_reference(actual)
                 else {
                     return Err(
                         self.type_structure_error("requires the same slice constructor", span)
                     );
                 };
+                let actual_element = *actual_element;
                 self.match_type_structure(element_type, actual_element, span)
             }
-            TypeReferenceNode::Named(name) => {
-                if let Some((position, is_type)) = self.parameter_position(name.as_str(self.syntax))
-                {
-                    if !is_type {
+            PatternKind::Named(Some((position, is_type))) => {
+                if !is_type {
+                    return Err(self.type_structure_error(
+                        "mixes type and value kinds in an element position",
+                        span,
+                    ));
+                }
+                let expected = match &self.bindings[position] {
+                    None => {
+                        self.require_lifetime_free_argument(actual, span)?;
+                        if closed_argument_identity(self.syntax, self.selection, actual, false)
+                            .is_none()
+                        {
+                            return Err(
+                                self.type_structure_error("requires a closed element type", span)
+                            );
+                        }
+                        self.bindings[position] = Some(Binding::Type(actual));
+                        return Ok(());
+                    }
+                    Some(Binding::Type(reference)) => *reference,
+                    Some(Binding::NamedType(name)) => {
+                        let name = name.clone();
+                        self.syntax
+                            .type_references
+                            .insert(TypeReferenceNode::Named(name))
+                    }
+                    Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => {
                         return Err(self.type_structure_error(
                             "mixes type and value kinds in an element position",
                             span,
                         ));
                     }
-                    let expected = match self.bindings[position].clone() {
-                        None => {
-                            self.require_lifetime_free_argument(actual, span)?;
-                            if closed_argument_identity(self.syntax, self.selection, actual, false)
-                                .is_none()
-                            {
-                                return Err(self
-                                    .type_structure_error("requires a closed element type", span));
-                            }
-                            self.bindings[position] = Some(Binding::Type(actual));
-                            return Ok(());
-                        }
-                        Some(Binding::Type(reference)) => reference,
-                        Some(Binding::NamedType(name)) => self
-                            .syntax
-                            .type_references
-                            .insert(TypeReferenceNode::Named(name)),
-                        Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => {
-                            return Err(self.type_structure_error(
-                                "mixes type and value kinds in an element position",
-                                span,
-                            ));
-                        }
-                    };
-                    return self.require_equal_type_structure(expected, actual, span);
-                }
-                self.require_equal_type_structure(pattern, actual, span)
-            }
-            TypeReferenceNode::FixedArray {
-                element_type,
-                length,
-            } => {
-                let TypeReferenceNode::FixedArray {
-                    element_type: actual_element,
-                    length: actual_length,
-                } = self.syntax.type_references.type_reference(actual).clone()
-                else {
-                    return Err(self
-                        .type_structure_error("requires the same fixed-array constructor", span));
                 };
-                let actual_length = closed_fixed_array_length(
-                self.syntax,
-                &actual_length,
-                &crate::declarations::declaration_selection::GenericApplicationSubstitution::new(
-                ),
-                self.selection,
-            )
-            .map_err(|reason| self.type_structure_error(&reason, span))?;
+                self.require_equal_type_structure(expected, actual, span)
+            }
+            PatternKind::Named(None) => self.require_equal_type_structure(pattern, actual, span),
+            PatternKind::FixedArray { element_type } => {
+                let (actual_element, actual_length) = match self
+                    .syntax
+                    .type_references
+                    .type_reference(actual)
+                {
+                    TypeReferenceNode::FixedArray {
+                        element_type: actual_element,
+                        length: actual_length,
+                    } => {
+                        let actual_length = closed_fixed_array_length(
+                            self.syntax,
+                            actual_length,
+                            &crate::declarations::declaration_selection::GenericApplicationSubstitution::new(),
+                            self.selection,
+                        )
+                        .map_err(|reason| self.type_structure_error(&reason, span))?;
+                        (*actual_element, actual_length)
+                    }
+                    _ => {
+                        return Err(self.type_structure_error(
+                            "requires the same fixed-array constructor",
+                            span,
+                        ));
+                    }
+                };
                 self.match_type_structure(element_type, actual_element, span)?;
-                if let FixedArrayLength::ConstParameter(name) = &length
+                let length = match self.syntax.type_references.type_reference(pattern) {
+                    TypeReferenceNode::FixedArray { length, .. } => length,
+                    _ => unreachable!("pattern fixed array remained valid"),
+                };
+                if let FixedArrayLength::ConstParameter(name) = length
                     && let Some((position, is_type)) =
                         self.parameter_position(name.as_str(self.syntax))
                 {
@@ -448,7 +596,7 @@ impl Solver<'_, '_> {
                         span,
                     );
                 }
-                let expected = self.closed_array_length(&length, span)?.ok_or_else(|| {
+                let expected = self.closed_array_length(length, span)?.ok_or_else(|| {
                     self.type_structure_error("requires an explicit array length", span)
                 })?;
                 if actual_length != expected {
@@ -458,16 +606,8 @@ impl Solver<'_, '_> {
                 }
                 Ok(())
             }
-            TypeReferenceNode::Generic { .. } => self.match_application(pattern, actual, span),
-            TypeReferenceNode::Constrained { constraints, .. }
-                if matches!(
-                    self.syntax.type_references.constraints(constraints),
-                    [TypeConstraintNode::Domain(_)]
-                ) =>
-            {
-                self.match_application(pattern, actual, span)
-            }
-            _ => {
+            PatternKind::Application => self.match_application(pattern, actual, span),
+            PatternKind::Other => {
                 self.require_closed_pattern(pattern, span)?;
                 self.require_equal_type_structure(pattern, actual, span)
             }
@@ -485,14 +625,7 @@ impl Solver<'_, '_> {
         pattern: TypeReferenceHandle,
         span: SourceSpan,
     ) -> Result<(), Diagnostic> {
-        let mut mentions = Vec::new();
-        collect_binder_mentions(
-            self.syntax,
-            pattern,
-            self.base_info.parameter_names,
-            &mut mentions,
-        );
-        if !mentions.is_empty() {
+        if has_binder_mention(self.syntax, pattern, self.base_info.parameter_names) {
             return Err(self.type_structure_error(
                 "cannot decide an open or unsupported element type; supply explicit arguments",
                 span,
@@ -548,15 +681,60 @@ impl Solver<'_, '_> {
         pattern: TypeReferenceHandle,
         span: SourceSpan,
     ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
-        match self.syntax.type_references.type_reference(pattern).clone() {
+        enum ConstructKind {
+            Reference {
+                referee: TypeReferenceHandle,
+                access: language_core::ReferenceAccess,
+                lifetime: Option<syntax_trees::identifier::Identifier>,
+            },
+            Slice(TypeReferenceHandle),
+            NamedParam(usize, bool),
+            FixedArray(TypeReferenceHandle),
+            Application,
+            Closed,
+        }
+        let kind = match self.syntax.type_references.type_reference(pattern) {
             TypeReferenceNode::Reference {
                 referee,
                 access,
                 lifetime,
             } => {
-                if let Some(lifetime) = &lifetime {
+                if let Some(lifetime) = lifetime {
                     self.require_invocation_lifetime(lifetime, span)?;
                 }
+                ConstructKind::Reference {
+                    referee: *referee,
+                    access: *access,
+                    lifetime: lifetime.clone(),
+                }
+            }
+            TypeReferenceNode::Slice { element_type } => ConstructKind::Slice(*element_type),
+            TypeReferenceNode::Named(name) => {
+                match self.parameter_position(name.as_str(self.syntax)) {
+                    Some((position, is_type)) => ConstructKind::NamedParam(position, is_type),
+                    None => ConstructKind::Closed,
+                }
+            }
+            TypeReferenceNode::FixedArray { element_type, .. } => {
+                ConstructKind::FixedArray(*element_type)
+            }
+            TypeReferenceNode::Generic { .. } => ConstructKind::Application,
+            TypeReferenceNode::Constrained { constraints, .. }
+                if matches!(
+                    self.syntax.type_references.constraints(*constraints),
+                    [TypeConstraintNode::Domain(_)]
+                ) =>
+            {
+                ConstructKind::Application
+            }
+            _ => ConstructKind::Closed,
+        };
+        match kind {
+            ConstructKind::Reference {
+                referee,
+                access,
+                lifetime,
+            } => {
                 let Some(referee) = self.construct_type_structure(referee, span)? else {
                     return Ok(None);
                 };
@@ -568,7 +746,7 @@ impl Solver<'_, '_> {
                     },
                 )));
             }
-            TypeReferenceNode::Slice { element_type } => {
+            ConstructKind::Slice(element_type) => {
                 let Some(element_type) = self.construct_type_structure(element_type, span)? else {
                     return Ok(None);
                 };
@@ -578,43 +756,45 @@ impl Solver<'_, '_> {
                         .insert(TypeReferenceNode::Slice { element_type }),
                 ));
             }
-            TypeReferenceNode::Named(name) => {
-                if let Some((position, is_type)) = self.parameter_position(name.as_str(self.syntax))
-                {
-                    if !is_type {
-                        return Err(self.type_structure_error(
-                            "mixes type and value kinds in an element position",
-                            span,
-                        ));
+            ConstructKind::NamedParam(position, is_type) => {
+                if !is_type {
+                    return Err(self.type_structure_error(
+                        "mixes type and value kinds in an element position",
+                        span,
+                    ));
+                }
+                return match &self.bindings[position] {
+                    None => Ok(None),
+                    Some(Binding::Type(reference)) => {
+                        let reference = *reference;
+                        self.require_lifetime_free_argument(reference, span)?;
+                        Ok(Some(reference))
                     }
-                    return match self.bindings[position].clone() {
-                        None => Ok(None),
-                        Some(Binding::Type(reference)) => {
-                            self.require_lifetime_free_argument(reference, span)?;
-                            Ok(Some(reference))
-                        }
-                        Some(Binding::NamedType(name)) => Ok(Some(
+                    Some(Binding::NamedType(name)) => {
+                        let name = name.clone();
+                        Ok(Some(
                             self.syntax
                                 .type_references
                                 .insert(TypeReferenceNode::Named(name)),
-                        )),
-                        Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => {
-                            Err(self.type_structure_error(
-                                "mixes type and value kinds in an element position",
-                                span,
-                            ))
-                        }
-                    };
-                }
+                        ))
+                    }
+                    Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => {
+                        Err(self.type_structure_error(
+                            "mixes type and value kinds in an element position",
+                            span,
+                        ))
+                    }
+                };
             }
-            TypeReferenceNode::FixedArray {
-                element_type,
-                length,
-            } => {
+            ConstructKind::FixedArray(element_type) => {
                 let Some(element_type) = self.construct_type_structure(element_type, span)? else {
                     return Ok(None);
                 };
-                let Some(length) = self.closed_array_length(&length, span)? else {
+                let length = match self.syntax.type_references.type_reference(pattern) {
+                    TypeReferenceNode::FixedArray { length, .. } => length,
+                    _ => unreachable!("pattern fixed array remained valid"),
+                };
+                let Some(length) = self.closed_array_length(length, span)? else {
                     return Ok(None);
                 };
                 return Ok(Some(self.syntax.type_references.insert(
@@ -624,18 +804,10 @@ impl Solver<'_, '_> {
                     },
                 )));
             }
-            TypeReferenceNode::Generic { .. } => {
+            ConstructKind::Application => {
                 return self.construct_application(pattern, span);
             }
-            TypeReferenceNode::Constrained { constraints, .. }
-                if matches!(
-                    self.syntax.type_references.constraints(constraints),
-                    [TypeConstraintNode::Domain(_)]
-                ) =>
-            {
-                return self.construct_application(pattern, span);
-            }
-            _ => {}
+            ConstructKind::Closed => {}
         }
         self.require_closed_pattern(pattern, span)?;
         self.require_lifetime_free_argument(pattern, span)?;
@@ -672,7 +844,7 @@ impl Solver<'_, '_> {
                     }
                     match &self.bindings[position] {
                         None => return Ok(None),
-                        Some(Binding::Integer(value)) => value.clone(),
+                        Some(Binding::Integer(value)) => value,
                         Some(_) => {
                             return Err(self.type_structure_error(
                                 "requires an integer const array length",

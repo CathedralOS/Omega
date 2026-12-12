@@ -1,0 +1,8 @@
+use type_equations_test.omg as tetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_type_equations" };
+    _ = builder.tests.group::<|tetest|::TypeEquationsTests::run>();
+}
