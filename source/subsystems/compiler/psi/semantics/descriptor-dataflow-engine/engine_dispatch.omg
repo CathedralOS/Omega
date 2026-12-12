@@ -333,3 +333,90 @@ public machine empty_interface_eligible(
         }
     }
 }
+
+/// 1:1 Omega mirror of Rust `DescriptorDataflow` flat requested-machine frame stack
+/// (`requested_frame_starts` + `requested_machines`), avoiding per-frame nested vectors.
+public data RequestedFrameStackMeta [copy] {
+    frame_depth: u64;
+    machine_count: u64;
+}
+
+public data RequestedFrameSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+    next_meta: RequestedFrameStackMeta;
+}
+
+public machine push_requested_frame(
+    frame_starts: @mutable [u64],
+    meta: RequestedFrameStackMeta
+) -> RequestedFrameStackMeta {
+    match meta.frame_depth < frame_starts.length {
+        true -> {
+            frame_starts[meta.frame_depth] = meta.machine_count;
+            RequestedFrameStackMeta {
+                frame_depth: meta.frame_depth + 1u64,
+                machine_count: meta.machine_count
+            }
+        },
+        false -> meta
+    }
+}
+
+public machine record_requested_machine(
+    requested_machines: @mutable [u64],
+    meta: RequestedFrameStackMeta,
+    machine_id: u64
+) -> RequestedFrameStackMeta {
+    match meta.frame_depth > 0u64 && meta.machine_count < requested_machines.length {
+        true -> {
+            requested_machines[meta.machine_count] = machine_id;
+            RequestedFrameStackMeta {
+                frame_depth: meta.frame_depth,
+                machine_count: meta.machine_count + 1u64
+            }
+        },
+        false -> meta
+    }
+}
+
+public machine take_top_requested_frame(
+    frame_starts: @[u64],
+    meta: RequestedFrameStackMeta
+) -> RequestedFrameSpan {
+    match meta.frame_depth > 0u64 && meta.frame_depth <= frame_starts.length {
+        true -> {
+            let start_index: u64 = frame_starts[meta.frame_depth - 1u64];
+            let clamped_start: u64 = match start_index <= meta.machine_count {
+                true -> start_index,
+                false -> meta.machine_count
+            };
+            RequestedFrameSpan {
+                start_index: clamped_start,
+                end_index: meta.machine_count,
+                next_meta: RequestedFrameStackMeta { frame_depth: meta.frame_depth, machine_count: clamped_start }
+            }
+        },
+        false -> RequestedFrameSpan { start_index: 0u64, end_index: 0u64, next_meta: meta }
+    }
+}
+
+public machine pop_requested_frame(
+    frame_starts: @[u64],
+    meta: RequestedFrameStackMeta
+) -> RequestedFrameStackMeta {
+    match meta.frame_depth > 0u64 && meta.frame_depth <= frame_starts.length {
+        true -> {
+            let start_index: u64 = frame_starts[meta.frame_depth - 1u64];
+            let next_machine_count: u64 = match start_index <= meta.machine_count {
+                true -> start_index,
+                false -> meta.machine_count
+            };
+            RequestedFrameStackMeta {
+                frame_depth: meta.frame_depth - 1u64,
+                machine_count: next_machine_count
+            }
+        },
+        false -> meta
+    }
+}

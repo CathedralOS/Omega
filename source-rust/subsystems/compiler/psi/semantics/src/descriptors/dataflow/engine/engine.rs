@@ -296,9 +296,10 @@ pub(crate) struct DescriptorDataflow<'a> {
     validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<[DescriptorPosition]>>>>>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
-    /// While sharing, one frame per state analysis in progress, holding the
-    /// summaries it has asked for so far.
-    requested: Vec<Vec<MachineId>>,
+    /// While sharing, flat frame stack holding the summaries each in-progress
+    /// state analysis has asked for so far (zero per-frame heap allocations).
+    requested_frame_starts: Vec<usize>,
+    requested_machines: Vec<MachineId>,
 }
 
 #[derive(Clone, Copy)]
@@ -482,7 +483,8 @@ impl<'a> DescriptorDataflow<'a> {
             snapshots: MachineTable::new(),
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
-            requested: Vec::new(),
+            requested_frame_starts: Vec::new(),
+            requested_machines: Vec::new(),
         }
     }
 
@@ -508,7 +510,8 @@ impl<'a> DescriptorDataflow<'a> {
             snapshots: MachineTable::new(),
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
-            requested: Vec::new(),
+            requested_frame_starts: Vec::new(),
+            requested_machines: Vec::new(),
         }
     }
 
