@@ -26,6 +26,9 @@ pub(crate) fn selected_byte_output_bytes_are_exact(
     settlement: &BoundarySettlementRecord,
     function_bytes: &[u8],
 ) -> bool {
+    if !selected_byte_output_shape_is_exact(target, settlement) {
+        return false;
+    }
     let [argument] = settlement.runtime_scalar_arguments.as_slice() else {
         return false;
     };
@@ -45,8 +48,7 @@ pub(crate) fn selected_byte_output_bytes_are_exact(
     let Some((register, offset)) = decode_selected_byte_output(target, bytes) else {
         return false;
     };
-    selected_byte_output_shape_is_exact(target, settlement)
-        && scratch_byte_offset == u64::from(offset)
+    scratch_byte_offset == u64::from(offset)
         && argument.placement.locations.as_slice()
             == [ValueLocation::Register {
                 register,

@@ -280,15 +280,15 @@ fn validate_component_entry_effects(
         let function = body.entry_function();
         let body_handle =
             arena::Handle::from_parts(function.symbol.arena_index(), function.symbol.generation());
-        if image.symbol_table.entry_symbol != body_handle
-            || !image.symbol_table.symbols.is_valid(body_handle)
-        {
+        let Some(body_symbol) = (image.symbol_table.entry_symbol == body_handle)
+            .then(|| image.symbol_table.symbols.try_get(body_handle))
+            .flatten()
+        else {
             return Err(
                 Diagnostic::error("component entry lost its exact body symbol")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed),
             );
-        }
-        let body_symbol = image.symbol_table.symbols.get(body_handle);
+        };
         if body_symbol.section != image::FinalImageSection::Text
             || body_symbol.kind != native_object::SymbolKind::Function
             || body_symbol.offset != function.text_offset
