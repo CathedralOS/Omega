@@ -34,6 +34,9 @@ public const EXCLUSIVE: u8 = 2;
 
 public const EXPR_BOOL: u64 = 1;
 public const EXPR_EXCLUSIVE: u64 = 2;
+public const EXPR_RECORD: u64 = 3;
+public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
+public const EXPR_IMPLICIT_RECORD: u64 = 5;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -172,6 +175,7 @@ public data CompilerState {
     m_nparams: [u64; 400];
     m_defined: [u64; 400];
     m_param_access: [u8; 19200];
+    m_param_record: [u8; 19200];
     m_parent: [u64; 400];
     m_count: u64;
     fx_pos: [u64; 5120];
@@ -211,6 +215,7 @@ public data CompilerState {
     has_local_struct: u64;
     pending_nested: u64;
     last_expr_kind: u64;
+    last_record: u64;
 }
 
 // --- Error & buffer primitives ---
@@ -1684,32 +1689,46 @@ public machine check_arity(
 // exclusive argument can also satisfy a reader. Accumulate the constraint
 // by machine and position so declaration order and intervening calls do
 // not matter. Zero means neither side has constrained this position.
-public machine constrain_access(
+// Record tags distinguish each declaration from non-record arguments.
+// Reserve zero for an unseen slot, even for the first record in the unit.
+public machine constrain_parameter(
     compiler: @mutable CompilerState,
     machine_index: u64,
     position: u64,
-    access: u8
+    access: u8,
+    record: u64
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS {
-        true -> record_access(compiler, machine_index, position, access),
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && record <= MAX_DATAS {
+        true -> constrain(compiler, machine_index, position, access, record),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
 
-    machine record_access(
+    machine constrain(
         compiler: @mutable CompilerState,
         machine_index: u64,
         position: u64,
-        access: u8
+        access: u8,
+        record: u64
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, record <= MAX_DATAS
     {
         let slot: u64 = machine_index * MAX_VARS + position;
+        let tag: u8 = (record + 1) as u8;
         let prior: u8 = compiler.m_param_access[slot];
-        transition prior == 0 || prior == access {
-            true -> {
-                compiler.m_param_access[slot] = access;
-            },
-            _ -> set_err(compiler, ERR_CHECKING)
+        let previous_tag: u8 = compiler.m_param_record[slot];
+        transition {
+            previous_tag != 0 && previous_tag != tag -> set_err(compiler, ERR_TYPING),
+            prior != 0 && access != 0 && prior != access -> set_err(compiler, ERR_CHECKING),
+            _ -> {
+                compiler.m_param_record[slot] = tag;
+                match access != 0 {
+                    true -> {
+                        compiler.m_param_access[slot] = access;
+                    },
+                    _ -> {
+                    }
+                };
+            }
         }
     }
 }
@@ -2105,7 +2124,7 @@ machine op_push_ok(
     st.op_sp = sp + 1;
 }
 
-machine op_top_k(
+public machine op_top_k(
     st: @CompilerState
 ) -> u64 {
     transition st.op_sp > 0 && st.op_sp <= MAX_OPS {

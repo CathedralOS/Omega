@@ -1,0 +1,14 @@
+data Cell {
+    number: u8;
+}
+machine main(
+) -> u8 {
+    mutable cell: Cell;
+    cell.number = 42;
+    read(@cell)
+}
+machine read(
+    input: @Cell
+) -> u8 {
+    input.number
+}

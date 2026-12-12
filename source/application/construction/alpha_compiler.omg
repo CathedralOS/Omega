@@ -391,14 +391,14 @@ machine emit_borrow_plain(
     requires vi < |acor|::MAX_VARS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 12
 {
-    emit_borrow_var(st, vi);
-    match exclusive {
-        true -> {
-            st.last_expr_kind = |acor|::EXPR_EXCLUSIVE;
-        },
+    let record: u64 = st.v_dtype[vi];
+    match record < |acor|::MAX_DATAS && st.v_access[vi] != |acor|::OWNED {
+        true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
         _ -> {
         }
     };
+    emit_borrow_var(st, vi);
+    set_operand(st, record, exclusive);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -815,6 +815,45 @@ machine emit_const_val(
     st.last_expr_kind = 0;
 }
 
+// Keep the record declaration only while the result is the reference
+// itself. A projection, arithmetic operation or call sets its own kind.
+machine set_operand(
+    compiler: @mutable |acor|::CompilerState,
+    record: u64,
+    exclusive: bool
+) {
+    compiler.last_record = record;
+    transition {
+        record < |acor|::MAX_DATAS && exclusive -> {
+            compiler.last_expr_kind = |acor|::EXPR_EXCLUSIVE_RECORD;
+        },
+        record < |acor|::MAX_DATAS -> {
+            compiler.last_expr_kind = |acor|::EXPR_RECORD;
+        },
+        exclusive -> {
+            compiler.last_expr_kind = |acor|::EXPR_EXCLUSIVE;
+        },
+        _ -> {
+            compiler.last_expr_kind = 0;
+        }
+    }
+}
+
+machine operand_record(
+    compiler: @|acor|::CompilerState
+) -> u64 {
+    transition compiler.last_expr_kind == |acor|::EXPR_RECORD || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE_RECORD || compiler.last_expr_kind == |acor|::EXPR_IMPLICIT_RECORD {
+        true -> compiler.last_record,
+        _ -> |acor|::MAX_DATAS
+    }
+}
+
+machine operand_exclusive(
+    compiler: @|acor|::CompilerState
+) -> bool {
+    compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE_RECORD
+}
+
 machine expr_var_access(
     st: @mutable |acor|::CompilerState,
     base: u64,
@@ -827,18 +866,17 @@ machine expr_var_access(
     let off: u64 = st.v_off[vi];
     let kind: u64 = st.v_kind[vi];
     let dtype: u64 = st.v_dtype[vi];
-    // A bare writable reference forwards its authority. Projection,
-    // indexing, casts, calls and arithmetic produce their own value kind.
-    st.last_expr_kind = 0;
-    match st.v_access[vi] == |acor|::EXCLUSIVE {
-        true -> {
-            st.last_expr_kind = |acor|::EXPR_EXCLUSIVE;
+    let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
+    set_operand(st, dtype, exclusive);
+    transition {
+        // An owned record occupies its frame slot. A reader needs the
+        // slot address, while a forwarded reference already contains it.
+        kind == 2 && st.tok_kind != |acor|::TK_DOT -> {
+            st.last_expr_kind = |acor|::EXPR_IMPLICIT_RECORD;
+            |acor|::emit_slot_addr(st, 0, off);
+            expr_have_val(st, base, fuel - 1)
         },
-        _ -> {
-        }
-    };
-    transition kind == 3 {
-        true -> expr_slice_access(st, base, off, fuel),
+        kind == 3 -> expr_slice_access(st, base, off, fuel),
         _ -> expr_non_slice_access(st, base, off, kind, dtype, fuel)
     }
 }
@@ -1070,11 +1108,31 @@ machine expr_have_val_go(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 22
 {
+    match st.last_expr_kind == |acor|::EXPR_IMPLICIT_RECORD {
+        true -> check_record_argument(st, base),
+        _ -> {
+        }
+    };
     |acor|::compile_cast_tail(st);
     let bop: u64 = |acor|::tok_to_binop(st.tok_kind);
     transition bop != 0 {
         true -> expr_push_binop(st, base, bop, fuel),
         _ -> expr_close_frame(st, base, fuel)
+    }
+}
+
+// Taking the address of an owned record is an argument conversion.
+// Recheck after each grouping parenthesis. The address must reach a
+// call directly, never a scalar operation, initializer or return.
+machine check_record_argument(
+    compiler: @mutable |acor|::CompilerState,
+    base: u64
+) {
+    let frame: u64 = |acor|::op_top_k(compiler);
+    transition compiler.op_sp > base && (frame == |acor|::OPK_CALL || frame == |acor|::OPK_LPAREN) && (compiler.tok_kind == |acor|::TK_COMMA || compiler.tok_kind == |acor|::TK_RPAREN) {
+        true -> {
+        },
+        _ -> |acor|::set_err(compiler, |acor|::ERR_TYPING)
     }
 }
 
@@ -1389,11 +1447,12 @@ machine expr_end_call(
     requires idx < |acor|::MAX_OPS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 15
 {
-    match st.last_expr_kind != |acor|::EXPR_EXCLUSIVE {
-        true -> |acor|::constrain_access(st, fn_idx, argc, |acor|::SHARED),
-        _ -> {
-        }
+    let record: u64 = operand_record(st);
+    let restriction: u8 = match operand_exclusive(st) {
+        true -> 0,
+        _ -> |acor|::SHARED
     };
+    |acor|::constrain_parameter(st, fn_idx, argc, restriction, record);
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition st.tok_kind == |acor|::TK_COMMA {
@@ -1754,10 +1813,16 @@ machine require_write(
 
 machine check_initializer(
     compiler: @mutable |acor|::CompilerState,
-    exclusive: bool
+    exclusive: bool,
+    kind: u64,
+    record: u64
 ) {
-    let allowed: bool = !exclusive || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE;
-    require_write(compiler, allowed);
+    let allowed: bool = !exclusive || operand_exclusive(compiler);
+    transition {
+        kind == 2 -> |acor|::set_err(compiler, |acor|::ERR_UNSUPPORTED),
+        record != operand_record(compiler) -> |acor|::set_err(compiler, |acor|::ERR_TYPING),
+        _ -> require_write(compiler, allowed)
+    }
 }
 
 machine compile_let(
@@ -1780,18 +1845,19 @@ machine compile_let(
     let kind: u64 = encoded / 1000000;
     let size: u64 = encoded % 1000000;
     let exclusive: bool = st.last_access == |acor|::EXCLUSIVE;
+    let record: u64 = st.last_dtype;
     let off: u64 = |acor|::add_var(st, s, l, kind, size, 0, writable);
     match st.tok_kind == |acor|::TK_EQ {
         true -> {
             |acor|::next_tok(st);
             match |acor|::tok_is5(st, 109, 97, 116, 99, 104) {
                 true -> {
-                    require_write(st, !exclusive);
+                    require_write(st, !exclusive && record == |acor|::MAX_DATAS);
                     compile_match(st, true, off);
                 },
                 _ -> {
                     compile_expr(st);
-                    check_initializer(st, exclusive);
+                    check_initializer(st, exclusive, kind, record);
                     |acor|::emit_slot_addr(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                     |acor|::expect(st, |acor|::TK_SEMI);
@@ -1800,7 +1866,7 @@ machine compile_let(
             };
         },
         _ -> {
-            require_write(st, !exclusive);
+            require_write(st, !exclusive && kind != 1);
             |acor|::expect(st, |acor|::TK_SEMI);
             |acor|::finish_binding(st);
         }
@@ -2125,7 +2191,7 @@ machine compile_var_stmt(
             |acor|::next_tok(st);
             compile_expr(st);
             let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
-            check_initializer(st, exclusive);
+            check_initializer(st, exclusive, kind, dtype);
             |acor|::emit_slot_addr(st, 1, off);
             |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
             |acor|::expect(st, |acor|::TK_SEMI);
@@ -2954,13 +3020,16 @@ machine parse_param_one(
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / 1000000;
-    match st.last_access == |acor|::EXCLUSIVE {
-        true -> {
-            let machine_index: u64 = st.cur_fn;
-            |acor|::constrain_access(st, machine_index, count, |acor|::EXCLUSIVE);
-        },
-        _ -> {
-        }
+    let machine_index: u64 = st.cur_fn;
+    let record: u64 = st.last_dtype;
+    let restriction: u8 = match st.last_access == |acor|::EXCLUSIVE {
+        true -> |acor|::EXCLUSIVE,
+        _ -> 0
+    };
+    // By-value record parameters need a copy, not a borrowed address.
+    match kind == 2 {
+        true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        _ -> |acor|::constrain_parameter(st, machine_index, count, restriction, record)
     };
     _ = |acor|::add_var(st, s, l, kind, 8, 1, 0);
     match st.tok_kind == |acor|::TK_COMMA {

@@ -1,0 +1,22 @@
+data Cell {
+    number: u8;
+}
+data Other {
+    number: u8;
+}
+machine read(
+    input: @Cell
+) -> u8 {
+    input.number
+}
+machine forward(
+    input: @Other
+) -> u8 {
+    read(input)
+}
+machine main(
+) -> u8 {
+    mutable cell: Other;
+    cell.number = 42;
+    forward(@cell)
+}
