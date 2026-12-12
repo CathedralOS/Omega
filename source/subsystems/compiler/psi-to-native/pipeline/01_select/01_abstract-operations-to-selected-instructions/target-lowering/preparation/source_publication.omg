@@ -167,7 +167,10 @@ machine backward_escape_fixpoint_loop(
         false -> escaping_mask,
         _ -> {
             let next_mask: u64 = backward_escape_step_loop(machine_count, call_edges, edge_count, escaping_mask, 0u64);
-            backward_escape_fixpoint_loop(machine_count, call_edges, edge_count, next_mask, remaining_rounds - 1u64)
+            match next_mask == escaping_mask {
+                true -> escaping_mask,
+                _ -> backward_escape_fixpoint_loop(machine_count, call_edges, edge_count, next_mask, remaining_rounds - 1u64)
+            }
         }
     }
 }
@@ -211,7 +214,10 @@ machine forward_returned_borrow_fixpoint_loop(
         false -> returned_borrow_mask,
         _ -> {
             let next_mask: u64 = forward_returned_borrow_step_loop(machine_count, call_edges, edge_count, returned_borrow_mask, 0u64);
-            forward_returned_borrow_fixpoint_loop(machine_count, call_edges, edge_count, next_mask, remaining_rounds - 1u64)
+            match next_mask == returned_borrow_mask {
+                true -> returned_borrow_mask,
+                _ -> forward_returned_borrow_fixpoint_loop(machine_count, call_edges, edge_count, next_mask, remaining_rounds - 1u64)
+            }
         }
     }
 }
@@ -233,14 +239,24 @@ public machine analyze_shared_borrow_escapes(
                         escaping_mask: 18446744073709551615u64,
                         returned_borrow_mask: 18446744073709551615u64
                     },
-                _ -> {
-                    let escaping_mask: u64 = backward_escape_fixpoint_loop(machine_count, call_edges, edge_count, direct_escape_mask, machine_count);
-                    let returned_borrow_mask: u64 = forward_returned_borrow_fixpoint_loop(machine_count, call_edges, edge_count, escaping_mask, machine_count);
-                    EscapeAnalysisResult {
-                        escaping_mask: escaping_mask,
-                        returned_borrow_mask: returned_borrow_mask
+                _ ->
+                    match direct_escape_mask == 0u64 {
+                        true -> EscapeAnalysisResult { escaping_mask: 0u64, returned_borrow_mask: 0u64 },
+                        _ -> {
+                            let escaping_mask: u64 = backward_escape_fixpoint_loop(machine_count, call_edges, edge_count, direct_escape_mask, machine_count);
+                            let returned_borrow_mask: u64 = forward_returned_borrow_fixpoint_loop(
+                                machine_count,
+                                call_edges,
+                                edge_count,
+                                escaping_mask,
+                                machine_count
+                            );
+                            EscapeAnalysisResult {
+                                escaping_mask: escaping_mask,
+                                returned_borrow_mask: returned_borrow_mask
+                            }
+                        }
                     }
-                }
             }
     }
 }
