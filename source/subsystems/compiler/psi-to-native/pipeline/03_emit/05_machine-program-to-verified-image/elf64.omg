@@ -1008,6 +1008,7 @@ public machine elf_link_add_import(
     ) -> u8
         requires idx < ELF_MAX_IMPORTS
     {
+        spec.imp_needed_idx[idx] = 0;
         spec.imp_name_off[idx] = soff;
         spec.imp_name_len[idx] = slen;
         spec.imp_ver_off[idx] = voff;
@@ -1017,7 +1018,8 @@ public machine elf_link_add_import(
     }
 }
 
-// The compact ELF writer has one version requirement shared by the imports.
+// Imports share one version string. Each distinct object owns a version
+// requirement and the corresponding symbol version index.
 public data ElfImportBindings {
     spec: ElfLinkSpec;
     decls: [u64; 32];
@@ -1062,28 +1064,25 @@ public machine bind_versioned_import(
     {
         let existing_needed: u64 = find_needed(@bindings.spec, object, 0);
         let needed_count: u64 = bindings.spec.needed_count as u64;
-        let needed_idx: u64 = match existing_needed < needed_count {
+        let needed_index: u64 = match existing_needed < needed_count {
             true -> existing_needed,
             _ -> needed_count
         };
-        let added_needed: bool = match existing_needed < needed_count {
-            true -> true,
-            _ -> elf_link_add_needed(@mutable bindings.spec, object)
-        };
         let version_ok: bool = match count == 0 {
             true -> true,
-            _ ->
-                pool_matches(
-                    @bindings.spec.pool[..],
-                    bindings.spec.imp_ver_off[0] as u64,
-                    bindings.spec.imp_ver_len[0] as u64,
-                    version,
-                    0
-                )
+            _ -> pool_matches(@bindings.spec.pool[..], bindings.spec.imp_ver_off[0] as u64, bindings.spec.imp_ver_len[0] as u64, version, 0)
         };
-        transition added_needed && version_ok && needed_idx < ELF_MAX_NEEDED && elf_link_add_import(@mutable bindings.spec, symbol, version) < 32 {
+        let object_bytes: u64 = match existing_needed < needed_count {
+            true -> 0,
+            _ -> object.length
+        };
+        let used: u64 = bindings.spec.pool_len as u64;
+        let fits: bool = object.length <= 255 && symbol.length <= 255 && version.length <= 255 && object_bytes <= 255 && used <= ELF_POOL_CAP
+            && object_bytes + symbol.length + version.length <= ELF_POOL_CAP - used;
+        transition version_ok && fits && needed_index < ELF_MAX_NEEDED && (existing_needed < needed_count || elf_link_add_needed(@mutable bindings.spec, object))
+                && elf_link_add_import(@mutable bindings.spec, symbol, version) < 32 {
             true -> {
-                bindings.spec.imp_needed_idx[count] = needed_idx as u8;
+                bindings.spec.imp_needed_idx[count] = needed_index as u8;
                 bindings.decls[count] = decl;
                 true
             },
@@ -2298,16 +2297,19 @@ public machine write_elf64_linked_metadata(
                     _ -> 0
                 };
                 let vna_other: u16 = (2 + needed_index) as u16;
-                let ok_one: bool = lay.verneed_off <= 65536 && |slab|::img_view_put_u16_le(img, b, vn, 1)
-                    && |slab|::img_view_put_u16_le(img, b, vn + 2, 1)
-                    && |slab|::img_view_put_u32_le(img, b, vn + 4, dc.needed_off[needed_index])
-                    && |slab|::img_view_put_u32_le(img, b, vn + 8, 16)
-                    && |slab|::img_view_put_u32_le(img, b, vn + 12, next_offset)
-                    && |slab|::img_view_put_u32_le(img, b, vn + 16, vh)
-                    && |slab|::img_view_put_u16_le(img, b, vn + 20, 0)
-                    && |slab|::img_view_put_u16_le(img, b, vn + 22, vna_other)
-                    && |slab|::img_view_put_u32_le(img, b, vn + 24, ver_str_off)
-                    && |slab|::img_view_put_u32_le(img, b, vn + 28, 0);
+                let ok_one: bool = lay.verneed_off <= 65536 && |slab|::img_view_put_u16_le(img, b, vn, 1) && |slab|::img_view_put_u16_le(img, b, vn + 2, 1)
+                    && |slab|::img_view_put_u32_le(img, b, vn + 4, dc.needed_off[needed_index]) && |slab|::img_view_put_u32_le(img, b, vn + 8, 16)
+                    && |slab|::img_view_put_u32_le(img, b, vn + 12, next_offset) && |slab|::img_view_put_u32_le(img, b, vn + 16, vh) && |slab|::img_view_put_u16_le(
+                    img,
+                    b,
+                    vn + 20,
+                    0
+                ) && |slab|::img_view_put_u16_le(img, b, vn + 22, vna_other) && |slab|::img_view_put_u32_le(img, b, vn + 24, ver_str_off) && |slab|::img_view_put_u32_le(
+                    img,
+                    b,
+                    vn + 28,
+                    0
+                );
                 transition ok_one {
                     true -> write_vn_entries(spec, lay, img, b, dc, vh, ver_str_off, needed_index + 1),
                     _ -> false
