@@ -1259,7 +1259,7 @@ public machine find_machine_decl_by_name(
         end: u64
     ) -> bool
         requires end <= want.length
-        terminates by end
+        terminates?
     {
         transition {
             did == 0 || did > prog.decl_count || did >= |arena|::MAX_DECLS -> false,

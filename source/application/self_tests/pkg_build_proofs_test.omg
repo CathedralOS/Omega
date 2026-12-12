@@ -46,6 +46,8 @@ use {omega_package_manager}/graph.omg;
 use {omega_package_manager}/security.omg as sec;
 use {omega_package_manager}/review.omg as rev;
 use cli/standalone.omg as cli;
+use cli/live_runner_helpers.omg as runner;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
 
@@ -2888,6 +2890,43 @@ machine publish_forward_call(
     };
     |fix|::require_true(inspected);
     |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
+
+    // Selecting the second declaration keeps its independent caller. A
+    // fabricated parent must not select the first matching leaf.
+    |fix|::require_true(|index|::scan_file(@source[..], tokens, program));
+    |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "other::identity") == 0);
+    |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "identity") == 2);
+    let selected: |ptab|::Decl = program.decls[2];
+    |fix|::require_true(|cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Artifact,
+        @source[..],
+        selected.file_id,
+        selected.name_start,
+        selected.name_len,
+        0,
+        tokens,
+        program,
+        @providers,
+        @mutable facts,
+        body,
+        state,
+        @mutable module,
+        @mutable publication
+    ));
+    let named_len: u64 = publication.bytes.len;
+    let named_ok: bool = match publication.bytes.ok && named_len <= |pw_cod|::PSI_MAX_BYTES {
+        true ->
+            match |inspect|::read(@publication.bytes.bytes[0..named_len], |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |inspect|::Inspection::Program { summary } ->
+                    match summary.entry {
+                        |prefix|::CallableEntry::Machine { id } -> id == 2 && summary.count == 2 && operations[1].callee == id,
+                        _ -> false
+                    },
+                _ -> false
+            },
+        _ -> false
+    };
+    |fix|::require_true(named_ok);
 
     |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Execution,
