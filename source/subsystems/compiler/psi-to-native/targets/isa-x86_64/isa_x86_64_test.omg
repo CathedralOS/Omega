@@ -21,6 +21,7 @@ use packed_width_changes.omg as pwc;
 use packed_planar_u8.omg as ppu;
 use packed_avx2_vector256.omg as pa256;
 use packed_register_ops.omg as pro;
+use packed_memory_ops.omg as pmo;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -1234,4 +1235,92 @@ machine test_packed_register_ops(
     assert_true(red_f32_min.ok && red_f32_min.next_len == 98u64);
     let mm128: |sfe|::AppendResult = |pro|::encode_minmax_128_reg(true, true, 1u8, 0u8, 4u8, @mutable bufs.sel_buf[..]);
     assert_true(mm128.ok && mm128.next_len == 54u64 && bufs.sel_buf[14u64] == 95u8);
+}
+
+machine test_packed_memory_ops(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // 1. Legacy AES-NI / SHA-NI crypto instruction golden bytes (`crypto.rs`) and memory wrappers.
+    let aes_enc: |sfe|::AppendResult = |pmo|::append_crypto_instruction(@mutable bufs.sel_buf[..], 0u64, |pmo|::CRYPTO_AES_ENCRYPT_ROUND, 9u8, 11u8);
+    assert_true(aes_enc.ok && aes_enc.next_len == 6u64 && bufs.sel_buf[0u64] == 102u8 && bufs.sel_buf[1u64] == 69u8 && bufs.sel_buf[2u64] == 15u8
+        && bufs.sel_buf[3u64] == 56u8 && bufs.sel_buf[4u64] == 220u8 && bufs.sel_buf[5u64] == 203u8);
+    let sha_rnds: |sfe|::AppendResult = |pmo|::append_crypto_instruction(@mutable bufs.sel_buf[..], 0u64, |pmo|::CRYPTO_SHA256_ROUNDS2, 9u8, 11u8);
+    assert_true(sha_rnds.ok && sha_rnds.next_len == 5u64 && bufs.sel_buf[0u64] == 69u8 && bufs.sel_buf[3u64] == 203u8 && bufs.sel_buf[4u64] == 203u8);
+    let aes_mem: |sfe|::AppendResult = |pmo|::encode_packed_mem_crypto_binary(|pmo|::CRYPTO_AES_DECRYPT_LAST_ROUND, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(aes_mem.ok && aes_mem.next_len == 17u64);
+    let sha_mem: |sfe|::AppendResult = |pmo|::encode_packed_mem_sha256_rounds2(7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(sha_mem.ok && sha_mem.next_len == 20u64);
+
+    // 2. Align-right bytes (`vpalignr`) + count >= 16 rejection.
+    let align_ok: |sfe|::AppendResult = |pmo|::encode_packed_mem_align_right_bytes(7u8, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(align_ok.ok && align_ok.next_len == 18u64 && bufs.sel_buf[13u64] == 7u8);
+    assert_true(!|pmo|::encode_packed_mem_align_right_bytes(16u8, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+
+    // 3. Composite memory binary ops: clmul, abs-diff, mulhrs-q15, udot, dot-add (u/s/mixed), tbl, tbl2.
+    let clmul: |sfe|::AppendResult = |pmo|::encode_packed_mem_clmul_step(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(clmul.ok && clmul.next_len == 28u64);
+    let abs_diff: |sfe|::AppendResult = |pmo|::encode_packed_mem_abs_diff_i16x8(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs_diff.ok && abs_diff.next_len == 36u64);
+    let mulhrs: |sfe|::AppendResult = |pmo|::encode_packed_mem_mul_high_round_scale_i16x8(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mulhrs.ok && mulhrs.next_len == 34u64);
+    let udot: |sfe|::AppendResult = |pmo|::encode_packed_mem_udot_u8x16(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(udot.ok && udot.next_len == 53u64);
+
+    let dot_u: |sfe|::AppendResult = |pmo|::encode_packed_mem_dot_add(|pmo|::DOT_ADD_UNSIGNED, 7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_u.ok && dot_u.next_len == 68u64);
+    let dot_s: |sfe|::AppendResult = |pmo|::encode_packed_mem_dot_add(|pmo|::DOT_ADD_SIGNED, 7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_s.ok && dot_s.next_len == 88u64);
+    let dot_m: |sfe|::AppendResult = |pmo|::encode_packed_mem_dot_add(|pmo|::DOT_ADD_MIXED_UNSIGNED_SIGNED, 7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_m.ok && dot_m.next_len == 68u64);
+
+    let tbl1: |sfe|::AppendResult = |pmo|::encode_packed_mem_tbl_u8x16(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(tbl1.ok && tbl1.next_len == 42u64);
+    let tbl2: |sfe|::AppendResult = |pmo|::encode_packed_mem_table_lookup_2_u8x16(7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(tbl2.ok && tbl2.next_len == 106u64);
+
+    // 4. Movemask, BitSelect, FMA, shuffles (fast/general/u32x4).
+    let mm8: |sfe|::AppendResult = |pmo|::encode_packed_mem_movemask(|pmo|::MOVEMASK_U8X16, 7u8, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm8.ok && mm8.next_len == 10u64);
+    let mm32: |sfe|::AppendResult = |pmo|::encode_packed_mem_movemask(|pmo|::MOVEMASK_U32X4, 7u8, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm32.ok && mm32.next_len == 10u64);
+    let bsel: |sfe|::AppendResult = |pmo|::encode_packed_mem_bit_select_f32x4(7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(bsel.ok && bsel.next_len == 28u64);
+    let fma64: |sfe|::AppendResult = |pmo|::encode_packed_mem_fma(true, 7u8, 6u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(fma64.ok && fma64.next_len == 21u64);
+
+    let shuf_fast: |sfe|::AppendResult = |pmo|::encode_packed_mem_shuffle_fast_i16x8(
+        |pmo|::FAST_SHUFFLE_HI_PAIR_DUP_LO,
+        7u8,
+        6u8,
+        2u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(shuf_fast.ok && shuf_fast.next_len == 20u64);
+    let lanes: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
+    let shuf_gen: |sfe|::AppendResult = |pmo|::encode_packed_mem_shuffle_general_i16x8(@lanes, 7u8, 6u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(shuf_gen.ok && shuf_gen.next_len == 92u64);
+    let shuf_32: |sfe|::AppendResult = |pmo|::encode_packed_mem_shuffle_u32x4(27u8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(shuf_32.ok && shuf_32.next_len == 13u64 && bufs.sel_buf[8u64] == 27u8);
+
+    // 5. Shifts (all 10 forms, rejecting count >= lane_width) & unary memory forms.
+    let sra16: |sfe|::AppendResult = |pmo|::encode_packed_mem_shift_imm(|pmo|::MEM_SHIFT_SRA_I16X8, 3u8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(sra16.ok && sra16.next_len == 13u64);
+    assert_true(!|pmo|::encode_packed_mem_shift_imm(|pmo|::MEM_SHIFT_SRA_I16X8, 16u8, 7u8, 6u8, @mutable bufs.sel_buf[..]).ok);
+    let shl64: |sfe|::AppendResult = |pmo|::encode_packed_mem_shift_imm(|pmo|::MEM_SHIFT_SHL_U64X2, 63u8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(shl64.ok && shl64.next_len == 13u64);
+    assert_true(!|pmo|::encode_packed_mem_shift_imm(|pmo|::MEM_SHIFT_SHL_U64X2, 64u8, 7u8, 6u8, @mutable bufs.sel_buf[..]).ok);
+
+    let abs16: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_ABS_I16X8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs16.ok && abs16.next_len == 13u64);
+    let negf: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_NEG_F32X4, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(negf.ok && negf.next_len == 21u64);
+    let cvtsat: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_CVT_F32X4_TO_I32X4_SAT, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(cvtsat.ok && cvtsat.next_len > 40u64);
+    let widen8: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_WIDEN_U8X8_TO_I16X8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(widen8.ok && widen8.next_len == 16u64);
+    let zext: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_LOAD_I16X4_ZEXT, 7u8, 6u8, @mutable bufs.sel_buf[..]);
+    assert_true(zext.ok && zext.next_len == 8u64);
 }
