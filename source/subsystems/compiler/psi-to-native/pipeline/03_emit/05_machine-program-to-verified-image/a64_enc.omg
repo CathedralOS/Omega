@@ -1773,9 +1773,28 @@ public machine emit_mov_imm64(
             _ -> 0u32
         }
     );
-    let shortcut: |logical|::OptionalU32 = |logical|::aarch64_materialization_shortcut(val, rd, nz, nf);
+    let shortcut: |logical|::MaterializationSeed = |logical|::aarch64_materialization_shortcut(val, rd, nz, nf);
     transition shortcut.present {
-        true -> emit_word(out, shortcut.value),
+        true -> {
+            let difference: u64 = val ^ shortcut.seed;
+            let initial: bool = emit_word(out, shortcut.word);
+            let ok0: bool = initial && match (difference & 65535u64) != 0u64 {
+                true -> emit_word(out, enc_movk(rd, hw0, 0)),
+                _ -> true
+            };
+            let ok1: bool = ok0 && match (difference & 0xFFFF0000u64) != 0u64 {
+                true -> emit_word(out, enc_movk(rd, hw1, 1)),
+                _ -> true
+            };
+            let ok2: bool = ok1 && match (difference & 0xFFFF00000000u64) != 0u64 {
+                true -> emit_word(out, enc_movk(rd, hw2, 2)),
+                _ -> true
+            };
+            ok2 && match (difference >> 48u64) != 0u64 {
+                true -> emit_word(out, enc_movk(rd, hw3, 3)),
+                _ -> true
+            }
+        },
         _ -> {
             transition nf < nz {
                 true -> emit_movn_seq(out, rd, hw0, hw1, hw2, hw3),

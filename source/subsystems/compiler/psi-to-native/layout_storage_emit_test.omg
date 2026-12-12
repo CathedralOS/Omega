@@ -259,10 +259,32 @@ machine arm64_materialization_emit(
     require_true(out.len == 16 && |lp|::read_u32_le(@out.bytes[..], 12) == 0x129DB961u32);
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234ffffu64));
     require_true(out.len == 20 && |lp|::read_u32_le(@out.bytes[..], 16) == 0x12BDB961u32);
+    out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x155555555u64));
-    require_true(out.len == 32);
+    require_true(out.len == 8);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0x3200F3E1u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x1FFFF1234u64));
+    require_true(out.len == 8);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0x129DB961u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234555555555555u64));
+    require_true(out.len == 8);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2E24681u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x5555123455559ABCu64));
+    require_true(out.len == 12);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2935781u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 8) == 0xF2C24681u32);
+    out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 31, 0x55555555u64));
-    require_true(out.len == 40);
+    require_true(out.len == 8);
+    require_true(|a64words|::emit_mov_imm64(out, 31, 0x1234555555555555u64));
+    require_true(out.len == 24);
 }
 
 machine arm64_shifted_arithmetic_emit(

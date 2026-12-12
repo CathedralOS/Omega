@@ -2110,67 +2110,169 @@ pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
 /// immediate uses SP as destination 31. Keep move-wide encodings there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aarch64Materialization {
-    Wide { inverted: bool, words: u8 },
-    Logical { field: u32, is_32_bit: bool },
-    Invert32 { immediate: u16, halfword: u8 },
+    Wide {
+        inverted: bool,
+        words: u8,
+    },
+    Logical {
+        field: u32,
+        is_32_bit: bool,
+        patches: u8,
+    },
+    Invert32 {
+        immediate: u16,
+        halfword: u8,
+        patches: u8,
+    },
 }
 
 impl Aarch64Materialization {
     pub const fn word_count(self) -> u8 {
         match self {
             Self::Wide { words, .. } => words,
-            Self::Logical { .. } | Self::Invert32 { .. } => 1,
+            Self::Logical { patches, .. } | Self::Invert32 { patches, .. } => {
+                1 + patches.count_ones() as u8
+            }
         }
     }
 }
 
-/// Preserve the original MOVZ/MOVN tie-break. W-register writes clear
-/// bits 32..63, so only zero-extended values admit the two W recipes.
-pub const fn aarch64_materialization(value: u64, register: u8) -> Aarch64Materialization {
-    let mut nonzero = 0;
-    let mut non_ones = 0;
+/// Each set bit identifies one MOVK X replacement after the first instruction.
+const fn differing_halfwords(difference: u64) -> u8 {
+    ((difference as u16 != 0) as u8)
+        | (((difference >> 16) as u16 != 0) as u8) << 1
+        | (((difference >> 32) as u16 != 0) as u8) << 2
+        | (((difference >> 48) as u16 != 0) as u8) << 3
+}
+
+const fn consider_logical_seed(
+    value: u64,
+    seed: u64,
+    best: Aarch64Materialization,
+) -> Aarch64Materialization {
+    let patches = differing_halfwords(value ^ seed);
+    if 1 + patches.count_ones() < best.word_count() as u32
+        && let Some(field) = aarch64_logical_immediate_encoding(seed)
+    {
+        return Aarch64Materialization::Logical {
+            field,
+            is_32_bit: false,
+            patches,
+        };
+    }
+    best
+}
+
+const fn consider_narrow_seed(value: u64, best: Aarch64Materialization) -> Aarch64Materialization {
+    // W writes clear the high half. Replacing either low halfword as well
+    // would cost at least as many words as starting with MOVZ X.
+    let low = value as u32 as u64;
+    let patches = differing_halfwords(value ^ low);
+    if 1 + patches.count_ones() >= best.word_count() as u32 {
+        return best;
+    }
+    if let Some(field) = aarch64_logical_immediate_encoding(low | (low << 32)) {
+        return Aarch64Materialization::Logical {
+            field,
+            is_32_bit: true,
+            patches,
+        };
+    }
+    if low >> 16 == u16::MAX as u64 {
+        return Aarch64Materialization::Invert32 {
+            immediate: !low as u16,
+            halfword: 0,
+            patches,
+        };
+    }
+    if low as u16 == u16::MAX {
+        return Aarch64Materialization::Invert32 {
+            immediate: !(low >> 16) as u16,
+            halfword: 1,
+            patches,
+        };
+    }
+    best
+}
+
+const fn possible_mask_pair(value: u64) -> bool {
+    // A four-word wide recipe has four mixed halfwords. A sub-32-bit
+    // period repeats one halfword. Otherwise two distinct retained lanes
+    // must each use one of the only two transitions in a circular run.
+    let adjacent = value ^ value.rotate_right(16);
+    let opposite = value ^ value.rotate_right(32);
+    if differing_halfwords(adjacent) != 15 || differing_halfwords(opposite) != 15 {
+        return true;
+    }
+    let transitions = (value ^ (value >> 1)) & 0x7fff_7fff_7fff_7fff;
+    let mut singles = 0;
     let mut shift = 0;
     while shift < 64 {
-        let halfword = (value >> shift) as u16;
-        nonzero += (halfword != 0) as u8;
-        non_ones += (halfword != u16::MAX) as u8;
+        singles += ((transitions >> shift) as u16).is_power_of_two() as u8;
         shift += 16;
     }
+    singles >= 2
+}
+
+/// A strict improvement retains at least two halfwords. Rotate each adjacent
+/// pair to the bottom. Periods up to 32 repeat that pair. For a 64-bit run,
+/// fill each missing span with the preceding bit. This adds no transitions to
+/// the retained circular sequence. Uniform completions already lose to wide.
+/// Opposite pairs need just two rotations. At most 16 X seeds are considered.
+const fn consider_mask_patches(
+    value: u64,
+    mut best: Aarch64Materialization,
+) -> Aarch64Materialization {
+    if best.word_count() <= 2 || (best.word_count() == 4 && !possible_mask_pair(value)) {
+        return best;
+    }
+    let mut shift = 0;
+    while shift < 64 && best.word_count() > 2 {
+        let rotated = value.rotate_right(shift);
+        let pair = rotated as u32 as u64;
+        let repeated = pair | (pair << 32);
+        best = consider_logical_seed(value, repeated.rotate_left(shift), best);
+        let triple = (((rotated << 16) as i64) >> 16) as u64;
+        best = consider_logical_seed(value, triple.rotate_left(shift), best);
+        if best.word_count() == 4 {
+            let adjacent = pair as i32 as i64 as u64;
+            best = consider_logical_seed(value, adjacent.rotate_left(shift), best);
+            if shift < 32 {
+                let first = rotated as u16;
+                let second = (rotated >> 32) as u16;
+                let low = first as i16 as i32 as u32 as u64;
+                let high = second as i16 as i32 as u32 as u64;
+                let opposite = low | (high << 32);
+                best = consider_logical_seed(value, opposite.rotate_left(shift), best);
+                if first == second {
+                    let uniform = first as u64 * 0x0001_0001_0001_0001;
+                    best = consider_logical_seed(value, uniform, best);
+                }
+            }
+        }
+        shift += 16;
+    }
+    best
+}
+
+/// Preserve MOVZ/MOVN X on ties, then prefer exact X masks and W seeds.
+pub const fn aarch64_materialization(value: u64, register: u8) -> Aarch64Materialization {
+    let nonzero = differing_halfwords(value).count_ones() as u8;
+    let non_ones = differing_halfwords(!value).count_ones() as u8;
     let inverted = non_ones < nonzero;
     let words = if inverted { non_ones } else { nonzero };
-    if words > 1 && register < 31 {
-        if let Some(field) = aarch64_logical_immediate_encoding(value) {
-            return Aarch64Materialization::Logical {
-                field,
-                is_32_bit: false,
-            };
-        }
-        if value <= u32::MAX as u64 {
-            // Repeating the 32-bit element forces N = 0 in the 64-bit encoder.
-            if let Some(field) = aarch64_logical_immediate_encoding(value | (value << 32)) {
-                return Aarch64Materialization::Logical {
-                    field,
-                    is_32_bit: true,
-                };
-            }
-            if value >> 16 == u16::MAX as u64 {
-                return Aarch64Materialization::Invert32 {
-                    immediate: !value as u16,
-                    halfword: 0,
-                };
-            }
-            if value as u16 == u16::MAX {
-                return Aarch64Materialization::Invert32 {
-                    immediate: !(value >> 16) as u16,
-                    halfword: 1,
-                };
-            }
-        }
-    }
-    Aarch64Materialization::Wide {
+    let wide = Aarch64Materialization::Wide {
         inverted,
         words: if words == 0 { 1 } else { words },
+    };
+    if register >= 31 || words <= 1 {
+        return wide;
     }
+    let full = consider_logical_seed(value, value, wide);
+    if full.word_count() == 1 {
+        return full;
+    }
+    consider_mask_patches(value, consider_narrow_seed(value, wide))
 }
 
 #[cfg(test)]
