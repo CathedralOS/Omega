@@ -1,0 +1,10 @@
+machine read(
+    input: @u8
+) -> u8 {
+    $input
+}
+machine main(
+) -> u8 {
+    let number: u8 = 42;
+    read(@mutable number)
+}

@@ -118,6 +118,15 @@ same location. Projected scalar fields and packed array elements require
 additional checks for the owner's invariants and storage width.
 [Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
 
+A shared scalar, record or fixed-array parameter can borrow a named binding
+or a supported field directly. For example, `read(cell.number)` and
+`read(@cell.number)` lend the same field. Passing `@mutable cell.number`
+to a reader still requires writable storage and reserves the field
+exclusively while the caller evaluates the remaining arguments. A sibling
+field stays available. A writable parameter still needs an explicit
+exclusive borrow or a compatible incoming reference.
+[Shared argument cases](../../../tests/fixtures/bootstrap/compiler_cases/shared_place_arguments)
+
 A domain declaration retains its carrier type, its declared name and any family
 indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
 as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified

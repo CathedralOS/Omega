@@ -1,0 +1,10 @@
+machine read(
+    input: @[u8; 3]
+) -> u8 {
+    input[1]
+}
+machine main(
+) -> u8 {
+    mutable pair: [u8; 2] = [7, 42];
+    read(pair)
+}

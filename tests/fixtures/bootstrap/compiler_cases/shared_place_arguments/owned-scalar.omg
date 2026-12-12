@@ -1,0 +1,10 @@
+machine read(
+    ref: @u8
+) -> u8 {
+    $ref
+}
+machine main(
+) -> u8 {
+    mutable number: u8 = 42;
+    read(@mutable number)
+}

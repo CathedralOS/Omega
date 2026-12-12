@@ -1,0 +1,19 @@
+data Cell {
+    number: u8;
+}
+machine read(
+    input: @u8
+) -> u8 {
+    $input
+}
+machine forward(
+    input: @Cell
+) -> u8 {
+    read(input.number)
+}
+machine main(
+) -> u8 {
+    mutable cell: Cell;
+    cell.number = 42;
+    forward(@cell)
+}

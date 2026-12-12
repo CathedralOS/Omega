@@ -1,0 +1,14 @@
+machine read(
+    input: @u8
+) -> u8 {
+    $input
+}
+machine caller(
+    value: u8
+) -> u8 {
+    read(value)
+}
+machine main(
+) -> u8 {
+    caller(42)
+}
