@@ -89,12 +89,14 @@ pub(super) fn establishment(
     {
         return None;
     }
-    let block = selected
+    let block_index = selected.blocks.instruction_block(address.instruction)?;
+    let address_position = selected
         .blocks
-        .iter()
-        .find(|block| block.instruction(address.instruction).is_some())?;
-    let address_position = block.instruction_index(address.instruction)?;
-    let store_position = block.instruction_index(store.instruction)?;
+        .instruction_index_in_block(block_index, address.instruction)?;
+    let store_position = selected
+        .blocks
+        .instruction_index_in_block(block_index, store.instruction)?;
+    let block = &selected.blocks[block_index];
     let address_instruction = &block.instructions[address_position];
     let store_instruction = &block.instructions[store_position];
     let pointer = address_instruction.operands.first()?.virtual_register;

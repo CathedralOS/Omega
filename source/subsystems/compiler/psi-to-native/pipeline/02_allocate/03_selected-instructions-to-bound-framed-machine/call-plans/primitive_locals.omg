@@ -1,0 +1,633 @@
+// Native Stage 03 internal call plan primitive-local establishment and frame
+// location validation.
+//
+// 1:1 Omega port of:
+// - frame_planning/internal_call_plans/primitive_locals/establishment.rs
+// - frame_planning/internal_call_plans/primitive_locals/frame_location.rs
+
+public const PL_OK: u8 = 0u8;
+public const PL_ERR_UNSUPPORTED_SCALAR: u8 = 1u8;
+public const PL_ERR_RESULT_CONTRACT: u8 = 2u8;
+public const PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE: u8 = 3u8;
+public const PL_ERR_LOCAL_SLOT_INVALID: u8 = 4u8;
+public const PL_ERR_ACCESS_PAIR_INVALID: u8 = 5u8;
+public const PL_ERR_INSTRUCTION_PAIR_INVALID: u8 = 6u8;
+public const PL_ERR_ARGUMENT_MISMATCH: u8 = 7u8;
+public const PL_ERR_RED_ZONE_NONZERO: u8 = 8u8;
+public const PL_ERR_FRAME_SLOT_INVALID: u8 = 9u8;
+public const PL_ERR_OFFSET_OVERFLOW: u8 = 10u8;
+
+public const SCALAR_KIND_INTEGER: u8 = 0u8;
+public const SCALAR_KIND_BOOLEAN: u8 = 1u8;
+public const SCALAR_KIND_CALLABLE: u8 = 2u8;
+public const SCALAR_KIND_F32: u8 = 3u8;
+public const SCALAR_KIND_F64: u8 = 4u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const ROLE_OTHER: u8 = 0u8;
+public const ROLE_ADDRESS_LOCAL: u8 = 1u8;
+public const ROLE_WRITE_PLACE: u8 = 2u8;
+
+public const INST_KIND_OTHER: u8 = 0u8;
+public const INST_KIND_FRAME_ADDRESS: u8 = 1u8;
+public const INST_KIND_STORE: u8 = 2u8;
+
+public const VREG_ORIGIN_OTHER: u8 = 0u8;
+public const VREG_ORIGIN_VALUE_PRODUCER: u8 = 1u8;
+public const VREG_ORIGIN_ABI_TRANSPORT: u8 = 2u8;
+
+public const U32_MAX_U64: u64 = 4294967295u64;
+
+public data StructuralPlaceRow [copy] {
+    place_id: u64;
+    is_op_result: bool;
+    producer_op: u64;
+    structural_type: u64;
+}
+
+public data StructuralTypeRow [copy] {
+    type_id: u64;
+    is_primitive_scalar: bool;
+    scalar_tag: u64;
+}
+
+public data LocalSlotRow [copy] {
+    is_structural: bool;
+    operation: u64;
+    place_id: u64;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data MemoryAccessRow [copy] {
+    is_op_origin: bool;
+    operation: u64;
+    place_id: u64;
+    byte_offset: u32;
+    byte_count: u32;
+    role: u8;
+    slot_operation: u64;
+    slot_place: u64;
+    instruction_id: u32;
+}
+
+public data BlockInstRow [copy] {
+    instruction_id: u32;
+    kind: u8;
+    slot_operation: u64;
+    slot_place: u64;
+    byte_offset: u32;
+    byte_size: u8;
+    operand_count: u8;
+    op0_vreg: u32;
+    op1_vreg: u32;
+    has_last_op: bool;
+    last_op: u64;
+    contains_source_value: bool;
+}
+
+public data VregRow [copy] {
+    vreg_id: u32;
+    scalar_tag: u64;
+    origin_kind: u8;
+    source_value: u64;
+    abi_instruction_id: u32;
+    abi_place: u64;
+    abi_byte_offset: u32;
+}
+
+public data EstablishmentSpec [copy] {
+    operation: u64;
+    place_id: u64;
+    structural_type: u64;
+    multiplicity: u8;
+    has_projected_quals: bool;
+    has_qual_establishments: bool;
+    has_claims: bool;
+    scalar_kind: u8;
+    integer_bits: u16;
+    scalar_tag: u64;
+    source_value: u64;
+}
+
+public data EstablishmentResult [copy] {
+    error: u8;
+    operation: u64;
+    size_bytes: u8;
+}
+
+public data FrameSlotRow [copy] {
+    is_structural: bool;
+    operation: u64;
+    place_id: u64;
+    size_bytes: u32;
+    alignment_bytes: u16;
+    frame_offset_bytes: u64;
+}
+
+public data FrameLocationResult [copy] {
+    error: u8;
+    byte_offset: u32;
+}
+
+data AccessPairHit [copy] {
+    count: u64;
+    first_idx: u64;
+    second_idx: u64;
+}
+
+data UniqueSlotHit [copy] {
+    count: u64;
+    idx: u64;
+}
+
+data UniqueScalarHit [copy] {
+    found_unique: bool;
+    is_primitive: bool;
+    scalar_tag: u64;
+}
+
+// Mirrors `establishment::primitive_size`. Returns 0 when unsupported.
+public machine primitive_size(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    match scalar_kind == SCALAR_KIND_INTEGER {
+        true ->
+            match integer_bits == 8u16 {
+                true -> 1u8,
+                _ ->
+                    match integer_bits == 16u16 {
+                        true -> 2u8,
+                        _ ->
+                            match integer_bits == 32u16 {
+                                true -> 4u8,
+                                _ ->
+                                    match integer_bits == 64u16 {
+                                        true -> 8u8,
+                                        _ -> 0u8
+                                    }
+                            }
+                    }
+            },
+        _ ->
+            match scalar_kind == SCALAR_KIND_BOOLEAN {
+                true -> 1u8,
+                _ ->
+                    match scalar_kind == SCALAR_KIND_CALLABLE || scalar_kind == SCALAR_KIND_F64 {
+                        true -> 8u8,
+                        _ ->
+                            match scalar_kind == SCALAR_KIND_F32 {
+                                true -> 4u8,
+                                _ -> 0u8
+                            }
+                    }
+            }
+    }
+}
+
+machine count_matching_places(
+    places: @[StructuralPlaceRow],
+    place_id: u64,
+    operation: u64,
+    structural_type: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= places.length && acc <= idx
+    terminates by places.length - idx
+{
+    transition idx < places.length {
+        true -> {
+            let p: StructuralPlaceRow = places[idx];
+            let hit: bool = p.place_id == place_id && p.is_op_result && p.producer_op == operation && p.structural_type == structural_type;
+            let next_acc: u64 = match hit {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_matching_places(places, place_id, operation, structural_type, idx + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine count_matching_types(
+    types: @[StructuralTypeRow],
+    type_id: u64,
+    scalar_tag: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= types.length && acc <= idx
+    terminates by types.length - idx
+{
+    transition idx < types.length {
+        true -> {
+            let t: StructuralTypeRow = types[idx];
+            let hit: bool = t.type_id == type_id && t.is_primitive_scalar && t.scalar_tag == scalar_tag;
+            let next_acc: u64 = match hit {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_matching_types(types, type_id, scalar_tag, idx + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine find_unique_local_slot(
+    slots: @[LocalSlotRow],
+    operation: u64,
+    place_id: u64,
+    idx: u64,
+    hit: UniqueSlotHit
+) -> UniqueSlotHit
+    requires idx <= slots.length && hit.count <= idx
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            let s: LocalSlotRow = slots[idx];
+            match s.is_structural && s.operation == operation && s.place_id == place_id {
+                true -> find_unique_local_slot(slots, operation, place_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
+                _ -> find_unique_local_slot(slots, operation, place_id, idx + 1u64, hit)
+            }
+        },
+        _ -> hit
+    }
+}
+
+machine find_exact_two_accesses(
+    accesses: @[MemoryAccessRow],
+    operation: u64,
+    idx: u64,
+    hit: AccessPairHit
+) -> AccessPairHit
+    requires idx <= accesses.length && hit.count <= idx
+    terminates by accesses.length - idx
+{
+    transition idx < accesses.length {
+        true -> {
+            let a: MemoryAccessRow = accesses[idx];
+            match a.is_op_origin && a.operation == operation {
+                true ->
+                    match hit.count == 0u64 {
+                        true -> find_exact_two_accesses(accesses, operation, idx + 1u64, AccessPairHit { count: 1u64, first_idx: idx, second_idx: 0u64 }),
+                        _ ->
+                            match hit.count == 1u64 {
+                                true ->
+                                    find_exact_two_accesses(
+                                        accesses,
+                                        operation,
+                                        idx + 1u64,
+                                        AccessPairHit { count: 2u64, first_idx: hit.first_idx, second_idx: idx }
+                                    ),
+                                _ -> AccessPairHit {
+                                        count: 3u64,
+                                        first_idx: hit.first_idx,
+                                        second_idx: hit.second_idx
+                                    }
+                            }
+                    },
+                _ -> find_exact_two_accesses(accesses, operation, idx + 1u64, hit)
+            }
+        },
+        _ -> hit
+    }
+}
+
+machine find_inst_position(
+    block_insts: @[BlockInstRow],
+    inst_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= block_insts.length
+    terminates by block_insts.length - idx
+{
+    transition idx < block_insts.length {
+        true ->
+            match block_insts[idx].instruction_id == inst_id {
+                true -> idx,
+                _ -> find_inst_position(block_insts, inst_id, idx + 1u64)
+            },
+        _ -> block_insts.length
+    }
+}
+
+machine find_vreg_index(
+    vregs: @[VregRow],
+    vreg_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= vregs.length
+    terminates by vregs.length - idx
+{
+    transition idx < vregs.length {
+        true ->
+            match vregs[idx].vreg_id == vreg_id {
+                true -> idx,
+                _ -> find_vreg_index(vregs, vreg_id, idx + 1u64)
+            },
+        _ -> vregs.length
+    }
+}
+
+// Mirrors `primitive_locals::establishment::establishment`.
+public machine validate_primitive_local_establishment(
+    spec: EstablishmentSpec,
+    places: @[StructuralPlaceRow],
+    types: @[StructuralTypeRow],
+    local_slots: @[LocalSlotRow],
+    accesses: @[MemoryAccessRow],
+    block_insts: @[BlockInstRow],
+    vregs: @[VregRow]
+) -> EstablishmentResult {
+    let size: u8 = primitive_size(spec.scalar_kind, spec.integer_bits);
+    match size == 0u8 {
+        true -> EstablishmentResult {
+                error: PL_ERR_UNSUPPORTED_SCALAR,
+                operation: 0u64,
+                size_bytes: 0u8
+            },
+        _ ->
+            match spec.multiplicity != MULT_UNRESTRICTED || spec.has_projected_quals || spec.has_qual_establishments || spec.has_claims {
+                true -> EstablishmentResult {
+                        error: PL_ERR_RESULT_CONTRACT,
+                        operation: 0u64,
+                        size_bytes: 0u8
+                    },
+                _ -> {
+                    let place_hits: u64 = count_matching_places(places, spec.place_id, spec.operation, spec.structural_type, 0u64, 0u64);
+                    let type_hits: u64 = count_matching_types(types, spec.structural_type, spec.scalar_tag, 0u64, 0u64);
+                    match place_hits != 1u64 || type_hits != 1u64 {
+                        true -> EstablishmentResult {
+                                error: PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE,
+                                operation: 0u64,
+                                size_bytes: 0u8
+                            },
+                        _ -> {
+                            let slot_hit: UniqueSlotHit = find_unique_local_slot(
+                                local_slots,
+                                spec.operation,
+                                spec.place_id,
+                                0u64,
+                                UniqueSlotHit { count: 0u64, idx: 0u64 }
+                            );
+                            transition slot_hit.count == 1u64 && slot_hit.idx < local_slots.length {
+                                true -> {
+                                    let home: LocalSlotRow = local_slots[slot_hit.idx];
+                                    let size32: u32 = size as u32;
+                                    let size16: u16 = size as u16;
+                                    match home.byte_size != size32 || home.alignment != size16 {
+                                        true -> EstablishmentResult {
+                                                error: PL_ERR_LOCAL_SLOT_INVALID,
+                                                operation: 0u64,
+                                                size_bytes: 0u8
+                                            },
+                                        _ -> {
+                                            let acc_hit: AccessPairHit = find_exact_two_accesses(
+                                                accesses,
+                                                spec.operation,
+                                                0u64,
+                                                AccessPairHit { count: 0u64, first_idx: 0u64, second_idx: 0u64 }
+                                            );
+                                            transition acc_hit.count == 2u64 && acc_hit.first_idx < accesses.length && acc_hit.second_idx < accesses.length {
+                                                true -> {
+                                                    let addr_acc: MemoryAccessRow = accesses[acc_hit.first_idx];
+                                                    let store_acc: MemoryAccessRow = accesses[acc_hit.second_idx];
+                                                    let addr_ok: bool = addr_acc.place_id == spec.place_id && addr_acc.byte_offset == 0u32 && addr_acc.byte_count == size32
+                                                        && addr_acc.role == ROLE_ADDRESS_LOCAL && addr_acc.slot_operation == spec.operation && addr_acc.slot_place == spec.place_id;
+                                                    let store_ok: bool = store_acc.place_id == spec.place_id && store_acc.byte_offset == 0u32
+                                                        && store_acc.byte_count == size32 && store_acc.role == ROLE_WRITE_PLACE;
+                                                    match !addr_ok || !store_ok {
+                                                        true -> EstablishmentResult {
+                                                                error: PL_ERR_ACCESS_PAIR_INVALID,
+                                                                operation: 0u64,
+                                                                size_bytes: 0u8
+                                                            },
+                                                        _ -> {
+                                                            let addr_pos: u64 = find_inst_position(block_insts, addr_acc.instruction_id, 0u64);
+                                                            let store_pos: u64 = find_inst_position(block_insts, store_acc.instruction_id, 0u64);
+                                                            transition addr_pos < block_insts.length && store_pos < block_insts.length && addr_pos < store_pos {
+                                                                true -> {
+                                                                    let addr_inst: BlockInstRow = block_insts[addr_pos];
+                                                                    let store_inst: BlockInstRow = block_insts[store_pos];
+                                                                    let pointer: u32 = addr_inst.op0_vreg;
+                                                                    let shape_ok: bool = addr_inst.kind == INST_KIND_FRAME_ADDRESS && addr_inst.slot_operation == spec.operation
+                                                                        && addr_inst.slot_place == spec.place_id && addr_inst.byte_offset == 0u32
+                                                                        && addr_inst.operand_count == 1u8 && store_inst.kind == INST_KIND_STORE
+                                                                        && store_inst.byte_offset == 0u32 && store_inst.byte_size == size && store_inst.operand_count == 2u8
+                                                                        && store_inst.op0_vreg == pointer && addr_inst.has_last_op && addr_inst.last_op == spec.operation
+                                                                        && store_inst.has_last_op && store_inst.last_op == spec.operation && store_inst.contains_source_value;
+                                                                    match !shape_ok {
+                                                                        true ->
+                                                                            EstablishmentResult {
+                                                                                error: PL_ERR_INSTRUCTION_PAIR_INVALID,
+                                                                                operation: 0u64,
+                                                                                size_bytes: 0u8
+                                                                            },
+                                                                        _ -> {
+                                                                            let val_idx: u64 = find_vreg_index(vregs, store_inst.op1_vreg, 0u64);
+                                                                            let ptr_idx: u64 = find_vreg_index(vregs, pointer, 0u64);
+                                                                            transition val_idx < vregs.length && ptr_idx < vregs.length {
+                                                                                true -> {
+                                                                                    let val_reg: VregRow = vregs[val_idx];
+                                                                                    let ptr_reg: VregRow = vregs[ptr_idx];
+                                                                                    let val_ok: bool = val_reg.scalar_tag == spec.scalar_tag && val_reg.origin_kind == VREG_ORIGIN_VALUE_PRODUCER
+                                                                                        && val_reg.source_value == spec.source_value;
+                                                                                    let ptr_ok: bool = ptr_reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT
+                                                                                        && ptr_reg.abi_instruction_id == addr_acc.instruction_id
+                                                                                        && ptr_reg.abi_place == spec.place_id && ptr_reg.abi_byte_offset == 0u32;
+                                                                                    match val_ok && ptr_ok {
+                                                                                        true ->
+                                                                                            EstablishmentResult {
+                                                                                                error: PL_OK,
+                                                                                                operation: spec.operation,
+                                                                                                size_bytes: size
+                                                                                            },
+                                                                                        _ ->
+                                                                                            EstablishmentResult {
+                                                                                                error: PL_ERR_INSTRUCTION_PAIR_INVALID,
+                                                                                                operation: 0u64,
+                                                                                                size_bytes: 0u8
+                                                                                            }
+                                                                                    }
+                                                                                },
+                                                                                _ ->
+                                                                                    EstablishmentResult {
+                                                                                        error: PL_ERR_INSTRUCTION_PAIR_INVALID,
+                                                                                        operation: 0u64,
+                                                                                        size_bytes: 0u8
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ ->
+                                                                    EstablishmentResult {
+                                                                        error: PL_ERR_INSTRUCTION_PAIR_INVALID,
+                                                                        operation: 0u64,
+                                                                        size_bytes: 0u8
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> EstablishmentResult {
+                                                        error: PL_ERR_ACCESS_PAIR_INVALID,
+                                                        operation: 0u64,
+                                                        size_bytes: 0u8
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> EstablishmentResult {
+                                        error: PL_ERR_LOCAL_SLOT_INVALID,
+                                        operation: 0u64,
+                                        size_bytes: 0u8
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine find_unique_frame_slot(
+    homes: @[FrameSlotRow],
+    operation: u64,
+    place_id: u64,
+    idx: u64,
+    hit: UniqueSlotHit
+) -> UniqueSlotHit
+    requires idx <= homes.length && hit.count <= idx
+    terminates by homes.length - idx
+{
+    transition idx < homes.length {
+        true -> {
+            let h: FrameSlotRow = homes[idx];
+            match h.is_structural && h.operation == operation && h.place_id == place_id {
+                true -> find_unique_frame_slot(homes, operation, place_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
+                _ -> find_unique_frame_slot(homes, operation, place_id, idx + 1u64, hit)
+            }
+        },
+        _ -> hit
+    }
+}
+
+// Mirrors `primitive_locals::frame_location::frame_location`.
+public machine validate_primitive_local_frame_location(
+    homes: @[FrameSlotRow],
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    operation: u64,
+    place_id: u64,
+    size: u8
+) -> FrameLocationResult {
+    match red_zone_resident_bytes != 0u64 {
+        true -> FrameLocationResult { error: PL_ERR_RED_ZONE_NONZERO, byte_offset: 0u32 },
+        _ ->
+            match size == 0u8 {
+                true -> FrameLocationResult { error: PL_ERR_FRAME_SLOT_INVALID, byte_offset: 0u32 },
+                _ -> {
+                    let hit: UniqueSlotHit = find_unique_frame_slot(homes, operation, place_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
+                    transition hit.count == 1u64 && hit.idx < homes.length {
+                        true -> {
+                            let home: FrameSlotRow = homes[hit.idx];
+                            let size32: u32 = size as u32;
+                            let size16: u16 = size as u16;
+                            let size64: u64 = size as u64;
+                            let aligned: bool = (home.frame_offset_bytes % size64) == 0u64;
+                            let in_bounds: bool = size64 <= frame_size_bytes && home.frame_offset_bytes <= frame_size_bytes - size64;
+                            match home.size_bytes != size32 || home.alignment_bytes != size16 || !aligned || !in_bounds {
+                                true -> FrameLocationResult { error: PL_ERR_FRAME_SLOT_INVALID, byte_offset: 0u32 },
+                                _ ->
+                                    match home.frame_offset_bytes > U32_MAX_U64 {
+                                        true -> FrameLocationResult { error: PL_ERR_OFFSET_OVERFLOW, byte_offset: 0u32 },
+                                        _ -> FrameLocationResult { error: PL_OK, byte_offset: home.frame_offset_bytes as u32 }
+                                    }
+                            }
+                        },
+                        _ -> FrameLocationResult { error: PL_ERR_FRAME_SLOT_INVALID, byte_offset: 0u32 }
+                    }
+                }
+            }
+    }
+}
+
+machine lookup_unique_primitive_scalar(
+    types: @[StructuralTypeRow],
+    target_id: u64,
+    idx: u64,
+    found_count: u64,
+    is_prim: bool,
+    tag: u64
+) -> UniqueScalarHit
+    requires idx <= types.length && found_count <= idx
+    terminates by types.length - idx
+{
+    transition idx < types.length {
+        true -> {
+            let t: StructuralTypeRow = types[idx];
+            match t.type_id == target_id {
+                true -> lookup_unique_primitive_scalar(types, target_id, idx + 1u64, found_count + 1u64, t.is_primitive_scalar, t.scalar_tag),
+                _ -> lookup_unique_primitive_scalar(types, target_id, idx + 1u64, found_count, is_prim, tag)
+            }
+        },
+        _ -> UniqueScalarHit {
+                found_unique: found_count == 1u64,
+                is_primitive: is_prim,
+                scalar_tag: tag
+            }
+    }
+}
+
+// Mirrors `primitive_locals::frame_location::argument_matches_source`.
+public machine argument_matches_primitive_source(
+    arg_root_type: u64,
+    arg_structural_type: u64,
+    arg_path_empty: bool,
+    arg_path_ends_referent: bool,
+    arg_access: u8,
+    source_type: u64,
+    source_scalar_tag: u64,
+    view_admits_target: bool,
+    types: @[StructuralTypeRow]
+) -> bool {
+    let borrow_ok: bool = arg_access == ACCESS_SHARED_BORROW || arg_access == ACCESS_MUTABLE_BORROW || arg_access == ACCESS_WRITE_ONLY_BORROW;
+    match !borrow_ok || arg_root_type != source_type {
+        true -> false,
+        _ -> {
+            let src_hit: UniqueScalarHit = lookup_unique_primitive_scalar(types, source_type, 0u64, 0u64, false, 0u64);
+            match !src_hit.found_unique || !src_hit.is_primitive || src_hit.scalar_tag != source_scalar_tag {
+                true -> false,
+                _ ->
+                    match !arg_path_empty && !arg_path_ends_referent {
+                        true -> false,
+                        _ ->
+                            match arg_structural_type == source_type {
+                                true -> true,
+                                _ ->
+                                    match !arg_path_ends_referent {
+                                        true -> false,
+                                        _ -> {
+                                            let tgt_hit: UniqueScalarHit = lookup_unique_primitive_scalar(types, arg_structural_type, 0u64, 0u64, false, 0u64);
+                                            tgt_hit.found_unique && tgt_hit.is_primitive && view_admits_target
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

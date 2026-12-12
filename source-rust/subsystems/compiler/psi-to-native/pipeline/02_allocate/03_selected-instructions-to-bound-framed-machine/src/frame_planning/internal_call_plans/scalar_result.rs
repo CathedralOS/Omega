@@ -2,10 +2,11 @@ use super::PlanningSource;
 use super::{Error, source};
 use selected_instructions::SelectedFunction;
 
-pub(super) fn result(
+pub(super) fn result<'a>(
     source: &PlanningSource<'_>,
-    selected: &SelectedFunction,
+    selected: &'a SelectedFunction,
     contract: &selected_instructions::SelectedCallContract,
+    roster: Option<&mut Option<crate::instruction_roster::SelectedInstructionRoster<'a>>>,
 ) -> Result<Option<operation_operands::values::AbstractResult>, Error> {
     let Some(callee_machine) = contract.call.target.machine() else {
         return Ok(None);
@@ -52,13 +53,21 @@ pub(super) fn result(
     {
         return Err(invalid());
     }
-    let mut instructions = selected
-        .instructions_and_terminators()
-        .filter(|instruction| instruction.id == contract.instruction);
-    let instruction = instructions.next().ok_or_else(invalid)?;
-    if instructions.next().is_some() {
-        return Err(invalid());
-    }
+    let instruction = if let Some(slot) = roster {
+        let roster = slot.get_or_insert_with(|| {
+            crate::instruction_roster::SelectedInstructionRoster::new(selected.blocks.iter())
+        });
+        roster.unique(contract.instruction).ok_or_else(invalid)?.1
+    } else {
+        let mut instructions = selected
+            .instructions_and_terminators()
+            .filter(|instruction| instruction.id == contract.instruction);
+        let instruction = instructions.next().ok_or_else(invalid)?;
+        if instructions.next().is_some() {
+            return Err(invalid());
+        }
+        instruction
+    };
     if instruction.kind
         == (selected_instructions::SelectedInstructionKind::TailCall {
             target: selected_instructions::SelectedCallTarget::Machine(callee_machine),
