@@ -4,6 +4,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
+use {interpreter_scalar_operations}/boolean_and_float_ops.omg as comparisons;
+use {interpreter_scalar_operations}/float_result_policy.omg as floats;
 
 // Wire integers occupy the low bits of the carrier. Restore the sign before
 // a widening operation observes the whole word, including conversion to IEEE.
@@ -2503,17 +2505,9 @@ public machine eval_simple_op(
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
-        let is_f64: bool = ((imm >> 8) & 1) != 0;
-        let cmp_op: u64 = imm & 15;
-        let fa: u64 = match is_f64 {
-            true -> a,
-            _ -> |pw_cod|::ieee_f32_to_f64(a)
-        };
-        let fb: u64 = match is_f64 {
-            true -> b,
-            _ -> |pw_cod|::ieee_f32_to_f64(b)
-        };
-        do_set(st, f, dst, |pw_cod|::ieee_f64_cmp(fa, fb, cmp_op))
+        let binary32: bool = ((imm >> 8) & 1) == 0;
+        let matches: bool = |comparisons|::eval_ieee_float_compare(binary32, imm & 15, a, b);
+        do_set(st, f, dst, match matches { true -> 1, _ -> 0 })
     }
     machine do_fpol(
         st: @mutable |pw_cod|::PsiExecState,
@@ -2569,26 +2563,12 @@ public machine eval_simple_op(
                 true -> |pw_cod|::ieee_f64_to_f32(r64),
                 _ -> r64
             };
-            let is_fin_res: bool = match is_f32 {
-                true -> |pw_cod|::f32_is_finite(res),
-                _ -> |pw_cod|::f64_is_finite(res)
-            };
-            let is_inf_res: bool = match is_f32 {
-                true -> |pw_cod|::f32_is_inf(res),
-                _ -> |pw_cod|::f64_is_inf(res)
-            };
-            let both_fin: bool = |pw_cod|::f64_is_finite(fa) && |pw_cod|::f64_is_finite(fb) && !(sub == 3 && |pw_cod|::f64_is_zero(fb));
-            let clamped: u64 = match pol == |psi|::ARITH_SAT && is_inf_res && both_fin {
-                true ->
-                    match is_f32 {
-                        true -> (res & 2147483648u64) | |pw_cod|::F32_MAX,
-                        _ -> (res & 9223372036854775808u64) | |pw_cod|::F64_MAX
-                    },
-                _ -> res
-            };
-            transition pol == |psi|::ARITH_TRAP && !is_fin_res {
-                true -> false, // Trap fault!
-                _ -> do_set(st, f, dst, clamped)
+            let eligible: bool = |pw_cod|::f64_is_finite(fa) && |pw_cod|::f64_is_finite(fb) && !(sub == 3 && |pw_cod|::f64_is_zero(fb));
+            let raw: |floats|::FloatValue = |floats|::arithmetic_result(is_f32, res, false);
+            let outcome: |floats|::FloatPolicyOutcome = |floats|::apply_float_result_policy(is_f32, pol, eligible, raw);
+            transition outcome.trapped {
+                true -> false,
+                _ -> do_set(st, f, dst, outcome.value.bits)
             }
         }
     }
@@ -2619,32 +2599,13 @@ public machine eval_simple_op(
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
         {
-            let b: bool = match fc {
-                0 ->
-                    match is_f64 {
-                        true -> |pw_cod|::f64_is_nan(a),
-                        _ -> |pw_cod|::f32_is_nan(a)
-                    },
-                1 ->
-                    match is_f64 {
-                        true -> |pw_cod|::f64_is_finite(a),
-                        _ -> |pw_cod|::f32_is_finite(a)
-                    },
-                _ ->
-                    match is_f64 {
-                        true -> |pw_cod|::f64_is_inf(a),
-                        _ -> |pw_cod|::f32_is_inf(a)
-                    }
+            let kind: u8 = |floats|::float_class(!is_f64, a);
+            let matches: bool = match fc {
+                0 -> kind == |floats|::FLOAT_NAN,
+                1 -> kind == |floats|::FLOAT_FINITE,
+                _ -> kind == |floats|::FLOAT_INF
             };
-            do_set(
-                st,
-                f,
-                dst,
-                match b {
-                    true -> 1,
-                    _ -> 0
-                }
-            )
+            do_set(st, f, dst, match matches { true -> 1, _ -> 0 })
         }
         machine do_cvt(
             st: @mutable |pw_cod|::PsiExecState,

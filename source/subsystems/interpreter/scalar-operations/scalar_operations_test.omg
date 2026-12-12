@@ -1,6 +1,7 @@
 // Unit tests for interpreter/scalar-operations: trapping unsigned integer ops,
 // float result policies (trapping & saturating), and boolean/float/host-address comparisons.
 
+use {compiler_psi}/psi.omg;
 use boolean_and_float_ops.omg as bf;
 use float_result_policy.omg as fp;
 use trapping_integer.omg as ti;
@@ -67,33 +68,23 @@ machine test_float_result_policies_and_compile_time_nan()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
 {
-    let ct_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_COMPILE_TIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 0u64);
-    let rt_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_RUNTIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 99u64);
-    assert_true(ct_nan.is_undetermined_nan && !rt_nan.is_undetermined_nan && rt_nan.bits == 99u64);
+    let nan_bits: u64 = 9221120237041090561u64;
+    let compile_nan: |fp|::FloatValue = |fp|::arithmetic_result(false, nan_bits, true);
+    let runtime_nan: |fp|::FloatValue = |fp|::arithmetic_result(false, nan_bits, false);
+    assert_true(compile_nan.undetermined_nan && !runtime_nan.undetermined_nan && runtime_nan.bits == nan_bits);
+    let trap_nan: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(false, |psi|::ARITH_TRAP, false, compile_nan);
+    let keep_nan: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(false, |psi|::ARITH_SAT, true, runtime_nan);
+    assert_true(trap_nan.trapped && !keep_nan.trapped && keep_nan.value.bits == nan_bits);
 
-    let neg_inf: |fp|::FloatValueMeta = |fp|::FloatValueMeta {
-        format: |fp|::FMT_BINARY32,
-        class: |fp|::FLOAT_INF,
-        is_negative: true,
-        is_undetermined_nan: false,
-        bits: 4286578688u64
-    };
-    let finite: |fp|::FloatValueMeta = |fp|::FloatValueMeta {
-        format: |fp|::FMT_BINARY32,
-        class: |fp|::FLOAT_FINITE,
-        is_negative: false,
-        is_undetermined_nan: false,
-        bits: 1065353216u64
-    };
-
-    let trap_inf: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_TRAPPING, false, neg_inf);
-    let trap_ok: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_TRAPPING, false, finite);
-    let sat_elig: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_SATURATING, true, neg_inf);
-    let sat_inelig: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_SATURATING, false, neg_inf);
-
-    assert_true(trap_inf.trapped && !trap_ok.trapped);
-    assert_true(!sat_elig.trapped && sat_elig.value.class == |fp|::FLOAT_FINITE && sat_elig.value.bits == |fp|::F32_MAX_FINITE_NEG_BITS);
-    assert_true(!sat_inelig.trapped && sat_inelig.value.class == |fp|::FLOAT_INF);
+    let negative_infinity: |fp|::FloatValue = |fp|::arithmetic_result(true, 4286578688u64, false);
+    let finite: |fp|::FloatValue = |fp|::arithmetic_result(true, 1065353216u64, false);
+    let trap_inf: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_TRAP, false, negative_infinity);
+    let trap_ok: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_TRAP, false, finite);
+    let clamp: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_SAT, true, negative_infinity);
+    let preserve: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_SAT, false, negative_infinity);
+    assert_true(trap_inf.trapped && !trap_ok.trapped && trap_ok.value.bits == finite.bits);
+    assert_true(!clamp.trapped && clamp.value.bits == 4286578687u64);
+    assert_true(!preserve.trapped && preserve.value.bits == negative_infinity.bits);
 }
 
 machine test_boolean_float_and_host_address_comparisons()
@@ -103,41 +94,17 @@ machine test_boolean_float_and_host_address_comparisons()
     assert_true(|bf|::eval_boolean_not(false) && !|bf|::eval_boolean_not(true));
     assert_true(|bf|::eval_boolean_equal(true, true) && !|bf|::eval_boolean_equal(true, false));
 
-    let pos_zero: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: true,
-        is_negative: false,
-        magnitude_order: 0u64
-    };
-    let neg_zero: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: true,
-        is_negative: true,
-        magnitude_order: 0u64
-    };
-    let nan_val: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: true,
-        is_zero: false,
-        is_negative: false,
-        magnitude_order: 0u64
-    };
-    let neg_two: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: false,
-        is_negative: true,
-        magnitude_order: 20u64
-    };
-    let neg_one: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: false,
-        is_negative: true,
-        magnitude_order: 10u64
-    };
-
-    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_EQ, pos_zero, neg_zero));
-    assert_true(!|bf|::eval_ieee_float_compare(|bf|::FCMP_EQ, nan_val, nan_val));
-    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_NE, nan_val, pos_zero));
-    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_LT, neg_two, neg_one));
+    let negative_zero: u64 = 9223372036854775808u64;
+    let nan_bits: u64 = 9221120237041090560u64;
+    assert_true(|bf|::eval_ieee_float_compare(false, |psi|::FCMP_EQ, 0, negative_zero));
+    assert_true(!|bf|::eval_ieee_float_compare(false, |psi|::FCMP_EQ, nan_bits, nan_bits));
+    assert_true(|bf|::eval_ieee_float_compare(false, |psi|::FCMP_NEQ, nan_bits, 0));
+    assert_true(!|bf|::eval_ieee_float_compare(false, |psi|::FCMP_GE, 0, nan_bits));
+    assert_true(|bf|::eval_ieee_float_compare(true, |psi|::FCMP_LT, 3221225472u64, 3212836864u64));
+    assert_true(|bf|::eval_ieee_float_compare(true, |psi|::FCMP_LE, 2147483648u64, 0));
+    assert_true(|bf|::eval_ieee_float_compare(true, |psi|::FCMP_GT, 1, 2147483648u64));
+    assert_true(!|bf|::eval_ieee_float_compare(true, |psi|::FCMP_GE, 2143289344u64, 0));
+    assert_true(!|bf|::eval_ieee_float_compare(false, 6, 1, 0));
 
     let h1: |bf|::HostAddrOperand = |bf|::HostAddrOperand {
         is_host_address: true,

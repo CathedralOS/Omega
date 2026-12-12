@@ -1,26 +1,11 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/instructions/execution/scalar_operations/boolean_float.rs
-// and `host_address_ordering` from integer.rs.
-
-public const FCMP_EQ: u8 = 0u8;
-public const FCMP_NE: u8 = 1u8;
-public const FCMP_LT: u8 = 2u8;
-public const FCMP_LE: u8 = 3u8;
-public const FCMP_GT: u8 = 4u8;
-public const FCMP_GE: u8 = 5u8;
+use {compiler_psi}/psi.omg;
+use float_result_policy.omg as floats;
 
 public const ORD_NONE: u8 = 0u8;
 public const ORD_LESS: u8 = 1u8;
 public const ORD_EQUAL: u8 = 2u8;
 public const ORD_GREATER: u8 = 3u8;
 public const ORD_ERROR: u8 = 4u8;
-
-public data OrderedFloatKey [copy] {
-    is_nan: bool;
-    is_zero: bool;
-    is_negative: bool;
-    magnitude_order: u64;
-}
 
 public data HostAddrOperand [copy] {
     is_host_address: bool;
@@ -42,93 +27,37 @@ public machine eval_boolean_equal(
     left == right
 }
 
-machine ordered_float_cmp(
-    a: OrderedFloatKey,
-    b: OrderedFloatKey
-) -> u8 {
-    transition (a.is_zero && b.is_zero) {
-        true -> ORD_EQUAL,
-        false -> {
-            transition (a.is_negative != b.is_negative) {
-                true -> {
-                    transition (a.is_negative) {
-                        true -> ORD_LESS,
-                        false -> ORD_GREATER
-                    }
-                },
-                false -> {
-                    transition (a.magnitude_order == b.magnitude_order) {
-                        true -> ORD_EQUAL,
-                        false -> {
-                            transition (a.is_negative) {
-                                true -> {
-                                    transition (a.magnitude_order > b.magnitude_order) {
-                                        true -> ORD_LESS,
-                                        false -> ORD_GREATER
-                                    }
-                                },
-                                false -> {
-                                    transition (a.magnitude_order < b.magnitude_order) {
-                                        true -> ORD_LESS,
-                                        false -> ORD_GREATER
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors IEEE-754 comparison semantics: any NaN makes all comparisons false except Ne (true).
+// Both operands have the same format. Compare their stored bits directly so
+// binary32 never needs to be rounded or widened for an ordering operation.
 public machine eval_ieee_float_compare(
-    cmp_kind: u8,
-    left: OrderedFloatKey,
-    right: OrderedFloatKey
+    binary32: bool,
+    comparison: u64,
+    left: u64,
+    right: u64
 ) -> bool {
-    transition (left.is_nan || right.is_nan) {
-        true -> {
-            cmp_kind == FCMP_NE
-        },
-        false -> {
-            let ord: u8 = ordered_float_cmp(left, right);
-            transition (cmp_kind == FCMP_EQ) {
-                true -> {
-                    ord == ORD_EQUAL
-                },
-                false -> {
-                    transition (cmp_kind == FCMP_NE) {
-                        true -> {
-                            ord != ORD_EQUAL
-                        },
-                        false -> {
-                            transition (cmp_kind == FCMP_LT) {
-                                true -> {
-                                    ord == ORD_LESS
-                                },
-                                false -> {
-                                    transition (cmp_kind == FCMP_LE) {
-                                        true -> {
-                                            ord == ORD_LESS || ord == ORD_EQUAL
-                                        },
-                                        false -> {
-                                            transition (cmp_kind == FCMP_GT) {
-                                                true -> {
-                                                    ord == ORD_GREATER
-                                                },
-                                                false -> {
-                                                    ord == ORD_GREATER || ord == ORD_EQUAL
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    transition {
+        |floats|::float_class(binary32, left) == |floats|::FLOAT_NAN || |floats|::float_class(binary32, right) == |floats|::FLOAT_NAN ->
+            comparison == |psi|::FCMP_NEQ,
+        _ -> {
+            let sign: u64 = |floats|::sign_mask(binary32);
+            let left_magnitude: u64 = |floats|::magnitude(binary32, left);
+            let right_magnitude: u64 = |floats|::magnitude(binary32, right);
+            let left_negative: bool = (left & sign) != 0 && left_magnitude != 0;
+            let right_negative: bool = (right & sign) != 0 && right_magnitude != 0;
+            let equal: bool = left_negative == right_negative && left_magnitude == right_magnitude;
+            let less: bool = match {
+                left_negative != right_negative -> left_negative,
+                left_negative -> left_magnitude > right_magnitude,
+                _ -> left_magnitude < right_magnitude
+            };
+            match {
+                comparison == |psi|::FCMP_EQ -> equal,
+                comparison == |psi|::FCMP_NEQ -> !equal,
+                comparison == |psi|::FCMP_LT -> less,
+                comparison == |psi|::FCMP_LE -> less || equal,
+                comparison == |psi|::FCMP_GT -> !less && !equal,
+                comparison == |psi|::FCMP_GE -> !less,
+                _ -> false
             }
         }
     }

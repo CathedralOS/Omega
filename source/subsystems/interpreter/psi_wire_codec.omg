@@ -7,6 +7,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
 use native_provider_abi.omg as provider_abi;
+use {interpreter_scalar_operations}/boolean_and_float_ops.omg as comparisons;
+use {interpreter_scalar_operations}/float_result_policy.omg as floats;
 
 public const PSI_MAX_BYTES: u64 = 131072;
 public const PSI_MAX_MEM: u64 = 262144;
@@ -2181,48 +2183,46 @@ public machine mem_copy_n(
 }
 
 public const F32_QNAN: u64 = 2143289344; // 0x7FC0_0000
-public const F32_PINF: u64 = 2139095040; // 0x7F80_0000
-public const F32_MAX: u64 = 2139095039; // 0x7F7F_FFFF
-public const F64_QNAN: u64 = 9221120237041090560; // 0x7FF8_0000_0000_0000
-public const F64_PINF: u64 = 9218868437227405312; // 0x7FF0_0000_0000_0000
-public const F64_MAX: u64 = 9218868437227405311; // 0x7FEF_FFFF_FFFF_FFFF
+public const F32_PINF: u64 = |floats|::F32_INFINITY;
+public const F32_MAX: u64 = |floats|::F32_MAX_FINITE;
+public const F64_QNAN: u64 = 9221120237041090560;
+public const F64_PINF: u64 = |floats|::F64_INFINITY;
+public const F64_MAX: u64 = |floats|::F64_MAX_FINITE;
 
 public machine f64_is_nan(
-    a: u64
+    bits: u64
 ) -> bool {
-    ((a >> 52) & 2047) == 2047 && (a & 4503599627370495u64) != 0
+    |floats|::float_class(false, bits) == |floats|::FLOAT_NAN
 }
 public machine f64_is_inf(
-    a: u64
+    bits: u64
 ) -> bool {
-    ((a >> 52) & 2047) == 2047 && (a & 4503599627370495u64) == 0
+    |floats|::float_class(false, bits) == |floats|::FLOAT_INF
 }
 public machine f64_is_finite(
-    a: u64
+    bits: u64
 ) -> bool {
-    ((a >> 52) & 2047) != 2047
+    |floats|::float_class(false, bits) == |floats|::FLOAT_FINITE
 }
 public machine f64_is_zero(
-    a: u64
+    bits: u64
 ) -> bool {
-    (a & 9223372036854775807u64) == 0
+    |floats|::magnitude(false, bits) == 0
 }
 public machine f32_is_nan(
-    a: u64
+    bits: u64
 ) -> bool {
-    let b: u64 = a & 4294967295u64;
-    ((b >> 23) & 255) == 255 && (b & 8388607u64) != 0
+    |floats|::float_class(true, bits) == |floats|::FLOAT_NAN
 }
 public machine f32_is_inf(
-    a: u64
+    bits: u64
 ) -> bool {
-    let b: u64 = a & 4294967295u64;
-    ((b >> 23) & 255) == 255 && (b & 8388607u64) == 0
+    |floats|::float_class(true, bits) == |floats|::FLOAT_INF
 }
 public machine f32_is_finite(
-    a: u64
+    bits: u64
 ) -> bool {
-    ((a >> 23) & 255) != 255
+    |floats|::float_class(true, bits) == |floats|::FLOAT_FINITE
 }
 
 public data U128 [copy] {
@@ -2514,48 +2514,12 @@ public machine decode_f64_exp(
 }
 
 public machine ieee_f64_cmp(
-    a: u64,
-    b: u64,
-    cmp_op: u64
+    left: u64,
+    right: u64,
+    comparison: u64
 ) -> u64 {
-    let nan: bool = f64_is_nan(a) || f64_is_nan(b);
-    let both_z: bool = f64_is_zero(a) && f64_is_zero(b);
-    let sa: u64 = (a >> 63) & 1;
-    let sb: u64 = (b >> 63) & 1;
-    let eq: bool = !nan && (both_z || a == b);
-    let lt: bool = !nan && !both_z && ((sa == 1 && sb == 0) || (sa == 0 && sb == 0 && a < b) || (sa == 1 && sb == 1 && a > b));
-    let gt: bool = !nan && !both_z && !eq && !lt;
-    transition cmp_op {
-        0 ->
-            match eq {
-                true -> 1,
-                _ -> 0
-            }, // FCMP_EQ
-        1 ->
-            match !eq {
-                true -> 1,
-                _ -> 0
-            }, // FCMP_NEQ (true on NaN!)
-        2 ->
-            match lt {
-                true -> 1,
-                _ -> 0
-            }, // FCMP_LT
-        3 ->
-            match lt || eq {
-                true -> 1,
-                _ -> 0
-            }, // FCMP_LE
-        4 ->
-            match gt {
-                true -> 1,
-                _ -> 0
-            }, // FCMP_GT
-        5 ->
-            match gt || eq {
-                true -> 1,
-                _ -> 0
-            }, // FCMP_GE
+    transition |comparisons|::eval_ieee_float_compare(false, comparison, left, right) {
+        true -> 1,
         _ -> 0
     }
 }
