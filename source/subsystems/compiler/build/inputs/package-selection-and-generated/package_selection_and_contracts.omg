@@ -1,0 +1,753 @@
+// 1:1 Omega port of:
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/package_selection.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/source_targets.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/entry_contract_seed.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/files/product_operand.rs`
+
+public const SCOPE_PRODUCT: u8 = 0u8;
+public const SCOPE_BUILD: u8 = 1u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const IMPORT_OK: u8 = 0u8;
+public const IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN: u8 = 1u8;
+public const IMPORT_ERR_FOREIGN_SOURCE_OWNER: u8 = 2u8;
+
+public const CONTRACT_UEFI_X64: u8 = 0u8;
+public const CONTRACT_MACOS_ARM64: u8 = 1u8;
+public const CONTRACT_MACOS_X64: u8 = 2u8;
+public const CONTRACT_LINUX_X86_64: u8 = 3u8;
+public const CONTRACT_LINUX_ARM64: u8 = 4u8;
+public const CONTRACT_WINDOWS_X64: u8 = 5u8;
+public const CONTRACT_WINDOWS_ARM64: u8 = 6u8;
+public const CONTRACT_WASM32_WASI: u8 = 7u8;
+public const CONTRACT_WASM32_FREESTANDING: u8 = 8u8;
+public const CONTRACT_WASM32_WASI_P2: u8 = 9u8;
+public const CONTRACT_WASM64_WASI: u8 = 10u8;
+public const CONTRACT_WASM64_FREESTANDING: u8 = 11u8;
+public const CONTRACT_COUNT: u8 = 12u8;
+
+public const SUPPLIER_NONE: u8 = 0u8;
+public const SUPPLIER_UNIQUE: u8 = 1u8;
+public const SUPPLIER_ERR_AMBIGUOUS: u8 = 2u8;
+
+public const SEED_OK: u8 = 0u8;
+public const SEED_ERR_UNKNOWN_SLOT: u8 = 1u8;
+public const SEED_ERR_AMBIGUOUS_SUPPLIER: u8 = 2u8;
+public const SEED_ERR_CAPACITY: u8 = 3u8;
+
+public const ROUTE_EMPTY: u8 = 0u8;
+public const ROUTE_BUNDLED_CORE: u8 = 1u8;
+public const ROUTE_RECONCILED_PACKAGE: u8 = 2u8;
+public const ROUTE_REQUESTER_LOCAL: u8 = 3u8;
+
+public data ReconciledPackageImportRequest [copy] {
+    package_id: u64;
+    dependency_build_forbidden: bool;
+}
+
+public data ContractSupplierResult [copy] {
+    status: u8;
+    package_id: u64;
+    root_handle: u64;
+}
+
+public data PackageContractCandidate [copy] {
+    package_id: u64;
+    root_handle: u64;
+    matches_closure: bool;
+}
+
+public data BindingSlotDescriptor [copy] {
+    is_known_entry_slot: bool;
+    has_physical_contract: bool;
+    contract_kind: u8;
+}
+
+public data SeedPlanOutcome [copy] {
+    status: u8;
+    package_seeded_count: u64;
+    toolchain_seeded_count: u64;
+    seen_mask: u16;
+}
+
+public data CapturedEntryKeyed [copy] {
+    key: u64;
+    node_kind: u8;
+    payload_id: u64;
+}
+
+public data ProductOperandRoute [copy] {
+    route_kind: u8;
+    owner_package: u64;
+    foreign: bool;
+}
+
+// Mirrors `ReconciledPackageImportRequest::exact_file` ownership and dependency-build checks.
+public machine validate_reconciled_import_file(
+    req: ReconciledPackageImportRequest,
+    selected_is_dep_build: bool,
+    selected_has_owner: bool,
+    selected_owner: u64,
+    resolved_exists: bool,
+    resolved_differs: bool,
+    resolved_has_owner: bool,
+    resolved_owner: u64,
+    resolved_is_dep_build: bool
+) -> u8 {
+    transition req.dependency_build_forbidden && selected_is_dep_build {
+        true -> IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN,
+        false -> {
+            transition selected_has_owner && selected_owner == req.package_id {
+                false -> IMPORT_ERR_FOREIGN_SOURCE_OWNER,
+                true -> {
+                    transition resolved_exists && resolved_differs {
+                        false -> IMPORT_OK,
+                        true -> {
+                            transition resolved_has_owner && resolved_owner == req.package_id {
+                                false -> IMPORT_ERR_FOREIGN_SOURCE_OWNER,
+                                true -> {
+                                    match req.dependency_build_forbidden && resolved_is_dep_build {
+                                        true -> IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN,
+                                        _ -> IMPORT_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source_import_scope` in `package_selection.rs`.
+public machine source_import_scope(
+    instance_scope: u8,
+    has_requester_package: bool,
+    requester_is_root: bool
+) -> u8 {
+    let requested: u8 = match instance_scope == SCOPE_BUILD {
+        true -> PURPOSE_BUILD,
+        _ -> PURPOSE_PRODUCT
+    };
+    transition !has_requester_package {
+        true -> PURPOSE_PRODUCT,
+        false -> {
+            match requester_is_root {
+                true -> requested,
+                _ -> PURPOSE_PRODUCT
+            }
+        }
+    }
+}
+
+// Mirrors `contract_bit` in `entry_contract_seed.rs`.
+public machine contract_bit(
+    contract: u8
+) -> u16 {
+    transition contract < CONTRACT_COUNT {
+        true -> {
+            let shift: u16 = contract as u16;
+            1u16 << shift
+        },
+        false -> 0u16
+    }
+}
+
+// Mirrors `contract_closure_sources(contract).len()` in `entry_contract_seed.rs`.
+public machine contract_closure_len(
+    contract: u8
+) -> u64 {
+    match contract == CONTRACT_UEFI_X64 {
+        true -> 8u64,
+        _ -> 3u64
+    }
+}
+
+// Mirrors `source_targets` order-preserving profile deduplication in `source_targets.rs`.
+public machine dedup_profiles_preserving_order(
+    profiles: @[u16],
+    profile_len: u64,
+    out_profiles: @mutable [u16]
+) -> u64
+    requires profile_len <= profiles.length
+    requires profile_len <= out_profiles.length
+    ensures result <= profile_len
+{
+    dedup_profiles_loop(profiles, profile_len, 0u64, out_profiles, 0u64)
+}
+
+machine contains_profile(
+    items: @[u16],
+    len: u64,
+    idx: u64,
+    target: u16
+) -> bool
+    requires len <= items.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition items[idx] == target {
+                true -> true,
+                false -> contains_profile(items, len, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+machine dedup_profiles_loop(
+    profiles: @[u16],
+    profile_len: u64,
+    idx: u64,
+    out_profiles: @mutable [u16],
+    written: u64
+) -> u64
+    requires profile_len <= profiles.length
+    requires profile_len <= out_profiles.length
+    requires idx <= profile_len
+    requires written <= idx
+    ensures result <= profile_len
+    terminates by profile_len - idx
+{
+    transition idx == profile_len {
+        true -> written,
+        false -> {
+            let p: u16 = profiles[idx];
+            transition contains_profile(out_profiles, written, 0u64, p) {
+                true -> dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written),
+                false -> {
+                    transition written < out_profiles.length {
+                        true -> {
+                            out_profiles[written] = p;
+                            dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written + 1u64)
+                        },
+                        false -> written
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `package_entry_contract_supplier` in `entry_contract_seed.rs`.
+public machine select_unique_contract_supplier(
+    candidates: @[PackageContractCandidate],
+    count: u64
+) -> ContractSupplierResult
+    requires count <= candidates.length
+{
+    supplier_scan(candidates, count, 0u64, false, 0u64, 0u64)
+}
+
+machine supplier_scan(
+    candidates: @[PackageContractCandidate],
+    count: u64,
+    idx: u64,
+    found_one: bool,
+    found_pkg: u64,
+    found_root: u64
+) -> ContractSupplierResult
+    requires count <= candidates.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+            transition found_one {
+                true -> ContractSupplierResult {
+                        status: SUPPLIER_UNIQUE,
+                        package_id: found_pkg,
+                        root_handle: found_root
+                    },
+                false -> ContractSupplierResult { status: SUPPLIER_NONE, package_id: 0u64, root_handle: 0u64 }
+            }
+        },
+        false -> {
+            let c: PackageContractCandidate = candidates[idx];
+            transition c.matches_closure {
+                false -> supplier_scan(candidates, count, idx + 1u64, found_one, found_pkg, found_root),
+                true -> {
+                    transition found_one {
+                        true -> ContractSupplierResult {
+                                status: SUPPLIER_ERR_AMBIGUOUS,
+                                package_id: 0u64,
+                                root_handle: 0u64
+                            },
+                        false -> supplier_scan(candidates, count, idx + 1u64, true, c.package_id, c.root_handle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `seed_entry_contracts` contract-collection + supplier partitioning in `entry_contract_seed.rs`.
+// `supplier_status_by_contract[c]` holds `SUPPLIER_NONE`, `SUPPLIER_UNIQUE`, or `SUPPLIER_ERR_AMBIGUOUS`.
+public machine collect_and_partition_seed_contracts(
+    has_target_selected_entry: bool,
+    default_contracts: @[u8],
+    default_len: u64,
+    bindings: @[BindingSlotDescriptor],
+    binding_len: u64,
+    allow_non_entry_slots: bool,
+    supplier_status_by_contract: @[u8],
+    out_package_contracts: @mutable [u8],
+    out_toolchain_contracts: @mutable [u8]
+) -> SeedPlanOutcome
+    requires default_len <= default_contracts.length
+    requires binding_len <= bindings.length
+    requires supplier_status_by_contract.length >= 12u64
+{
+    mutable collected: [u8; 16];
+    let after_defaults: u64 = match has_target_selected_entry {
+        true -> append_default_contracts(default_contracts, default_len, 0u64, @mutable collected[..], 0u64, 0u16),
+        _ -> 0u64
+    };
+    let mask_after_defaults: u16 = compute_contract_mask(@collected[..], after_defaults, 0u64, 0u16);
+    collect_binding_contracts(
+        bindings,
+        binding_len,
+        0u64,
+        allow_non_entry_slots,
+        @mutable collected[..],
+        after_defaults,
+        mask_after_defaults,
+        supplier_status_by_contract,
+        out_package_contracts,
+        out_toolchain_contracts
+    )
+}
+
+machine append_default_contracts(
+    defaults: @[u8],
+    len: u64,
+    idx: u64,
+    collected: @mutable [u8],
+    written: u64,
+    seen_mask: u16
+) -> u64
+    requires len <= defaults.length
+    requires idx <= len
+    requires written <= collected.length
+    ensures result <= collected.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> written,
+        false -> {
+            let c: u8 = defaults[idx];
+            let bit: u16 = contract_bit(c);
+            transition bit == 0u16 || (seen_mask & bit) != 0u16 {
+                true -> append_default_contracts(defaults, len, idx + 1u64, collected, written, seen_mask),
+                false -> {
+                    transition written < collected.length {
+                        true -> {
+                            collected[written] = c;
+                            append_default_contracts(defaults, len, idx + 1u64, collected, written + 1u64, seen_mask | bit)
+                        },
+                        false -> written
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_contract_mask(
+    collected: @[u8],
+    len: u64,
+    idx: u64,
+    acc: u16
+) -> u16
+    requires len <= collected.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> acc,
+        false -> compute_contract_mask(collected, len, idx + 1u64, acc | contract_bit(collected[idx]))
+    }
+}
+
+machine collect_binding_contracts(
+    bindings: @[BindingSlotDescriptor],
+    binding_len: u64,
+    idx: u64,
+    allow_non_entry_slots: bool,
+    collected: @mutable [u8],
+    written: u64,
+    seen_mask: u16,
+    supplier_status_by_contract: @[u8],
+    out_package_contracts: @mutable [u8],
+    out_toolchain_contracts: @mutable [u8]
+) -> SeedPlanOutcome
+    requires binding_len <= bindings.length
+    requires idx <= binding_len
+    requires written <= collected.length
+    requires supplier_status_by_contract.length >= 12u64
+    terminates by binding_len - idx
+{
+    transition idx == binding_len {
+        true ->
+            partition_seeded_contracts(
+                collected,
+                written,
+                0u64,
+                seen_mask,
+                supplier_status_by_contract,
+                out_package_contracts,
+                0u64,
+                out_toolchain_contracts,
+                0u64
+            ),
+        false -> {
+            let b: BindingSlotDescriptor = bindings[idx];
+            transition !b.is_known_entry_slot {
+                true -> {
+                    transition allow_non_entry_slots {
+                        true ->
+                            collect_binding_contracts(
+                                bindings,
+                                binding_len,
+                                idx + 1u64,
+                                allow_non_entry_slots,
+                                collected,
+                                written,
+                                seen_mask,
+                                supplier_status_by_contract,
+                                out_package_contracts,
+                                out_toolchain_contracts
+                            ),
+                        false ->
+                            SeedPlanOutcome {
+                                status: SEED_ERR_UNKNOWN_SLOT,
+                                package_seeded_count: 0u64,
+                                toolchain_seeded_count: 0u64,
+                                seen_mask: seen_mask
+                            }
+                    }
+                },
+                false -> {
+                    transition !b.has_physical_contract {
+                        true ->
+                            collect_binding_contracts(
+                                bindings,
+                                binding_len,
+                                idx + 1u64,
+                                allow_non_entry_slots,
+                                collected,
+                                written,
+                                seen_mask,
+                                supplier_status_by_contract,
+                                out_package_contracts,
+                                out_toolchain_contracts
+                            ),
+                        false -> {
+                            let bit: u16 = contract_bit(b.contract_kind);
+                            transition bit == 0u16 || (seen_mask & bit) != 0u16 {
+                                true ->
+                                    collect_binding_contracts(
+                                        bindings,
+                                        binding_len,
+                                        idx + 1u64,
+                                        allow_non_entry_slots,
+                                        collected,
+                                        written,
+                                        seen_mask,
+                                        supplier_status_by_contract,
+                                        out_package_contracts,
+                                        out_toolchain_contracts
+                                    ),
+                                false -> {
+                                    transition written == collected.length {
+                                        true ->
+                                            SeedPlanOutcome {
+                                                status: SEED_ERR_CAPACITY,
+                                                package_seeded_count: 0u64,
+                                                toolchain_seeded_count: 0u64,
+                                                seen_mask: seen_mask
+                                            },
+                                        false -> {
+                                            collected[written] = b.contract_kind;
+                                            collect_binding_contracts(
+                                                bindings,
+                                                binding_len,
+                                                idx + 1u64,
+                                                allow_non_entry_slots,
+                                                collected,
+                                                written + 1u64,
+                                                seen_mask | bit,
+                                                supplier_status_by_contract,
+                                                out_package_contracts,
+                                                out_toolchain_contracts
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_seeded_contracts(
+    collected: @[u8],
+    count: u64,
+    idx: u64,
+    seen_mask: u16,
+    supplier_status_by_contract: @[u8],
+    out_pkg: @mutable [u8],
+    pkg_len: u64,
+    out_tc: @mutable [u8],
+    tc_len: u64
+) -> SeedPlanOutcome
+    requires count <= collected.length
+    requires idx <= count
+    requires supplier_status_by_contract.length >= 12u64
+    requires pkg_len <= out_pkg.length
+    requires tc_len <= out_tc.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> SeedPlanOutcome {
+                status: SEED_OK,
+                package_seeded_count: pkg_len,
+                toolchain_seeded_count: tc_len,
+                seen_mask: seen_mask
+            },
+        false -> {
+            let c: u8 = collected[idx];
+            let ci: u64 = c as u64;
+            transition ci >= 12u64 {
+                true -> SeedPlanOutcome {
+                        status: SEED_ERR_UNKNOWN_SLOT,
+                        package_seeded_count: pkg_len,
+                        toolchain_seeded_count: tc_len,
+                        seen_mask: seen_mask
+                    },
+                false -> {
+                    let st: u8 = supplier_status_by_contract[ci];
+                    transition st == SUPPLIER_ERR_AMBIGUOUS {
+                        true ->
+                            SeedPlanOutcome {
+                                status: SEED_ERR_AMBIGUOUS_SUPPLIER,
+                                package_seeded_count: pkg_len,
+                                toolchain_seeded_count: tc_len,
+                                seen_mask: seen_mask
+                            },
+                        false -> {
+                            transition st == SUPPLIER_UNIQUE {
+                                true -> {
+                                    transition pkg_len == out_pkg.length {
+                                        true ->
+                                            SeedPlanOutcome {
+                                                status: SEED_ERR_CAPACITY,
+                                                package_seeded_count: pkg_len,
+                                                toolchain_seeded_count: tc_len,
+                                                seen_mask: seen_mask
+                                            },
+                                        false -> {
+                                            out_pkg[pkg_len] = c;
+                                            partition_seeded_contracts(
+                                                collected,
+                                                count,
+                                                idx + 1u64,
+                                                seen_mask,
+                                                supplier_status_by_contract,
+                                                out_pkg,
+                                                pkg_len + 1u64,
+                                                out_tc,
+                                                tc_len
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition tc_len == out_tc.length {
+                                        true ->
+                                            SeedPlanOutcome {
+                                                status: SEED_ERR_CAPACITY,
+                                                package_seeded_count: pkg_len,
+                                                toolchain_seeded_count: tc_len,
+                                                seen_mask: seen_mask
+                                            },
+                                        false -> {
+                                            out_tc[tc_len] = c;
+                                            partition_seeded_contracts(
+                                                collected,
+                                                count,
+                                                idx + 1u64,
+                                                seen_mask,
+                                                supplier_status_by_contract,
+                                                out_pkg,
+                                                pkg_len,
+                                                out_tc,
+                                                tc_len + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `finalize_captured_entries` in `entry_contract_seed.rs`:
+// Stable insertion sort by `key`, then last-wins compaction for duplicate keys.
+public machine finalize_captured_entries_last_wins(
+    entries: @mutable [CapturedEntryKeyed],
+    len: u64
+) -> u64
+    requires len <= entries.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            sort_captured_entries(entries, len, 1u64);
+            compact_last_wins(entries, len, 1u64, 0u64)
+        }
+    }
+}
+
+machine sort_captured_entries(
+    entries: @mutable [CapturedEntryKeyed],
+    len: u64,
+    idx: u64
+)
+    requires len <= entries.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {
+        },
+        false -> {
+            let item: CapturedEntryKeyed = entries[idx];
+            sift_captured_left(entries, idx, item);
+            sort_captured_entries(entries, len, idx + 1u64)
+        }
+    }
+}
+
+machine sift_captured_left(
+    entries: @mutable [CapturedEntryKeyed],
+    pos: u64,
+    item: CapturedEntryKeyed
+)
+    requires pos < entries.length
+    terminates by pos
+{
+    transition pos == 0u64 {
+        true -> {
+            entries[0u64] = item;
+        },
+        false -> {
+            let prev: CapturedEntryKeyed = entries[pos - 1u64];
+            transition prev.key > item.key {
+                true -> {
+                    entries[pos] = prev;
+                    sift_captured_left(entries, pos - 1u64, item)
+                },
+                false -> {
+                    entries[pos] = item;
+                }
+            }
+        }
+    }
+}
+
+machine compact_last_wins(
+    entries: @mutable [CapturedEntryKeyed],
+    len: u64,
+    read_idx: u64,
+    kept_idx: u64
+) -> u64
+    requires len <= entries.length
+    requires len > 0u64
+    requires read_idx <= len
+    requires kept_idx < read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition read_idx == len {
+        true -> {
+            kept_idx + 1u64
+        },
+        false -> {
+            let cur: CapturedEntryKeyed = entries[read_idx];
+            let prev: CapturedEntryKeyed = entries[kept_idx];
+            transition cur.key == prev.key {
+                true -> {
+                    entries[kept_idx] = cur;
+                    compact_last_wins(entries, len, read_idx + 1u64, kept_idx)
+                },
+                false -> {
+                    let next_kept: u64 = kept_idx + 1u64;
+                    transition next_kept < entries.length {
+                        true -> {
+                            entries[next_kept] = cur;
+                            compact_last_wins(entries, len, read_idx + 1u64, next_kept)
+                        },
+                        false -> {
+                            kept_idx + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `product_file_sources` routing in `files/product_operand.rs`.
+public machine resolve_product_operand_route(
+    has_import_for_alias: bool,
+    has_root_alias: bool,
+    root_is_omega: bool,
+    has_resolved_package_owner: bool,
+    resolved_package_owner: u64
+) -> ProductOperandRoute {
+    transition !has_import_for_alias {
+        true -> ProductOperandRoute { route_kind: ROUTE_EMPTY, owner_package: 0u64, foreign: false },
+        false -> {
+            transition has_root_alias && root_is_omega {
+                true -> ProductOperandRoute {
+                        route_kind: ROUTE_BUNDLED_CORE,
+                        owner_package: 0u64,
+                        foreign: true
+                    },
+                false -> {
+                    transition has_resolved_package_owner {
+                        true -> ProductOperandRoute {
+                                route_kind: ROUTE_RECONCILED_PACKAGE,
+                                owner_package: resolved_package_owner,
+                                foreign: has_root_alias
+                            },
+                        false -> {
+                            transition !has_root_alias {
+                                true -> ProductOperandRoute {
+                                        route_kind: ROUTE_REQUESTER_LOCAL,
+                                        owner_package: 0u64,
+                                        foreign: false
+                                    },
+                                false -> ProductOperandRoute { route_kind: ROUTE_EMPTY, owner_package: 0u64, foreign: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
