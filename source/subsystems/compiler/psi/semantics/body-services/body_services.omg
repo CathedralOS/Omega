@@ -834,6 +834,72 @@ public machine propagate_body_service_reaches(
     propagate_pending_services(predecessors, callers, rows, next, queue, budget)
 }
 
+machine emit_row_mask_services_loop(
+    services: @[ServiceNode],
+    mask: u64,
+    service_slot: u64,
+    row_services: @mutable [u64],
+    write_index: u64
+) -> u64
+    requires service_slot <= services.length
+    requires write_index <= row_services.length
+    ensures result <= row_services.length
+    terminates by services.length - service_slot
+{
+    transition service_slot >= services.length || service_slot >= 64u64 {
+        true -> write_index,
+        false -> {
+            let next_write_index: u64 = match (mask & (1u64 << service_slot)) != 0u64 && write_index < row_services.length {
+                true -> {
+                    row_services[write_index] = services[service_slot].id;
+                    write_index + 1u64
+                },
+                false -> write_index
+            };
+            emit_row_mask_services_loop(services, mask, service_slot + 1u64, row_services, next_write_index)
+        }
+    }
+}
+
+machine materialize_service_reaches_csr_loop(
+    services: @[ServiceNode],
+    row_masks: @[u64],
+    machine_slot: u64,
+    row_offsets: @mutable [u64],
+    row_services: @mutable [u64],
+    write_index: u64
+) -> u64
+    requires machine_slot <= row_masks.length
+    requires row_masks.length < row_offsets.length
+    requires write_index <= row_services.length
+    ensures result <= row_services.length
+    terminates by row_masks.length - machine_slot
+{
+    transition machine_slot >= row_masks.length {
+        true -> write_index,
+        false -> {
+            let next_write_index: u64 = emit_row_mask_services_loop(services, row_masks[machine_slot], 0u64, row_services, write_index);
+            row_offsets[machine_slot + 1u64] = next_write_index;
+            materialize_service_reaches_csr_loop(services, row_masks, machine_slot + 1u64, row_offsets, row_services, next_write_index)
+        }
+    }
+}
+
+// 1:1 Omega mirror of Rust `materialize_service_reaches_csr`: expands dense
+// per-machine service bitmasks into one flat CSR `(row_offsets, row_services)` table.
+public machine materialize_service_reaches_csr(
+    services: @[ServiceNode],
+    row_masks: @[u64],
+    row_offsets: @mutable [u64],
+    row_services: @mutable [u64]
+) -> u64
+    requires row_masks.length < row_offsets.length
+    ensures result <= row_services.length
+{
+    row_offsets[0u64] = 0u64;
+    materialize_service_reaches_csr_loop(services, row_masks, 0u64, row_offsets, row_services, 0u64)
+}
+
 // Mirrors domain_issuance.rs: closed_conformance_authorizes, issuer_route_authorizes, excludes_machine.
 machine closed_conformance_loop(
     conformances: @[ConformanceRow],
