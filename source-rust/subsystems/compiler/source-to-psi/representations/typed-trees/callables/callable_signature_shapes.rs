@@ -1045,7 +1045,7 @@ pub fn compare_callable_signature_shapes<Error>(
 /// and the result. Independent per-type identities lose that relationship.
 struct CallbackSignatureIdentity<'source> {
     signature: (SymbolHandle, SymbolHandle),
-    lifetime_owner: (SymbolHandle, usize),
+    lifetime_owners: Vec<(SymbolHandle, usize)>,
     parameters: arena::RootRows<'source, StateParameter>,
     result: TypeReferenceHandle,
     binders: Vec<(SymbolHandle, String)>,
@@ -1068,7 +1068,7 @@ impl CallbackSignatureIdentity<'_> {
                 crate::source_state::type_identity::identity_context::SignatureTypeIdentityContext {
                     binders: self.binders.clone(),
                     signature: self.signature,
-                    lifetime_owners: &[self.lifetime_owner],
+                    lifetime_owners: &self.lifetime_owners,
                     substitutions: self.substitutions,
                     region_projection: projection,
                 },
@@ -1094,7 +1094,7 @@ impl CallbackSignatureIdentity<'_> {
                 crate::source_state::type_identity::identity_context::SignatureTypeIdentityContext {
                     binders: self.binders,
                     signature: self.signature,
-                    lifetime_owners: &[self.lifetime_owner],
+                    lifetime_owners: &self.lifetime_owners,
                     substitutions: self.substitutions,
                     region_projection: projection,
                 },
@@ -1180,24 +1180,32 @@ impl crate::source_state::TypedTrees {
             .ok_or("the callback lost its lifetime declaration")?;
         let required_identity = CallbackSignatureIdentity {
             signature: (required.symbol, required.symbol),
-            lifetime_owner: (
+            lifetime_owners: vec![(
                 self.lifetime_declaration_owner(required.symbol),
                 required.lifetime_parameters.len(),
-            ),
+            )],
             parameters: required_parameters,
             result: required.return_type,
             binders: required_binders,
             substitutions,
         };
+        let mut supplied_lifetime_owners = Vec::with_capacity(2);
+        if let Some((conformance, _)) = self.owned_conformance_realization(supplied.symbol)
+            && !conformance.lifetime_parameters.is_empty()
+        {
+            supplied_lifetime_owners
+                .push((conformance.symbol, conformance.lifetime_parameters.len()));
+        }
+        supplied_lifetime_owners.push((
+            supplied.symbol,
+            supplied
+                .lifetime_parameters
+                .len()
+                .max(supplied_lifetimes.len()),
+        ));
         let supplied_identity = CallbackSignatureIdentity {
             signature: (supplied.symbol, entry.symbol),
-            lifetime_owner: (
-                supplied.symbol,
-                supplied
-                    .lifetime_parameters
-                    .len()
-                    .max(supplied_lifetimes.len()),
-            ),
+            lifetime_owners: supplied_lifetime_owners,
             parameters: supplied_parameters,
             result: entry.return_type,
             binders: supplied_binders,

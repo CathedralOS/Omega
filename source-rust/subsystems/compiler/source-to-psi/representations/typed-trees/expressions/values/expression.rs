@@ -684,6 +684,17 @@ impl StaticMachineArgument {
         }
     }
 
+    /// True when this argument's static application carries only lifetime
+    /// arguments on an already-selected declaration (no chained member or
+    /// type/value arguments).
+    pub fn is_lifetime_only_application(&self) -> bool {
+        self.application.as_deref().is_some_and(|applied| {
+            !applied.member.is_valid()
+                && applied.arguments.is_empty()
+                && !applied.lifetime_arguments.is_empty()
+        })
+    }
+
     pub fn names_implementation(&self, symbols: &crate::source_symbols::SymbolTable) -> bool {
         self.symbol.is_valid()
             && matches!(
