@@ -152,6 +152,7 @@ machine find_block_param_step(
 }
 
 data TraceFrame [copy] {
+    param_val_id: u32;
     target_block_id: u32;
     position: u64;
     next_source: u64;
@@ -160,6 +161,71 @@ data TraceFrame [copy] {
     origin_val: u32;
     pending_second_branch: bool;
     second_arg_val: u32;
+}
+
+data TraceDoneEntry [copy] {
+    val_id: u32;
+    found: bool;
+    origin_val: u32;
+}
+
+machine find_trace_done_step(
+    done: @[TraceDoneEntry],
+    idx: u64,
+    len: u64,
+    val_id: u32
+) -> u64
+    requires idx <= len && len <= done.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition done[idx].val_id == val_id {
+                true -> idx,
+                false -> find_trace_done_step(done, idx + 1u64, len, val_id)
+            }
+        }
+    }
+}
+
+machine trace_stack_contains_step(
+    frames: @[TraceFrame],
+    idx: u64,
+    sp: u64,
+    val_id: u32
+) -> bool
+    requires idx <= sp && sp <= frames.length
+    terminates by sp - idx
+{
+    transition idx == sp {
+        true -> false,
+        false -> {
+            transition frames[idx].param_val_id == val_id {
+                true -> true,
+                false -> trace_stack_contains_step(frames, idx + 1u64, sp, val_id)
+            }
+        }
+    }
+}
+
+machine record_trace_done(
+    done: @mutable [TraceDoneEntry],
+    done_len: u64,
+    val_id: u32,
+    found: bool,
+    origin_val: u32
+) -> u64
+    requires done_len <= done.length
+    ensures result <= done.length
+{
+    transition done_len < done.length {
+        false -> done_len,
+        true -> {
+            done[done_len] = TraceDoneEntry { val_id: val_id, found: found, origin_val: origin_val };
+            done_len + 1u64
+        }
+    }
 }
 
 machine trace_received_dfs(
@@ -171,77 +237,95 @@ machine trace_received_dfs(
     edge_args: @[u32],
     frames: @mutable [TraceFrame],
     sp: u64,
-    has_child_res: bool,
+    done: @mutable [TraceDoneEntry],
+    done_len: u64,
+    ret_phase: u64,
     child_found: bool,
     child_val: u32,
-    fuel: u64
+    rem_edges: u64,
+    rem_unpushed: u64
 ) -> ReceivedResult
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length
-    requires sp <= frames.length
-    terminates by fuel
+    blocks.length && blocks_len <= 128u64
+    requires sp <= frames.length && sp <= 32u64
+    requires done_len <= done.length
+    requires ret_phase <= 1u64
+    requires rem_edges <= 16000u64
+    requires rem_unpushed <= 64u64
+    terminates by 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase
 {
-    transition fuel == 0u64 {
-        true -> ReceivedResult { found: false, value_id: 0u32 },
+    transition sp == 0u64 {
+        true -> ReceivedResult { found: child_found, value_id: child_val },
         false -> {
-            transition sp == 0u64 {
-                true -> ReceivedResult { found: child_found, value_id: child_val },
-                false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    let top: TraceFrame = frames[top_idx];
-                    transition has_child_res {
+            let top_idx: u64 = sp - 1u64;
+            let top: TraceFrame = frames[top_idx];
+            transition ret_phase == 1u64 {
+                true -> {
+                    let ok: bool = child_found && (!top.has_origin || top.origin_val == child_val);
+                    transition !ok {
                         true -> {
-                            let ok: bool = child_found && (!top.has_origin || top.origin_val == child_val);
-                            transition !ok {
-                                true ->
-                                    trace_received_dfs(
-                                        formals,
-                                        formals_len,
-                                        blocks,
-                                        blocks_len,
-                                        block_params,
-                                        edge_args,
-                                        frames,
-                                        top_idx,
-                                        true,
-                                        false,
-                                        0u32,
-                                        fuel - 1u64
-                                    ),
-                                false -> {
-                                    frames[top_idx] = TraceFrame {
-                                        target_block_id: top.target_block_id,
-                                        position: top.position,
-                                        next_source: top.next_source,
-                                        budget: top.budget,
-                                        has_origin: true,
-                                        origin_val: child_val,
-                                        pending_second_branch: top.pending_second_branch,
-                                        second_arg_val: top.second_arg_val
-                                    };
-                                    trace_received_dfs(
-                                        formals,
-                                        formals_len,
-                                        blocks,
-                                        blocks_len,
-                                        block_params,
-                                        edge_args,
-                                        frames,
-                                        sp,
-                                        false,
-                                        false,
-                                        0u32,
-                                        fuel - 1u64
-                                    )
-                                }
-                            }
+                            let next_done: u64 = record_trace_done(done, done_len, top.param_val_id, false, 0u32);
+                            trace_received_dfs(
+                                formals,
+                                formals_len,
+                                blocks,
+                                blocks_len,
+                                block_params,
+                                edge_args,
+                                frames,
+                                top_idx,
+                                done,
+                                next_done,
+                                1u64,
+                                false,
+                                0u32,
+                                rem_edges,
+                                rem_unpushed
+                            )
                         },
                         false -> {
-                            transition top.pending_second_branch {
-                                true -> {
+                            frames[top_idx] = TraceFrame {
+                                param_val_id: top.param_val_id,
+                                target_block_id: top.target_block_id,
+                                position: top.position,
+                                next_source: top.next_source,
+                                budget: top.budget,
+                                has_origin: true,
+                                origin_val: child_val,
+                                pending_second_branch: top.pending_second_branch,
+                                second_arg_val: top.second_arg_val
+                            };
+                            trace_received_dfs(
+                                formals,
+                                formals_len,
+                                blocks,
+                                blocks_len,
+                                block_params,
+                                edge_args,
+                                frames,
+                                sp,
+                                done,
+                                done_len,
+                                0u64,
+                                false,
+                                0u32,
+                                rem_edges,
+                                rem_unpushed
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition top.pending_second_branch {
+                        true -> {
+                            transition rem_edges == 0u64 {
+                                true -> ReceivedResult { found: false, value_id: 0u32 },
+                                false -> {
+                                    let next_edges: u64 = rem_edges - 1u64;
                                     let val: u32 = top.second_arg_val;
                                     frames[top_idx] = TraceFrame {
+                                        param_val_id: top.param_val_id,
                                         target_block_id: top.target_block_id,
                                         position: top.position,
                                         next_source: top.next_source,
@@ -262,14 +346,19 @@ machine trace_received_dfs(
                                                 edge_args,
                                                 frames,
                                                 sp,
-                                                true,
+                                                done,
+                                                done_len,
+                                                1u64,
                                                 true,
                                                 val,
-                                                fuel - 1u64
+                                                next_edges,
+                                                rem_unpushed
                                             ),
                                         false -> {
-                                            transition top.budget == 0u64 || sp >= frames.length {
-                                                true ->
+                                            let dpos: u64 = find_trace_done_step(done, 0u64, done_len, val);
+                                            transition dpos < done_len {
+                                                true -> {
+                                                    let de: TraceDoneEntry = done[dpos];
                                                     trace_received_dfs(
                                                         formals,
                                                         formals_len,
@@ -279,14 +368,18 @@ machine trace_received_dfs(
                                                         edge_args,
                                                         frames,
                                                         sp,
-                                                        true,
-                                                        false,
-                                                        0u32,
-                                                        fuel - 1u64
-                                                    ),
+                                                        done,
+                                                        done_len,
+                                                        1u64,
+                                                        de.found,
+                                                        de.origin_val,
+                                                        next_edges,
+                                                        rem_unpushed
+                                                    )
+                                                },
                                                 false -> {
-                                                    let loc: ParamLocation = find_block_param_step(blocks, 0u64, blocks_len, block_params, val);
-                                                    transition !loc.found {
+                                                    transition top.budget == 0u64 || sp >= frames.length || sp >= 32u64 || rem_unpushed == 0u64
+                                                            || trace_stack_contains_step(frames, 0u64, sp, val) {
                                                         true ->
                                                             trace_received_dfs(
                                                                 formals,
@@ -297,68 +390,118 @@ machine trace_received_dfs(
                                                                 edge_args,
                                                                 frames,
                                                                 sp,
-                                                                true,
+                                                                done,
+                                                                done_len,
+                                                                1u64,
                                                                 false,
                                                                 0u32,
-                                                                fuel - 1u64
+                                                                next_edges,
+                                                                rem_unpushed
                                                             ),
                                                         false -> {
-                                                            frames[sp] = TraceFrame {
-                                                                target_block_id: loc.block_id,
-                                                                position: loc.position,
-                                                                next_source: 0u64,
-                                                                budget: top.budget - 1u64,
-                                                                has_origin: false,
-                                                                origin_val: 0u32,
-                                                                pending_second_branch: false,
-                                                                second_arg_val: 0u32
-                                                            };
-                                                            trace_received_dfs(
-                                                                formals,
-                                                                formals_len,
-                                                                blocks,
-                                                                blocks_len,
-                                                                block_params,
-                                                                edge_args,
-                                                                frames,
-                                                                sp + 1u64,
-                                                                false,
-                                                                false,
-                                                                0u32,
-                                                                fuel - 1u64
-                                                            )
+                                                            let loc: ParamLocation = find_block_param_step(blocks, 0u64, blocks_len, block_params, val);
+                                                            let add_edges: u64 = 2u64 * blocks_len;
+                                                            transition !loc.found || add_edges > 16000u64 - next_edges {
+                                                                true ->
+                                                                    trace_received_dfs(
+                                                                        formals,
+                                                                        formals_len,
+                                                                        blocks,
+                                                                        blocks_len,
+                                                                        block_params,
+                                                                        edge_args,
+                                                                        frames,
+                                                                        sp,
+                                                                        done,
+                                                                        done_len,
+                                                                        1u64,
+                                                                        false,
+                                                                        0u32,
+                                                                        next_edges,
+                                                                        rem_unpushed
+                                                                    ),
+                                                                false -> {
+                                                                    let pushed_edges: u64 = next_edges + add_edges;
+                                                                    let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                    let next_sp: u64 = sp + 1u64;
+                                                                    frames[sp] = TraceFrame {
+                                                                        param_val_id: val,
+                                                                        target_block_id: loc.block_id,
+                                                                        position: loc.position,
+                                                                        next_source: 0u64,
+                                                                        budget: top.budget - 1u64,
+                                                                        has_origin: false,
+                                                                        origin_val: 0u32,
+                                                                        pending_second_branch: false,
+                                                                        second_arg_val: 0u32
+                                                                    };
+                                                                    transition 65537u64 * next_unpushed + 4u64 * pushed_edges + 2u64 * next_sp + 0u64 < 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase {
+                                                                        false -> ReceivedResult { found: false, value_id: 0u32 },
+                                                                        true ->
+                                                                            trace_received_dfs(
+                                                                                formals,
+                                                                                formals_len,
+                                                                                blocks,
+                                                                                blocks_len,
+                                                                                block_params,
+                                                                                edge_args,
+                                                                                frames,
+                                                                                next_sp,
+                                                                                done,
+                                                                                done_len,
+                                                                                0u64,
+                                                                                false,
+                                                                                0u32,
+                                                                                pushed_edges,
+                                                                                next_unpushed
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition top.next_source >= blocks_len {
+                                true -> {
+                                    let next_done: u64 = record_trace_done(done, done_len, top.param_val_id, top.has_origin, top.origin_val);
+                                    trace_received_dfs(
+                                        formals,
+                                        formals_len,
+                                        blocks,
+                                        blocks_len,
+                                        block_params,
+                                        edge_args,
+                                        frames,
+                                        top_idx,
+                                        done,
+                                        next_done,
+                                        1u64,
+                                        top.has_origin,
+                                        top.origin_val,
+                                        rem_edges,
+                                        rem_unpushed
+                                    )
                                 },
                                 false -> {
-                                    transition top.next_source >= blocks_len {
-                                        true ->
-                                            trace_received_dfs(
-                                                formals,
-                                                formals_len,
-                                                blocks,
-                                                blocks_len,
-                                                block_params,
-                                                edge_args,
-                                                frames,
-                                                top_idx,
-                                                true,
-                                                top.has_origin,
-                                                top.origin_val,
-                                                fuel - 1u64
-                                            ),
+                                    transition rem_edges == 0u64 {
+                                        true -> ReceivedResult { found: false, value_id: 0u32 },
                                         false -> {
+                                            let next_edges: u64 = rem_edges - 1u64;
                                             let src: ExtBlockRow = blocks[top.next_source];
                                             let match1: bool = (src.term_kind == TERM_JUMP || src.term_kind == TERM_CONDITIONAL) && src.target1 == top.target_block_id;
                                             let match2: bool = src.term_kind == TERM_CONDITIONAL && src.target2 == top.target_block_id;
                                             let case_hit: bool = src.term_kind == TERM_STRUCTURAL_CASE && (src.target1 == top.target_block_id
                                                 || src.target2 == top.target_block_id);
                                             transition case_hit {
-                                                true ->
+                                                true -> {
+                                                    let next_done: u64 = record_trace_done(done, done_len, top.param_val_id, false, 0u32);
                                                     trace_received_dfs(
                                                         formals,
                                                         formals_len,
@@ -368,15 +511,20 @@ machine trace_received_dfs(
                                                         edge_args,
                                                         frames,
                                                         top_idx,
-                                                        true,
+                                                        done,
+                                                        next_done,
+                                                        1u64,
                                                         false,
                                                         0u32,
-                                                        fuel - 1u64
-                                                    ),
+                                                        next_edges,
+                                                        rem_unpushed
+                                                    )
+                                                },
                                                 false -> {
                                                     transition !match1 && !match2 {
                                                         true -> {
                                                             frames[top_idx] = TraceFrame {
+                                                                param_val_id: top.param_val_id,
                                                                 target_block_id: top.target_block_id,
                                                                 position: top.position,
                                                                 next_source: top.next_source + 1u64,
@@ -395,10 +543,13 @@ machine trace_received_dfs(
                                                                 edge_args,
                                                                 frames,
                                                                 sp,
-                                                                false,
+                                                                done,
+                                                                done_len,
+                                                                0u64,
                                                                 false,
                                                                 0u32,
-                                                                fuel - 1u64
+                                                                next_edges,
+                                                                rem_unpushed
                                                             )
                                                         },
                                                         false -> {
@@ -412,7 +563,8 @@ machine trace_received_dfs(
                                                             };
                                                             let arg1: ReceivedResult = read_edge_arg(edge_args, first_start, first_len, top.position);
                                                             transition !arg1.found {
-                                                                true ->
+                                                                true -> {
+                                                                    let next_done: u64 = record_trace_done(done, done_len, top.param_val_id, false, 0u32);
                                                                     trace_received_dfs(
                                                                         formals,
                                                                         formals_len,
@@ -422,151 +574,60 @@ machine trace_received_dfs(
                                                                         edge_args,
                                                                         frames,
                                                                         top_idx,
-                                                                        true,
+                                                                        done,
+                                                                        next_done,
+                                                                        1u64,
                                                                         false,
                                                                         0u32,
-                                                                        fuel - 1u64
-                                                                    ),
+                                                                        next_edges,
+                                                                        rem_unpushed
+                                                                    )
+                                                                },
                                                                 false -> {
                                                                     let val1: u32 = arg1.value_id;
                                                                     let both: bool = match1 && match2;
-                                                                    transition both {
+                                                                    let arg2: ReceivedResult = match both {
+                                                                        true -> read_edge_arg(edge_args, src.args2_start, src.args2_len, top.position),
+                                                                        false -> ReceivedResult { found: true, value_id: 0u32 }
+                                                                    };
+                                                                    transition both && !arg2.found {
                                                                         true -> {
-                                                                            let arg2: ReceivedResult = read_edge_arg(
-                                                                                edge_args,
-                                                                                src.args2_start,
-                                                                                src.args2_len,
-                                                                                top.position
+                                                                            let next_done: u64 = record_trace_done(
+                                                                                done,
+                                                                                done_len,
+                                                                                top.param_val_id,
+                                                                                false,
+                                                                                0u32
                                                                             );
-                                                                            transition !arg2.found {
-                                                                                true ->
-                                                                                    trace_received_dfs(
-                                                                                        formals,
-                                                                                        formals_len,
-                                                                                        blocks,
-                                                                                        blocks_len,
-                                                                                        block_params,
-                                                                                        edge_args,
-                                                                                        frames,
-                                                                                        top_idx,
-                                                                                        true,
-                                                                                        false,
-                                                                                        0u32,
-                                                                                        fuel - 1u64
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let val2: u32 = arg2.value_id;
-                                                                                    frames[top_idx] = TraceFrame {
-                                                                                        target_block_id: top.target_block_id,
-                                                                                        position: top.position,
-                                                                                        next_source: top.next_source + 1u64,
-                                                                                        budget: top.budget,
-                                                                                        has_origin: top.has_origin,
-                                                                                        origin_val: top.origin_val,
-                                                                                        pending_second_branch: true,
-                                                                                        second_arg_val: val2
-                                                                                    };
-                                                                                    transition formal_contains_step(formals, 0u64, formals_len, val1) {
-                                                                                        true ->
-                                                                                            trace_received_dfs(
-                                                                                                formals,
-                                                                                                formals_len,
-                                                                                                blocks,
-                                                                                                blocks_len,
-                                                                                                block_params,
-                                                                                                edge_args,
-                                                                                                frames,
-                                                                                                sp,
-                                                                                                true,
-                                                                                                true,
-                                                                                                val1,
-                                                                                                fuel - 1u64
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            transition top.budget == 0u64 || sp >= frames.length {
-                                                                                                true ->
-                                                                                                    trace_received_dfs(
-                                                                                                        formals,
-                                                                                                        formals_len,
-                                                                                                        blocks,
-                                                                                                        blocks_len,
-                                                                                                        block_params,
-                                                                                                        edge_args,
-                                                                                                        frames,
-                                                                                                        sp,
-                                                                                                        true,
-                                                                                                        false,
-                                                                                                        0u32,
-                                                                                                        fuel - 1u64
-                                                                                                    ),
-                                                                                                false -> {
-                                                                                                    let loc: ParamLocation = find_block_param_step(
-                                                                                                        blocks,
-                                                                                                        0u64,
-                                                                                                        blocks_len,
-                                                                                                        block_params,
-                                                                                                        val1
-                                                                                                    );
-                                                                                                    transition !loc.found {
-                                                                                                        true ->
-                                                                                                            trace_received_dfs(
-                                                                                                                formals,
-                                                                                                                formals_len,
-                                                                                                                blocks,
-                                                                                                                blocks_len,
-                                                                                                                block_params,
-                                                                                                                edge_args,
-                                                                                                                frames,
-                                                                                                                sp,
-                                                                                                                true,
-                                                                                                                false,
-                                                                                                                0u32,
-                                                                                                                fuel - 1u64
-                                                                                                            ),
-                                                                                                        false -> {
-                                                                                                            frames[sp] = TraceFrame {
-                                                                                                                target_block_id: loc.block_id,
-                                                                                                                position: loc.position,
-                                                                                                                next_source: 0u64,
-                                                                                                                budget: top.budget - 1u64,
-                                                                                                                has_origin: false,
-                                                                                                                origin_val: 0u32,
-                                                                                                                pending_second_branch: false,
-                                                                                                                second_arg_val: 0u32
-                                                                                                            };
-                                                                                                            trace_received_dfs(
-                                                                                                                formals,
-                                                                                                                formals_len,
-                                                                                                                blocks,
-                                                                                                                blocks_len,
-                                                                                                                block_params,
-                                                                                                                edge_args,
-                                                                                                                frames,
-                                                                                                                sp + 1u64,
-                                                                                                                false,
-                                                                                                                false,
-                                                                                                                0u32,
-                                                                                                                fuel - 1u64
-                                                                                                            )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
+                                                                            trace_received_dfs(
+                                                                                formals,
+                                                                                formals_len,
+                                                                                blocks,
+                                                                                blocks_len,
+                                                                                block_params,
+                                                                                edge_args,
+                                                                                frames,
+                                                                                top_idx,
+                                                                                done,
+                                                                                next_done,
+                                                                                1u64,
+                                                                                false,
+                                                                                0u32,
+                                                                                next_edges,
+                                                                                rem_unpushed
+                                                                            )
                                                                         },
                                                                         false -> {
                                                                             frames[top_idx] = TraceFrame {
+                                                                                param_val_id: top.param_val_id,
                                                                                 target_block_id: top.target_block_id,
                                                                                 position: top.position,
                                                                                 next_source: top.next_source + 1u64,
                                                                                 budget: top.budget,
                                                                                 has_origin: top.has_origin,
                                                                                 origin_val: top.origin_val,
-                                                                                pending_second_branch: false,
-                                                                                second_arg_val: 0u32
+                                                                                pending_second_branch: both,
+                                                                                second_arg_val: arg2.value_id
                                                                             };
                                                                             transition formal_contains_step(formals, 0u64, formals_len, val1) {
                                                                                 true ->
@@ -579,14 +640,19 @@ machine trace_received_dfs(
                                                                                         edge_args,
                                                                                         frames,
                                                                                         sp,
-                                                                                        true,
+                                                                                        done,
+                                                                                        done_len,
+                                                                                        1u64,
                                                                                         true,
                                                                                         val1,
-                                                                                        fuel - 1u64
+                                                                                        next_edges,
+                                                                                        rem_unpushed
                                                                                     ),
                                                                                 false -> {
-                                                                                    transition top.budget == 0u64 || sp >= frames.length {
-                                                                                        true ->
+                                                                                    let dpos: u64 = find_trace_done_step(done, 0u64, done_len, val1);
+                                                                                    transition dpos < done_len {
+                                                                                        true -> {
+                                                                                            let de: TraceDoneEntry = done[dpos];
                                                                                             trace_received_dfs(
                                                                                                 formals,
                                                                                                 formals_len,
@@ -596,20 +662,23 @@ machine trace_received_dfs(
                                                                                                 edge_args,
                                                                                                 frames,
                                                                                                 sp,
-                                                                                                true,
-                                                                                                false,
-                                                                                                0u32,
-                                                                                                fuel - 1u64
-                                                                                            ),
+                                                                                                done,
+                                                                                                done_len,
+                                                                                                1u64,
+                                                                                                de.found,
+                                                                                                de.origin_val,
+                                                                                                next_edges,
+                                                                                                rem_unpushed
+                                                                                            )
+                                                                                        },
                                                                                         false -> {
-                                                                                            let loc: ParamLocation = find_block_param_step(
-                                                                                                blocks,
-                                                                                                0u64,
-                                                                                                blocks_len,
-                                                                                                block_params,
-                                                                                                val1
-                                                                                            );
-                                                                                            transition !loc.found {
+                                                                                            transition top.budget == 0u64 || sp >= frames.length
+                                                                                                    || sp >= 32u64 || rem_unpushed == 0u64 || trace_stack_contains_step(
+                                                                                                    frames,
+                                                                                                    0u64,
+                                                                                                    sp,
+                                                                                                    val1
+                                                                                                ) {
                                                                                                 true ->
                                                                                                     trace_received_dfs(
                                                                                                         formals,
@@ -620,36 +689,84 @@ machine trace_received_dfs(
                                                                                                         edge_args,
                                                                                                         frames,
                                                                                                         sp,
-                                                                                                        true,
+                                                                                                        done,
+                                                                                                        done_len,
+                                                                                                        1u64,
                                                                                                         false,
                                                                                                         0u32,
-                                                                                                        fuel - 1u64
+                                                                                                        next_edges,
+                                                                                                        rem_unpushed
                                                                                                     ),
                                                                                                 false -> {
-                                                                                                    frames[sp] = TraceFrame {
-                                                                                                        target_block_id: loc.block_id,
-                                                                                                        position: loc.position,
-                                                                                                        next_source: 0u64,
-                                                                                                        budget: top.budget - 1u64,
-                                                                                                        has_origin: false,
-                                                                                                        origin_val: 0u32,
-                                                                                                        pending_second_branch: false,
-                                                                                                        second_arg_val: 0u32
-                                                                                                    };
-                                                                                                    trace_received_dfs(
-                                                                                                        formals,
-                                                                                                        formals_len,
+                                                                                                    let loc: ParamLocation = find_block_param_step(
                                                                                                         blocks,
+                                                                                                        0u64,
                                                                                                         blocks_len,
                                                                                                         block_params,
-                                                                                                        edge_args,
-                                                                                                        frames,
-                                                                                                        sp + 1u64,
-                                                                                                        false,
-                                                                                                        false,
-                                                                                                        0u32,
-                                                                                                        fuel - 1u64
-                                                                                                    )
+                                                                                                        val1
+                                                                                                    );
+                                                                                                    let add_edges: u64 = 2u64 * blocks_len;
+                                                                                                    transition !loc.found || add_edges > 16000u64 - next_edges {
+                                                                                                        true ->
+                                                                                                            trace_received_dfs(
+                                                                                                                formals,
+                                                                                                                formals_len,
+                                                                                                                blocks,
+                                                                                                                blocks_len,
+                                                                                                                block_params,
+                                                                                                                edge_args,
+                                                                                                                frames,
+                                                                                                                sp,
+                                                                                                                done,
+                                                                                                                done_len,
+                                                                                                                1u64,
+                                                                                                                false,
+                                                                                                                0u32,
+                                                                                                                next_edges,
+                                                                                                                rem_unpushed
+                                                                                                            ),
+                                                                                                        false -> {
+                                                                                                            let pushed_edges: u64 = next_edges + add_edges;
+                                                                                                            let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                                                            let next_sp: u64 = sp + 1u64;
+                                                                                                            frames[sp] = TraceFrame {
+                                                                                                                param_val_id: val1,
+                                                                                                                target_block_id: loc.block_id,
+                                                                                                                position: loc.position,
+                                                                                                                next_source: 0u64,
+                                                                                                                budget: top.budget - 1u64,
+                                                                                                                has_origin: false,
+                                                                                                                origin_val: 0u32,
+                                                                                                                pending_second_branch: false,
+                                                                                                                second_arg_val: 0u32
+                                                                                                            };
+                                                                                                            transition 65537u64 * next_unpushed + 4u64 * pushed_edges + 2u64 * next_sp + 0u64 < 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase {
+                                                                                                                false ->
+                                                                                                                    ReceivedResult {
+                                                                                                                        found: false,
+                                                                                                                        value_id: 0u32
+                                                                                                                    },
+                                                                                                                true ->
+                                                                                                                    trace_received_dfs(
+                                                                                                                        formals,
+                                                                                                                        formals_len,
+                                                                                                                        blocks,
+                                                                                                                        blocks_len,
+                                                                                                                        block_params,
+                                                                                                                        edge_args,
+                                                                                                                        frames,
+                                                                                                                        next_sp,
+                                                                                                                        done,
+                                                                                                                        done_len,
+                                                                                                                        0u64,
+                                                                                                                        false,
+                                                                                                                        0u32,
+                                                                                                                        pushed_edges,
+                                                                                                                        next_unpushed
+                                                                                                                    )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
                                                                                                 }
                                                                                             }
                                                                                         }
@@ -692,7 +809,7 @@ public machine received_value(
     transition formal_contains_step(formals, 0u64, formals_len, value_id) {
         true -> ReceivedResult { found: true, value_id: value_id },
         false -> {
-            transition blocks_len == 0u64 {
+            transition blocks_len == 0u64 || blocks_len > 128u64 {
                 true -> ReceivedResult { found: false, value_id: 0u32 },
                 false -> {
                     let loc: ParamLocation = find_block_param_step(blocks, 0u64, blocks_len, block_params, value_id);
@@ -700,7 +817,9 @@ public machine received_value(
                         true -> ReceivedResult { found: false, value_id: 0u32 },
                         false -> {
                             mutable frames: [TraceFrame; 32];
+                            mutable done: [TraceDoneEntry; 64];
                             frames[0u64] = TraceFrame {
+                                param_val_id: value_id,
                                 target_block_id: loc.block_id,
                                 position: loc.position,
                                 next_source: 0u64,
@@ -709,6 +828,10 @@ public machine received_value(
                                 origin_val: 0u32,
                                 pending_second_branch: false,
                                 second_arg_val: 0u32
+                            };
+                            let rem_params: u64 = match block_params.length <= 64u64 {
+                                true -> block_params.length,
+                                false -> 64u64
                             };
                             trace_received_dfs(
                                 formals,
@@ -719,10 +842,13 @@ public machine received_value(
                                 edge_args,
                                 @mutable frames[..],
                                 1u64,
-                                false,
+                                @mutable done[..],
+                                0u64,
+                                0u64,
                                 false,
                                 0u32,
-                                1024u64
+                                2u64 * blocks_len,
+                                rem_params
                             )
                         }
                     }

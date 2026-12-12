@@ -213,13 +213,14 @@ machine follow_owned_origin_loop(
     len: u64,
     cur_place: u64,
     seen_mask: u64,
-    fuel: u64
+    rem_unseen: u64
 ) -> OwnedOriginResult
     requires len <= nodes.length
     requires len <= 16u64
-    terminates by fuel
+    requires rem_unseen <= len
+    terminates by rem_unseen
 {
-    transition (fuel == 0u64 || cur_place == 0u64 || cur_place > len) {
+    transition (rem_unseen == 0u64 || cur_place == 0u64 || cur_place > len) {
         true -> OwnedOriginResult { found: false, opening_id: 0u64 },
         false -> {
             let bit: u64 = 1u64 << (cur_place - 1u64);
@@ -229,7 +230,7 @@ machine follow_owned_origin_loop(
                     let n: OwnedOriginNode = nodes[cur_place - 1u64];
                     transition (n.kind) {
                         1u64 -> OwnedOriginResult { found: true, opening_id: n.opening_or_prev_place },
-                        2u64 -> follow_owned_origin_loop(nodes, len, n.opening_or_prev_place, seen_mask | bit, fuel - 1u64),
+                        2u64 -> follow_owned_origin_loop(nodes, len, n.opening_or_prev_place, seen_mask | bit, rem_unseen - 1u64),
                         _ -> OwnedOriginResult { found: false, opening_id: 0u64 }
                     }
                 }
@@ -246,5 +247,5 @@ public machine follow_owned_origin(
     requires len <= nodes.length
     requires len <= 16u64
 {
-    follow_owned_origin_loop(nodes, len, start_place, 0u64, 16u64)
+    follow_owned_origin_loop(nodes, len, start_place, 0u64, len)
 }

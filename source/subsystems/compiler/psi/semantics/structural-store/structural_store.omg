@@ -70,6 +70,7 @@ data TypeLookup [copy] {
 
 data WalkFrame [copy] {
     type_id: u32;
+    type_pos: u64;
     next_field: u64;
     end_field: u64;
     is_array_pending: bool;
@@ -183,24 +184,31 @@ machine disposable_dfs_step(
     descriptor_cleanup: bool,
     frames: @mutable [WalkFrame],
     sp: u64,
-    fuel: u64
+    verified: @mutable [bool],
+    rem_edges: u64,
+    rem_unpushed: u64
 ) -> bool
     requires types_len <= types.length
-    requires sp <= frames.length
-    terminates by fuel
+    requires sp <= frames.length && sp <= 32u64
+    requires verified.length == 128u64
+    requires rem_edges <= 16000u64
+    requires rem_unpushed <= 128u64
+    terminates by 65537u64 * rem_unpushed + 2u64 * rem_edges + sp
 {
-    transition fuel == 0u64 {
-        true -> false,
+    transition sp == 0u64 {
+        true -> true,
         false -> {
-            transition sp == 0u64 {
-                true -> true,
-                false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    let top: WalkFrame = frames[top_idx];
-                    transition top.is_array_pending {
-                        true -> {
+            let top_idx: u64 = sp - 1u64;
+            let top: WalkFrame = frames[top_idx];
+            transition top.is_array_pending {
+                true -> {
+                    transition rem_edges == 0u64 {
+                        true -> false,
+                        false -> {
+                            let next_edges: u64 = rem_edges - 1u64;
                             frames[top_idx] = WalkFrame {
                                 type_id: top.type_id,
+                                type_pos: top.type_pos,
                                 next_field: top.next_field,
                                 end_field: top.end_field,
                                 is_array_pending: false,
@@ -214,59 +222,98 @@ machine disposable_dfs_step(
                                     transition lu.unique && lu.index < types_len {
                                         false -> false,
                                         true -> {
-                                            let child: StructuralTypeRow = types[lu.index];
-                                            let leaf: u8 = classify_leaf_disposable(child, descriptor_cleanup);
-                                            transition leaf == 0u8 {
-                                                true -> false,
+                                            let cpos: u64 = lu.index;
+                                            transition cpos < 128u64 && verified[cpos] {
+                                                true ->
+                                                    disposable_dfs_step(
+                                                        types,
+                                                        types_len,
+                                                        fields,
+                                                        descriptor_cleanup,
+                                                        frames,
+                                                        sp,
+                                                        verified,
+                                                        next_edges,
+                                                        rem_unpushed
+                                                    ),
                                                 false -> {
-                                                    transition leaf == 1u8 {
-                                                        true -> disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, fuel - 1u64),
+                                                    let child: StructuralTypeRow = types[cpos];
+                                                    let leaf: u8 = classify_leaf_disposable(child, descriptor_cleanup);
+                                                    transition leaf == 0u8 {
+                                                        true -> false,
                                                         false -> {
-                                                            transition sp < frames.length {
-                                                                false -> false,
-                                                                true -> {
-                                                                    transition child.shape == SHAPE_FIXED_ARRAY {
+                                                            transition leaf == 1u8 {
+                                                                true ->
+                                                                    disposable_dfs_step(
+                                                                        types,
+                                                                        types_len,
+                                                                        fields,
+                                                                        descriptor_cleanup,
+                                                                        frames,
+                                                                        sp,
+                                                                        verified,
+                                                                        next_edges,
+                                                                        rem_unpushed
+                                                                    ),
+                                                                false -> {
+                                                                    transition sp < frames.length && sp < 32u64 && rem_unpushed > 0u64 {
+                                                                        false -> false,
                                                                         true -> {
-                                                                            frames[sp] = WalkFrame {
-                                                                                type_id: child.type_id,
-                                                                                next_field: 0u64,
-                                                                                end_field: 0u64,
-                                                                                is_array_pending: true,
-                                                                                array_elem_type_id: child.element_type_id
-                                                                            };
-                                                                            disposable_dfs_step(
-                                                                                types,
-                                                                                types_len,
-                                                                                fields,
-                                                                                descriptor_cleanup,
-                                                                                frames,
-                                                                                sp + 1u64,
-                                                                                fuel - 1u64
-                                                                            )
-                                                                        },
-                                                                        false -> {
-                                                                            transition child.fields_start <= fields.length {
-                                                                                false -> false,
+                                                                            let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                            let next_sp: u64 = sp + 1u64;
+                                                                            transition child.shape == SHAPE_FIXED_ARRAY {
                                                                                 true -> {
-                                                                                    transition child.fields_len <= fields.length - child.fields_start {
+                                                                                    frames[sp] = WalkFrame {
+                                                                                        type_id: child.type_id,
+                                                                                        type_pos: cpos,
+                                                                                        next_field: 0u64,
+                                                                                        end_field: 0u64,
+                                                                                        is_array_pending: true,
+                                                                                        array_elem_type_id: child.element_type_id
+                                                                                    };
+                                                                                    disposable_dfs_step(
+                                                                                        types,
+                                                                                        types_len,
+                                                                                        fields,
+                                                                                        descriptor_cleanup,
+                                                                                        frames,
+                                                                                        next_sp,
+                                                                                        verified,
+                                                                                        rem_edges,
+                                                                                        next_unpushed
+                                                                                    )
+                                                                                },
+                                                                                false -> {
+                                                                                    let c_start: u64 = child.fields_start;
+                                                                                    let c_len: u64 = child.fields_len;
+                                                                                    transition c_start <= fields.length && c_len <= fields.length - c_start
+                                                                                            && c_len <= 16000u64 - next_edges {
                                                                                         false -> false,
                                                                                         true -> {
+                                                                                            let pushed_edges: u64 = next_edges + c_len;
                                                                                             frames[sp] = WalkFrame {
                                                                                                 type_id: child.type_id,
-                                                                                                next_field: child.fields_start,
-                                                                                                end_field: child.fields_start + child.fields_len,
+                                                                                                type_pos: cpos,
+                                                                                                next_field: c_start,
+                                                                                                end_field: c_start + c_len,
                                                                                                 is_array_pending: false,
                                                                                                 array_elem_type_id: 0u32
                                                                                             };
-                                                                                            disposable_dfs_step(
-                                                                                                types,
-                                                                                                types_len,
-                                                                                                fields,
-                                                                                                descriptor_cleanup,
-                                                                                                frames,
-                                                                                                sp + 1u64,
-                                                                                                fuel - 1u64
-                                                                                            )
+                                                                                            transition pushed_edges <= 16000u64 && 65537u64 * next_unpushed + 2u64 * pushed_edges + next_sp < 65537u64 * rem_unpushed + 2u64 * rem_edges + sp {
+                                                                                                false -> false,
+                                                                                                true ->
+                                                                                                    disposable_dfs_step(
+                                                                                                        types,
+                                                                                                        types_len,
+                                                                                                        fields,
+                                                                                                        descriptor_cleanup,
+                                                                                                        frames,
+                                                                                                        next_sp,
+                                                                                                        verified,
+                                                                                                        pushed_edges,
+                                                                                                        next_unpushed
+                                                                                                    )
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }
@@ -283,46 +330,85 @@ machine disposable_dfs_step(
                                     }
                                 }
                             }
+                        }
+                    }
+                },
+                false -> {
+                    transition top.next_field >= top.end_field {
+                        true -> {
+                            match top.type_pos < 128u64 {
+                                true -> {
+                                    verified[top.type_pos] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                            disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, top_idx, verified, rem_edges, rem_unpushed)
                         },
                         false -> {
-                            transition top.next_field >= top.end_field {
-                                true -> disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, top_idx, fuel - 1u64),
-                                false -> {
-                                    transition top.next_field < fields.length {
-                                        false -> false,
-                                        true -> {
-                                            let f: StructuralFieldRow = fields[top.next_field];
-                                            frames[top_idx] = WalkFrame {
-                                                type_id: top.type_id,
-                                                next_field: top.next_field + 1u64,
-                                                end_field: top.end_field,
-                                                is_array_pending: false,
-                                                array_elem_type_id: 0u32
-                                            };
-                                            transition f.is_erased || f.field_kind == FIELD_SCALAR || f.field_kind == FIELD_BYTE_SEQ_BOUNDED_OWNED {
-                                                true -> disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, fuel - 1u64),
+                            transition top.next_field < fields.length && rem_edges > 0u64 {
+                                false -> false,
+                                true -> {
+                                    let next_edges: u64 = rem_edges - 1u64;
+                                    let f: StructuralFieldRow = fields[top.next_field];
+                                    frames[top_idx] = WalkFrame {
+                                        type_id: top.type_id,
+                                        type_pos: top.type_pos,
+                                        next_field: top.next_field + 1u64,
+                                        end_field: top.end_field,
+                                        is_array_pending: false,
+                                        array_elem_type_id: 0u32
+                                    };
+                                    transition f.is_erased || f.field_kind == FIELD_SCALAR || f.field_kind == FIELD_BYTE_SEQ_BOUNDED_OWNED {
+                                        true ->
+                                            disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, verified, next_edges, rem_unpushed),
+                                        false -> {
+                                            transition f.field_kind == FIELD_BYTE_SEQ_OTHER {
+                                                true -> {
+                                                    transition descriptor_cleanup {
+                                                        true ->
+                                                            disposable_dfs_step(
+                                                                types,
+                                                                types_len,
+                                                                fields,
+                                                                descriptor_cleanup,
+                                                                frames,
+                                                                sp,
+                                                                verified,
+                                                                next_edges,
+                                                                rem_unpushed
+                                                            ),
+                                                        false -> false
+                                                    }
+                                                },
                                                 false -> {
-                                                    transition f.field_kind == FIELD_BYTE_SEQ_OTHER {
-                                                        true -> {
-                                                            transition descriptor_cleanup {
-                                                                true ->
-                                                                    disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, fuel - 1u64),
-                                                                false -> false
-                                                            }
-                                                        },
+                                                    transition f.field_kind != FIELD_STRUCTURAL {
+                                                        true -> false,
                                                         false -> {
-                                                            transition f.field_kind != FIELD_STRUCTURAL {
+                                                            let cid: u32 = f.structural_type_id;
+                                                            transition visiting_contains_step(frames, 0u64, sp, cid) {
                                                                 true -> false,
                                                                 false -> {
-                                                                    let cid: u32 = f.structural_type_id;
-                                                                    transition visiting_contains_step(frames, 0u64, sp, cid) {
-                                                                        true -> false,
-                                                                        false -> {
-                                                                            let lu: TypeLookup = find_unique_type_step(types, 0u64, types_len, cid, 0u64, 0u64);
-                                                                            transition lu.unique && lu.index < types_len {
-                                                                                false -> false,
-                                                                                true -> {
-                                                                                    let child: StructuralTypeRow = types[lu.index];
+                                                                    let lu: TypeLookup = find_unique_type_step(types, 0u64, types_len, cid, 0u64, 0u64);
+                                                                    transition lu.unique && lu.index < types_len {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let cpos: u64 = lu.index;
+                                                                            transition cpos < 128u64 && verified[cpos] {
+                                                                                true ->
+                                                                                    disposable_dfs_step(
+                                                                                        types,
+                                                                                        types_len,
+                                                                                        fields,
+                                                                                        descriptor_cleanup,
+                                                                                        frames,
+                                                                                        sp,
+                                                                                        verified,
+                                                                                        next_edges,
+                                                                                        rem_unpushed
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let child: StructuralTypeRow = types[cpos];
                                                                                     let leaf: u8 = classify_leaf_disposable(child, descriptor_cleanup);
                                                                                     transition leaf == 0u8 {
                                                                                         true -> false,
@@ -336,16 +422,22 @@ machine disposable_dfs_step(
                                                                                                         descriptor_cleanup,
                                                                                                         frames,
                                                                                                         sp,
-                                                                                                        fuel - 1u64
+                                                                                                        verified,
+                                                                                                        next_edges,
+                                                                                                        rem_unpushed
                                                                                                     ),
                                                                                                 false -> {
-                                                                                                    transition sp < frames.length {
+                                                                                                    transition sp < frames.length && sp < 32u64
+                                                                                                            && rem_unpushed > 0u64 {
                                                                                                         false -> false,
                                                                                                         true -> {
+                                                                                                            let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                                                            let next_sp: u64 = sp + 1u64;
                                                                                                             transition child.shape == SHAPE_FIXED_ARRAY {
                                                                                                                 true -> {
                                                                                                                     frames[sp] = WalkFrame {
                                                                                                                         type_id: child.type_id,
+                                                                                                                        type_pos: cpos,
                                                                                                                         next_field: 0u64,
                                                                                                                         end_field: 0u64,
                                                                                                                         is_array_pending: true,
@@ -357,34 +449,44 @@ machine disposable_dfs_step(
                                                                                                                         fields,
                                                                                                                         descriptor_cleanup,
                                                                                                                         frames,
-                                                                                                                        sp + 1u64,
-                                                                                                                        fuel - 1u64
+                                                                                                                        next_sp,
+                                                                                                                        verified,
+                                                                                                                        rem_edges,
+                                                                                                                        next_unpushed
                                                                                                                     )
                                                                                                                 },
                                                                                                                 false -> {
-                                                                                                                    transition child.fields_start <= fields.length {
+                                                                                                                    let c_start: u64 = child.fields_start;
+                                                                                                                    let c_len: u64 = child.fields_len;
+                                                                                                                    transition c_start <= fields.length
+                                                                                                                            && c_len <= fields.length - c_start
+                                                                                                                            && c_len <= 16000u64 - next_edges {
                                                                                                                         false -> false,
                                                                                                                         true -> {
-                                                                                                                            transition child.fields_len <= fields.length - child.fields_start {
+                                                                                                                            let pushed_edges: u64 = next_edges + c_len;
+                                                                                                                            frames[sp] = WalkFrame {
+                                                                                                                                type_id: child.type_id,
+                                                                                                                                type_pos: cpos,
+                                                                                                                                next_field: c_start,
+                                                                                                                                end_field: c_start + c_len,
+                                                                                                                                is_array_pending: false,
+                                                                                                                                array_elem_type_id: 0u32
+                                                                                                                            };
+                                                                                                                            transition pushed_edges <= 16000u64
+                                                                                                                                    && 65537u64 * next_unpushed + 2u64 * pushed_edges + next_sp < 65537u64 * rem_unpushed + 2u64 * rem_edges + sp {
                                                                                                                                 false -> false,
-                                                                                                                                true -> {
-                                                                                                                                    frames[sp] = WalkFrame {
-                                                                                                                                        type_id: child.type_id,
-                                                                                                                                        next_field: child.fields_start,
-                                                                                                                                        end_field: child.fields_start + child.fields_len,
-                                                                                                                                        is_array_pending: false,
-                                                                                                                                        array_elem_type_id: 0u32
-                                                                                                                                    };
+                                                                                                                                true ->
                                                                                                                                     disposable_dfs_step(
                                                                                                                                         types,
                                                                                                                                         types_len,
                                                                                                                                         fields,
                                                                                                                                         descriptor_cleanup,
                                                                                                                                         frames,
-                                                                                                                                        sp + 1u64,
-                                                                                                                                        fuel - 1u64
+                                                                                                                                        next_sp,
+                                                                                                                                        verified,
+                                                                                                                                        pushed_edges,
+                                                                                                                                        next_unpushed
                                                                                                                                     )
-                                                                                                                                }
                                                                                                                             }
                                                                                                                         }
                                                                                                                     }
@@ -436,7 +538,8 @@ public machine discardable_store_value(
             transition lu.unique && lu.index < types_len {
                 false -> false,
                 true -> {
-                    let decl: StructuralTypeRow = types[lu.index];
+                    let root_pos: u64 = lu.index;
+                    let decl: StructuralTypeRow = types[root_pos];
                     let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && (decl.no_code_affine_cleanup || decl.descriptor_cleanup));
                     transition !mult_ok {
                         true -> false,
@@ -449,42 +552,58 @@ public machine discardable_store_value(
                                         true -> true,
                                         false -> {
                                             mutable frames: [WalkFrame; 32];
+                                            mutable verified: [bool; 128];
+                                            let rem_types: u64 = match types_len <= 128u64 {
+                                                true -> types_len,
+                                                false -> 128u64
+                                            };
                                             transition decl.shape == SHAPE_FIXED_ARRAY {
                                                 true -> {
                                                     frames[0u64] = WalkFrame {
                                                         type_id: decl.type_id,
+                                                        type_pos: root_pos,
                                                         next_field: 0u64,
                                                         end_field: 0u64,
                                                         is_array_pending: true,
                                                         array_elem_type_id: decl.element_type_id
                                                     };
-                                                    disposable_dfs_step(types, types_len, fields, decl.descriptor_cleanup, @mutable frames[..], 1u64, 1024u64)
+                                                    disposable_dfs_step(
+                                                        types,
+                                                        types_len,
+                                                        fields,
+                                                        decl.descriptor_cleanup,
+                                                        @mutable frames[..],
+                                                        1u64,
+                                                        @mutable verified[..],
+                                                        1u64,
+                                                        rem_types
+                                                    )
                                                 },
                                                 false -> {
-                                                    transition decl.fields_start <= fields.length {
+                                                    let d_start: u64 = decl.fields_start;
+                                                    let d_len: u64 = decl.fields_len;
+                                                    transition d_start <= fields.length && d_len <= fields.length - d_start && d_len <= 16000u64 {
                                                         false -> false,
                                                         true -> {
-                                                            transition decl.fields_len <= fields.length - decl.fields_start {
-                                                                false -> false,
-                                                                true -> {
-                                                                    frames[0u64] = WalkFrame {
-                                                                        type_id: decl.type_id,
-                                                                        next_field: decl.fields_start,
-                                                                        end_field: decl.fields_start + decl.fields_len,
-                                                                        is_array_pending: false,
-                                                                        array_elem_type_id: 0u32
-                                                                    };
-                                                                    disposable_dfs_step(
-                                                                        types,
-                                                                        types_len,
-                                                                        fields,
-                                                                        decl.descriptor_cleanup,
-                                                                        @mutable frames[..],
-                                                                        1u64,
-                                                                        1024u64
-                                                                    )
-                                                                }
-                                                            }
+                                                            frames[0u64] = WalkFrame {
+                                                                type_id: decl.type_id,
+                                                                type_pos: root_pos,
+                                                                next_field: d_start,
+                                                                end_field: d_start + d_len,
+                                                                is_array_pending: false,
+                                                                array_elem_type_id: 0u32
+                                                            };
+                                                            disposable_dfs_step(
+                                                                types,
+                                                                types_len,
+                                                                fields,
+                                                                decl.descriptor_cleanup,
+                                                                @mutable frames[..],
+                                                                1u64,
+                                                                @mutable verified[..],
+                                                                d_len,
+                                                                rem_types
+                                                            )
                                                         }
                                                     }
                                                 }

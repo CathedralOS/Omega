@@ -407,7 +407,7 @@ public machine zeroed_declaration_graph(
                 @mutable stack_kind[..],
                 @mutable stack_val[..],
                 1u64,
-                1024u64
+                types.length
             )
         }
     }
@@ -554,15 +554,18 @@ public machine zeroed_declaration_graph(
         stack_kind: @mutable [u32],
         stack_val: @mutable [u64],
         sp: u64,
-        fuel: u64
+        rem_unvisited: u64
     ) -> bool
-        requires types.length <= MAX_TYPES && state.length == MAX_TYPES && stack_kind.length == MAX_STACK && stack_val.length == MAX_STACK && sp <= MAX_STACK
-        terminates by fuel
+        requires types.length <= MAX_TYPES
+            && state.length == MAX_TYPES
+            && stack_kind.length == MAX_STACK
+            && stack_val.length == MAX_STACK
+            && sp <= MAX_STACK
+            && rem_unvisited <= MAX_TYPES
+        terminates by 65u64 * rem_unvisited + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
-            false -> {
-                sp == 0u64
-            },
+        transition sp > 0u64 {
+            false -> true,
             true -> {
                 let top: u64 = sp - 1u64;
                 let kind: u32 = stack_kind[top];
@@ -584,7 +587,7 @@ public machine zeroed_declaration_graph(
                                     stack_kind,
                                     stack_val,
                                     top,
-                                    fuel - 1u64
+                                    rem_unvisited
                                 )
                             }
                         },
@@ -607,12 +610,13 @@ public machine zeroed_declaration_graph(
                                             stack_kind,
                                             stack_val,
                                             top,
-                                            fuel - 1u64
+                                            rem_unvisited
                                         ),
                                     _ ->
-                                        match st == STATE_ACTIVE {
+                                        match st == STATE_ACTIVE || rem_unvisited == 0u64 {
                                             true -> false,
                                             _ -> {
+                                                let next_rem: u64 = rem_unvisited - 1u64;
                                                 let decl: ZeroedTypeDesc = types[pos];
                                                 match decl.scalar_restriction_rejects_zero {
                                                     true -> false,
@@ -631,7 +635,7 @@ public machine zeroed_declaration_graph(
                                                                     stack_kind,
                                                                     stack_val,
                                                                     top,
-                                                                    fuel - 1u64
+                                                                    next_rem
                                                                 )
                                                             },
                                                             _ ->
@@ -652,7 +656,7 @@ public machine zeroed_declaration_graph(
                                                                                     stack_kind,
                                                                                     stack_val,
                                                                                     top,
-                                                                                    fuel - 1u64
+                                                                                    next_rem
                                                                                 )
                                                                             }
                                                                         },
@@ -678,7 +682,7 @@ public machine zeroed_declaration_graph(
                                                                                                     stack_kind,
                                                                                                     stack_val,
                                                                                                     top,
-                                                                                                    fuel - 1u64
+                                                                                                    next_rem
                                                                                                 )
                                                                                             }
                                                                                         }
@@ -716,7 +720,7 @@ public machine zeroed_declaration_graph(
                                                                                                                     stack_kind,
                                                                                                                     stack_val,
                                                                                                                     top,
-                                                                                                                    fuel - 1u64
+                                                                                                                    next_rem
                                                                                                                 )
                                                                                                             }
                                                                                                         },
@@ -740,7 +744,7 @@ public machine zeroed_declaration_graph(
                                                                                                                     stack_kind,
                                                                                                                     stack_val,
                                                                                                                     top + 2u64,
-                                                                                                                    fuel - 1u64
+                                                                                                                    next_rem
                                                                                                                 )
                                                                                                             }
                                                                                                         }
@@ -799,8 +803,8 @@ public machine zeroed_declaration_graph(
                                                                                                                         ),
                                                                                                                     _ -> sp1
                                                                                                                 };
-                                                                                                                match sp2 > MAX_STACK {
-                                                                                                                    true -> false,
+                                                                                                                match sp2 <= MAX_STACK && 65u64 * next_rem + sp2 < 65u64 * rem_unvisited + sp {
+                                                                                                                    false -> false,
                                                                                                                     _ ->
                                                                                                                         dfs_loop(
                                                                                                                             types,
@@ -813,7 +817,7 @@ public machine zeroed_declaration_graph(
                                                                                                                             stack_kind,
                                                                                                                             stack_val,
                                                                                                                             sp2,
-                                                                                                                            fuel - 1u64
+                                                                                                                            next_rem
                                                                                                                         )
                                                                                                                 }
                                                                                                             }
