@@ -3,8 +3,7 @@ use signatures.omg as s;
 
 public trait Stage05BodyAndSignaturesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_domain_set_sorted_insert_remove_and_subsets()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let km: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 7u64 };
     let positive: |b|::DomainKey = |b|::DomainKey { index: 3u64, generation: 0u64, identity: 3u64 };
@@ -67,7 +65,6 @@ public machine test_domain_set_sorted_insert_remove_and_subsets()
 public machine test_value_type_qualification_and_storage_length_ops()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let q_none: |b|::Qualification = |b|::qualification_none();
     assert_true(|b|::qualification_is_none(q_none));
@@ -95,7 +92,6 @@ public machine test_value_type_qualification_and_storage_length_ops()
 public machine test_signature_erased_borrowed_and_parameter_positions()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     mutable erased: [u64; 8];
     // Fast path: 0 erased formals.
@@ -138,7 +134,6 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
 public machine test_formal_positions_result_place_and_crash_relaxation()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     // 4 params:
     // 0: scalar (not erased, not borrowed) -> col 0..1

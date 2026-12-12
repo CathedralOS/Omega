@@ -40,9 +40,7 @@ public data SelectionState [copy] {
 }
 
 public machine empty_selection_entry(
-) -> SelectionEntry
-    terminates?
-{
+) -> SelectionEntry {
     SelectionEntry {
         symbol: 0u64,
         demanded_toolchain: true,
@@ -58,9 +56,7 @@ public machine empty_selection_entry(
 }
 
 public machine empty_closed_app(
-) -> ClosedRequirementApp
-    terminates?
-{
+) -> ClosedRequirementApp {
     ClosedRequirementApp {
         template_symbol: 0u64,
         app_symbol: 0u64,
@@ -69,9 +65,7 @@ public machine empty_closed_app(
 }
 
 public machine empty_selection_state(
-) -> SelectionState
-    terminates?
-{
+) -> SelectionState {
     let e: SelectionEntry = empty_selection_entry();
     let a: ClosedRequirementApp = empty_closed_app();
     SelectionState {
@@ -94,7 +88,8 @@ machine find_entry_loop(
     symbol: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 12u64
+    terminates by 12u64 - idx
 {
     let count: u64 = state.entry_count;
     match (idx < count) && (idx < 12u64) {
@@ -116,7 +111,8 @@ machine applied_boundaries_loop(
     requirement: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     let count: u64 = state.closed_app_count;
     match (idx < count) && (idx < 8u64) {
@@ -147,9 +143,7 @@ machine applied_boundaries_loop(
 
 machine inc_u64(
     x: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match x < 1000u64 {
         true -> x + 1u64,
         false -> x
@@ -159,9 +153,7 @@ machine inc_u64(
 machine process_one_selection(
     state: @mutable SelectionState,
     symbol: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match symbol == 0u64 {
         true -> 1u64,
         false -> {
@@ -242,7 +234,8 @@ machine selected_loop(
     selected_len: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 12u64
+    terminates by 12u64 - idx
 {
     match (idx < selected_len) && (idx < 12u64) {
         false -> 0u64,
@@ -264,9 +257,7 @@ public machine selected_declarations(
     state: @mutable SelectionState,
     selected: @[u64; 12],
     selected_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match selected_len == 0u64 {
         true -> 0u64,
         false -> selected_loop(state, selected, selected_len, 0u64)

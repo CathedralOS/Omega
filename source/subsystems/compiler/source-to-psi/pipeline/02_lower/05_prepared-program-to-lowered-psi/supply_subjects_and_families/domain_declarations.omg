@@ -90,9 +90,7 @@ public data ConstituentOutcome [copy] {
 }
 
 public machine empty_domain_def(
-) -> DomainDef
-    terminates?
-{
+) -> DomainDef {
     DomainDef {
         symbol: 0u64,
         is_public: true,
@@ -115,9 +113,7 @@ public machine empty_domain_def(
 }
 
 public machine empty_constituent(
-) -> AliasConstituent
-    terminates?
-{
+) -> AliasConstituent {
     AliasConstituent {
         domain_symbol: 0u64,
         semantic_domain: 0u64,
@@ -129,9 +125,7 @@ public machine empty_constituent(
 }
 
 public machine empty_world(
-) -> DomainWorld
-    terminates?
-{
+) -> DomainWorld {
     let d: DomainDef = empty_domain_def();
     let c: AliasConstituent = empty_constituent();
     let f: DomainFormEntry = DomainFormEntry { state: 0u64, visiting_root: 0u64 };
@@ -154,9 +148,7 @@ public machine empty_world(
 
 machine bit_for_index(
     idx: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match idx {
         0u64 -> 1u64,
         1u64 -> 2u64,
@@ -173,9 +165,7 @@ machine bit_for_index(
 public machine is_admitted_index(
     world: @DomainWorld,
     idx: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let mask: u64 = bit_for_index(idx);
     (world.admitted_mask & mask) != 0u64
 }
@@ -185,7 +175,8 @@ machine find_domain_pos_loop(
     symbol: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     let count: u64 = world.domain_count;
     match (idx < count) && (idx < 8u64) {
@@ -205,9 +196,7 @@ machine find_domain_pos_loop(
 machine domain_position_by_symbol(
     world: @mutable DomainWorld,
     symbol: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match symbol == 0u64 {
         true -> 8u64,
         false -> find_domain_pos_loop(world, symbol, 0u64)
@@ -218,11 +207,12 @@ machine find_schema_bsearch(
     world: @mutable DomainWorld,
     target_pos: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining_steps: u64
 ) -> u64
-    terminates?
+    terminates by remaining_steps
 {
-    match (lo >= hi) || (hi > 8u64) {
+    match (lo >= hi) || (hi > 8u64) || (remaining_steps == 0u64) {
         true -> 0u64,
         false -> {
             let diff: u64 = hi - lo;
@@ -237,10 +227,10 @@ machine find_schema_bsearch(
                             match row.domain_position < target_pos {
                                 true ->
                                     match mid < 7u64 {
-                                        true -> find_schema_bsearch(world, target_pos, mid + 1u64, hi),
+                                        true -> find_schema_bsearch(world, target_pos, mid + 1u64, hi, remaining_steps - 1u64),
                                         false -> 0u64
                                     },
-                                false -> find_schema_bsearch(world, target_pos, lo, mid)
+                                false -> find_schema_bsearch(world, target_pos, lo, mid, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -252,22 +242,18 @@ machine find_schema_bsearch(
 machine lookup_schema_id(
     world: @mutable DomainWorld,
     domain_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let count: u64 = world.schema_count;
     match (count == 0u64) || (count > 8u64) {
         true -> 0u64,
-        false -> find_schema_bsearch(world, domain_pos, 0u64, count)
+        false -> find_schema_bsearch(world, domain_pos, 0u64, count, count)
     }
 }
 
 machine check_non_alias_domain(
     world: @mutable DomainWorld,
     idx: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match idx < 8u64 {
         false -> 1u64,
         true -> {
@@ -297,9 +283,7 @@ machine check_constituent(
     world: @mutable DomainWorld,
     domain_idx: u64,
     const_idx: u64
-) -> ConstituentOutcome
-    terminates?
-{
+) -> ConstituentOutcome {
     match (domain_idx < 8u64) && (const_idx < 12u64) {
         false -> ConstituentOutcome { status: 9u64, member_index: 8u64 },
         true -> {
@@ -370,7 +354,7 @@ machine push_constituents_rev(
     start: u64,
     remaining: u64
 ) -> u64
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> 0u64,
@@ -410,9 +394,7 @@ machine validate_alias_header(
     d: DomainDef,
     form: DomainFormEntry,
     root_symbol: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (form.state == 1u64) && (form.visiting_root == root_symbol) {
         true -> 3u64,
         false ->
@@ -446,7 +428,7 @@ machine visit_loop(
     root_symbol: u64,
     steps_left: u64
 ) -> u64
-    terminates?
+    terminates by steps_left
 {
     let cur_sp: u64 = $sp;
     match (cur_sp == 0u64) || (steps_left == 0u64) {
@@ -535,9 +517,7 @@ machine visit_loop(
 public machine subject_domain(
     world: @mutable DomainWorld,
     root_symbol: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let root_idx: u64 = domain_position_by_symbol(world, root_symbol);
     match root_idx < 8u64 {
         false -> 1u64,

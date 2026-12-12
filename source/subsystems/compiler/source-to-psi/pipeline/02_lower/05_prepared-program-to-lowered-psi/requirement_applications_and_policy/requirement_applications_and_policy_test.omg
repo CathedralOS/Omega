@@ -3,15 +3,13 @@ use policy.omg as pol;
 
 public trait Stage05RequirementApplicationsAndPolicyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 public machine test_activation_exact_positions_and_header_fast_path()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
     crashes? Trap
-    terminates?
 {
     // Exact payload/reply positions across every ActivationOperation.
     assert_true(|req|::activation_exact_positions_mask(0u64) == 0u64);
@@ -73,7 +70,6 @@ public machine test_activation_exact_positions_and_header_fast_path()
 public machine test_complete_callbacks_binary_search_and_prepare()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
     crashes? Trap
-    terminates?
 {
     mutable interner: |req|::InternTable = |req|::InternTable { intern_calls: 0u64 };
     mutable entries: [|req|::PreparedActivationEntry; 4];
@@ -178,7 +174,6 @@ public machine test_complete_callbacks_binary_search_and_prepare()
 public machine test_policy_suffix_total_ops_and_bitwise_not()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|pol|::classify_suffix(0u64) == 0u64);
     assert_true(|pol|::classify_suffix(1u64) == 1u64);
@@ -218,7 +213,8 @@ machine verify_shift_counts_loop(
     raw_val: u64,
     count: u64
 ) -> bool
-    terminates?
+    requires count <= bits
+    terminates by bits - count
 {
     match count < bits {
         false -> true,
@@ -240,7 +236,8 @@ machine verify_8bit_all_values(
     is_signed: bool,
     v: u64
 ) -> bool
-    terminates?
+    requires v <= 256u64
+    terminates by 256u64 - v
 {
     match v < 256u64 {
         false -> true,
@@ -255,7 +252,6 @@ machine verify_8bit_all_values(
 public machine test_saturating_shift_left_signed_and_unsigned()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
     crashes? Trap
-    terminates?
 {
     // Exhaustive check across all 256 values x 8 shift counts for BOTH u8 and i8!
     assert_true(verify_8bit_all_values(false, 0u64));

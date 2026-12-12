@@ -4,15 +4,13 @@ use families.omg as fam;
 
 public trait Stage05SupplySubjectsAndFamiliesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 public machine test_subject_domain_fast_paths_and_refusals()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap
-    terminates?
 {
     mutable w: |dom|::DomainWorld = |dom|::empty_world();
     // 0: Base (non-alias generic domain with schema 77)
@@ -138,7 +135,6 @@ public machine test_subject_domain_fast_paths_and_refusals()
 public machine test_subject_domain_alias_cycles_and_ancestor_isolation()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap
-    terminates?
 {
     mutable w: |dom|::DomainWorld = |dom|::empty_world();
     mutable a: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -229,7 +225,6 @@ public machine test_subject_domain_alias_cycles_and_ancestor_isolation()
 public machine test_selected_declarations_and_applied_boundaries()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap
-    terminates?
 {
     mutable st: |sel|::SelectionState = |sel|::empty_selection_state();
 
@@ -381,7 +376,6 @@ public machine test_selected_declarations_and_applied_boundaries()
 public machine test_family_record_binary_search_and_term_rewrites()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap
-    terminates?
 {
     mutable rec: |fam|::FamilyRecord = |fam|::empty_family_record(42u64, 100u64);
     rec.indices[0u64] = |fam|::FamilyValue {
