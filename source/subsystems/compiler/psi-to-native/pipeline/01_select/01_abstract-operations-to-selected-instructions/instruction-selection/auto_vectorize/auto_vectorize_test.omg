@@ -1,4 +1,5 @@
 use auto_vectorize.omg as av;
+use body_dag_and_transform.omg as dag;
 
 public trait AutoVectorizeTests {
     machine run()
@@ -166,4 +167,145 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         @load_places[..]
     );
     require_true(!no_contract.admitted);
+}
+
+public machine test_memory_place_resolution_and_base_index_matching()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    let none_p: |dag|::OptionalPlace = |dag|::place_none();
+    let none_def: |dag|::CopyOrLoad0Def = |dag|::CopyOrLoad0Def { is_some: false, inst_id: 0u32, src_vreg: 0u32 };
+
+    // Chain: inst 5 has no direct access; v3 <- CopyI64(inst 4, v2) <- Load64(inst 2, v1) where inst 2 reads place 42!
+    mutable place_by_inst: [|dag|::OptionalPlace; 6] = [none_p, none_p, none_p, none_p, none_p, none_p];
+    place_by_inst[2u64] = |dag|::OptionalPlace { is_some: true, place_id: 42u32 };
+    mutable vreg_orig: [|dag|::OptionalPlace; 6] = [none_p, none_p, none_p, none_p, none_p, none_p];
+    vreg_orig[0u64] = |dag|::OptionalPlace { is_some: true, place_id: 7u32 };
+    mutable defs: [|dag|::CopyOrLoad0Def; 6] = [none_def, none_def, none_def, none_def, none_def, none_def];
+    defs[3u64] = |dag|::CopyOrLoad0Def { is_some: true, inst_id: 4u32, src_vreg: 2u32 };
+    defs[2u64] = |dag|::CopyOrLoad0Def { is_some: true, inst_id: 2u32, src_vreg: 1u32 };
+
+    let resolved: |dag|::OptionalPlace = |dag|::resolve_memory_place_indexed(
+        @place_by_inst[..],
+        @vreg_orig[..],
+        @defs[..],
+        5u32,
+        |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 3u32 }
+    );
+    require_true(resolved.is_some && resolved.place_id == 42u32);
+
+    // Origin place directly on v0 resolves immediately.
+    let from_orig: |dag|::OptionalPlace = |dag|::resolve_memory_place_indexed(
+        @place_by_inst[..],
+        @vreg_orig[..],
+        @defs[..],
+        5u32,
+        |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 0u32 }
+    );
+    require_true(from_orig.is_some && from_orig.place_id == 7u32);
+
+    // Commutative `match_base_plus_index`: scaled_iv[4] = shift 2, desc_loads[2] = Descriptor(v0, place 7).
+    let iv_aliases: [bool; 6] = [false, true, false, false, false, false];
+    let loop_defs: [bool; 6] = [false, false, true, false, true, false];
+    let blank_sc: |dag|::ScaledIvEntry = |dag|::ScaledIvEntry { is_some: false, shift: 0u8 };
+    mutable scaled_iv: [|dag|::ScaledIvEntry; 6] = [blank_sc, blank_sc, blank_sc, blank_sc, blank_sc, blank_sc];
+    scaled_iv[4u64] = |dag|::ScaledIvEntry { is_some: true, shift: 2u8 };
+    let blank_dl: |dag|::DescLoadEntry = |dag|::DescLoadEntry { is_some: false, base: |dag|::base_none(), place: none_p };
+    mutable desc_loads: [|dag|::DescLoadEntry; 6] = [blank_dl, blank_dl, blank_dl, blank_dl, blank_dl, blank_dl];
+    desc_loads[2u64] = |dag|::DescLoadEntry {
+        is_some: true,
+        base: |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 0u32 },
+        place: |dag|::OptionalPlace { is_some: true, place_id: 7u32 }
+    };
+
+    // Reversed order: (scaled_iv=v4, base=v2) -> Descriptor(v0), place 7, shift 2!
+    let matched: |dag|::IndexedAddrEntry = |dag|::match_base_plus_index(4u32, 2u32, @iv_aliases[..], @scaled_iv[..], @desc_loads[..], @loop_defs[..], 1u32);
+    require_true(matched.is_some && matched.base.kind == |dag|::BASE_KIND_DESCRIPTOR && matched.base.root_vreg == 0u32);
+    require_true(matched.place.is_some && matched.place.place_id == 7u32 && matched.shift == 2u8);
+    require_true(|dag|::elem_size_matches_shift(4u8, matched.shift));
+    require_true(!|dag|::elem_size_matches_shift(2u8, matched.shift));
+}
+
+public machine test_backedge_validation_and_transform_plan()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    // Backedge binding updates iv (v1 <- v9) while keeping loop-invariant param v5 == v5.
+    let ok_bindings: [|dag|::BackedgeBinding; 2] = [
+        |dag|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 5u32 },
+        |dag|::BackedgeBinding { parameter_vreg: 1u32, argument_vreg: 9u32 }
+    ];
+    require_true(|dag|::validate_backedge_bindings(@ok_bindings[..], 1u32, true, 9u32, false));
+
+    // Extra mutated loop-carried parameter v5 <- v6 MUST be rejected.
+    let bad_bindings: [|dag|::BackedgeBinding; 2] = [
+        |dag|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 6u32 },
+        |dag|::BackedgeBinding { parameter_vreg: 1u32, argument_vreg: 9u32 }
+    ];
+    require_true(!|dag|::validate_backedge_bindings(@bad_bindings[..], 1u32, true, 9u32, false));
+
+    // Transform plan for `dst[i] = a[i] * a[i] + b[i]` (3 loads, 2 distinct src descriptor bases, 1 direct dst base, 2 ops).
+    let base_a: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 10u32 };
+    let base_b: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 11u32 };
+    let base_dst: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 12u32 };
+    let dag_nodes: [|dag|::VecDagNode; 5] = [
+        |dag|::VecDagNode {
+            kind: |dag|::DAG_NODE_LOAD,
+            base: base_a,
+            place_id: 1u32,
+            vector_op: 0u8,
+            lhs_node: 0u64,
+            rhs_node: 0u64
+        },
+        |dag|::VecDagNode {
+            kind: |dag|::DAG_NODE_LOAD,
+            base: base_a,
+            place_id: 1u32,
+            vector_op: 0u8,
+            lhs_node: 0u64,
+            rhs_node: 0u64
+        },
+        |dag|::VecDagNode {
+            kind: |dag|::DAG_NODE_BINARY,
+            base: |dag|::base_none(),
+            place_id: 0u32,
+            vector_op: |av|::VEC_OP_MUL_F32X4,
+            lhs_node: 0u64,
+            rhs_node: 1u64
+        },
+        |dag|::VecDagNode {
+            kind: |dag|::DAG_NODE_LOAD,
+            base: base_b,
+            place_id: 2u32,
+            vector_op: 0u8,
+            lhs_node: 0u64,
+            rhs_node: 0u64
+        },
+        |dag|::VecDagNode {
+            kind: |dag|::DAG_NODE_BINARY,
+            base: |dag|::base_none(),
+            place_id: 0u32,
+            vector_op: |av|::VEC_OP_ADD_F32X4,
+            lhs_node: 2u64,
+            rhs_node: 3u64
+        }
+    ];
+    let blank_b: |dag|::BasePointerSource = |dag|::base_none();
+    mutable base_scratch: [|dag|::BasePointerSource; 8] = [
+        blank_b,
+        blank_b,
+        blank_b,
+        blank_b,
+        blank_b,
+        blank_b,
+        blank_b,
+        blank_b
+    ];
+    let domain: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 4u8);
+    let plan: |dag|::VectorLoopTransformPlan = |dag|::plan_vector_loop_transform(5u64, domain, @dag_nodes[..], 5u64, base_dst, @mutable base_scratch[..]);
+    require_true(plan.scalar_header_block == 5u64 && plan.vec_guard_block == 6u64);
+    require_true(plan.vec_preheader_block == 7u64 && plan.vec_body_block == 8u64);
+    require_true(plan.vector_lanes == 4u64 && plan.index_shift == 2u8);
+    require_true(plan.distinct_base_count == 3u64 && plan.preheader_descriptor_loads == 2u64);
+    require_true(plan.body_load128_count == 3u64 && plan.body_binary_op_count == 2u64);
 }
