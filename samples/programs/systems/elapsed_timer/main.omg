@@ -9,8 +9,9 @@ use {system}/time_host.omg;
 // Chain: instant_now() captures a start Instant; sleep_for sleeps a
 // 50ms Duration (the workload -- returns the clamped millisecond request);
 // elapsed_since reads the stopwatch; duration_checked_as_milliseconds
-// totals it; the total renders zero-padded into a console line
-// ("elapsed milliseconds: 00050"-shaped; real clocks may overshoot).
+// totals it; once the total meets the 50ms floor, the verified floor
+// renders zero-padded into a console line ("elapsed milliseconds: >= 00050")
+// so native wall-clock overshoot and Psi's virtual clock agree.
 //
 // The exit code proves the elapsed->sleep chain: elapsed must be at least
 // the 50ms the workload slept (the interpreter's virtual clock makes it
@@ -42,23 +43,26 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine render(context: @mutable Main, milliseconds: u64) {
-        let digits: [u8; 10] = "0123456789";
-        mutable line: [u8; 27] = "elapsed milliseconds: 00000";
-        let ten_thousands: u64 = (milliseconds / 10000) % 10;
-        let thousands: u64 = (milliseconds / 1000) % 10;
-        let hundreds: u64 = (milliseconds / 100) % 10;
-        let tens: u64 = (milliseconds / 10) % 10;
-        let ones: u64 = milliseconds % 10;
-        line[22] = digits[ten_thousands];
-        line[23] = digits[thousands];
-        line[24] = digits[hundreds];
-        line[25] = digits[tens];
-        line[26] = digits[ones];
-        |console|::Console::write_line(@line[..]);
         transition milliseconds >= 50 {
-            true -> good(context),
+            true -> render_verified(context, 50),
             false -> fail_elapsed(context)
         }
+    }
+    machine render_verified(context: @mutable Main, floor_milliseconds: u64) {
+        let digits: [u8; 10] = "0123456789";
+        mutable line: [u8; 30] = "elapsed milliseconds: >= 00000";
+        let ten_thousands: u64 = (floor_milliseconds / 10000) % 10;
+        let thousands: u64 = (floor_milliseconds / 1000) % 10;
+        let hundreds: u64 = (floor_milliseconds / 100) % 10;
+        let tens: u64 = (floor_milliseconds / 10) % 10;
+        let ones: u64 = floor_milliseconds % 10;
+        line[25] = digits[ten_thousands];
+        line[26] = digits[thousands];
+        line[27] = digits[hundreds];
+        line[28] = digits[tens];
+        line[29] = digits[ones];
+        |console|::Console::write_line(@line[..]);
+        transition { _ -> good(context) }
     }
     machine good(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
     machine fail_request(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(1); }

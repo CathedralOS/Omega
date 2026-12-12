@@ -1,4 +1,5 @@
 {
   "role": "program",
-  "entry": "build.omg"
+  "entry": "build.omg",
+  "package_workflow": "staged"
 }

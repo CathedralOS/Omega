@@ -79,15 +79,11 @@ requires Rooms >= 1 && direction >= 0 && direction < 4 {
 machine arrive<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, direction: i32, exit: |rooms|::Exit<Rooms>) -> |actor_state|::Actor<Rooms>
 requires Rooms >= 1 && direction >= 0 && direction < 4 {
     let destination: u64 = exit.destination;
-    transition destination < Rooms { true -> arrival(actor, direction, destination), _ -> (actor) }
-    machine arrival(actor: |actor_state|::Actor<Rooms>, direction: i32, destination: u64) -> |actor_state|::Actor<Rooms>
-    requires Rooms >= 1 && direction >= 0 && direction < 4 && destination < Rooms {
     transition direction {
         0 -> install(actor, direction, destination, |actor_state|::Position { x: actor.position.x, y: |configuration|::ROOM_HEIGHT - |configuration|::ARRIVAL_INSET - 2 }),
         1 -> install(actor, direction, destination, |actor_state|::Position { x: |configuration|::ARRIVAL_INSET, y: actor.position.y }),
         2 -> install(actor, direction, destination, |actor_state|::Position { x: actor.position.x, y: |configuration|::ARRIVAL_INSET }),
         _ -> install(actor, direction, destination, |actor_state|::Position { x: |configuration|::ROOM_WIDTH - |configuration|::ARRIVAL_INSET - 2, y: actor.position.y })
-    }
     }
     machine install(actor: |actor_state|::Actor<Rooms>, direction: i32, destination: u64, position: |actor_state|::Position) -> |actor_state|::Actor<Rooms>
     requires Rooms >= 1 && direction >= 0 && direction < 4 && destination < Rooms {
