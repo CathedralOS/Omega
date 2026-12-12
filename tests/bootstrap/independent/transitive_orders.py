@@ -9575,6 +9575,178 @@ machine main() -> u8 {
     )
 
 
+def diff_floor_stmt_arm_upper_lower_exit_alias_and_incl_ne_cases():
+    pos_src = rb"""
+data Res [copy] { ok: bool; val: u64; }
+
+machine step18(pos: u64, end: u64) -> u64 requires pos <= end terminates by end - pos {
+    transition pos < end {
+        true -> {
+            let rem: u64 = end - pos;
+            transition rem > 18 {
+                true -> step18(pos + 18, end),
+                _ -> pos
+            }
+        },
+        _ -> pos
+    }
+}
+
+machine read_chunk(text: @[u8], pos: u64, chunk_end: u64, val: u64, scale: u64) -> Res
+    requires pos <= chunk_end && chunk_end <= text.length
+    requires val < 1000000000000000000u64
+    requires scale <= 1000000000000000000u64
+    terminates by chunk_end - pos
+{
+    transition pos < chunk_end {
+        true -> {
+            let b: u8 = text[pos];
+            match b >= 48u8 && b <= 57u8 {
+                true -> {
+                    let d: u64 = (b - 48u8) as u64;
+                    match scale <= 100000000000000000u64 && val < 100000000000000000u64 {
+                        true -> read_chunk(text, pos + 1, chunk_end, val * 10 + d, scale * 10),
+                        _ -> Res { ok: false, val: 0 }
+                    }
+                },
+                _ -> Res { ok: false, val: 0 }
+            }
+        },
+        _ -> Res { ok: true, val: val }
+    }
+}
+
+machine find_exp(text: @[u8], i: u64) -> u64
+    requires i <= text.length
+    ensures result >= i && result <= text.length
+    terminates by text.length - i
+{
+    transition i < text.length {
+        true -> match text[i] == 101u8 { true -> i, _ -> find_exp(text, i + 1) },
+        _ -> text.length
+    }
+}
+
+machine find_dot(text: @[u8], i: u64, limit: u64) -> u64
+    requires limit <= text.length && i <= limit
+    ensures result >= i && result <= limit
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> match text[i] == 46u8 { true -> i, _ -> find_dot(text, i + 1, limit) },
+        _ -> limit
+    }
+}
+
+machine need_range(s: @[u8], a: u64, len: u64) -> u64
+    requires a <= s.length && len <= s.length - a
+{
+    len
+}
+
+machine next_pos(text: @[u8], pos: u64) -> u64 requires pos <= text.length {
+    transition pos == text.length {
+        true -> pos,
+        _ -> pos + 1
+    }
+}
+
+machine parse_all(text: @[u8]) -> bool requires text.length >= 1 {
+    let b0: u8 = text[0];
+    let start: u64 = match b0 == 45u8 || b0 == 43u8 { true -> 1, _ -> 0 };
+    let exp_pos: u64 = find_exp(text, start);
+    let mant_end: u64 = exp_pos;
+    let dot_pos: u64 = find_dot(text, start, mant_end);
+    let whole_start: u64 = start;
+    let whole_len: u64 = dot_pos - start;
+    let frac_start: u64 = match dot_pos < mant_end { true -> dot_pos + 1, _ -> mant_end };
+    let frac_len: u64 = mant_end - frac_start;
+    (need_range(text, whole_start, whole_len) == 2) &&
+        (need_range(text, frac_start, frac_len) == 1) &&
+        (next_pos(text, exp_pos) == 6)
+}
+
+machine main() -> u8 {
+    let s18: u64 = step18(0, 40);
+    let digs: [u8; 2] = [52, 50];
+    let rc: Res = read_chunk(@digs[0..2], 0, 2, 0, 1);
+    let txt: [u8; 6] = [43, 49, 50, 46, 53, 101];
+    let ok: bool = parse_all(@txt[0..6]);
+    transition (s18 == 36) && rc.ok && (rc.val == 42) && ok {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "diff-floor-insufficient-strict-refused",
+            b"machine target(a: u64, b: u64) -> u64 requires a < b { a }\nmachine bad(pos: u64, end: u64) -> u64 requires pos <= end {\n    let rem: u64 = end - pos;\n    transition rem >= 18 { true -> target(pos + 18, end), _ -> 0 }\n}\nmachine main() -> u8 { transition bad(0, 40) == 18 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"target(pos + 18, end)",
+        ),
+        neg_case(
+            "diff-floor-mutable-rem-refused",
+            b"machine target(a: u64, b: u64) -> u64 requires a <= b { a }\nmachine bad(pos: u64, end: u64) -> u64 requires pos <= end {\n    mutable rem: u64 = end - pos;\n    rem = 100;\n    transition rem > 18 { true -> target(pos + 18, end), _ -> 0 }\n}\nmachine main() -> u8 { transition bad(0, 10) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ 18",
+        ),
+        neg_case(
+            "stmt-arm-word-upper-mutable-local-refused",
+            b"machine need(v: u64) -> u64 requires v < 1000000000000000000u64 { v }\nmachine bad(x: u8, val: u64) -> u64 {\n    mutable b: u8 = x;\n    match b >= 48u8 && b <= 57u8 {\n        true -> { b = 200u8; let d: u64 = (b - 48u8) as u64; match val < 100000000000000000u64 { true -> need(val * 10 + d), _ -> 0 } },\n        _ -> 0\n    }\n}\nmachine main() -> u8 { transition bad(48u8, 0) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"- 48u8",
+        ),
+        neg_case(
+            "result-param-lower-unproved-exit-refused",
+            b"machine bad_lower(i: u64) -> u64 ensures result >= i { 0 }\nmachine main() -> u8 { transition bad_lower(5) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result >= i",
+        ),
+        neg_case(
+            "result-param-lower-strict-from-incl-refused",
+            b"machine id_ge(i: u64) -> u64 ensures result >= i { i }\nmachine need_gt(a: u64, b: u64) -> u64 requires a < b { a }\nmachine bad(i: u64) -> u64 { let r: u64 = id_ge(i); need_gt(i, r) }\nmachine main() -> u8 { transition bad(5) == 5 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need_gt(i, r)",
+        ),
+        neg_case(
+            "result-param-upper-unproved-slice-refused",
+            b"machine id_le(limit: u64) -> u64 ensures result <= limit { limit }\nmachine need_len(s: @[u8], x: u64) -> u64 requires x <= s.length { x }\nmachine bad(s: @[u8], limit: u64) -> u64 { let r: u64 = id_le(limit); need_len(s, r) }\nmachine main() -> u8 { let buf: [u8; 2] = [1, 2]; transition bad(@buf[0..2], 10) == 10 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need_len(s, r)",
+        ),
+        neg_case(
+            "immutable-alias-mutable-copy-refused",
+            b"machine need(s: @[u8], a: u64, len: u64) -> u64 requires a <= s.length && len <= s.length - a { len }\nmachine test(s: @[u8], flag: bool) -> u64 requires s.length >= 2 {\n    let start: u64 = match flag { true -> 1, _ -> 0 };\n    mutable whole_start: u64 = start;\n    whole_start = 2;\n    let whole_len: u64 = s.length - start;\n    need(s, whole_start, whole_len)\n}\nmachine main() -> u8 { let buf: [u8; 3] = [1, 2, 3]; transition test(@buf[0..3], true) == 2 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need(s, whole_start, whole_len)",
+        ),
+        neg_case(
+            "immutable-alias-separate-calls-refused",
+            b"machine need(s: @[u8], a: u64, len: u64) -> u64 requires a <= s.length && len <= s.length - a { len }\nmachine pick() -> u64 ensures result <= 1 { 1 }\nmachine test(s: @[u8]) -> u64 requires s.length >= 2 {\n    let a: u64 = pick();\n    let b: u64 = pick();\n    let len: u64 = s.length - a;\n    need(s, b, len)\n}\nmachine main() -> u8 { let buf: [u8; 3] = [1, 2, 3]; transition test(@buf[0..3]) == 2 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need(s, b, len)",
+        ),
+        neg_case(
+            "incl-order-ne-unguarded-plus-one-refused",
+            b"machine bad(text: @[u8], pos: u64) -> u64 requires pos <= text.length { pos + 1 }\nmachine main() -> u8 { let s: [u8; 3] = [1, 2, 3]; transition bad(@s[0..3], 1) == 2 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ 1",
+        ),
+    ]
+
+    return (
+        [("diff-floor-stmt-arm-upper-lower-exit-alias-and-incl-ne", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -9770,6 +9942,9 @@ if __name__ == "__main__":
     ws_pr64_pos, ws_pr64_neg = word_shrink_call_arm_match_and_record_slice_cases()
     programs.extend(ws_pr64_pos)
     refusals.extend(ws_pr64_neg)
+    df_pr65_pos, df_pr65_neg = diff_floor_stmt_arm_upper_lower_exit_alias_and_incl_ne_cases()
+    programs.extend(df_pr65_pos)
+    refusals.extend(df_pr65_neg)
     run_cases(__doc__, programs, refusals)
 
 

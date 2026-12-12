@@ -637,7 +637,19 @@ machine OmegaScalarCompiler::formal_offset_bound(
     machine bound(index: i32, cursor: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> pair(index, cursor, row)
+            OmegaEntryBoundKind::InclusiveOrder -> inclusive_pair(index, cursor, row)
             OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent(index, cursor, row, term, order, width)
+            _ -> next(index, cursor + 1)
+        }
+    }
+    machine inclusive_pair(index: i32, cursor: i32, row: OmegaEntryBound) {
+        transition (amount == 1) && (row.root == index) && (row.offset == 0) && (row.right_field < 0) &&
+            (((self.value_guard.condition >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::CellsNotEqual(index, 0, row.right, row.right_offset),
+                    self.value_guard.condition, self.value_guard.truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::CellsNotEqual(index, 0, row.right, row.right_offset)) == 1)) {
+            true -> pair(index, cursor, row)
             _ -> next(index, cursor + 1)
         }
     }
@@ -930,12 +942,31 @@ machine OmegaScalarCompiler::derived_scalar_order(
         OmegaCheckedValueKind::JoinedMatchValue ->
             return self.joined_match_meets_bound(source, state_index, self.value_payloads[origin],
                 OmegaMatchBound::ScalarUpper(right, strict))
+        OmegaCheckedValueKind::Call -> left_call(origin, self.value_payloads[origin],
+            self.parser.call_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactSubtraction -> sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::WordOperation -> word_op(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactAddition -> midpoint_left(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> right_sum(self.immutable_value_source(right))
+    }
+    machine left_call(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) &&
+            (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) {
+            true -> left_call_arg(origin, callee,
+                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine left_call_arg(origin: i32, callee: i32, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
+        transition ((origin == left) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (((need_strict == 0) && (self.same_unsigned_value(arg, right) == 1)) ||
+             (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1)) {
+            true -> return 1
+            _ -> right_sum(self.immutable_value_source(right))
+        }
     }
     machine left_match(origin: i32) {
         transition (origin == left) || (self.stable_predicate(state_index, right) == 1) {
@@ -1079,9 +1110,28 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine right_sum_kind(rhs: i32) {
         transition self.value_kinds[rhs] {
             OmegaCheckedValueKind::MatchExpr -> right_match(rhs)
+            OmegaCheckedValueKind::Call -> right_call(rhs, self.value_payloads[rhs],
+                self.parser.call_expressions[self.parser.expressions[rhs].payload0])
             OmegaCheckedValueKind::ExactAddition -> add_contains(self.parser.binary_expressions[self.value_payloads[rhs]])
             OmegaCheckedValueKind::ExactWordArithmetic -> add_word(self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> add_word(self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            _ -> shifted_left()
+        }
+    }
+    machine right_call(rhs: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) &&
+            (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) {
+            true -> right_call_arg(rhs, callee,
+                self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
+            _ -> shifted_left()
+        }
+    }
+    machine right_call_arg(rhs: i32, callee: i32, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (self.result_param_lower_strict[callee] == 0);
+        transition ((rhs == right) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (((need_strict == 0) && (self.same_unsigned_value(left, arg) == 1)) ||
+             (self.prove_actual_scalar_order(source, state_index, before, left, arg, guard, truth, need_strict) == 1)) {
+            true -> return 1
             _ -> shifted_left()
         }
     }
@@ -1147,12 +1197,55 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine shifted_left() {
         transition strict == 0 {
             true -> shifted_left_base(self.shifted_order_base(left))
-            _ -> result_field_scalar_upper()
+            _ -> shifted_diff_floor(self.immutable_value_source(left))
         }
     }
     machine shifted_left_base(base: i32) {
         transition (base != left) && (self.order_shift(left, base) == 1) &&
             (self.derived_scalar_order(source, state_index, before, base, right, guard, truth, 1) == 1) {
+            true -> return 1
+            _ -> shifted_diff_floor(self.immutable_value_source(left))
+        }
+    }
+    machine shifted_diff_floor(origin: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + origin]) > 0 {
+            true -> shifted_diff_kind(origin)
+            _ -> result_field_scalar_upper()
+        }
+    }
+    machine shifted_diff_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactAddition -> shifted_diff_add(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> shifted_diff_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> shifted_diff_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> result_field_scalar_upper()
+        }
+    }
+    machine shifted_diff_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> shifted_diff_add(origin, row)
+            _ -> result_field_scalar_upper()
+        }
+    }
+    machine shifted_diff_add(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (origin == left) ||
+            ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1)) {
+            true -> shifted_diff_right(row, self.interval_literal(row.right))
+            _ -> result_field_scalar_upper()
+        }
+    }
+    machine shifted_diff_right(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (k >= 0) && (k <= 2147483647 - strict) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::DiffFloor(state_index, right, row.left, k + strict), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::DiffFloor(state_index, right, row.left, k + strict)) == 1)) {
+            true -> return 1
+            _ -> shifted_diff_left(row, self.interval_literal(row.left))
+        }
+    }
+    machine shifted_diff_left(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (k >= 0) && (k <= 2147483647 - strict) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::DiffFloor(state_index, right, row.right, k + strict), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::DiffFloor(state_index, right, row.right, k + strict)) == 1)) {
             true -> return 1
             _ -> result_field_scalar_upper()
         }
@@ -2101,15 +2194,20 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine rf_len_kind() {
         transition self.value_kinds[index] {
-            OmegaCheckedValueKind::Call -> rf_len_call(-1, self.value_payloads[index],
+            OmegaCheckedValueKind::Call -> rf_len_call(index, -1, self.value_payloads[index],
                 self.parser.call_expressions[self.parser.expressions[index].payload0])
             OmegaCheckedValueKind::Place -> rf_len_place(self.place_roots[index], self.place_fields[index])
             _ -> return 0
         }
     }
     machine rf_len_place(root: i32, fld: i32) {
-        transition ((fld >= 0) || (self.place_offsets[index] == 0)) &&
-            (self.place_indirect[index] == 0) && (root >= 16384) && (root < 32768) {
+        transition (fld < 0) && (self.place_offsets[index] == 0) && (self.place_indirect[index] == 0) {
+            true -> rf_len_init(-1, self.immutable_value_source(index))
+            _ -> rf_len_field_place(root, fld)
+        }
+    }
+    machine rf_len_field_place(root: i32, fld: i32) {
+        transition (fld >= 0) && (self.place_indirect[index] == 0) && (root >= 16384) && (root < 32768) {
             true -> rf_len_local(fld, self.parser.local_data_statements[root - 16384])
             _ -> return 0
         }
@@ -2122,31 +2220,44 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine rf_len_init(fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
-            OmegaCheckedValueKind::Call -> rf_len_call(fld, self.value_payloads[init_expr],
+            OmegaCheckedValueKind::Call -> rf_len_call(init_expr, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
             _ -> return 0
         }
     }
-    machine rf_len_call(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+    machine rf_len_call(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < 16384) {
-            true -> rf_len_scan(fld, callee, crow, 0)
+            true -> rf_len_scan(origin, fld, callee, crow, 0)
             _ -> return 0
         }
     }
-    machine rf_len_scan(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+    machine rf_len_scan(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
-            true -> rf_len_bound(fld, callee, crow, offset,
+            true -> rf_len_bound(origin, fld, callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
-            _ -> return 0
+            _ -> rf_len_param_upper(origin, fld, callee, crow)
         }
     }
-    machine rf_len_bound(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+    machine rf_len_bound(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.field == fld) && (b.is_slice_len == 1) && (b.strict >= strict) &&
             (b.param_offset < crow.argument_count) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
             true -> return 1
-            _ -> rf_len_scan(fld, callee, crow, offset + 1)
+            _ -> rf_len_scan(origin, fld, callee, crow, offset + 1)
         }
+    }
+    machine rf_len_param_upper(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (fld < 0) && (self.result_param_upper[callee] >= 0) &&
+            (self.result_param_upper[callee] < crow.argument_count) {
+            true -> rf_len_param_arg(origin, callee,
+                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> return 0
+        }
+    }
+    machine rf_len_param_arg(origin: i32, callee: i32, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
+        return ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1);
     }
 }
 
