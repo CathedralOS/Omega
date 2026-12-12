@@ -122,6 +122,88 @@ impl<Reference: Copy, Leaf> PredicateNode<Reference, Leaf> {
     }
 }
 
+const INLINE_PENDING_STACK: usize = 16;
+const INLINE_ACTIVE_STACK: usize = 16;
+
+struct InlineStack<T, const N: usize> {
+    inline: [Option<T>; N],
+    inline_len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T, const N: usize> InlineStack<T, N> {
+    fn new() -> Self {
+        Self {
+            inline: [const { None }; N],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, value: T) {
+        if self.inline_len < N && self.overflow.is_empty() {
+            self.inline[self.inline_len] = Some(value);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if let Some(value) = self.overflow.pop() {
+            return Some(value);
+        }
+        if self.inline_len == 0 {
+            return None;
+        }
+        self.inline_len -= 1;
+        self.inline[self.inline_len].take()
+    }
+}
+
+struct InlineActiveStack<Reference: Copy + PartialEq> {
+    inline: [Option<Reference>; INLINE_ACTIVE_STACK],
+    inline_len: usize,
+    overflow: Vec<Reference>,
+}
+
+impl<Reference: Copy + PartialEq> InlineActiveStack<Reference> {
+    fn new() -> Self {
+        Self {
+            inline: [None; INLINE_ACTIVE_STACK],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn contains(&self, target: &Reference) -> bool {
+        self.inline[..self.inline_len]
+            .iter()
+            .any(|entry| entry.as_ref() == Some(target))
+            || self.overflow.contains(target)
+    }
+
+    fn push(&mut self, value: Reference) {
+        if self.inline_len < INLINE_ACTIVE_STACK && self.overflow.is_empty() {
+            self.inline[self.inline_len] = Some(value);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    fn pop(&mut self) -> Option<Reference> {
+        if let Some(value) = self.overflow.pop() {
+            return Some(value);
+        }
+        if self.inline_len == 0 {
+            return None;
+        }
+        self.inline_len -= 1;
+        self.inline[self.inline_len].take()
+    }
+}
+
 pub fn evaluate_nodes<Reference: Copy + PartialEq, Leaf>(
     root: Reference,
     node: &mut impl FnMut(Reference) -> Option<PredicateNode<Reference, Leaf>>,
@@ -135,9 +217,36 @@ pub fn evaluate_nodes<Reference: Copy + PartialEq, Leaf>(
         Left(PredicateOperator, Reference),
         Right(PredicateOperator, ScalarValue),
     }
-    let mut pending = vec![Step::Enter(root)];
-    let mut active = Vec::new();
+    let root_node = node(root)?;
+    let mut pending: InlineStack<Step<Reference>, INLINE_PENDING_STACK> = InlineStack::new();
+    let mut active = InlineActiveStack::new();
     let mut value = None;
+    match root_node {
+        PredicateNode::Missing => return None,
+        PredicateNode::Value(result) => return Some(result),
+        PredicateNode::Leaf(leaf) => return resolve_leaf(leaf),
+        PredicateNode::Forward(child) => {
+            active.push(root);
+            pending.push(Step::Leave);
+            pending.push(Step::Enter(child));
+        }
+        PredicateNode::Not(child) => {
+            active.push(root);
+            pending.push(Step::Leave);
+            pending.push(Step::Not);
+            pending.push(Step::Enter(child));
+        }
+        PredicateNode::Binary {
+            operator,
+            left,
+            right,
+        } => {
+            active.push(root);
+            pending.push(Step::Leave);
+            pending.push(Step::Left(operator, right));
+            pending.push(Step::Enter(left));
+        }
+    }
     while let Some(step) = pending.pop() {
         match step {
             Step::Enter(reference) => {

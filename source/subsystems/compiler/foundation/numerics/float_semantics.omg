@@ -610,28 +610,268 @@ public machine fixed_op_write_name(
     }
 }
 
-machine find_fixed_op_loop(
-    name: @[u8],
-    row_index: u64,
-    scratch: @mutable [u8]
-) -> u8
-    requires row_index <= 41u64
-    terminates by 41u64 - row_index
-{
-    match row_index < 41u64 {
-        false -> NO_FIXED_OP,
-        true -> {
-            let row: u8 = row_index as u8;
-            let wr: |cb|::WriteResult = fixed_op_write_name(row, scratch, 0u64);
-            match wr.ok && wr.next_pos <= scratch.length {
-                true ->
-                    match bytes_eq_slice(name, @scratch[..wr.next_pos]) {
-                        true -> row,
-                        false -> find_fixed_op_loop(name, row_index + 1u64, scratch)
-                    },
-                false -> find_fixed_op_loop(name, row_index + 1u64, scratch)
+machine fixed_op_from_name_short(
+    name: @[u8]
+) -> u8 {
+    match name.length {
+        3u64 -> {
+            let n0: [u8; 3] = "add";
+            match bytes_eq_slice(name, @n0[..]) {
+                true -> 0u8,
+                false -> NO_FIXED_OP
             }
-        }
+        },
+        4u64 -> {
+            let n13: [u8; 4] = "less";
+            match bytes_eq_slice(name, @n13[..]) {
+                true -> 13u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        5u64 -> {
+            let n11: [u8; 5] = "equal";
+            match bytes_eq_slice(name, @n11[..]) {
+                true -> 11u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        6u64 -> {
+            let n3: [u8; 6] = "divide";
+            let n4: [u8; 6] = "negate";
+            let n19: [u8; 6] = "is_nan";
+            match bytes_eq_slice(name, @n3[..]) {
+                true -> 3u8,
+                false ->
+                    match bytes_eq_slice(name, @n4[..]) {
+                        true -> 4u8,
+                        false ->
+                            match bytes_eq_slice(name, @n19[..]) {
+                                true -> 19u8,
+                                false -> NO_FIXED_OP
+                            }
+                    }
+            }
+        },
+        7u64 -> {
+            let n6: [u8; 7] = "convert";
+            let n9: [u8; 7] = "minimum";
+            let n10: [u8; 7] = "maximum";
+            let n15: [u8; 7] = "greater";
+            match bytes_eq_slice(name, @n6[..]) {
+                true -> 6u8,
+                false ->
+                    match bytes_eq_slice(name, @n9[..]) {
+                        true -> 9u8,
+                        false ->
+                            match bytes_eq_slice(name, @n10[..]) {
+                                true -> 10u8,
+                                false ->
+                                    match bytes_eq_slice(name, @n15[..]) {
+                                        true -> 15u8,
+                                        false -> NO_FIXED_OP
+                                    }
+                            }
+                    }
+            }
+        },
+        8u64 -> {
+            let n1: [u8; 8] = "subtract";
+            let n2: [u8; 8] = "multiply";
+            let n17: [u8; 8] = "classify";
+            match bytes_eq_slice(name, @n1[..]) {
+                true -> 1u8,
+                false ->
+                    match bytes_eq_slice(name, @n2[..]) {
+                        true -> 2u8,
+                        false ->
+                            match bytes_eq_slice(name, @n17[..]) {
+                                true -> 17u8,
+                                false -> NO_FIXED_OP
+                            }
+                    }
+            }
+        },
+        9u64 -> {
+            let n12: [u8; 9] = "not_equal";
+            let n18: [u8; 9] = "is_finite";
+            let n21: [u8; 9] = "is_normal";
+            match bytes_eq_slice(name, @n12[..]) {
+                true -> 12u8,
+                false ->
+                    match bytes_eq_slice(name, @n18[..]) {
+                        true -> 18u8,
+                        false ->
+                            match bytes_eq_slice(name, @n21[..]) {
+                                true -> 21u8,
+                                false -> NO_FIXED_OP
+                            }
+                    }
+            }
+        },
+        11u64 -> {
+            let n5: [u8; 11] = "square_root";
+            let n20: [u8; 11] = "is_infinite";
+            match bytes_eq_slice(name, @n5[..]) {
+                true -> 5u8,
+                false ->
+                    match bytes_eq_slice(name, @n20[..]) {
+                        true -> 20u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        12u64 -> {
+            let n22: [u8; 12] = "is_subnormal";
+            match bytes_eq_slice(name, @n22[..]) {
+                true -> 22u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        13u64 -> {
+            let n14: [u8; 13] = "less_or_equal";
+            match bytes_eq_slice(name, @n14[..]) {
+                true -> 14u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        15u64 -> {
+            let n23: [u8; 15] = "add_toward_zero";
+            match bytes_eq_slice(name, @n23[..]) {
+                true -> 23u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        16u64 -> {
+            let n16: [u8; 16] = "greater_or_equal";
+            match bytes_eq_slice(name, @n16[..]) {
+                true -> 16u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        _ -> NO_FIXED_OP
+    }
+}
+
+machine fixed_op_from_name_long(
+    name: @[u8]
+) -> u8 {
+    match name.length {
+        17u64 -> {
+            let n7: [u8; 17] = "multiply_then_add";
+            match bytes_eq_slice(name, @n7[..]) {
+                true -> 7u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        18u64 -> {
+            let n8: [u8; 18] = "fused_multiply_add";
+            let n32: [u8; 18] = "divide_toward_zero";
+            match bytes_eq_slice(name, @n8[..]) {
+                true -> 8u8,
+                false ->
+                    match bytes_eq_slice(name, @n32[..]) {
+                        true -> 32u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        19u64 -> {
+            let n24: [u8; 19] = "add_toward_positive";
+            let n25: [u8; 19] = "add_toward_negative";
+            match bytes_eq_slice(name, @n24[..]) {
+                true -> 24u8,
+                false ->
+                    match bytes_eq_slice(name, @n25[..]) {
+                        true -> 25u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        20u64 -> {
+            let n26: [u8; 20] = "subtract_toward_zero";
+            let n29: [u8; 20] = "multiply_toward_zero";
+            match bytes_eq_slice(name, @n26[..]) {
+                true -> 26u8,
+                false ->
+                    match bytes_eq_slice(name, @n29[..]) {
+                        true -> 29u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        22u64 -> {
+            let n33: [u8; 22] = "divide_toward_positive";
+            let n34: [u8; 22] = "divide_toward_negative";
+            match bytes_eq_slice(name, @n33[..]) {
+                true -> 33u8,
+                false ->
+                    match bytes_eq_slice(name, @n34[..]) {
+                        true -> 34u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        23u64 -> {
+            let n35: [u8; 23] = "square_root_toward_zero";
+            match bytes_eq_slice(name, @n35[..]) {
+                true -> 35u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        24u64 -> {
+            let n27: [u8; 24] = "subtract_toward_positive";
+            let n28: [u8; 24] = "subtract_toward_negative";
+            let n30: [u8; 24] = "multiply_toward_positive";
+            let n31: [u8; 24] = "multiply_toward_negative";
+            match bytes_eq_slice(name, @n27[..]) {
+                true -> 27u8,
+                false ->
+                    match bytes_eq_slice(name, @n28[..]) {
+                        true -> 28u8,
+                        false ->
+                            match bytes_eq_slice(name, @n30[..]) {
+                                true -> 30u8,
+                                false ->
+                                    match bytes_eq_slice(name, @n31[..]) {
+                                        true -> 31u8,
+                                        false -> NO_FIXED_OP
+                                    }
+                            }
+                    }
+            }
+        },
+        27u64 -> {
+            let n36: [u8; 27] = "square_root_toward_positive";
+            let n37: [u8; 27] = "square_root_toward_negative";
+            match bytes_eq_slice(name, @n36[..]) {
+                true -> 36u8,
+                false ->
+                    match bytes_eq_slice(name, @n37[..]) {
+                        true -> 37u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        30u64 -> {
+            let n38: [u8; 30] = "fused_multiply_add_toward_zero";
+            match bytes_eq_slice(name, @n38[..]) {
+                true -> 38u8,
+                false -> NO_FIXED_OP
+            }
+        },
+        34u64 -> {
+            let n39: [u8; 34] = "fused_multiply_add_toward_positive";
+            let n40: [u8; 34] = "fused_multiply_add_toward_negative";
+            match bytes_eq_slice(name, @n39[..]) {
+                true -> 39u8,
+                false ->
+                    match bytes_eq_slice(name, @n40[..]) {
+                        true -> 40u8,
+                        false -> NO_FIXED_OP
+                    }
+            }
+        },
+        _ -> NO_FIXED_OP
     }
 }
 
@@ -639,8 +879,10 @@ machine find_fixed_op_loop(
 public machine fixed_op_from_name(
     name: @[u8]
 ) -> u8 {
-    mutable scratch: [u8; 40];
-    find_fixed_op_loop(name, 0u64, @mutable scratch[..])
+    match name.length <= 16u64 {
+        true -> fixed_op_from_name_short(name),
+        false -> fixed_op_from_name_long(name)
+    }
 }
 
 machine hash_value_kind(
