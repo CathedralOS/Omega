@@ -631,7 +631,7 @@ impl BoundaryMachineDeclaration {
                         }
                     }
                 }
-                if ids.len() > 1 {
+                if ids.len() > 1 && !ids.windows(2).all(|pair| pair[0] < pair[1]) {
                     if !ids.is_sorted() {
                         ids.sort_unstable();
                     }
@@ -639,6 +639,22 @@ impl BoundaryMachineDeclaration {
                 }
                 ids
             });
+            let Some(&first) = consumed.first() else {
+                return false;
+            };
+            if required < first {
+                return false;
+            }
+            if required == first {
+                return true;
+            }
+            let last = consumed[consumed.len() - 1];
+            if required > last {
+                return false;
+            }
+            if required == last {
+                return true;
+            }
             consumed.binary_search(&required).is_ok()
         };
         result_domains.into_iter().any(|domain| {
@@ -765,7 +781,11 @@ impl ContentConservationGuarantee {
             structural_places.push(StructuralPlaceDeclaration { id, kind });
             Ok(())
         })?;
-        if structural_places.len() > 1 {
+        if structural_places.len() > 1
+            && !structural_places
+                .windows(2)
+                .all(|pair| pair[0].id < pair[1].id)
+        {
             if !structural_places.is_sorted() {
                 structural_places.sort_unstable();
             }
@@ -779,6 +799,29 @@ impl ContentConservationGuarantee {
         }
         let report_fingerprint = law
             .report_fingerprint(|id| {
+                let first = structural_places.first()?;
+                if id < first.id {
+                    return None;
+                }
+                if id == first.id {
+                    return Some(first.kind);
+                }
+                let last = &structural_places[structural_places.len() - 1];
+                if id > last.id {
+                    return None;
+                }
+                if id == last.id {
+                    return Some(last.kind);
+                }
+                if let Some(slot) = id
+                    .get()
+                    .checked_sub(1)
+                    .and_then(|slot| usize::try_from(slot).ok())
+                    && let Some(row) = structural_places.get(slot)
+                    && row.id == id
+                {
+                    return Some(row.kind);
+                }
                 let position = structural_places
                     .binary_search_by_key(&id, |row| row.id)
                     .ok()?;

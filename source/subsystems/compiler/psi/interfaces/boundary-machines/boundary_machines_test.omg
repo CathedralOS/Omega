@@ -318,6 +318,11 @@ machine interface_queries_binary_search_and_uniqueness_test()
     ];
     let dense_abi_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@dense_sigs[..], 2u64, @dense_abis[..], 2u64, 2u64);
     expect(dense_abi_res.status == |q|::ABI_LOOKUP_OK && dense_abi_res.abi_index == 1u64);
+    expect(|q|::boundary_calling_abi(@dense_sigs[..], 2u64, @dense_abis[..], 2u64, 0u64).status == |q|::ABI_LOOKUP_MISSING_OR_DUPLICATE);
+    expect(|q|::boundary_calling_abi(@dense_sigs[..], 2u64, @dense_abis[..], 2u64, 9u64).status == |q|::ABI_LOOKUP_MISSING_OR_DUPLICATE);
+    expect(|q|::find_calling_abi_signature(@dense_abis[..], 2u64, 0u64) == 2u64);
+    expect(|q|::find_calling_abi_signature(@dense_abis[..], 2u64, 9u64) == 2u64);
+    expect(|q|::find_calling_abi_signature(@dense_abis[..], 0u64, 1u64) == 0u64);
 }
 
 machine root_introduction_report_identity_test()

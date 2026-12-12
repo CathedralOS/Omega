@@ -169,8 +169,8 @@ public machine machine_roster_sorted(
     machines_sorted_step(machines, 0u64, length)
 }
 
-// O(1) base-offset probe with O(log N) binary-search fallback over strictly-ordered
-// `BoundaryApplicationDemand` catalog. Mirrors `applications.rs` operation-id lookup.
+// O(1) range/endpoint/base-offset probe with O(log N) binary-search fallback over
+// strictly-ordered `BoundaryApplicationDemand` catalog. Mirrors `applications.rs`.
 public machine find_demand_by_operation(
     demands: @[BoundaryApplicationDemand],
     length: u64,
@@ -182,20 +182,29 @@ public machine find_demand_by_operation(
         true -> 0u64,
         false -> {
             let min_op: u64 = demands[0u64].terminal_operation;
-            let max_op: u64 = demands[length - 1u64].terminal_operation;
+            let last_idx: u64 = length - 1u64;
+            let max_op: u64 = demands[last_idx].terminal_operation;
             transition op_id < min_op || op_id > max_op {
                 true -> length,
-                false -> {
-                    let probe: u64 = op_id - min_op;
-                    transition probe < length && probe < demands.length {
-                        true ->
-                            match demands[probe].terminal_operation == op_id {
-                                true -> probe,
-                                false -> bsearch(demands, op_id, length, 0u64, length)
-                            },
-                        false -> bsearch(demands, op_id, length, 0u64, length)
+                false ->
+                    match op_id == min_op {
+                        true -> 0u64,
+                        false ->
+                            match op_id == max_op {
+                                true -> last_idx,
+                                false -> {
+                                    let probe: u64 = op_id - min_op;
+                                    transition probe < length && probe < demands.length {
+                                        true ->
+                                            match demands[probe].terminal_operation == op_id {
+                                                true -> probe,
+                                                false -> bsearch(demands, op_id, length, 0u64, length)
+                                            },
+                                        false -> bsearch(demands, op_id, length, 0u64, length)
+                                    }
+                                }
+                            }
                     }
-                }
             }
         }
     }
@@ -235,7 +244,8 @@ public machine find_demand_by_operation(
     }
 }
 
-// O(1) dense 1-based probe with O(log N) binary-search fallback over sorted machine IDs.
+// O(1) empty/range/endpoint/dense 1-based probe with O(log N) binary-search
+// fallback over sorted machine IDs.
 public machine machine_roster_contains(
     machines: @[u64],
     length: u64,
@@ -243,19 +253,39 @@ public machine machine_roster_contains(
 ) -> bool
     requires length <= machines.length
 {
-    match owner > 0u64 {
-        true -> {
-            let probe: u64 = owner - 1u64;
-            transition probe < length {
-                true ->
-                    match machines[probe] == owner {
+    match length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = machines[0u64];
+            match owner < first {
+                true -> false,
+                false ->
+                    match owner == first {
                         true -> true,
-                        false -> bsearch(machines, owner, 0u64, length)
-                    },
-                false -> bsearch(machines, owner, 0u64, length)
+                        false -> {
+                            let last: u64 = machines[length - 1u64];
+                            match owner > last {
+                                true -> false,
+                                false ->
+                                    match owner == last {
+                                        true -> true,
+                                        false -> {
+                                            let probe: u64 = owner - 1u64;
+                                            transition probe < length {
+                                                true ->
+                                                    match machines[probe] == owner {
+                                                        true -> true,
+                                                        false -> bsearch(machines, owner, 0u64, length)
+                                                    },
+                                                false -> bsearch(machines, owner, 0u64, length)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        false -> bsearch(machines, owner, 0u64, length)
+        }
     }
 
     machine bsearch(

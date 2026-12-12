@@ -1,31 +1,49 @@
 use crate::*;
 use semantic_vocabulary::ServiceId;
 
+fn find_callback_in_slice(
+    callbacks: &[crate::TerminalCallbackApplication],
+    index: u32,
+) -> Option<&crate::TerminalCallbackApplication> {
+    let first = callbacks.first()?;
+    if index < first.application_index {
+        return None;
+    }
+    if index == first.application_index {
+        return Some(first);
+    }
+    let last = &callbacks[callbacks.len() - 1];
+    if index > last.application_index {
+        return None;
+    }
+    if index == last.application_index {
+        return Some(last);
+    }
+    if let Some(row) = callbacks.get(index as usize)
+        && row.application_index == index
+    {
+        return Some(row);
+    }
+    if let Ok(offset) = usize::try_from(index - first.application_index)
+        && let Some(row) = callbacks.get(offset)
+        && row.application_index == index
+    {
+        return Some(row);
+    }
+    callbacks
+        .binary_search_by_key(&index, |row| row.application_index)
+        .ok()
+        .map(|ordinal| &callbacks[ordinal])
+}
+
 impl Psi {
     pub fn callback_application(&self, index: u32) -> Option<&crate::TerminalCallbackApplication> {
-        self.interfaces
-            .callback_applications
-            .get(index as usize)
-            .filter(|row| row.application_index == index)
-            .or_else(|| {
-                self.interfaces
-                    .callback_applications
-                    .binary_search_by_key(&index, |row| row.application_index)
-                    .ok()
-                    .map(|ordinal| &self.interfaces.callback_applications[ordinal])
-            })
-            .or_else(|| {
-                self.interfaces
-                    .installed_interrupt_registrations
-                    .iter()
-                    .find_map(|registration| {
-                        registration
-                            .callbacks
-                            .binary_search_by_key(&index, |row| row.application_index)
-                            .ok()
-                            .map(|ordinal| &registration.callbacks[ordinal])
-                    })
-            })
+        find_callback_in_slice(&self.interfaces.callback_applications, index).or_else(|| {
+            self.interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .find_map(|registration| find_callback_in_slice(&registration.callbacks, index))
+        })
     }
 
     /// Resolve the declaration instance attached to this boundary, rather than
@@ -38,33 +56,39 @@ impl Psi {
         // Source publication sorts this roster; the receiving foundation check
         // requires increasing boundary IDs. Reuse that order for each demand.
         let missing = "boundary has no unique Terminal calling declaration";
-        let position = boundary
+        let sigs = &self.interfaces.calling_signatures;
+        let first = sigs.first().ok_or_else(|| missing.to_owned())?;
+        if boundary < first.boundary {
+            return Err(missing.into());
+        }
+        let last_index = sigs.len() - 1;
+        let last = &sigs[last_index];
+        if boundary > last.boundary {
+            return Err(missing.into());
+        }
+        let position = if boundary == first.boundary {
+            0
+        } else if boundary == last.boundary {
+            last_index
+        } else if let Some(slot) = boundary
             .get()
             .checked_sub(1)
             .and_then(|slot| usize::try_from(slot).ok())
-            .filter(|&slot| {
-                self.interfaces
-                    .calling_signatures
-                    .get(slot)
-                    .is_some_and(|row| row.boundary == boundary)
-            })
-            .or_else(|| {
-                self.interfaces
-                    .calling_signatures
-                    .binary_search_by_key(&boundary, |row| row.boundary)
-                    .ok()
-            })
-            .ok_or_else(|| missing.to_owned())?;
-        if (position != 0 && self.interfaces.calling_signatures[position - 1].boundary == boundary)
-            || self
-                .interfaces
-                .calling_signatures
+            && sigs.get(slot).is_some_and(|row| row.boundary == boundary)
+        {
+            slot
+        } else {
+            sigs.binary_search_by_key(&boundary, |row| row.boundary)
+                .map_err(|_| missing.to_owned())?
+        };
+        if (position != 0 && sigs[position - 1].boundary == boundary)
+            || sigs
                 .get(position + 1)
                 .is_some_and(|row| row.boundary == boundary)
         {
             return Err(missing.into());
         }
-        let declaration = &self.interfaces.calling_signatures[position];
+        let declaration = &sigs[position];
         self.calling_abi_signature(*declaration.application.as_ref().map_err(Clone::clone)?)
             .ok_or_else(|| "boundary lost its exact declaration ABI".into())
     }
@@ -82,10 +106,33 @@ impl Psi {
         id: semantic_vocabulary::CallingSignatureId,
     ) -> Option<&crate::CallingAbiDeclaration> {
         let signatures = &self.interfaces.calling_abi_signatures;
+        let first = signatures.first()?;
+        if id < first.id {
+            return None;
+        }
+        if id == first.id {
+            return Some(first);
+        }
+        let last = &signatures[signatures.len() - 1];
+        if id > last.id {
+            return None;
+        }
+        if id == last.id {
+            return Some(last);
+        }
         if let Some(slot) = usize::try_from(id.get())
             .ok()
             .and_then(|value| value.checked_sub(1))
             && let Some(row) = signatures.get(slot)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        if let Some(offset) = id
+            .get()
+            .checked_sub(first.id.get())
+            .and_then(|value| usize::try_from(value).ok())
+            && let Some(row) = signatures.get(offset)
             && row.id == id
         {
             return Some(row);

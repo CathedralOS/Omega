@@ -193,8 +193,9 @@ impl crate::TerminalModule {
         if catalog.is_empty() {
             return Ok(Vec::new());
         }
+        let last_index = catalog.len() - 1;
         let min_op = catalog[0].terminal_operation().get();
-        let max_op = catalog[catalog.len() - 1].terminal_operation().get();
+        let max_op = catalog[last_index].terminal_operation().get();
         // Only operations named by a demand need an owner. Still visit every
         // machine so a duplicate in dormant code cannot satisfy the check.
         let mut owners = vec![None; catalog.len()];
@@ -204,20 +205,26 @@ impl crate::TerminalModule {
                 if op_id < min_op || op_id > max_op {
                     continue;
                 }
-                let position = usize::try_from(op_id - min_op)
-                    .ok()
-                    .filter(|&slot| {
-                        catalog
-                            .get(slot)
-                            .is_some_and(|demand| demand.terminal_operation().get() == op_id)
-                    })
-                    .or_else(|| {
-                        catalog
-                            .binary_search_by_key(&op_id, |demand| {
-                                demand.terminal_operation().get()
-                            })
-                            .ok()
-                    });
+                let position = if op_id == min_op {
+                    Some(0)
+                } else if op_id == max_op {
+                    Some(last_index)
+                } else {
+                    usize::try_from(op_id - min_op)
+                        .ok()
+                        .filter(|&slot| {
+                            catalog
+                                .get(slot)
+                                .is_some_and(|demand| demand.terminal_operation().get() == op_id)
+                        })
+                        .or_else(|| {
+                            catalog
+                                .binary_search_by_key(&op_id, |demand| {
+                                    demand.terminal_operation().get()
+                                })
+                                .ok()
+                        })
+                };
                 if let Some(position) = position
                     && owners[position].replace(machine.id).is_some()
                 {
@@ -225,15 +232,28 @@ impl crate::TerminalModule {
                 }
             }
         }
+        let first_machine = machines.first().copied();
+        let last_machine = machines.last().copied();
         let mut demands = Vec::new();
         for (demand, owner) in catalog.iter().zip(owners) {
             let owner = owner.ok_or("Terminal boundary demand has no operation owner")?;
-            let in_machines = owner
-                .get()
-                .checked_sub(1)
-                .and_then(|slot| usize::try_from(slot).ok())
-                .is_some_and(|slot| machines.get(slot) == Some(&owner))
-                || machines.binary_search(&owner).is_ok();
+            let in_machines = match (first_machine, last_machine) {
+                (Some(first), Some(last)) => {
+                    if owner < first || owner > last {
+                        false
+                    } else if owner == first || owner == last {
+                        true
+                    } else {
+                        owner
+                            .get()
+                            .checked_sub(1)
+                            .and_then(|slot| usize::try_from(slot).ok())
+                            .is_some_and(|slot| machines.get(slot) == Some(&owner))
+                            || machines.binary_search(&owner).is_ok()
+                    }
+                }
+                _ => false,
+            };
             if in_machines {
                 demands.push(demand.clone());
             }
