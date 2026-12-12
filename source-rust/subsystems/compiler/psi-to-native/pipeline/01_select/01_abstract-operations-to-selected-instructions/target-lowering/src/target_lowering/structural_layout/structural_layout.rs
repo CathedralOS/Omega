@@ -63,6 +63,9 @@ pub(crate) struct PrimitiveProjection {
 
 impl PrimitiveProjection {
     pub(crate) fn selector_runs(self) -> Vec<RuntimeIndex> {
+        if self.pointer_slots.is_empty() {
+            return self.leaf.indices;
+        }
         self.pointer_slots
             .into_iter()
             .chain([self.leaf])
@@ -133,7 +136,12 @@ pub(crate) fn reference_referent_projection(
     };
     let (selected, shape, offset, indices) =
         runtime_borrowed_projection(root, path, requested, expected, declarations)?;
-    runs.extend(indices);
+    let runs = if runs.is_empty() {
+        indices
+    } else {
+        runs.extend(indices);
+        runs
+    };
     Ok((selected, shape, offset, runs))
 }
 
@@ -177,6 +185,9 @@ pub(crate) struct ReferenceProjectionRegions<'path> {
 
 impl ReferenceProjectionRegions<'_> {
     pub(crate) fn selector_runs(self, leaf: Vec<RuntimeIndex>) -> Vec<RuntimeIndex> {
+        if self.pointer_slots.is_empty() {
+            return leaf;
+        }
         self.pointer_slots
             .into_iter()
             .flat_map(|slot| slot.indices)
@@ -508,7 +519,7 @@ fn field_geometry<'types>(
         if matches!(field.field_type, StructuralFieldType::Erased { .. }) {
             continue;
         }
-        if field.storage.is_some() && field.identity != *identity {
+        if (common_layout.is_some() || field.storage.is_some()) && field.identity != *identity {
             continue;
         }
         let field_shape = structural_field_storage_shape(field, structural_type, declarations)?;
@@ -966,17 +977,19 @@ pub(crate) fn runtime_borrowed_projection_at(
             .fixed_offset
             .checked_add(tail_offset)
             .ok_or(LoweringError::StructuralTypeTooLarge(structural_type))?;
-        let mut indices =
-            Vec::with_capacity(tail_indices.len() + usize::from(first.selector.is_some()));
-        if let Some((index, obligation, stride)) = first.selector {
+        let indices = if let Some((index, obligation, stride)) = first.selector {
+            let mut indices = Vec::with_capacity(tail_indices.len() + 1);
             indices.push(RuntimeIndex {
                 index,
                 obligation,
                 stride,
                 extent: None,
             });
-        }
-        indices.extend(tail_indices);
+            indices.extend(tail_indices);
+            indices
+        } else {
+            tail_indices
+        };
         return Ok((selected, shape, offset, indices));
     }
     runtime_borrowed_projection(structural_type, path, access, expected, declarations)
@@ -1044,20 +1057,20 @@ pub(crate) fn reference_formation_indices(
         .ok_or(LoweringError::UnsupportedStructuralReference(
             structural_type,
         ))?;
-        let mut indices = Vec::new();
-        if let Some((index, obligation, stride)) = first.selector {
+        let tail_indices = storage_address_indices(element, first.remaining, declarations)?;
+        let indices = if let Some((index, obligation, stride)) = first.selector {
+            let mut indices = Vec::with_capacity(tail_indices.len() + 1);
             indices.push(RuntimeIndex {
                 index,
                 obligation,
                 stride,
                 extent: None,
             });
-        }
-        indices.extend(storage_address_indices(
-            element,
-            first.remaining,
-            declarations,
-        )?);
+            indices.extend(tail_indices);
+            indices
+        } else {
+            tail_indices
+        };
         return Ok(indices);
     }
     storage_address_indices(structural_type, path, declarations)

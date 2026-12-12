@@ -172,7 +172,7 @@ machine find_live_field_by_identity_loop(
     cursor_index: u64,
     live_position: u64
 ) -> LiveFieldLookupResult
-    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start && field_count < 18446744073709551615u64
     requires cursor_index <= field_count && live_position <= cursor_index
     terminates by field_count - cursor_index
 {
@@ -191,18 +191,7 @@ machine find_live_field_by_identity_loop(
                                 live_position: live_position
                             },
                         false ->
-                            match live_position < 18446744073709551615u64 {
-                                false -> LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
-                                true ->
-                                    find_live_field_by_identity_loop(
-                                        field_rows,
-                                        field_start,
-                                        field_count,
-                                        field_identity,
-                                        cursor_index + 1u64,
-                                        live_position + 1u64
-                                    )
-                            }
+                            find_live_field_by_identity_loop(field_rows, field_start, field_count, field_identity, cursor_index + 1u64, live_position + 1u64)
                     }
             }
         }
@@ -215,7 +204,7 @@ public machine find_live_field_by_identity(
     field_count: u64,
     field_identity: u32
 ) -> LiveFieldLookupResult {
-    match field_start <= field_rows.length && field_count <= field_rows.length - field_start {
+    match field_start <= field_rows.length && field_count <= field_rows.length - field_start && field_count < 18446744073709551615u64 {
         false -> LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
         true -> find_live_field_by_identity_loop(field_rows, field_start, field_count, field_identity, 0u64, 0u64)
     }
@@ -237,7 +226,7 @@ machine field_geometry_walk_loop(
     live_position: u64,
     local_offset: u32
 ) -> FieldGeometryResult
-    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start && field_count < 18446744073709551615u64
     requires cursor_index <= field_count && live_position <= cursor_index
     requires !use_common_layout || (common_layout_start <= placed_layouts.length && common_layout_count <= placed_layouts.length - common_layout_start)
     terminates by field_count - cursor_index
@@ -275,177 +264,164 @@ machine field_geometry_walk_loop(
                         local_offset
                     ),
                 false ->
-                    match live_position < 18446744073709551615u64 {
-                        false ->
-                            FieldGeometryResult {
-                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
-                                offending_type: owner_type,
-                                field_row_index: 0u64,
-                                field_shape: |layout_base|::invalid_value_shape(),
-                                byte_offset: 0u32,
-                                has_repeated_stride: false,
-                                repeated_stride: 0u64
-                            },
+                    match field_row.field_type_kind == |layout_base|::FIELD_TYPE_ERASED {
                         true ->
-                            match field_row.field_type_kind == |layout_base|::FIELD_TYPE_ERASED {
-                                true ->
-                                    field_geometry_walk_loop(
-                                        type_rows,
-                                        type_count,
-                                        field_rows,
-                                        placed_layouts,
-                                        owner_type,
-                                        use_common_layout,
-                                        common_layout_start,
-                                        common_layout_count,
-                                        field_start,
-                                        field_count,
-                                        target_field_identity,
-                                        cursor_index + 1u64,
-                                        live_position + 1u64,
-                                        local_offset
-                                    ),
+                            field_geometry_walk_loop(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                placed_layouts,
+                                owner_type,
+                                use_common_layout,
+                                common_layout_start,
+                                common_layout_count,
+                                field_start,
+                                field_count,
+                                target_field_identity,
+                                cursor_index + 1u64,
+                                live_position + 1u64,
+                                local_offset
+                            ),
+                        false ->
+                            match |layout_base|::is_valid_storage_kind(field_row.storage_kind) {
                                 false ->
-                                    match |layout_base|::is_valid_storage_kind(field_row.storage_kind) {
-                                        false ->
-                                            FieldGeometryResult {
-                                                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
-                                                offending_type: owner_type,
-                                                field_row_index: 0u64,
-                                                field_shape: |layout_base|::invalid_value_shape(),
-                                                byte_offset: 0u32,
-                                                has_repeated_stride: false,
-                                                repeated_stride: 0u64
-                                            },
+                                    FieldGeometryResult {
+                                        status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                        offending_type: owner_type,
+                                        field_row_index: 0u64,
+                                        field_shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        has_repeated_stride: false,
+                                        repeated_stride: 0u64
+                                    },
+                                true ->
+                                    match (use_common_layout || field_row.storage_kind != |layout_base|::STORAGE_KIND_NONE) && field_row.field_identity != target_field_identity {
                                         true ->
-                                            match field_row.storage_kind != |layout_base|::STORAGE_KIND_NONE && field_row.field_identity != target_field_identity {
-                                                true ->
-                                                    field_geometry_walk_loop(
-                                                        type_rows,
-                                                        type_count,
-                                                        field_rows,
-                                                        placed_layouts,
-                                                        owner_type,
-                                                        use_common_layout,
-                                                        common_layout_start,
-                                                        common_layout_count,
-                                                        field_start,
-                                                        field_count,
-                                                        target_field_identity,
-                                                        cursor_index + 1u64,
-                                                        live_position + 1u64,
-                                                        local_offset
-                                                    ),
-                                                false -> {
-                                                    let shape_lookup: |layout_base|::ShapeLookupResult = |layout_base|::structural_field_storage_shape(
-                                                        field_row,
-                                                        owner_type,
-                                                        type_rows,
-                                                        type_count
-                                                    );
-                                                    match shape_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                            field_geometry_walk_loop(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                placed_layouts,
+                                                owner_type,
+                                                use_common_layout,
+                                                common_layout_start,
+                                                common_layout_count,
+                                                field_start,
+                                                field_count,
+                                                target_field_identity,
+                                                cursor_index + 1u64,
+                                                live_position + 1u64,
+                                                local_offset
+                                            ),
+                                        false -> {
+                                            let shape_lookup: |layout_base|::ShapeLookupResult = |layout_base|::structural_field_storage_shape(
+                                                field_row,
+                                                owner_type,
+                                                type_rows,
+                                                type_count
+                                            );
+                                            match shape_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false ->
+                                                    FieldGeometryResult {
+                                                        status: shape_lookup.status,
+                                                        offending_type: shape_lookup.offending_type,
+                                                        field_row_index: 0u64,
+                                                        field_shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        has_repeated_stride: false,
+                                                        repeated_stride: 0u64
+                                                    },
+                                                true -> {
+                                                    let resolved_offset: |layout_base|::OffsetLookupResult = match use_common_layout {
+                                                        true ->
+                                                            match live_position < common_layout_count {
+                                                                false ->
+                                                                    |layout_base|::OffsetLookupResult {
+                                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                        offending_type: owner_type,
+                                                                        byte_offset: 0u32
+                                                                    },
+                                                                true ->
+                                                                    |layout_base|::OffsetLookupResult {
+                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                        offending_type: 0u64,
+                                                                        byte_offset: placed_layouts[common_layout_start + live_position].byte_offset
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            |layout_base|::structural_field_offset(
+                                                                field_row,
+                                                                local_offset,
+                                                                shape_lookup.shape.alignment,
+                                                                owner_type
+                                                            )
+                                                    };
+                                                    match resolved_offset.status == |layout_base|::LOWERING_STATUS_SUCCESS {
                                                         false ->
                                                             FieldGeometryResult {
-                                                                status: shape_lookup.status,
-                                                                offending_type: shape_lookup.offending_type,
+                                                                status: resolved_offset.status,
+                                                                offending_type: resolved_offset.offending_type,
                                                                 field_row_index: 0u64,
                                                                 field_shape: |layout_base|::invalid_value_shape(),
                                                                 byte_offset: 0u32,
                                                                 has_repeated_stride: false,
                                                                 repeated_stride: 0u64
                                                             },
-                                                        true -> {
-                                                            let resolved_offset: |layout_base|::OffsetLookupResult = match use_common_layout {
+                                                        true ->
+                                                            match field_row.field_identity == target_field_identity {
                                                                 true ->
-                                                                    match live_position < common_layout_count {
-                                                                        false ->
-                                                                            |layout_base|::OffsetLookupResult {
-                                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
-                                                                                offending_type: owner_type,
-                                                                                byte_offset: 0u32
-                                                                            },
-                                                                        true ->
-                                                                            |layout_base|::OffsetLookupResult {
-                                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
-                                                                                offending_type: 0u64,
-                                                                                byte_offset: placed_layouts[common_layout_start + live_position].byte_offset
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    |layout_base|::structural_field_offset(
-                                                                        field_row,
-                                                                        local_offset,
-                                                                        shape_lookup.shape.alignment,
-                                                                        owner_type
-                                                                    )
-                                                            };
-                                                            match resolved_offset.status == |layout_base|::LOWERING_STATUS_SUCCESS {
-                                                                false ->
                                                                     FieldGeometryResult {
-                                                                        status: resolved_offset.status,
-                                                                        offending_type: resolved_offset.offending_type,
-                                                                        field_row_index: 0u64,
-                                                                        field_shape: |layout_base|::invalid_value_shape(),
-                                                                        byte_offset: 0u32,
-                                                                        has_repeated_stride: false,
-                                                                        repeated_stride: 0u64
-                                                                    },
-                                                                true ->
-                                                                    match field_row.field_identity == target_field_identity {
-                                                                        true ->
-                                                                            FieldGeometryResult {
-                                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
-                                                                                offending_type: 0u64,
-                                                                                field_row_index: row_index,
-                                                                                field_shape: shape_lookup.shape,
-                                                                                byte_offset: resolved_offset.byte_offset,
-                                                                                has_repeated_stride: field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED,
-                                                                                repeated_stride: match field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED {
-                                                                                    true -> field_row.storage_element_stride,
-                                                                                    false -> 0u64
-                                                                                }
-                                                                            },
-                                                                        false -> {
-                                                                            let next_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
-                                                                                resolved_offset.byte_offset,
-                                                                                shape_lookup.shape.byte_size
-                                                                            );
-                                                                            match next_offset.valid {
-                                                                                false ->
-                                                                                    FieldGeometryResult {
-                                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
-                                                                                        offending_type: owner_type,
-                                                                                        field_row_index: 0u64,
-                                                                                        field_shape: |layout_base|::invalid_value_shape(),
-                                                                                        byte_offset: 0u32,
-                                                                                        has_repeated_stride: false,
-                                                                                        repeated_stride: 0u64
-                                                                                    },
-                                                                                true ->
-                                                                                    field_geometry_walk_loop(
-                                                                                        type_rows,
-                                                                                        type_count,
-                                                                                        field_rows,
-                                                                                        placed_layouts,
-                                                                                        owner_type,
-                                                                                        use_common_layout,
-                                                                                        common_layout_start,
-                                                                                        common_layout_count,
-                                                                                        field_start,
-                                                                                        field_count,
-                                                                                        target_field_identity,
-                                                                                        cursor_index + 1u64,
-                                                                                        live_position + 1u64,
-                                                                                        next_offset.value
-                                                                                    )
-                                                                            }
+                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                        offending_type: 0u64,
+                                                                        field_row_index: row_index,
+                                                                        field_shape: shape_lookup.shape,
+                                                                        byte_offset: resolved_offset.byte_offset,
+                                                                        has_repeated_stride: field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED,
+                                                                        repeated_stride: match field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED {
+                                                                            true -> field_row.storage_element_stride,
+                                                                            false -> 0u64
                                                                         }
+                                                                    },
+                                                                false -> {
+                                                                    let next_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                        resolved_offset.byte_offset,
+                                                                        shape_lookup.shape.byte_size
+                                                                    );
+                                                                    match next_offset.valid {
+                                                                        false ->
+                                                                            FieldGeometryResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                offending_type: owner_type,
+                                                                                field_row_index: 0u64,
+                                                                                field_shape: |layout_base|::invalid_value_shape(),
+                                                                                byte_offset: 0u32,
+                                                                                has_repeated_stride: false,
+                                                                                repeated_stride: 0u64
+                                                                            },
+                                                                        true ->
+                                                                            field_geometry_walk_loop(
+                                                                                type_rows,
+                                                                                type_count,
+                                                                                field_rows,
+                                                                                placed_layouts,
+                                                                                owner_type,
+                                                                                use_common_layout,
+                                                                                common_layout_start,
+                                                                                common_layout_count,
+                                                                                field_start,
+                                                                                field_count,
+                                                                                target_field_identity,
+                                                                                cursor_index + 1u64,
+                                                                                live_position + 1u64,
+                                                                                next_offset.value
+                                                                            )
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                                 }
                                             }
+                                        }
                                     }
                             }
                     }
@@ -487,7 +463,8 @@ public machine field_geometry(
                         repeated_stride: 0u64
                     },
                 true ->
-                    match found_type.row.field_start <= field_rows.length && found_type.row.field_count <= field_rows.length - found_type.row.field_start {
+                    match found_type.row.field_start <= field_rows.length && found_type.row.field_count <= field_rows.length - found_type.row.field_start
+                            && found_type.row.field_count < 18446744073709551615u64 {
                         false ->
                             FieldGeometryResult {
                                 status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
