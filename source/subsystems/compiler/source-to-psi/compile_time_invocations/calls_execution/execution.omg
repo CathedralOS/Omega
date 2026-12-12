@@ -1,0 +1,486 @@
+// Pure Omega port of compile-time invocation target checks, admission gating,
+// target dispatch planning, and scalar request deduplication.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/target.rs`
+//   - `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/execution.rs`
+
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_TARGET_OBSERVATIONS_WITHOUT_NAME: u8 = 1u8;
+public const ADMIT_ERR_LAYOUT_CONTEXT_MISMATCH: u8 = 2u8;
+public const ADMIT_ERR_ADDRESS_EXPOSURE: u8 = 3u8;
+public const ADMIT_ERR_UNSUPPLIED_AUTHORITY: u8 = 4u8;
+public const ADMIT_ERR_MISSING_ROOT_HEADER: u8 = 5u8;
+public const ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER: u8 = 6u8;
+
+public const TARGET_SCALAR_OK: u8 = 0u8;
+public const TARGET_SCALAR_ERR_NO_LAYOUT_CATALOGUE: u8 = 1u8;
+public const TARGET_SCALAR_ERR_NO_SELECTED_TARGET: u8 = 2u8;
+
+public const DISPATCH_OK: u8 = 0u8;
+public const DISPATCH_ERR_NO_DEPLOYMENT_FOR_LAYOUT: u8 = 1u8;
+public const DISPATCH_ERR_MISSING_TARGET_FACTS: u8 = 2u8;
+public const DISPATCH_ERR_CAPACITY: u8 = 3u8;
+
+public const INTERPRET_ERR_GENERIC: u8 = 0u8;
+public const INTERPRET_ERR_LATE_NATIVE_CODE_LAYOUT: u8 = 1u8;
+
+public data InvocationTarget [copy] {
+    has_name: bool;
+    name_id: u32;
+    has_layout_target: bool;
+    layout_target_id: u32;
+    has_carrier_layout: bool;
+    has_address_model: bool;
+}
+
+public data InputLayoutValue [copy] {
+    is_layout_target: bool;
+    profile_id: u32;
+    layout_target_id: u32;
+}
+
+public data ExecutionRequirements [copy] {
+    import_count: u32;
+    missing_provider_count: u32;
+    external_completion_count: u32;
+    scalar_app_count: u32;
+    scalar_entry_cond_count: u32;
+}
+
+public data CallableHeader [copy] {
+    declaration: u32;
+    supplies_checked_body: bool;
+}
+
+public data OperationSummary [copy] {
+    is_address_exposure: bool;
+}
+
+public data TargetDispatchEntry [copy] {
+    name_id: u32;
+    has_layout_facts: bool;
+    layout_target_id: u32;
+}
+
+public data DispatchPlanOutcome [copy] {
+    status: u8;
+    count: u64;
+    failing_target_name_id: u32;
+}
+
+public data MergeScalarsOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Mirrors `calls/target.rs::complete_invocation_scalar_applications` precondition checks.
+public machine validate_scalar_completion_target(
+    target: InvocationTarget
+) -> u8 {
+    match !target.has_layout_target {
+        true -> TARGET_SCALAR_ERR_NO_LAYOUT_CATALOGUE,
+        _ ->
+            match !target.has_name {
+                true -> TARGET_SCALAR_ERR_NO_SELECTED_TARGET,
+                _ -> TARGET_SCALAR_OK
+            }
+    }
+}
+
+// Mirrors `admit_invocation` target/input consistency checks.
+public machine validate_invocation_target(
+    target: InvocationTarget,
+    inputs: @[InputLayoutValue]
+) -> u8 {
+    match !target.has_name && (target.has_layout_target || target.has_carrier_layout || target.has_address_model) {
+        true -> ADMIT_ERR_TARGET_OBSERVATIONS_WITHOUT_NAME,
+        _ -> scan_inputs(target, inputs, 0u64)
+    }
+
+    machine scan_inputs(
+        target: InvocationTarget,
+        inputs: @[InputLayoutValue],
+        idx: u64
+    ) -> u8
+        requires idx <= inputs.length
+        terminates by inputs.length - idx
+    {
+        match idx >= inputs.length {
+            true -> ADMIT_OK,
+            _ -> {
+                let item: InputLayoutValue = inputs[idx];
+                match item.is_layout_target && (!target.has_name || target.name_id != item.profile_id || !target.has_layout_target || target.layout_target_id != item.layout_target_id) {
+                    true -> ADMIT_ERR_LAYOUT_CONTEXT_MISMATCH,
+                    _ -> scan_inputs(target, inputs, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `admit_invocation` address-exposure scan over module operations.
+public machine has_address_exposure(
+    ops: @[OperationSummary]
+) -> bool {
+    scan_ops(ops, 0u64)
+
+    machine scan_ops(
+        ops: @[OperationSummary],
+        idx: u64
+    ) -> bool
+        requires idx <= ops.length
+        terminates by ops.length - idx
+    {
+        match idx >= ops.length {
+            true -> false,
+            _ ->
+                match ops[idx].is_address_exposure {
+                    true -> true,
+                    _ -> scan_ops(ops, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `admit_invocation` authority/requirements check.
+public machine check_execution_requirements(
+    target: InvocationTarget,
+    req: ExecutionRequirements
+) -> u8 {
+    let unsupplied_scalars: bool = !target.has_layout_target && (req.scalar_app_count > 0u32 || req.scalar_entry_cond_count > 0u32);
+    match req.import_count > 0u32 || req.missing_provider_count > 0u32 || req.external_completion_count > 0u32 || unsupplied_scalars {
+        true -> ADMIT_ERR_UNSUPPLIED_AUTHORITY,
+        _ -> ADMIT_OK
+    }
+}
+
+// Mirrors `admit_invocation` unique accepted root header check.
+public machine validate_unique_checked_root_header(
+    headers: @[CallableHeader],
+    root_decl: u32
+) -> u8 {
+    scan_headers(headers, root_decl, 0u64, 0u32, false)
+
+    machine scan_headers(
+        headers: @[CallableHeader],
+        root_decl: u32,
+        idx: u64,
+        matched: u32,
+        first_checked: bool
+    ) -> u8
+        requires idx <= headers.length
+        terminates by headers.length - idx
+    {
+        match idx >= headers.length {
+            true ->
+                match matched == 0u32 {
+                    true -> ADMIT_ERR_MISSING_ROOT_HEADER,
+                    _ ->
+                        match matched == 1u32 && first_checked {
+                            true -> ADMIT_OK,
+                            _ -> ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER
+                        }
+                },
+            _ -> {
+                let h: CallableHeader = headers[idx];
+                match h.declaration == root_decl {
+                    true ->
+                        match matched == 0u32 {
+                            true -> scan_headers(headers, root_decl, idx + 1u64, 1u32, h.supplies_checked_body),
+                            _ -> ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER
+                        },
+                    _ -> scan_headers(headers, root_decl, idx + 1u64, matched, first_checked)
+                }
+            }
+        }
+    }
+}
+
+// Full admission gate composing every check in exact Rust precedence order.
+public machine admit_invocation_checks(
+    target: InvocationTarget,
+    inputs: @[InputLayoutValue],
+    ops: @[OperationSummary],
+    req: ExecutionRequirements,
+    headers: @[CallableHeader],
+    root_decl: u32
+) -> u8 {
+    let target_status: u8 = validate_invocation_target(target, inputs);
+    match target_status != ADMIT_OK {
+        true -> target_status,
+        _ ->
+            match has_address_exposure(ops) {
+                true -> ADMIT_ERR_ADDRESS_EXPOSURE,
+                _ -> {
+                    let req_status: u8 = check_execution_requirements(target, req);
+                    match req_status != ADMIT_OK {
+                        true -> req_status,
+                        _ -> validate_unique_checked_root_header(headers, root_decl)
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `invoke_recorded_in_targets` target dispatch planning.
+public machine plan_target_invocations(
+    uses_target_layout: bool,
+    provider_has_name: bool,
+    provider_name_id: u32,
+    targets: @[TargetDispatchEntry],
+    out_targets: @mutable [InvocationTarget]
+) -> DispatchPlanOutcome {
+    match !uses_target_layout {
+        true ->
+            match out_targets.length < 1u64 {
+                true -> DispatchPlanOutcome {
+                        status: DISPATCH_ERR_CAPACITY,
+                        count: 0u64,
+                        failing_target_name_id: 0u32
+                    },
+                _ -> {
+                    out_targets[0u64] = InvocationTarget {
+                        has_name: provider_has_name,
+                        name_id: provider_name_id,
+                        has_layout_target: false,
+                        layout_target_id: 0u32,
+                        has_carrier_layout: false,
+                        has_address_model: false
+                    };
+                    DispatchPlanOutcome {
+                        status: DISPATCH_OK,
+                        count: 1u64,
+                        failing_target_name_id: 0u32
+                    }
+                }
+            },
+        _ ->
+            match targets.length == 0u64 {
+                true -> DispatchPlanOutcome {
+                        status: DISPATCH_ERR_NO_DEPLOYMENT_FOR_LAYOUT,
+                        count: 0u64,
+                        failing_target_name_id: 0u32
+                    },
+                _ ->
+                    match targets.length > out_targets.length {
+                        true -> DispatchPlanOutcome {
+                                status: DISPATCH_ERR_CAPACITY,
+                                count: 0u64,
+                                failing_target_name_id: 0u32
+                            },
+                        _ -> fill_targets(targets, out_targets, 0u64)
+                    }
+            }
+    }
+
+    machine fill_targets(
+        targets: @[TargetDispatchEntry],
+        out_targets: @mutable [InvocationTarget],
+        idx: u64
+    ) -> DispatchPlanOutcome
+        requires targets.length <= out_targets.length && idx <= targets.length
+        terminates by targets.length - idx
+    {
+        match idx >= targets.length {
+            true -> DispatchPlanOutcome {
+                    status: DISPATCH_OK,
+                    count: targets.length,
+                    failing_target_name_id: 0u32
+                },
+            _ -> {
+                let t: TargetDispatchEntry = targets[idx];
+                match !t.has_layout_facts {
+                    true -> DispatchPlanOutcome {
+                            status: DISPATCH_ERR_MISSING_TARGET_FACTS,
+                            count: idx,
+                            failing_target_name_id: t.name_id
+                        },
+                    _ -> {
+                        out_targets[idx] = InvocationTarget {
+                            has_name: true,
+                            name_id: t.name_id,
+                            has_layout_target: true,
+                            layout_target_id: t.layout_target_id,
+                            has_carrier_layout: false,
+                            has_address_model: false
+                        };
+                        fill_targets(targets, out_targets, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `execute_invocation` scalar request merge + sort + dedup with sortedness fast path.
+public machine merge_requested_scalars(
+    scalar_apps: @[u32],
+    entry_conds: @[u32],
+    out_buf: @mutable [u32]
+) -> MergeScalarsOutcome {
+    match scalar_apps.length > out_buf.length || entry_conds.length > out_buf.length - scalar_apps.length {
+        true -> MergeScalarsOutcome { ok: false, count: 0u64 },
+        _ -> {
+            let n1: u64 = copy_u32(scalar_apps, out_buf, 0u64, 0u64);
+            let total: u64 = copy_u32(entry_conds, out_buf, 0u64, n1);
+            match total <= 1u64 {
+                true -> MergeScalarsOutcome { ok: true, count: total },
+                _ -> {
+                    let strictly_sorted: bool = is_strictly_sorted(@out_buf[..], total, 0u64);
+                    match strictly_sorted {
+                        true -> MergeScalarsOutcome { ok: true, count: total },
+                        _ -> {
+                            let non_decreasing: bool = is_non_decreasing(@out_buf[..], total, 0u64);
+                            match non_decreasing {
+                                true -> {
+                                    let uniq: u64 = dedup_sorted(out_buf, total, 1u64, 1u64);
+                                    MergeScalarsOutcome { ok: true, count: uniq }
+                                },
+                                _ -> {
+                                    insertion_sort(out_buf, total, 1u64);
+                                    let uniq: u64 = dedup_sorted(out_buf, total, 1u64, 1u64);
+                                    MergeScalarsOutcome { ok: true, count: uniq }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_u32(
+        src: @[u32],
+        dst: @mutable [u32],
+        idx: u64,
+        base: u64
+    ) -> u64
+        requires base <= dst.length && src.length <= dst.length - base && idx <= src.length
+        ensures result == base + src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> base + src.length,
+            _ -> {
+                dst[base + idx] = src[idx];
+                copy_u32(src, dst, idx + 1u64, base)
+            }
+        }
+    }
+
+    machine is_strictly_sorted(
+        buf: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        match len == 0u64 || idx >= len - 1u64 {
+            true -> true,
+            _ ->
+                match buf[idx] < buf[idx + 1u64] {
+                    true -> is_strictly_sorted(buf, len, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine is_non_decreasing(
+        buf: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        match len == 0u64 || idx >= len - 1u64 {
+            true -> true,
+            _ ->
+                match buf[idx] <= buf[idx + 1u64] {
+                    true -> is_non_decreasing(buf, len, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine shift_insert(
+        buf: @mutable [u32],
+        pos: u64,
+        key: u32
+    )
+        requires pos < buf.length
+        terminates by pos
+    {
+        match pos == 0u64 {
+            true -> {
+                buf[0u64] = key;
+            },
+            _ -> {
+                let prev: u32 = buf[pos - 1u64];
+                match prev > key {
+                    true -> {
+                        buf[pos] = prev;
+                        shift_insert(buf, pos - 1u64, key)
+                    },
+                    _ -> {
+                        buf[pos] = key;
+                    }
+                }
+            }
+        }
+    }
+
+    machine insertion_sort(
+        buf: @mutable [u32],
+        len: u64,
+        idx: u64
+    )
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {
+            },
+            _ -> {
+                let key: u32 = buf[idx];
+                shift_insert(buf, idx, key);
+                insertion_sort(buf, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        buf: @mutable [u32],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            _ -> {
+                let v: u32 = buf[read_idx];
+                match v == buf[write_idx - 1u64] {
+                    true -> dedup_sorted(buf, len, read_idx + 1u64, write_idx),
+                    _ -> {
+                        buf[write_idx] = v;
+                        dedup_sorted(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `map_terminal_interpret_error` classification.
+public machine classify_terminal_interpret_error(
+    is_native_code_layout: bool
+) -> u8 {
+    match is_native_code_layout {
+        true -> INTERPRET_ERR_LATE_NATIVE_CODE_LAYOUT,
+        _ -> INTERPRET_ERR_GENERIC
+    }
+}

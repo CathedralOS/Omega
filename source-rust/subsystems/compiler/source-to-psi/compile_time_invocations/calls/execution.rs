@@ -37,7 +37,7 @@ impl PreparedBuildMachineEntry {
             Vec<terminal_interpreter::ObservedTerminalCall>,
         ) -> Result<T, String>,
     ) -> Result<T, String> {
-        let (admitted, requirements) = self.admit_invocation(&produced, target)?;
+        let (admitted, requirements, layouts) = self.admit_invocation(&produced, target)?;
         let sponsor = pure_terminal_invocation_account()?;
         let mut meter = build_model::work::sponsored_meter(sponsor, None)
             .map_err(|error| format!("source invocation meter: {error:?}"))?;
@@ -45,6 +45,7 @@ impl PreparedBuildMachineEntry {
             &produced,
             &admitted,
             requirements,
+            layouts,
             target,
             &mut meter,
             observed_calls,
@@ -107,6 +108,7 @@ impl PreparedBuildMachineEntry {
         (
             build_model::admission::AdmittedCompilerEvaluation,
             terminal_interpreter::TerminalExecutionRequirements,
+            terminal_interpreter::TerminalRuntimeSupplies,
         ),
         String,
     > {
@@ -151,7 +153,7 @@ impl PreparedBuildMachineEntry {
             target.name,
         )
         .map_err(|errors| diagnostics::join_messages(&errors))?;
-        let layouts = self.layout_supplies(produced, &providers, target)?;
+        let layouts = self.layout_supplies_with_program(produced, &program, &providers, target)?;
         let requirements = program
             .execution_requirements(Some(&layouts))
             .map_err(|error| map_terminal_interpret_error("source invocation demands", error))?;
@@ -213,7 +215,7 @@ impl PreparedBuildMachineEntry {
             }),
         )?;
         admitted.require_invocation(view, target.name, selected)?;
-        Ok((admitted, requirements))
+        Ok((admitted, requirements, layouts))
     }
 
     /// A storage application with an authored layout has bytes only under one
@@ -221,23 +223,24 @@ impl PreparedBuildMachineEntry {
     /// the invocation runs with the geometry its target closure selected;
     /// without layout facts the program keeps no layout supply and refuses
     /// at its first layout demand.
-    fn layout_supplies(
+    fn layout_supplies_with_program(
         &self,
         produced: &production::ProducedTerminalProgram,
+        program: &terminal_interpreter::TerminalProgram<'_>,
         providers: &psi_provider_selections::AdmittedProviderSelections,
         target: InvocationTarget<'_>,
     ) -> Result<terminal_interpreter::TerminalRuntimeSupplies, String> {
         let view = produced.view();
         let (Some(name), Some(facts)) = (target.name, target.layout_target) else {
-            return self.runtime_supplies(view, providers, None, None);
+            return self.runtime_supplies_with_program(program, providers, None, None);
         };
         if view.module().layouts.target_layout_applications.is_empty() {
-            return self.runtime_supplies(view, providers, None, None);
+            return self.runtime_supplies_with_program(program, providers, None, None);
         }
         let selected = psi_target_layouts::terminal_target_context(view, name);
         let layouts = psi_target_layouts::admit_target_layouts(view, &selected, facts)
             .map_err(|error| format!("source invocation target layouts: {error:?}"))?;
-        self.runtime_supplies(view, providers, Some(&selected), Some(&layouts))
+        self.runtime_supplies_with_program(program, providers, Some(&selected), Some(&layouts))
     }
 
     fn runtime_supplies(
@@ -247,8 +250,19 @@ impl PreparedBuildMachineEntry {
         selected: Option<&psi_target_layouts::TerminalTargetContext>,
         layouts: Option<&psi_target_layouts::AdmittedTargetLayouts>,
     ) -> Result<terminal_interpreter::TerminalRuntimeSupplies, String> {
-        terminal_interpreter::TerminalProgram::borrow(view)
-            .map_err(|error| error.to_string())?
+        let program = terminal_interpreter::TerminalProgram::borrow(view)
+            .map_err(|error| error.to_string())?;
+        self.runtime_supplies_with_program(&program, providers, selected, layouts)
+    }
+
+    fn runtime_supplies_with_program(
+        &self,
+        program: &terminal_interpreter::TerminalProgram<'_>,
+        providers: &psi_provider_selections::AdmittedProviderSelections,
+        selected: Option<&psi_target_layouts::TerminalTargetContext>,
+        layouts: Option<&psi_target_layouts::AdmittedTargetLayouts>,
+    ) -> Result<terminal_interpreter::TerminalRuntimeSupplies, String> {
+        program
             .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
                 native_code_layouts: None,
                 x86_flags: None,
@@ -270,6 +284,7 @@ impl PreparedBuildMachineEntry {
         produced: &production::ProducedTerminalProgram,
         admitted: &build_model::admission::AdmittedCompilerEvaluation,
         requirements: terminal_interpreter::TerminalExecutionRequirements,
+        layouts: terminal_interpreter::TerminalRuntimeSupplies,
         target: InvocationTarget<'_>,
         meter: &mut build_model::work::EvaluationWorkMeter,
         observed_calls: &[terminal_interpreter::TerminalCallObservation],
@@ -279,9 +294,17 @@ impl PreparedBuildMachineEntry {
         let view = produced.view();
         let providers = admitted.providers();
         let mut requested = requirements.scalar_applications;
-        requested.extend(requirements.scalar_entry_conditions);
-        requested.sort_unstable();
-        requested.dedup();
+        if !requirements.scalar_entry_conditions.is_empty() {
+            requested.extend(requirements.scalar_entry_conditions);
+        }
+        if requested.len() > 1 {
+            if !requested.windows(2).all(|pair| pair[0] <= pair[1]) {
+                requested.sort_unstable();
+                requested.dedup();
+            } else if !requested.windows(2).all(|pair| pair[0] < pair[1]) {
+                requested.dedup();
+            }
+        }
         let scalars = if requested.is_empty() {
             None
         } else {
@@ -310,7 +333,7 @@ impl PreparedBuildMachineEntry {
             let scope = scalars.primary();
             self.runtime_supplies(view, scope.providers(), scope.targets(), scope.layouts())?
         } else {
-            self.layout_supplies(produced, providers, target)?
+            layouts
         };
         Ok(
             build_time_evaluation::invocations::ArtifactInvocation::bind(
