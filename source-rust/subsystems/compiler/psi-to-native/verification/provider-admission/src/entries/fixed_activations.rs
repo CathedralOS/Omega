@@ -30,7 +30,33 @@ pub(crate) fn settle<'a>(
     ),
     Vec<Diagnostic>,
 > {
+    let module = input.module();
+    let has_owned_activation = module.interfaces.boundary_machines.iter().any(|decl| {
+        matches!(
+            decl.declaration.as_ref().map(|row| row.execution),
+            Some(CheckedBoundaryExecution::OwnedActivation(_))
+        )
+    });
+    if !has_owned_activation {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let catalog = &input.plan().structural_types;
+    let profile_supported = matches!(
+        profile,
+        target::TargetProfile::LinuxX64
+            | target::TargetProfile::LinuxArm64
+            | target::TargetProfile::MacosArm64
+            | target::TargetProfile::MacosX64
+            | target::TargetProfile::WindowsX64
+            | target::TargetProfile::WindowsArm64
+            | target::TargetProfile::Wasm32Wasi
+            | target::TargetProfile::Wasm32Freestanding
+            | target::TargetProfile::Wasm32WasiP2
+            | target::TargetProfile::Wasm64Wasi
+            | target::TargetProfile::Wasm64Freestanding
+    );
+    let pointer_size = u32::try_from(profile.native_target().pointer_size);
+    let policy_abi = CallingPolicy::native_for_target(profile.native_target());
     let mut geometry = None;
     let mut settled = Vec::new();
     let mut mechanisms = Vec::new();
@@ -42,7 +68,7 @@ pub(crate) fn settle<'a>(
         if !reached.insert(*boundary) {
             continue;
         }
-        let Some(decl) = input.module().boundary_machine(*boundary) else {
+        let Some(decl) = module.boundary_machine(*boundary) else {
             continue;
         };
         let Some(CheckedBoundaryExecution::OwnedActivation(operation)) =
@@ -58,20 +84,7 @@ pub(crate) fn settle<'a>(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         };
-        if !matches!(
-            profile,
-            target::TargetProfile::LinuxX64
-                | target::TargetProfile::LinuxArm64
-                | target::TargetProfile::MacosArm64
-                | target::TargetProfile::MacosX64
-                | target::TargetProfile::WindowsX64
-                | target::TargetProfile::WindowsArm64
-                | target::TargetProfile::Wasm32Wasi
-                | target::TargetProfile::Wasm32Freestanding
-                | target::TargetProfile::Wasm32WasiP2
-                | target::TargetProfile::Wasm64Wasi
-                | target::TargetProfile::Wasm64Freestanding
-        ) {
+        if !profile_supported {
             return Err(fail(
                 "caller-funded activation transfer requires a hosted x86-64, AArch64, or WebAssembly target",
             ));
@@ -85,22 +98,13 @@ pub(crate) fn settle<'a>(
                 })?,
             ),
         };
-        let pointer_size = u32::try_from(profile.native_target().pointer_size)
-            .map_err(|_| fail("target pointer size exceeds u32"))?;
+        let pointer_size = pointer_size.map_err(|_| fail("target pointer size exceeds u32"))?;
         let signature = signature(decl, geometry, pointer_size).map_err(fail)?;
-        let policy_abi = CallingPolicy::native_for_target(profile.native_target());
         let plan =
             calling_conventions::evaluate_ordinary_boundary_entry_plan(policy_abi, &signature)
                 .map_err(|_| fail("activation call has no ordinary target ABI transport"))?;
-        let action = action(
-            input.module(),
-            decl,
-            operation,
-            &signature,
-            geometry,
-            pointer_size,
-        )
-        .map_err(fail)?;
+        let action =
+            action(module, decl, operation, &signature, geometry, pointer_size).map_err(fail)?;
         let mechanism =
             native_intrinsics::CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
         policy
