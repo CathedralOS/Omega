@@ -102,8 +102,12 @@ impl<'a> super::super::Storage<'a> {
                 },
             ));
         }
-        events.sort_unstable();
-        events.dedup();
+        if events.len() > 1 {
+            if !events.is_sorted() {
+                events.sort_unstable();
+            }
+            events.dedup();
+        }
         for &(block_idx, pos, event) in events.iter() {
             let block = &self.lowered.blocks[block_idx];
             let at = (block.id, pos);
@@ -1174,7 +1178,9 @@ impl<'a> super::super::Storage<'a> {
                 }
                 let rosters = cleanup_rosters.get_or_insert_with(|| {
                     let mut rosters = block.terminator.cleanup_rosters().collect::<Vec<_>>();
-                    rosters.sort_unstable_by_key(|(edge, _)| *edge);
+                    if rosters.len() > 1 && !rosters.is_sorted_by_key(|(edge, _)| *edge) {
+                        rosters.sort_unstable_by_key(|(edge, _)| *edge);
+                    }
                     rosters
                 });
                 let position = rosters

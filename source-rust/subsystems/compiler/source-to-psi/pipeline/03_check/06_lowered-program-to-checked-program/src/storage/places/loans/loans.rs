@@ -112,7 +112,9 @@ impl LoanOccurrences {
                 Some(((row.created_at, captured, access), id, lender))
             })
             .collect::<Vec<_>>();
-        rows.sort_unstable_by_key(|row| (row.0, row.1));
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.0, row.1)) {
+            rows.sort_unstable_by_key(|row| (row.0, row.1));
+        }
         let next = (0..rows.len()).collect();
         Self { rows, next }
     }
@@ -838,11 +840,24 @@ impl<'a> super::Storage<'a> {
         )?;
         let escaped_callables =
             self.retain_projected_callables(module, &mut formed, &active_loans)?;
-        self.retain_ancestors(&mut formed)?;
+        self.retain_ancestors(&mut formed, active_loans.by_obligation())?;
         let post_loans = PostRetentionLoanIndex::build(&formed, active_loans.by_obligation());
+        let has_retained_loans = formed.iter().any(|loan| loan.lifetime.is_some());
         let mut cleanup_flow: Vec<((EdgeId, u32), DescriptorFlowStep)> = Vec::new();
-        if formed.iter().any(|loan| loan.lifetime.is_some()) {
+        if has_retained_loans {
             for block in &self.lowered.blocks {
+                let has_invoke_owned_cleanup =
+                    block.terminator.cleanup_rosters().any(|(_, actions)| {
+                        actions.iter().any(|action| {
+                            matches!(
+                                action,
+                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                            )
+                        })
+                    });
+                if !has_invoke_owned_cleanup {
+                    continue;
+                }
                 let position = (
                     block.id,
                     crate::position(block.operations.len(), self.machine)?,
@@ -886,11 +901,12 @@ impl<'a> super::Storage<'a> {
                     }
                 }
             }
-            cleanup_flow.sort_by_key(|(key, _)| *key);
+            if cleanup_flow.len() > 1 && !cleanup_flow.is_sorted_by_key(|(key, _)| *key) {
+                cleanup_flow.sort_by_key(|(key, _)| *key);
+            }
         }
         let cleanup_cohorts = self.cleanup_cohorts(&formed, &cleanup_flow, &header_ends)?;
-        let mut prepared =
-            PreparedSiteEffects::new(self, formed.iter().any(|loan| loan.lifetime.is_some()))?;
+        let mut prepared = PreparedSiteEffects::new(self, has_retained_loans)?;
         let mut events = Vec::new();
         let mut earlier_candidates = Vec::new();
         let mut verdicts = Vec::with_capacity(formed.len());

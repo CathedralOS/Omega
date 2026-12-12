@@ -241,6 +241,29 @@ machine init_next_cursors(
     }
 }
 
+machine occ_rows_sorted(
+    rows: @[LoanOccurrenceRow],
+    count: u64,
+    row_index: u64
+) -> bool
+    requires count <= rows.length
+    requires row_index <= count
+    terminates by count - row_index
+{
+    match row_index < count {
+        false -> true,
+        true ->
+            match row_index + 1u64 < count {
+                false -> true,
+                true ->
+                    match occ_row_less(rows[row_index + 1u64], rows[row_index]) {
+                        true -> false,
+                        false -> occ_rows_sorted(rows, count, row_index + 1u64)
+                    }
+            }
+    }
+}
+
 public machine build_loan_occurrences(
     rows: @mutable [LoanOccurrenceRow],
     next: @mutable [u64],
@@ -249,7 +272,7 @@ public machine build_loan_occurrences(
     requires count <= rows.length
     requires count <= next.length
 {
-    let _s: u64 = match count > 1u64 {
+    let _s: u64 = match count > 1u64 && !occ_rows_sorted(rows, count, 0u64) {
         true -> sort_occ_step(rows, count, 1u64),
         false -> count
     };
