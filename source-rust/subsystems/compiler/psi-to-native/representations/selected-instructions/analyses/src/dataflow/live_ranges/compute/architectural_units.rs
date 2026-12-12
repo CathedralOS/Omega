@@ -4,6 +4,52 @@ use super::{
 };
 use super::{LiveRangeError, after_point, before_point, connector};
 
+#[inline]
+pub(super) fn unit_set_low_mask(units: &[RegisterUnitId]) -> (u128, bool) {
+    let mut low_mask = 0u128;
+    let mut has_high = false;
+    for &unit in units {
+        if usize::from(unit.0) < 128 {
+            low_mask |= 1u128 << unit.0;
+        } else {
+            has_high = true;
+        }
+    }
+    (low_mask, has_high)
+}
+
+#[inline]
+pub(super) fn unit_in_set(
+    unit: RegisterUnitId,
+    units: &[RegisterUnitId],
+    low_mask: u128,
+    has_high: bool,
+) -> bool {
+    if usize::from(unit.0) < 128 {
+        (low_mask & (1u128 << unit.0)) != 0
+    } else {
+        has_high && units.contains(&unit)
+    }
+}
+
+#[inline]
+pub(super) fn record_unit_seen(
+    unit: RegisterUnitId,
+    prefix: &[RegisterUnitId],
+    seen_low_mask: &mut u128,
+) -> bool {
+    if usize::from(unit.0) < 128 {
+        let bit = 1u128 << unit.0;
+        if (*seen_low_mask & bit) != 0 {
+            return false;
+        }
+        *seen_low_mask |= bit;
+        true
+    } else {
+        !prefix.contains(&unit)
+    }
+}
+
 pub(super) fn architectural_units(
     function_index: usize,
     selected: &selected_instructions::SelectedFunction,
@@ -99,8 +145,20 @@ pub(super) fn architectural_units(
                         }
                         unit_effect_indices.push(inst_idx);
                         let after = (first_pos + inst_idx as u32) * 2 + 1;
+                        let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
+                            (0u128, false)
+                        } else {
+                            unit_set_low_mask(unit_uses)
+                        };
                         for &killed in unit_defs.iter().chain(unit_clobbers) {
-                            if unit_uses.is_empty() || !unit_uses.contains(&killed) {
+                            if unit_uses.is_empty()
+                                || !unit_in_set(
+                                    killed,
+                                    unit_uses,
+                                    unit_uses_mask,
+                                    unit_uses_has_high,
+                                )
+                            {
                                 let slot = ensure_unit(
                                     killed,
                                     &mut fast_unit_indices,
@@ -189,8 +247,9 @@ pub(super) fn architectural_units(
                             after,
                         ),
                     ] {
+                        let mut seen_low_mask = 0u128;
                         for (idx, &unit) in values.iter().enumerate() {
-                            if values[..idx].contains(&unit) {
+                            if !record_unit_seen(unit, &values[..idx], &mut seen_low_mask) {
                                 continue;
                             }
                             let slot = ensure_unit(
@@ -232,8 +291,15 @@ pub(super) fn architectural_units(
                     unit_effect_indices.push(inst_idx);
                     let _before = before_point(function_index, instruction.position)?.0;
                     let after = after_point(function_index, instruction.position)?.0;
+                    let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
+                        (0u128, false)
+                    } else {
+                        unit_set_low_mask(unit_uses)
+                    };
                     for &killed in unit_defs.iter().chain(unit_clobbers) {
-                        if unit_uses.is_empty() || !unit_uses.contains(&killed) {
+                        if unit_uses.is_empty()
+                            || !unit_in_set(killed, unit_uses, unit_uses_mask, unit_uses_has_high)
+                        {
                             let slot = ensure_unit(
                                 killed,
                                 &mut fast_unit_indices,
@@ -315,8 +381,9 @@ pub(super) fn architectural_units(
                         (ArchitecturalUnitActionKind::Def, unit_defs, after),
                         (ArchitecturalUnitActionKind::Clobber, unit_clobbers, after),
                     ] {
+                        let mut seen_low_mask = 0u128;
                         for (idx, &unit) in values.iter().enumerate() {
-                            if values[..idx].contains(&unit) {
+                            if !record_unit_seen(unit, &values[..idx], &mut seen_low_mask) {
                                 continue;
                             }
                             let slot = ensure_unit(
@@ -339,8 +406,9 @@ pub(super) fn architectural_units(
             }
         }
         for edge in &block.successors {
+            let mut seen_low_mask = 0u128;
             for (idx, &unit) in edge.unit_live.iter().enumerate() {
-                if edge.unit_live[..idx].contains(&unit) {
+                if !record_unit_seen(unit, &edge.unit_live[..idx], &mut seen_low_mask) {
                     continue;
                 }
                 let slot = ensure_unit(

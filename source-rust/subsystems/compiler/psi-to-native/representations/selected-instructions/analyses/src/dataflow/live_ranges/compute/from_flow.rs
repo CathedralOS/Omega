@@ -932,8 +932,20 @@ fn architectural_units_from_flow(
             }
             unit_effect_indices.push(inst_idx);
             let after = (first_pos + inst_idx as u32) * 2 + 1;
+            let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
+                (0u128, false)
+            } else {
+                super::architectural_units::unit_set_low_mask(unit_uses)
+            };
             for &killed in unit_defs.iter().chain(unit_clobbers) {
-                if unit_uses.is_empty() || !unit_uses.contains(&killed) {
+                if unit_uses.is_empty()
+                    || !super::architectural_units::unit_in_set(
+                        killed,
+                        unit_uses,
+                        unit_uses_mask,
+                        unit_uses_has_high,
+                    )
+                {
                     let slot = ensure_unit(
                         killed,
                         &mut fast_unit_indices,
@@ -1022,8 +1034,13 @@ fn architectural_units_from_flow(
                     after,
                 ),
             ] {
+                let mut seen_low_mask = 0u128;
                 for (idx, &unit) in values.iter().enumerate() {
-                    if values[..idx].contains(&unit) {
+                    if !super::architectural_units::record_unit_seen(
+                        unit,
+                        &values[..idx],
+                        &mut seen_low_mask,
+                    ) {
                         continue;
                     }
                     let slot = ensure_unit(

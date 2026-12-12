@@ -219,14 +219,12 @@ machine run_fixpoint_loop(
 {
     let changed: bool = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, states);
     transition (!changed) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let next_unset: u64 = total_unset_bits_loop(@states[..], block_count, 0u64, 0u64);
             transition (next_unset < rem_unset_bits) {
                 true -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, next_unset, states),
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -241,8 +239,7 @@ machine init_live_states_loop(
     terminates by block_count - idx
 {
     transition (idx >= block_count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             states[idx] = BlockLiveState {
                 virtual_entry: 0u64,
@@ -544,4 +541,60 @@ public machine reject_unsupported_constraints(
     mutable tied_edges: [|tr|::TiedEdge; 16];
     mutable early_defs: [u32; 16];
     validate_operand_constraints_loop(operands, op_count, 0u64, 0u64, 0u64, @mutable tied_edges[..], @mutable early_defs[..])
+}
+
+machine find_sorted_high_unit_span(
+    high_units: @[u16],
+    high_count: u64,
+    unit_id: u16,
+    low_index: u64,
+    span_length: u64
+) -> bool
+    requires high_count <= high_units.length && low_index <= high_count && span_length <= high_count - low_index
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> false,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= high_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_unit: u16 = high_units[mid_index];
+                    match mid_unit == unit_id {
+                        true -> true,
+                        false -> {
+                            match mid_unit < unit_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let step_count: u64 = half_span + 1u64;
+                                    let remaining_span: u64 = span_length - step_count;
+                                    match next_low <= high_count && remaining_span <= high_count - next_low {
+                                        true -> find_sorted_high_unit_span(high_units, high_count, unit_id, next_low, remaining_span),
+                                        false -> false
+                                    }
+                                },
+                                false -> find_sorted_high_unit_span(high_units, high_count, unit_id, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine unit_in_filter_bitmask_or_sorted(
+    unit_id: u16,
+    low_mask: u64,
+    high_sorted_units: @[u16],
+    high_count: u64
+) -> bool
+    requires high_count <= high_sorted_units.length
+{
+    match unit_id < 64u16 {
+        true -> (low_mask & (1u64 << (unit_id as u64))) != 0u64,
+        false -> find_sorted_high_unit_span(high_sorted_units, high_count, unit_id, 0u64, high_count)
+    }
 }

@@ -278,6 +278,7 @@ impl FunctionFlow {
             0
         };
         let mut filter_mask = u128::MAX;
+        let mut filter_high: Vec<RegisterUnitId> = Vec::new();
         let mut can_use_unit_masks = true;
         if let Some(filter) = unit_filter {
             filter_mask = 0;
@@ -286,7 +287,12 @@ impl FunctionFlow {
                     filter_mask |= 1u128 << u.0;
                 } else {
                     can_use_unit_masks = false;
+                    filter_high.push(u);
                 }
+            }
+            if filter_high.len() > 1 {
+                filter_high.sort_unstable();
+                filter_high.dedup();
             }
         }
         let num_blocks = function.blocks.len();
@@ -412,14 +418,21 @@ impl FunctionFlow {
                 if let Some((upward_unit_uses, unit_kills)) =
                     function.blocks.block_unit_transfer(block_index)
                 {
-                    if let Some(filter) = unit_filter {
+                    if unit_filter.is_some() {
+                        let filter_contains = |unit: RegisterUnitId| -> bool {
+                            if usize::from(unit.0) < 128 {
+                                (filter_mask & (1u128 << unit.0)) != 0
+                            } else {
+                                filter_high.binary_search(&unit).is_ok()
+                            }
+                        };
                         for &unit in upward_unit_uses {
-                            if filter.contains(&unit) {
+                            if filter_contains(unit) {
                                 fallback_uses.push(unit);
                             }
                         }
                         for &unit in unit_kills {
-                            if filter.contains(&unit) {
+                            if filter_contains(unit) {
                                 fallback_kills.push(unit);
                             }
                         }
