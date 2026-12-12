@@ -1,170 +1,152 @@
-// Sorted rank lookups and per-root write conflicts mirror the descriptor
-// dataflow engine. Each root stores its exact paths once in caller storage.
+// Borrow the sorted flow positions and store both directions of the traversal
+// order in caller storage. A root also stores its exact write paths only once.
 
-public const RD_MAX_ENTRIES: u64 = 16u64;
 public const RD_MAX_SEGMENTS: u64 = 4u64;
 
-public data RankEntry [copy] {
+public data FlowPosition [copy] {
     block_id: u64;
     op_index: u64;
-    rank: u64;
 }
 
-public data RankTable [copy] {
-    entries: [RankEntry; 16];
-    len: u64;
+// Index row_for_rank by traversal rank and rank_handle by sorted row.
+// A handle is one plus its rank so zero always means unassigned.
+public data RankLink [copy] {
+    row_for_rank: u64;
+    rank_handle: u64;
 }
 
 public data RankLookup [copy] {
-    found: bool;
-    rank: u64;
+    case Missing;
+    case Found(rank: u64);
 }
 
-public machine rank_table_reset(
-    table: @mutable RankTable
-)
-    reaches none
-{
-    table.len = 0u64;
-}
-
-machine rank_pos_cmp(
-    a_block: u64,
-    a_op: u64,
-    b_block: u64,
-    b_op: u64
-) -> i8
-    reaches none
-{
-    match a_block < b_block {
-        true -> -1i8,
-        false ->
-            match a_block > b_block {
-                true -> 1i8,
-                false ->
-                    match a_op < b_op {
-                        true -> -1i8,
-                        false ->
-                            match a_op > b_op {
-                                true -> 1i8,
-                                false -> 0i8
-                            }
-                    }
-            }
-    }
-}
-
-machine rank_lower_bound(
-    entries: @[RankEntry],
-    lo: u64,
-    span: u64,
-    block_id: u64,
-    op_index: u64
-) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
-    reaches none
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    let entry: RankEntry = entries[mid];
-                    match rank_pos_cmp(entry.block_id, entry.op_index, block_id, op_index) < 0i8 {
-                        true -> rank_lower_bound(entries, mid + 1u64, span_m1 - half, block_id, op_index),
-                        false -> rank_lower_bound(entries, lo, half, block_id, op_index)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine rank_shift_right(
-    table: @mutable RankTable,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < RD_MAX_ENTRIES
-    reaches none
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            table.entries[cur] = table.entries[cur - 1u64];
-            rank_shift_right(table, pos, cur - 1u64)
-        },
-        _ -> {
-        }
-    }
-}
-
-public machine rank_table_insert(
-    table: @mutable RankTable,
-    block_id: u64,
-    op_index: u64,
-    rank: u64
+machine position_before(
+    left: FlowPosition,
+    right: FlowPosition
 ) -> bool
     reaches none
 {
-    let len: u64 = table.len;
-    transition len <= RD_MAX_ENTRIES {
-        true -> {
-            let pos: u64 = rank_lower_bound(@table.entries[0u64..len], 0u64, len, block_id, op_index);
-            let hit: bool = match pos < len {
-                true -> rank_pos_cmp(table.entries[pos].block_id, table.entries[pos].op_index, block_id, op_index) == 0i8,
-                _ -> false
-            };
-            transition hit {
+    left.block_id < right.block_id || (left.block_id == right.block_id && left.op_index < right.op_index)
+}
+
+// Return rows.length on a miss.
+machine flow_row(
+    rows: @[FlowPosition],
+    position: FlowPosition,
+    start: u64,
+    span: u64
+) -> u64
+    requires start <= rows.length && span <= rows.length - start
+    reaches none
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> rows.length,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < rows.length - start {
                 true -> {
-                    table.entries[pos].rank = rank;
-                    true
-                },
-                _ -> {
-                    transition len < RD_MAX_ENTRIES && pos <= len {
-                        true -> {
-                            rank_shift_right(table, pos, len);
-                            table.entries[pos] = RankEntry { block_id: block_id, op_index: op_index, rank: rank };
-                            table.len = len + 1u64;
-                            true
-                        },
-                        _ -> false
+                    let middle: u64 = start + half;
+                    let point: FlowPosition = rows[middle];
+                    transition {
+                        position_before(point, position) -> flow_row(rows, position, middle + 1u64, remaining - half),
+                        position_before(position, point) -> flow_row(rows, position, start, half),
+                        _ -> middle
                     }
+                },
+                false -> rows.length
+            }
+        }
+    }
+}
+
+machine clear_links(
+    links: @mutable [RankLink],
+    index: u64
+)
+    requires index <= links.length
+    reaches none
+    terminates by links.length - index
+{
+    transition index < links.length {
+        true -> {
+            links[index] = RankLink { row_for_rank: 0u64, rank_handle: 0u64 };
+            clear_links(links, index + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine link_order(
+    rows: @[FlowPosition],
+    order: @[FlowPosition],
+    links: @mutable [RankLink],
+    rank: u64
+) -> bool
+    requires rows.length == order.length && order.length == links.length && rank <= order.length
+    reaches none
+    terminates by order.length - rank
+{
+    transition {
+        rank == order.length -> true,
+        rank > 0u64 && !position_before(rows[rank - 1u64], rows[rank]) -> false,
+        _ -> {
+            let row: u64 = flow_row(rows, order[rank], 0u64, rows.length);
+            transition row < links.length && links[row].rank_handle == 0u64 {
+                true -> {
+                    links[row].rank_handle = rank + 1u64;
+                    links[rank].row_for_rank = row;
+                    link_order(rows, order, links, rank + 1u64)
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// Only a complete permutation is usable. Failed builds leave no live ranks.
+public machine rank_table_build(
+    rows: @[FlowPosition],
+    order: @[FlowPosition],
+    links: @mutable [RankLink]
+) -> bool
+    reaches none
+{
+    clear_links(links, 0u64);
+    transition rows.length == order.length && rows.length == links.length {
+        true -> {
+            let complete: bool = link_order(rows, order, links, 0u64);
+            transition complete {
+                true -> true,
+                false -> {
+                    clear_links(links, 0u64);
+                    false
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
 public machine rank_table_get(
-    table: @RankTable,
-    block_id: u64,
-    op_index: u64
+    rows: @[FlowPosition],
+    links: @[RankLink],
+    position: FlowPosition
 ) -> RankLookup
     reaches none
 {
-    let len: u64 = table.len;
-    transition len <= RD_MAX_ENTRIES {
+    let row: u64 = flow_row(rows, position, 0u64, rows.length);
+    transition rows.length == links.length && row < links.length {
         true -> {
-            let pos: u64 = rank_lower_bound(@table.entries[0u64..len], 0u64, len, block_id, op_index);
-            transition pos < len {
-                true -> {
-                    let entry: RankEntry = table.entries[pos];
-                    match rank_pos_cmp(entry.block_id, entry.op_index, block_id, op_index) == 0i8 {
-                        true -> RankLookup { found: true, rank: entry.rank },
-                        false -> RankLookup { found: false, rank: 0u64 }
-                    }
-                },
-                _ -> RankLookup { found: false, rank: 0u64 }
+            let handle: u64 = links[row].rank_handle;
+            match handle > 0u64 && handle <= links.length {
+                true -> RankLookup::Found { rank: handle - 1u64 },
+                false -> RankLookup::Missing
             }
         },
-        _ -> RankLookup { found: false, rank: 0u64 }
+        false -> RankLookup::Missing
     }
 }
 

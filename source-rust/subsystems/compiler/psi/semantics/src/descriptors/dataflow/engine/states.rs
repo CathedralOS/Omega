@@ -2,29 +2,73 @@
 
 use super::*;
 
-/// Flat sorted `(DescriptorPosition, rank)` table replacing per-machine
-/// `HashMap<DescriptorPosition, usize>` allocations during analysis.
-pub(crate) struct RankTable(Vec<(DescriptorPosition, usize)>);
+/// Both directions of the permutation share one allocation. The two fields
+/// use different indices, so writing one must preserve the other.
+#[derive(Clone, Copy, Default)]
+struct RankLink {
+    row_for_rank: usize,
+    rank_for_row: Option<std::num::NonZeroUsize>,
+}
 
-impl RankTable {
-    fn from_order(order: &[DescriptorPosition]) -> Self {
-        let mut entries: Vec<(DescriptorPosition, usize)> = order
-            .iter()
-            .enumerate()
-            .map(|(rank, &point)| (point, rank))
-            .collect();
-        if entries.len() > 1 && !entries.is_sorted_by_key(|&(point, _)| point) {
-            entries.sort_unstable_by_key(|&(point, _)| point);
+impl RankLink {
+    fn rank(self) -> usize {
+        self.rank_for_row.expect("complete flow permutation").get() - 1
+    }
+}
+
+pub(crate) struct RankTable<'flow> {
+    rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
+    links: Box<[RankLink]>,
+}
+
+impl<'flow> RankTable<'flow> {
+    fn from_order(
+        rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
+        order: &[DescriptorPosition],
+    ) -> Option<Self> {
+        if order.len() != rows.len() {
+            return None;
         }
-        Self(entries)
+        let mut links = vec![RankLink::default(); rows.len()].into_boxed_slice();
+        for (rank, position) in order.iter().enumerate() {
+            let row = rows.binary_search_by_key(position, |&(key, _)| key).ok()?;
+            if links[row].rank_for_row.is_some() {
+                return None;
+            }
+            links[row].rank_for_row = std::num::NonZeroUsize::new(rank + 1);
+            links[rank].row_for_rank = row;
+        }
+        Some(Self { rows, links })
     }
 
     #[inline]
     pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<usize> {
-        self.0
-            .binary_search_by_key(position, |&(point, _)| point)
-            .ok()
-            .map(|index| self.0[index].1)
+        let row = self
+            .rows
+            .binary_search_by_key(position, |&(key, _)| key)
+            .ok()?;
+        Some(self.links[row].rank())
+    }
+
+    #[inline]
+    fn at(&self, rank: usize) -> (DescriptorPosition, &'flow DescriptorFlowStep) {
+        let (position, step) = &self.rows[self.links[rank].row_for_rank];
+        (*position, step)
+    }
+
+    /// Move snapshots out in flow order so the map never needs to sort states.
+    fn snapshots(&self, mut by_rank: Vec<Option<State>>) -> States {
+        let populated = by_rank.iter().filter(|state| state.is_some()).count();
+        if populated == 0 {
+            return States::new();
+        }
+        let mut entries = Vec::with_capacity(populated);
+        for (row, link) in self.links.iter().enumerate() {
+            if let Some(state) = by_rank[link.rank()].take() {
+                entries.push((self.rows[row].0, state));
+            }
+        }
+        States::from_unsorted(entries)
     }
 }
 
@@ -203,18 +247,11 @@ impl<'a> DescriptorDataflow<'a> {
             "descriptor entry or initial slot inventory is incomplete",
         );
         let case_storage = super::super::case_flow::Storage::new(self, machine);
-        if !machine.flow.contains_key(&machine.entry) {
-            return None;
-        }
         let mut invocation_states = InvocationStates::new();
         let mut pruned_edges: Vec<((DescriptorPosition, usize), State)> = Vec::new();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
-        let ranks = RankTable::from_order(&order);
-        let mut flow_by_rank = Vec::with_capacity(order.len());
-        for &point in order.iter() {
-            flow_by_rank.push(machine.flow.get(&point)?);
-        }
+        let ranks = RankTable::from_order(machine.flow.as_slice(), &order)?;
         let entry_rank = ranks.get(&machine.entry)?;
         let mut states_by_rank: Vec<Option<State>> = vec![None; order.len()];
         let mut arrivals_by_rank: Vec<Option<State>> = vec![None; order.len()];
@@ -243,7 +280,7 @@ impl<'a> DescriptorDataflow<'a> {
         pending.insert(entry_rank);
         let mut visits = 0usize;
         while let Some(rank) = pending.pop_last() {
-            let position = order[rank];
+            let (position, step) = ranks.at(rank);
             *failure = incomplete(
                 Some(position),
                 "descriptor dataflow did not stabilize within its bound",
@@ -257,7 +294,6 @@ impl<'a> DescriptorDataflow<'a> {
                 "descriptor flow point has no exact incoming state",
             );
             let before = states_by_rank[rank].as_ref()?.clone();
-            let step = flow_by_rank[rank];
             let calls_at_pos = if has_calls {
                 machine.calls_at(position)
             } else {
@@ -595,17 +631,9 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        let states = States::from_unsorted(
-            states_by_rank
-                .into_iter()
-                .enumerate()
-                .filter_map(|(rank, state)| state.map(|state| (order[rank], state)))
-                .collect(),
-        );
+        let states = ranks.snapshots(states_by_rank);
         let pruned_before = self.analyze_pruned_case_arms(
             machine,
-            &order,
-            &flow_by_rank,
             &ranks,
             &is_normal_exit,
             &states,
@@ -615,20 +643,8 @@ impl<'a> DescriptorDataflow<'a> {
             &mut arrivals_by_rank,
             &mut invocation_states,
         );
-        let arrivals = States::from_unsorted(
-            arrivals_by_rank
-                .into_iter()
-                .enumerate()
-                .filter_map(|(rank, state)| state.map(|state| (order[rank], state)))
-                .collect(),
-        );
-        let normal_exits = States::from_unsorted(
-            normal_exits_by_rank
-                .into_iter()
-                .enumerate()
-                .filter_map(|(rank, state)| state.map(|state| (order[rank], state)))
-                .collect(),
-        );
+        let arrivals = ranks.snapshots(arrivals_by_rank);
+        let normal_exits = ranks.snapshots(normal_exits_by_rank);
         let states = Arc::new(states);
         let mut callees = self
             .requested
@@ -663,9 +679,7 @@ impl<'a> DescriptorDataflow<'a> {
     pub(super) fn analyze_pruned_case_arms(
         &mut self,
         machine: &DescriptorMachine,
-        order: &[DescriptorPosition],
-        flow_by_rank: &[&descriptor_lifetimes::DescriptorFlowStep],
-        ranks: &RankTable,
+        ranks: &RankTable<'_>,
         is_normal_exit: &[bool],
         reachable: &States,
         pruned_edges: Vec<((DescriptorPosition, usize), State)>,
@@ -685,12 +699,12 @@ impl<'a> DescriptorDataflow<'a> {
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
         let mut pruned = States::new();
-        let mut pending = PendingRanks::with_len(order.len());
+        let mut pending = PendingRanks::with_len(ranks.links.len());
         for ((position, ordinal), mut selected) in pruned_edges {
             let Some(rank) = ranks.get(&position) else {
                 continue;
             };
-            let step = flow_by_rank[rank];
+            let (_, step) = ranks.at(rank);
             let Some(edge) = step.successors.get(ordinal) else {
                 continue;
             };
@@ -781,7 +795,7 @@ impl<'a> DescriptorDataflow<'a> {
         let mut visits = 0usize;
         let visit_bound = machine.flow.len().saturating_mul(64).max(256);
         while let Some(rank) = pending.pop_last() {
-            let position = order[rank];
+            let (position, step) = ranks.at(rank);
             if reachable.contains_key(&position) {
                 continue;
             }
@@ -792,7 +806,6 @@ impl<'a> DescriptorDataflow<'a> {
             let Some(before) = pruned.get(&position).cloned() else {
                 continue;
             };
-            let step = flow_by_rank[rank];
             let calls_at_pos = if has_calls {
                 machine.calls_at(position)
             } else {
@@ -1119,5 +1132,44 @@ impl<'a> DescriptorDataflow<'a> {
             }
             DescriptorInvocationTarget::Provider { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod rank_tests {
+    use super::*;
+    use semantic_vocabulary::BlockId;
+
+    #[test]
+    fn sparse_flow_ranks_round_trip_and_require_a_permutation() {
+        let first = (BlockId::new(1).unwrap(), 0);
+        let second = (first.0, 5);
+        let last = (BlockId::new(90).unwrap(), 2);
+        let rows = [first, second, last].map(|point| (point, DescriptorFlowStep::default()));
+        let order = [last, first, second];
+        let ranks = RankTable::from_order(&rows, &order).unwrap();
+        for (rank, &point) in order.iter().enumerate() {
+            assert_eq!(ranks.get(&point), Some(rank));
+            let (position, step) = ranks.at(rank);
+            assert_eq!(position, point);
+            assert!(std::ptr::eq(step, &rows[[2, 0, 1][rank]].1));
+        }
+        let invalidated = State {
+            contents_invalidated: true,
+            ..State::default()
+        };
+        let snapshots = ranks.snapshots(vec![Some(invalidated), Some(State::default()), None]);
+        assert_eq!(snapshots.len(), 2);
+        assert!(!snapshots.get(&first).unwrap().contents_invalidated);
+        assert!(snapshots.get(&second).is_none());
+        assert!(snapshots.get(&last).unwrap().contents_invalidated);
+        assert!(ranks.snapshots(vec![None; 3]).is_empty());
+
+        let missing = (first.0, 1);
+        assert_eq!(ranks.get(&missing), None);
+        assert!(RankTable::from_order(&rows, &[last, first, missing]).is_none());
+        assert!(RankTable::from_order(&rows, &[last, first, last]).is_none());
+        assert!(RankTable::from_order(&rows, &[last, first]).is_none());
+        assert!(RankTable::from_order(&[], &[]).is_some());
     }
 }
