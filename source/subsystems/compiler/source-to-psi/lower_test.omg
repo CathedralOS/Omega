@@ -1627,6 +1627,25 @@ machine lower_contract_arithmetic_precedence(
     ));
 }
 
+machine lower_contract_literal_carrier(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let rank: @[u8] = "machine step(i: u32) requires i <= 1024 terminates by 1024 - i { transition i < 1024 { true -> step(i + 1), _ -> {} } }";
+    require_true(|index|::scan_file(rank, ts, prog) && lower_plain(rank, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    let grouped: @[u8] = "machine step(i: u32) requires i <= 1024 terminates by 1024 - 0 - (i + (2 * (0 + 0))) { transition i < 1024 { true -> step(i + 1), _ -> {} } }";
+    require_true(|index|::scan_file(grouped, ts, prog) && lower_plain(grouped, prog, mono, 1, ts, ir) && ir.ok);
+    let mismatch: @[u8] = "machine step(i: u32) requires i <= 1024 terminates by 1024u64 - i { transition i < 1024 { true -> step(i + 1), _ -> {} } }";
+    require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
+}
+
 machine lower_index_arithmetic_precedence(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
