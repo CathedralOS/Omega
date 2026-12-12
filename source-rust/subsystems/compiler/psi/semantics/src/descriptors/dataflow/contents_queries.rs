@@ -1,6 +1,5 @@
 use super::engine::{DescriptorReadDepth, Origin, OriginSet, State, StorageResolution, Value};
 use super::*;
-use std::borrow::Cow;
 
 impl DescriptorDataflow<'_> {
     pub(crate) fn location_capture(
@@ -717,13 +716,13 @@ pub(crate) fn insert_replacement(
     }
 }
 
-fn merge_replacement(
+pub(crate) fn merge_replacement(
     replacements: &mut PayloadReplacementMap,
-    target: Cow<'_, DescriptorPayloadTarget>,
+    target: DescriptorPayloadTarget,
     value: Value,
 ) {
     match replacement_position(replacements, &target) {
-        Err(position) => replacements.insert(position, (target.into_owned(), value)),
+        Err(position) => replacements.insert(position, (target, value)),
         Ok(position) => {
             let previous = &mut replacements[position].1;
             *previous = previous
@@ -734,12 +733,53 @@ fn merge_replacement(
     }
 }
 
-pub(crate) fn merge_replacement_owned(
+pub(super) fn has_frozen_target(targets: &[DescriptorPayloadTarget]) -> bool {
+    targets.iter().any(|target| {
+        matches!(
+            target,
+            DescriptorPayloadTarget::Storage {
+                completed: Some(_),
+                ..
+            }
+        )
+    })
+}
+
+fn merge_target_replacements(
+    mut targets: PayloadTargetSet,
+    incoming: Value,
     replacements: &mut PayloadReplacementMap,
-    target: DescriptorPayloadTarget,
-    value: Value,
-) {
-    merge_replacement(replacements, Cow::Owned(target), value);
+    mut read_previous: impl FnMut(&DescriptorPayloadTarget) -> Value,
+) -> Option<()> {
+    // A frozen cut anywhere rejects the entire write, including earlier keys.
+    if has_frozen_target(&targets) {
+        return None;
+    }
+    let last = targets.pop()?;
+    let strong = targets.is_empty()
+        && match &last {
+            DescriptorPayloadTarget::Storage { .. } => true,
+            DescriptorPayloadTarget::Incoming(query) => query.is_symbolic_location(),
+        };
+
+    // Weak writes need the same incoming origins at every target. Borrow
+    // them for earlier keys and move their paths into the last union.
+    for target in targets {
+        let value = incoming.as_ref().and_then(|origins| {
+            let mut previous = read_previous(&target)?;
+            previous.extend(origins.iter().cloned());
+            Some(previous)
+        });
+        merge_replacement(replacements, target, value);
+    }
+    let value = if strong {
+        incoming
+    } else {
+        incoming
+            .and_then(|origins| read_previous(&last).map(|previous| previous.into_union(origins)))
+    };
+    merge_replacement(replacements, last, value);
+    Some(())
 }
 
 // A matching value transfer already installed the root and its descendants.
@@ -1930,17 +1970,7 @@ impl DescriptorDataflow<'_> {
                     None,
                 )?;
             let origin_targets = self.contents_targets_with_depth(machine, state, &query, depth)?;
-            if origin_targets.is_empty()
-                || origin_targets.iter().any(|target| {
-                    matches!(
-                        target,
-                        DescriptorPayloadTarget::Storage {
-                            completed: Some(_),
-                            ..
-                        }
-                    )
-                })
-            {
+            if origin_targets.is_empty() || has_frozen_target(&origin_targets) {
                 return None;
             }
             extend_sorted_targets(&mut targets, origin_targets);
@@ -1958,70 +1988,24 @@ impl DescriptorDataflow<'_> {
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
         let targets = self.contents_targets_with_depth(machine, before, query, reads)?;
-        self.apply_target_replacements(machine, before, &targets, incoming, replacements, reads)
+        self.apply_target_replacements(machine, before, targets, incoming, replacements, reads)
     }
 
     pub(crate) fn apply_target_replacements(
         &self,
         machine: &DescriptorMachine,
         before: &State,
-        targets: &[DescriptorPayloadTarget],
+        targets: PayloadTargetSet,
         incoming: Value,
         replacements: &mut PayloadReplacementMap,
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
-        if targets.is_empty()
-            || targets.iter().any(|target| {
-                matches!(
-                    target,
-                    DescriptorPayloadTarget::Storage {
-                        completed: Some(_),
-                        ..
-                    }
-                )
-            })
-        {
-            return None;
-        }
-        let strong = targets.len() == 1
-            && targets.first().is_some_and(|target| match target {
-                DescriptorPayloadTarget::Storage { completed, .. } => completed.is_none(),
-                DescriptorPayloadTarget::Incoming(query) => query.is_symbolic_location(),
-            });
-        let mut incoming_slot = Some(incoming);
-        for target in targets {
-            let value = if strong {
-                incoming_slot
-                    .take()
-                    .expect("strong replacement visits a single target")
-            } else {
-                let previous = match target {
-                    DescriptorPayloadTarget::Storage {
-                        location,
-                        completed: None,
-                    } => self.read_with_depth(machine, before, location, reads),
-                    DescriptorPayloadTarget::Storage {
-                        completed: Some(_), ..
-                    } => return None,
-                    DescriptorPayloadTarget::Incoming(query) => before.incoming_contents(query),
-                };
-                match (
-                    previous,
-                    incoming_slot
-                        .as_ref()
-                        .expect("weak replacement retains incoming value")
-                        .as_ref(),
-                ) {
-                    (Some(mut previous), Some(incoming)) => {
-                        previous.extend(incoming.iter().cloned());
-                        Some(previous)
-                    }
-                    _ => None,
-                }
-            };
-            merge_replacement(replacements, Cow::Borrowed(target), value);
-        }
-        Some(())
+        merge_target_replacements(targets, incoming, replacements, |target| match target {
+            DescriptorPayloadTarget::Storage { location, .. } => {
+                self.read_with_depth(machine, before, location, reads)
+            }
+            DescriptorPayloadTarget::Incoming(query) => before.incoming_contents(query),
+        })
     }
 
     pub(crate) fn install_contents(state: &mut State, replacements: PayloadReplacementMap) {
@@ -2148,6 +2132,85 @@ mod tests {
     use semantic_vocabulary::{BlockId, PlaceId};
 
     #[test]
+    fn empty_and_frozen_target_sets_reject_the_whole_write() {
+        let location = |root| DescriptorLocation::whole(PlaceId::new(root).unwrap());
+        let existing = (
+            DescriptorPayloadTarget::current(location(1)),
+            Some(OriginSet::new()),
+        );
+        let mut replacements = vec![existing.clone()];
+        let mut targets: PayloadTargetSet = (1..=9)
+            .map(|root| DescriptorPayloadTarget::current(location(root)))
+            .collect();
+        targets.push(DescriptorPayloadTarget::Storage {
+            location: location(9),
+            completed: Some((MachineId::new(1).unwrap(), (BlockId::new(1).unwrap(), 0))),
+        });
+        for invalid in [Vec::new(), targets] {
+            assert_eq!(
+                merge_target_replacements(
+                    invalid,
+                    Some(OriginSet::new()),
+                    &mut replacements,
+                    |_| panic!("rejected write read a target")
+                ),
+                None
+            );
+            assert_eq!(replacements, std::slice::from_ref(&existing));
+        }
+    }
+
+    #[test]
+    fn only_single_live_or_symbolic_writes_discard_previous_origins() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId};
+        let location = |root| DescriptorLocation::whole(PlaceId::new(root).unwrap());
+        let live = DescriptorPayloadTarget::current(location(1));
+        let fixed =
+            DescriptorPayloadTarget::Incoming(DescriptorContentsQuery::from_location(&location(1)));
+        let symbolic = DescriptorPayloadTarget::Incoming(DescriptorContentsQuery {
+            root: location(1).root,
+            steps: vec![DescriptorContentsStep::Element {
+                element: StructuralTypeId::new(1).unwrap(),
+                selector: Some(Box::new(ScalarTerm::value(
+                    ValueId::new(1).unwrap(),
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+                ))),
+            }],
+        });
+        let incoming = Some(OriginSet::singleton(Origin::Storage(location(2))));
+        let old = Origin::Storage(location(3));
+        let joined = Some(OriginSet::from([Origin::Storage(location(2)), old.clone()]));
+        for target in [live.clone(), symbolic.clone()] {
+            let mut replacements = Vec::new();
+            merge_target_replacements(
+                vec![target.clone()],
+                incoming.clone(),
+                &mut replacements,
+                |_| panic!("strong write read previous origins"),
+            )
+            .unwrap();
+            assert_eq!(replacements, [(target, incoming.clone())]);
+        }
+        for targets in [vec![fixed], vec![live, symbolic]] {
+            let mut replacements = Vec::new();
+            merge_target_replacements(targets.clone(), incoming.clone(), &mut replacements, |_| {
+                Some(OriginSet::singleton(old.clone()))
+            })
+            .unwrap();
+            assert_eq!(replacements.len(), targets.len());
+            for (target, replacement) in targets.iter().zip(&replacements) {
+                assert_eq!(&replacement.0, target);
+                assert_eq!(replacement.1, joined);
+            }
+            merge_target_replacements(targets, None, &mut replacements, |_| {
+                panic!("unknown write read previous origins")
+            })
+            .unwrap();
+            assert!(replacements.iter().all(|(_, value)| value.is_none()));
+        }
+    }
+
+    #[test]
     fn installation_routes_only_live_storage_to_slots() {
         let root = DescriptorLocation::whole(PlaceId::new(1).unwrap());
         let child = DescriptorLocation {
@@ -2242,13 +2305,13 @@ mod tests {
         let incoming =
             DescriptorPayloadTarget::Incoming(DescriptorContentsQuery::from_location(&location(1)));
         let mut replacements = PayloadReplacementMap::new();
-        merge_replacement_owned(&mut replacements, incoming.clone(), Some(OriginSet::new()));
+        merge_replacement(&mut replacements, incoming.clone(), Some(OriginSet::new()));
         merge_replacement(
             &mut replacements,
-            Cow::Borrowed(&live),
+            live.clone(),
             Some(OriginSet::from([origin(1), origin(3)])),
         );
-        merge_replacement_owned(
+        merge_replacement(
             &mut replacements,
             live.clone(),
             Some(OriginSet::from([origin(2), origin(3)])),
@@ -2257,8 +2320,8 @@ mod tests {
             replacements[0].1,
             Some(OriginSet::from([origin(1), origin(2), origin(3)]))
         );
-        merge_replacement(&mut replacements, Cow::Borrowed(&live), None);
-        merge_replacement_owned(
+        merge_replacement(&mut replacements, live.clone(), None);
+        merge_replacement(
             &mut replacements,
             live.clone(),
             Some(OriginSet::singleton(origin(4))),

@@ -101,64 +101,45 @@ public machine test_address_hidden_and_access_view_tail()
     assert_true(!|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 0u64, true));
 }
 
-public machine test_replacement_strength_and_read_dispatch()
+public machine test_replacement_strength()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
 {
-    let s_live: |trp|::PayloadTargetMeta = |trp|::storage_target(false);
-    let s_frozen: |trp|::PayloadTargetMeta = |trp|::storage_target(true);
-    let inc_sym: |trp|::PayloadTargetMeta = |trp|::incoming_target(true);
-    let inc_fixed: |trp|::PayloadTargetMeta = |trp|::incoming_target(false);
-
-    let arr_empty: [|trp|::PayloadTargetMeta; 8] = [s_live, s_live, s_live, s_live, s_live, s_live, s_live, s_live];
-    let d_empty: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_empty, 0u64);
-    assert_true(!d_empty.valid);
-
-    let d_single_storage: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_empty, 1u64);
-    assert_true(d_single_storage.valid && d_single_storage.is_strong);
-
-    let d_two_storage: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_empty, 2u64);
-    assert_true(d_two_storage.valid && !d_two_storage.is_strong);
-
-    let arr_frozen: [|trp|::PayloadTargetMeta; 8] = [
-        s_live,
-        s_frozen,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live
+    let targets: [|fptr|::PayloadTargetKey; 10] = [
+        |fptr|::live_storage_key(1u64),
+        |fptr|::live_storage_key(2u64),
+        |fptr|::live_storage_key(3u64),
+        |fptr|::live_storage_key(4u64),
+        |fptr|::live_storage_key(5u64),
+        |fptr|::live_storage_key(6u64),
+        |fptr|::live_storage_key(7u64),
+        |fptr|::live_storage_key(8u64),
+        |fptr|::live_storage_key(9u64),
+        |fptr|::frozen_storage_key(9u64, 1u64)
     ];
-    let d_frozen: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_frozen, 2u64);
-    assert_true(!d_frozen.valid);
+    assert_true(|trp|::evaluate_replacement_targets(@targets[..0u64], false) == |trp|::ReplacementDecision::Invalid);
+    assert_true(|trp|::evaluate_replacement_targets(@targets[..1u64], false) == |trp|::ReplacementDecision::Strong);
+    assert_true(|trp|::evaluate_replacement_targets(@targets[..9u64], false) == |trp|::ReplacementDecision::Weak);
+    assert_true(|trp|::evaluate_replacement_targets(@targets[..], false) == |trp|::ReplacementDecision::Invalid);
+    assert_true(|trp|::evaluate_replacement_targets(@targets[9u64..], true) == |trp|::ReplacementDecision::Invalid);
 
-    let arr_sym: [|trp|::PayloadTargetMeta; 8] = [
-        inc_sym,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live
+    let mixed: [|fptr|::PayloadTargetKey; 3] = [
+        |fptr|::live_storage_key(1u64),
+        |fptr|::incoming_key(1u64),
+        |fptr|::incoming_key(0u64)
     ];
-    let d_sym: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_sym, 1u64);
-    assert_true(d_sym.valid && d_sym.is_strong);
+    assert_true(|trp|::evaluate_replacement_targets(@mixed[1u64..2u64], true) == |trp|::ReplacementDecision::Strong);
+    assert_true(|trp|::evaluate_replacement_targets(@mixed[1u64..2u64], false) == |trp|::ReplacementDecision::Weak);
+    assert_true(|trp|::evaluate_replacement_targets(@mixed[..2u64], true) == |trp|::ReplacementDecision::Weak);
+    assert_true(|trp|::evaluate_replacement_targets(@mixed[..], true) == |trp|::ReplacementDecision::Invalid);
+    let unset: [|fptr|::PayloadTargetKey; 1] = [|fptr|::live_storage_key(0u64)];
+    assert_true(|trp|::evaluate_replacement_targets(@unset[..], false) == |trp|::ReplacementDecision::Invalid);
+}
 
-    let arr_fixed: [|trp|::PayloadTargetMeta; 8] = [
-        inc_fixed,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live,
-        s_live
-    ];
-    let d_fixed: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_fixed, 1u64);
-    assert_true(d_fixed.valid && !d_fixed.is_strong);
-
+public machine test_read_dispatch()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
     let ctx_ref: |trp|::ContentsReadContext = |trp|::ContentsReadContext {
         ends_with_unknown_contents: false,
         is_access_origins: false,
