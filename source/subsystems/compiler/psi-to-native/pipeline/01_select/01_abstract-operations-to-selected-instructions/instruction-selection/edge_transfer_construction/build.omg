@@ -1,0 +1,8 @@
+use edge_transfer_construction_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "edge_transfer_construction" };
+    _ = builder.tests.group::<|tests|::EdgeTransferConstructionTests::run>();
+}
