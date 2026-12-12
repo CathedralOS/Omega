@@ -3,8 +3,7 @@ use lifted_operations.omg as lo;
 
 public trait Stage05SignatureFuelAndLiftedTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -41,7 +40,6 @@ machine make_nat_shape(
 public machine test_fuel_plan_and_shape_validation()
     satisfies Stage05SignatureFuelAndLiftedTests::run
     crashes? Trap
-    terminates?
 {
     let shape: |rf|::FuelDataShape = make_nat_shape();
     let input: |rf|::FuelPlanInput = |rf|::FuelPlanInput {
@@ -77,7 +75,6 @@ public machine test_fuel_plan_and_shape_validation()
 public machine test_unfolding_case_planning()
     satisfies Stage05SignatureFuelAndLiftedTests::run
     crashes? Trap
-    terminates?
 {
     mutable arms: [|rf|::UnfoldingArmSpec; 4];
     arms[0] = |rf|::UnfoldingArmSpec {
@@ -176,7 +173,6 @@ machine make_pair_lift_shape(
 public machine test_lift_shape_and_pair_lift_planning()
     satisfies Stage05SignatureFuelAndLiftedTests::run
     crashes? Trap
-    terminates?
 {
     let shape: |lo|::LiftShapeInput = make_pair_lift_shape();
     let sr: |lo|::LiftShapeResult = |lo|::analyze_lift_shape(@shape);
@@ -214,7 +210,6 @@ public machine test_lift_shape_and_pair_lift_planning()
 public machine test_lifted_transport_and_define_obligations()
     satisfies Stage05SignatureFuelAndLiftedTests::run
     crashes? Trap
-    terminates?
 {
     mutable shape: |lo|::LiftShapeInput = make_pair_lift_shape();
     shape.private_requires_count = 2u64;

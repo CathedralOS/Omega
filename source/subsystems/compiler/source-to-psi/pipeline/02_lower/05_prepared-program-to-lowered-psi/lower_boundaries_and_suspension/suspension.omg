@@ -39,7 +39,8 @@ machine scan_machine_ops(
     coords: @mutable [CrossingCoord; 8],
     coord_count: @mutable u64
 ) -> bool
-    terminates?
+    requires op_idx <= 4u64
+    terminates by 4u64 - op_idx
 {
     match (op_idx < machine_row.op_count) && (op_idx < 4u64) {
         false -> true,
@@ -91,7 +92,8 @@ machine scan_all_machines(
     coords: @mutable [CrossingCoord; 8],
     coord_count: @mutable u64
 ) -> bool
-    terminates?
+    requires m_idx <= 4u64
+    terminates by 4u64 - m_idx
 {
     match (m_idx < machine_count) && (m_idx < 4u64) {
         false -> true,
@@ -113,7 +115,8 @@ machine count_machine_chunks(
     has_prev: bool,
     chunks: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < count) && (idx < 8u64) {
         false -> chunks,
@@ -147,7 +150,7 @@ machine insert_coord_down(
     key: CrossingCoord,
     pos: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match (pos > 0u64) && (pos < 8u64) {
         false -> {
@@ -176,7 +179,8 @@ machine sort_coords_insertion(
     len: u64,
     i: u64
 ) -> bool
-    terminates?
+    requires i <= 8u64
+    terminates by 8u64 - i
 {
     match (i < len) && (i < 8u64) {
         false -> true,
@@ -195,7 +199,8 @@ machine copy_plan_outputs(
     plan_ops: @mutable [u64; 8],
     plan_crossings: @mutable [u64; 8]
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < count) && (idx < 8u64) {
         false -> true,
@@ -210,9 +215,7 @@ machine copy_plan_outputs(
 public machine publish_crossings(
     machines: @mutable [MachineOps; 4],
     machine_count: u64
-) -> PublishCrossingsResult
-    terminates?
-{
+) -> PublishCrossingsResult {
     mutable callable_values_computed: bool = false;
     mutable coords: [CrossingCoord; 8];
     mutable coord_count: u64 = 0u64;

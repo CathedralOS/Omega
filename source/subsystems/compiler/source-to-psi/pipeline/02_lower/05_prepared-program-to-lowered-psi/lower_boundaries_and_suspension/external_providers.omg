@@ -33,7 +33,8 @@ machine publish_rows_loop(
     toolchain_lookups: @mutable u64,
     published: @mutable u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < row_count) && (idx < 4u64) {
         false -> 0u64,
@@ -111,9 +112,7 @@ public machine publish_external_providers(
     row_count: u64,
     has_typed_source: bool,
     has_toolchain_sources: bool
-) -> PublishProvidersResult
-    terminates?
-{
+) -> PublishProvidersResult {
     match existing_external_providers != 0u64 {
         true -> PublishProvidersResult {
                 error_code: 1u64,
