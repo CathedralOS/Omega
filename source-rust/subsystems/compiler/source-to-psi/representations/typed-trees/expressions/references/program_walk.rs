@@ -34,8 +34,21 @@ pub(super) fn sidecar_symbol_rows<Row>(
     }
     let key = sidecar_symbol_key(symbol);
     let start = rows.partition_point(|(candidate, _)| sidecar_symbol_key(*candidate) < key);
+    if rows
+        .get(start)
+        .is_none_or(|(candidate, _)| sidecar_symbol_key(*candidate) != key)
+    {
+        return &[];
+    }
+    if rows
+        .get(start + 1)
+        .is_none_or(|(candidate, _)| sidecar_symbol_key(*candidate) != key)
+    {
+        return &rows[start..start + 1];
+    }
     let end = start
-        + rows[start..].partition_point(|(candidate, _)| sidecar_symbol_key(*candidate) <= key);
+        + 2
+        + rows[start + 2..].partition_point(|(candidate, _)| sidecar_symbol_key(*candidate) == key);
     &rows[start..end]
 }
 
@@ -53,7 +66,7 @@ impl MachineSidecarIndex {
             let mut rows = program
                 .requirement_invocation_signature_rows()
                 .collect::<Vec<_>>();
-            if rows.len() > 1 {
+            if rows.len() > 1 && !rows.is_sorted_by_key(|(owner, _)| sidecar_symbol_key(*owner)) {
                 rows.sort_by_key(|(owner, _)| sidecar_symbol_key(*owner));
             }
             rows
@@ -124,7 +137,11 @@ impl MachineSidecarIndex {
                 .collect::<Vec<_>>();
             // The live census appends retained-only handles. Within a supplier,
             // references visit all applications in their original arena order.
-            if rows.len() > 1 {
+            if rows.len() > 1
+                && !rows.is_sorted_by_key(|(owner, handle)| {
+                    (sidecar_symbol_key(*owner), handle.arena_index())
+                })
+            {
                 rows.sort_unstable_by_key(|(owner, handle)| {
                     (sidecar_symbol_key(*owner), handle.arena_index())
                 });
@@ -694,5 +711,34 @@ pub(super) fn visit_conformance_header(
     visit_symbol(retained, conformance.trait_symbol);
     for argument in program.type_reference_handles(conformance.arguments) {
         visit_type_reference(program, retained, *argument);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidecar_symbol_rows_handles_zero_one_and_multiple_matches() {
+        let s = |index, generation| SymbolHandle::from_parts(index, generation);
+        let rows = [
+            (s(1, 1), 10u32),
+            (s(3, 1), 20u32),
+            (s(3, 1), 21u32),
+            (s(3, 1), 22u32),
+            (s(3, 2), 30u32),
+            (s(7, 1), 40u32),
+        ];
+        assert!(sidecar_symbol_rows::<u32>(&[], s(1, 1)).is_empty());
+        assert!(sidecar_symbol_rows(&rows, s(0, 1)).is_empty());
+        assert!(sidecar_symbol_rows(&rows, s(2, 1)).is_empty());
+        assert!(sidecar_symbol_rows(&rows, s(9, 1)).is_empty());
+        assert_eq!(sidecar_symbol_rows(&rows, s(1, 1)), &[(s(1, 1), 10)]);
+        assert_eq!(sidecar_symbol_rows(&rows, s(3, 2)), &[(s(3, 2), 30)]);
+        assert_eq!(sidecar_symbol_rows(&rows, s(7, 1)), &[(s(7, 1), 40)]);
+        assert_eq!(
+            sidecar_symbol_rows(&rows, s(3, 1)),
+            &[(s(3, 1), 20), (s(3, 1), 21), (s(3, 1), 22)]
+        );
     }
 }

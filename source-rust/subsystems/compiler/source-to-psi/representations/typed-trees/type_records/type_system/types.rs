@@ -118,7 +118,11 @@ impl<V: record_storage::Record + Clone> record_storage::Record for SparseHandleM
         };
         let mut entries: Vec<(TypeReferenceHandle, &V)> =
             map.iter().map(|(&k, v)| (k, v)).collect();
-        entries.sort_unstable_by_key(|(k, _)| (k.arena_index(), k.generation()));
+        if entries.len() > 1
+            && !entries.is_sorted_by_key(|(k, _)| (k.arena_index(), k.generation()))
+        {
+            entries.sort_unstable_by_key(|(k, _)| (k.arena_index(), k.generation()));
+        }
         output.record(|output| {
             entries.len().write(output)?;
             for (k, v) in entries {
@@ -359,14 +363,31 @@ impl AliasApplicationRows {
             .collect::<Vec<_>>();
         // Arena iteration is in ascending slot order; the stable sort keeps
         // that order among the applications of one instance.
-        rows.sort_by_key(|(key, _)| *key);
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(key, _)| *key) {
+            rows.sort_by_key(|(key, _)| *key);
+        }
         Self { revision, rows }
     }
 
     fn for_instance(&self, instance: TypeReferenceHandle) -> &[(u64, AliasApplicationHandle)] {
         let key = alias_instance_key(instance);
         let start = self.rows.partition_point(|(candidate, _)| *candidate < key);
-        let end = start + self.rows[start..].partition_point(|(candidate, _)| *candidate <= key);
+        if self
+            .rows
+            .get(start)
+            .is_none_or(|(candidate, _)| *candidate != key)
+        {
+            return &[];
+        }
+        if self
+            .rows
+            .get(start + 1)
+            .is_none_or(|(candidate, _)| *candidate != key)
+        {
+            return &self.rows[start..start + 1];
+        }
+        let end =
+            start + 2 + self.rows[start + 2..].partition_point(|(candidate, _)| *candidate == key);
         &self.rows[start..end]
     }
 }
@@ -508,10 +529,14 @@ impl TypeReferenceTable {
             // Retained arenas append and never reuse a slot, so the new row
             // is the last application of its instance.
             Some(index) if current => {
-                let position = index
-                    .rows
-                    .partition_point(|(candidate, _)| *candidate <= key);
-                index.rows.insert(position, (key, handle));
+                if index.rows.last().is_none_or(|(last, _)| *last <= key) {
+                    index.rows.push((key, handle));
+                } else {
+                    let position = index
+                        .rows
+                        .partition_point(|(candidate, _)| *candidate <= key);
+                    index.rows.insert(position, (key, handle));
+                }
                 index.revision = self.type_alias_applications.revision();
             }
             _ => {
@@ -693,14 +718,24 @@ impl TypeReferenceTable {
         if origins.peek().is_none() {
             return Ok(());
         }
-        let mut combined = self.constant_origins(reference)?.to_vec();
+        let existing = self.constant_origins(reference)?;
+        let mut combined: Option<Vec<TypeConstantOrigin>> = None;
         for origin in origins {
-            if !combined.contains(&origin) {
-                combined.push(origin);
+            if let Some(combined) = combined.as_mut() {
+                if !combined.contains(&origin) {
+                    combined.push(origin);
+                }
+            } else if !existing.contains(&origin) {
+                let mut next = Vec::with_capacity(existing.len() + 1);
+                next.extend_from_slice(existing);
+                next.push(origin);
+                combined = Some(next);
             }
         }
-        let span = self.constant_origins.insert_many(combined);
-        self.constant_origin_spans.insert(reference, span);
+        if let Some(combined) = combined {
+            let span = self.constant_origins.insert_many(combined);
+            self.constant_origin_spans.insert(reference, span);
+        }
         Ok(())
     }
 

@@ -25,27 +25,48 @@ pub mod identity {
             }
         }
 
+        fn hash_retired_identities(hash: &mut wire::fnv1a::Fnv1a, retired: &[u64]) {
+            hash.u64(retired.len() as u64);
+            if retired.len() <= 1 || retired.is_sorted() {
+                for &identity in retired {
+                    hash.u64(identity);
+                }
+            } else {
+                let mut sorted = retired.to_vec();
+                sorted.sort_unstable();
+                for identity in sorted {
+                    hash.u64(identity);
+                }
+            }
+        }
+
         let mut hash = wire::fnv1a::Fnv1a::new();
         hash.bytes(b"omega.schema.v2");
         let members = typed.data_members(data);
-        let mut fields = members
-            .iter()
-            .filter_map(|member| match member {
-                DataMember::Field(field) => Some(field),
-                DataMember::Variant(_) => None,
-            })
-            .collect::<Vec<_>>();
-        let mut cases = members
-            .iter()
-            .filter_map(|member| match member {
-                DataMember::Variant(variant) => Some(variant),
-                DataMember::Field(_) => None,
-            })
-            .collect::<Vec<_>>();
-        if fields.iter().all(|field| field.identity.is_some()) {
+        let mut fields = Vec::new();
+        let mut cases = Vec::new();
+        let mut all_fields_identified = true;
+        let mut all_cases_identified = true;
+        for member in members {
+            match member {
+                DataMember::Field(field) => {
+                    all_fields_identified &= field.identity.is_some();
+                    fields.push(field);
+                }
+                DataMember::Variant(variant) => {
+                    all_cases_identified &= variant.identity.is_some();
+                    cases.push(variant);
+                }
+            }
+        }
+        if all_fields_identified
+            && fields.len() > 1
+            && !fields.is_sorted_by_key(|field| field.identity)
+        {
             fields.sort_by_key(|field| field.identity);
         }
-        if cases.iter().all(|case| case.identity.is_some()) {
+        if all_cases_identified && cases.len() > 1 && !cases.is_sorted_by_key(|case| case.identity)
+        {
             cases.sort_by_key(|case| case.identity);
         }
         hash.u64(fields.len() as u64);
@@ -60,8 +81,17 @@ pub mod identity {
         hash.u64(cases.len() as u64);
         for (position, case) in cases.iter().enumerate() {
             member_name(&mut hash, case.identity, case.name.as_str(), position);
-            let mut payload = typed.data_payload_fields(case).iter().collect::<Vec<_>>();
-            if payload.iter().all(|field| field.identity.is_some()) {
+            let payload_rows = typed.data_payload_fields(case);
+            let mut payload = Vec::with_capacity(payload_rows.len());
+            let mut all_payload_identified = true;
+            for field in payload_rows {
+                all_payload_identified &= field.identity.is_some();
+                payload.push(field);
+            }
+            if all_payload_identified
+                && payload.len() > 1
+                && !payload.is_sorted_by_key(|field| field.identity)
+            {
                 payload.sort_by_key(|field| field.identity);
             }
             hash.u64(payload.len() as u64);
@@ -78,19 +108,9 @@ pub mod identity {
                 });
                 hash.string_framed(typed.display_type_reference(field.type_reference).as_str());
             }
-            let mut retired = case.retired_payload_identities.clone();
-            retired.sort_unstable();
-            hash.u64(retired.len() as u64);
-            for identity in retired {
-                hash.u64(identity);
-            }
+            hash_retired_identities(&mut hash, &case.retired_payload_identities);
         }
-        let mut retired = data.retired_identities.clone();
-        retired.sort_unstable();
-        hash.u64(retired.len() as u64);
-        for identity in retired {
-            hash.u64(identity);
-        }
+        hash_retired_identities(&mut hash, &data.retired_identities);
         hash.finish().max(1)
     }
 }
