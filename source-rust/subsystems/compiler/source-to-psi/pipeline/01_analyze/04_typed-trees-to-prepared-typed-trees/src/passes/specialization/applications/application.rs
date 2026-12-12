@@ -170,10 +170,6 @@ pub(super) fn serve(
         }
         return Ok(());
     }
-    let mut arguments = program
-        .expression_table
-        .static_machine_application_arguments(applied.application)
-        .to_vec();
     // Only an application of a declared machine with parameters is a
     // request to specialize. Static arguments given to anything else (a
     // type query, a requirement of a trait) belong to whoever reads that
@@ -189,9 +185,17 @@ pub(super) fn serve(
             .machine_by_symbol(callee)
             .is_some_and(|machine| program.machine_callable_parameters(machine).is_empty())
     {
+        let arguments = program
+            .expression_table
+            .static_machine_application_arguments(applied.application)
+            .to_vec();
         return enter_generated(program, site, &applied, callee, &arguments);
     }
     let Some(machine) = program.machine_by_symbol(callee) else {
+        let mut arguments = program
+            .expression_table
+            .static_machine_application_arguments(applied.application)
+            .to_vec();
         if program
             .evidence_requirement_declaration(applied.target)
             .is_ok_and(|requirement| requirement.is_some())
@@ -218,6 +222,10 @@ pub(super) fn serve(
     {
         return Ok(());
     }
+    let mut arguments = program
+        .expression_table
+        .static_machine_application_arguments(applied.application)
+        .to_vec();
     if parameters.len() != arguments.len() {
         let old_len = arguments.len();
         arguments = remaining_arguments(program, callee, &arguments)?;
@@ -333,6 +341,7 @@ pub(super) fn specialize_application_with_mode(
     allow_runtime_values: bool,
 ) -> Served<Option<(SymbolHandle, SymbolHandle)>> {
     let mut open_callback = false;
+    let mut any_argument_changed = false;
     for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
         // An instantiated theorem citation, such as `above::<0u8>`, names the
         // machine generated for those arguments, exactly as a callback does.
@@ -345,17 +354,20 @@ pub(super) fn specialize_application_with_mode(
             }
             _ => false,
         };
-        if closes
-            && argument.application.is_some()
-            && !close_machine_argument(program, application, argument, generated)?
-            && matches!(parameter.kind, TypeParameterKind::Machine { .. })
-        {
-            open_callback = true;
+        if closes && argument.application.is_some() {
+            any_argument_changed = true;
+            if !close_machine_argument(program, application, argument, generated)?
+                && matches!(parameter.kind, TypeParameterKind::Machine { .. })
+            {
+                open_callback = true;
+            }
         }
     }
-    program
-        .expression_table
-        .set_static_machine_application_arguments(application, arguments);
+    if any_argument_changed {
+        program
+            .expression_table
+            .set_static_machine_application_arguments(application, arguments);
+    }
     let supplying_owner = program
         .expression_table
         .static_machine_application(application)
@@ -363,11 +375,10 @@ pub(super) fn specialize_application_with_mode(
     let supplying_is_generic = program
         .machine_by_symbol(supplying_owner)
         .is_some_and(|machine| !program.machine_callable_parameters(machine).is_empty());
-    let explicit_lifetimes = program
+    let lifetime_result = program
         .static_application_lifetimes_for_declaration(application, callee)
-        .ok()
-        .map(std::borrow::Cow::into_owned)
-        .unwrap_or_default();
+        .map(std::borrow::Cow::into_owned);
+    let explicit_lifetimes = lifetime_result.as_deref().unwrap_or(&[]);
     let mut operands = Vec::with_capacity(parameters.len());
     let mut has_proof_parameter = false;
     let mut has_runtime_value = false;
@@ -382,7 +393,7 @@ pub(super) fn specialize_application_with_mode(
             argument,
             supplying_owner,
             &operands,
-            &explicit_lifetimes,
+            explicit_lifetimes,
         ) {
             Ok(operand) => operand,
             Err(Stop::Unserved(_))
@@ -431,14 +442,12 @@ pub(super) fn specialize_application_with_mode(
         parameters,
         &operands,
         supplying_owner,
-        &explicit_lifetimes,
+        explicit_lifetimes,
     )?;
     // Explicit groups keep the original callable's formals and the caller's
     // supplying scope. Authenticate that relation before copying; absent groups
     // still leave ordinary invocation lifetime inference to the call checker.
-    program
-        .static_application_lifetimes_for_declaration(application, callee)
-        .map_err(unserved)?;
+    lifetime_result.map_err(unserved)?;
     program
         .expression_table
         .static_machine_application_mut(application)
@@ -630,11 +639,26 @@ pub(super) fn close_machine_argument_with_owner(
         "a static callback application has no body-bearing declaration",
     ))?;
     let parameters = program.machine_callable_parameters(machine);
-    let selected_name = machine.name.clone();
-    let mut arguments = selected.arguments.to_vec();
-    if parameters.len() != arguments.len() {
-        arguments = remaining_arguments(program, callee, &arguments)?;
+    if parameters.is_empty() && selected.arguments.is_empty() {
+        if program
+            .executable_application_template(callee)
+            .map_err(Stop::Defect)?
+            .is_none()
+        {
+            return Err(unserved(
+                "a static callback application binds no declared parameter",
+            ));
+        }
+        argument.type_reference = TypeReferenceHandle::invalid();
+        argument.application = None;
+        argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
+        return Ok(true);
     }
+    let mut arguments = if parameters.len() != selected.arguments.len() {
+        remaining_arguments(program, callee, &selected.arguments)?
+    } else {
+        selected.arguments.to_vec()
+    };
     if parameters.len() != arguments.len() {
         return Err(unserved(
             "a static callback needs one argument for each declared binder",
@@ -655,7 +679,14 @@ pub(super) fn close_machine_argument_with_owner(
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
         return Ok(true);
     }
-    let target = argument.path.last().cloned().unwrap_or(selected_name);
+    let target = match argument.path.last() {
+        Some(name) => name.clone(),
+        None => program
+            .machine_by_symbol(callee)
+            .expect("validated callback declaration")
+            .name
+            .clone(),
+    };
     let application = program.expression_table.retain_static_machine_application(
         argument.symbol,
         target,
@@ -927,37 +958,51 @@ pub(super) fn bound_arguments(
             "a captured selection has incomplete argument bindings",
         ));
     }
-    let mut selected = bindings
+    let positional = bindings
         .iter()
-        .enumerate()
-        .map(|(index, binding)| (symbol_order(binding.parameter), index))
-        .collect::<Vec<_>>();
-    if selected.len() > 1 && !selected.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        selected.sort_unstable_by_key(|(symbol, _)| *symbol);
-        if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(unserved("a captured selection repeats a static binder"));
+        .zip(source_parameters)
+        .all(|(binding, parameter)| binding.parameter == parameter.symbol);
+    let selected = if positional {
+        None
+    } else {
+        let mut selected = bindings
+            .iter()
+            .enumerate()
+            .map(|(index, binding)| (symbol_order(binding.parameter), index))
+            .collect::<Vec<_>>();
+        if selected.len() > 1 && !selected.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            selected.sort_unstable_by_key(|(symbol, _)| *symbol);
+            if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(unserved("a captured selection repeats a static binder"));
+            }
         }
-    }
+        Some(selected)
+    };
     let supplying_owner = program
         .expression_table
         .static_machine_application(selection)
         .lexical_owner;
     let mut operands = Vec::with_capacity(parameters.len());
-    for (parameter, argument) in parameters.iter().zip(arguments) {
-        let key = symbol_order(parameter.symbol);
-        let actual_index = if selected.len() == 1 {
-            (selected[0].0 == key)
-                .then_some(selected[0].1)
-                .ok_or_else(|| {
-                    unserved("a captured selection has no argument for the requested binder")
-                })?
-        } else {
-            let position = selected
-                .binary_search_by_key(&key, |(symbol, _)| *symbol)
-                .map_err(|_| {
-                    unserved("a captured selection has no argument for the requested binder")
-                })?;
-            selected[position].1
+    for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+        let actual_index = match selected.as_deref() {
+            None => index,
+            Some([(single_key, single_index)]) => {
+                let key = symbol_order(parameter.symbol);
+                (*single_key == key)
+                    .then_some(*single_index)
+                    .ok_or_else(|| {
+                        unserved("a captured selection has no argument for the requested binder")
+                    })?
+            }
+            Some(selected) => {
+                let key = symbol_order(parameter.symbol);
+                let position = selected
+                    .binary_search_by_key(&key, |(symbol, _)| *symbol)
+                    .map_err(|_| {
+                        unserved("a captured selection has no argument for the requested binder")
+                    })?;
+                selected[position].1
+            }
         };
         let actual = program
             .expression_table
