@@ -309,21 +309,21 @@ pub fn validate_provider_composition_with_analyses(
     let module_service_index = (!candidates.is_empty()).then(|| ServiceEntryIndex::build(module));
     let mut independent_graphs = Vec::with_capacity(independent.len());
     let mut independent_service_indices = Vec::with_capacity(independent.len());
-    let mut independent_outgoing_sorted: Vec<Vec<&str>> = Vec::with_capacity(independent.len());
+    let mut independent_outgoing_offsets: Vec<usize> = Vec::with_capacity(independent.len() + 1);
+    let mut independent_outgoing_names: Vec<&str> = Vec::new();
+    independent_outgoing_offsets.push(0);
     for entry in independent {
         independent_graphs.push(
             terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module, None)?,
         );
         independent_service_indices.push(ServiceEntryIndex::build(entry.module));
-        let mut outgoing: Vec<&str> = entry
-            .outgoing_requirements
-            .iter()
-            .map(String::as_str)
-            .collect();
-        if outgoing.len() > 1 && !outgoing.is_sorted() {
-            outgoing.sort_unstable();
+        let outgoing_start = independent_outgoing_names.len();
+        independent_outgoing_names.extend(entry.outgoing_requirements.iter().map(String::as_str));
+        let tail = &mut independent_outgoing_names[outgoing_start..];
+        if tail.len() > 1 && !tail.is_sorted() {
+            tail.sort_unstable();
         }
-        independent_outgoing_sorted.push(outgoing);
+        independent_outgoing_offsets.push(independent_outgoing_names.len());
     }
 
     // Index each selected slot by its candidates' requirement text once, so a
@@ -424,7 +424,8 @@ pub fn validate_provider_composition_with_analyses(
             let entry = &independent[position];
             let graph = &independent_graphs[position];
             let entry_service_index = &independent_service_indices[position];
-            let outgoing_sorted = &independent_outgoing_sorted[position];
+            let outgoing_sorted = &independent_outgoing_names
+                [independent_outgoing_offsets[position]..independent_outgoing_offsets[position + 1]];
             let req = plan.identities.text(row.requirement_identity);
             let declared_req = plan.identities.text(row.declared_requirement_identity);
             let matched: Vec<_> = entry

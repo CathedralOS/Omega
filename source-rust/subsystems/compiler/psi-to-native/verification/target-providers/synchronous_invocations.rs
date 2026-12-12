@@ -276,11 +276,15 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
         None;
     let mut plans_by_application: Option<PlanApplicationIndex<'plan>> = None;
     let mut app_candidate_scratch: Vec<usize> = Vec::new();
-    let mut plan_edges = vec![Vec::<usize>::new(); selected.len()];
-    let mut rows_by_plan: Vec<Vec<RowComposition<'plan>>> =
-        selected.iter().map(|_| Vec::new()).collect();
+    let mut plan_edge_offsets = Vec::with_capacity(selected.len() + 1);
+    let mut plan_edge_targets: Vec<usize> = Vec::new();
+    plan_edge_offsets.push(0);
+    let mut plan_row_offsets = Vec::with_capacity(selected.len() + 1);
+    let mut flat_rows: Vec<RowComposition<'plan>> = Vec::new();
+    plan_row_offsets.push(0);
     let mut diagnostics = Vec::new();
     for (source_index, source) in selected.iter().enumerate() {
+        let plan_edge_start = plan_edge_targets.len();
         let invalid_applications = if source.rows.len() <= 1 {
             source
                 .rows
@@ -303,6 +307,8 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 "ProviderPlan `{}` synchronous rows have absent or repeated selected applications",
                 source.name
             )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
+            plan_edge_offsets.push(plan_edge_targets.len());
+            plan_row_offsets.push(flat_rows.len());
             continue;
         }
         let methods_by_key = (source.rows.len() > 4 && source.schema.declaration.methods.len() > 4)
@@ -474,8 +480,8 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 match (match_count, first_match) {
                     (0, _) => {}
                     (1, Some((target_index, target_plan))) => {
-                        if !plan_edges[source_index].contains(&target_index) {
-                            plan_edges[source_index].push(target_index);
+                        if !plan_edge_targets[plan_edge_start..].contains(&target_index) {
+                            plan_edge_targets.push(target_index);
                         }
                         let edge = (target_index, invoked.target_row(target_plan));
                         if !row_edges.contains(&edge) {
@@ -491,7 +497,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)),
                 }
             }
-            rows_by_plan[source_index].push(RowComposition {
+            flat_rows.push(RowComposition {
                 plan_index: source_index,
                 requirement: source.schema.identity_text(method.requirement_identity),
                 allowed_entries: &method.synchronous_invocations,
@@ -499,6 +505,8 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 edges: row_edges,
             });
         }
+        plan_edge_offsets.push(plan_edge_targets.len());
+        plan_row_offsets.push(flat_rows.len());
     }
     if !diagnostics.is_empty() {
         return Err(diagnostics);
@@ -510,7 +518,13 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     let mut path = Vec::new();
     for start in 0..selected.len() {
         if color[start] == 0
-            && let Some(cycle) = synchronous_cycle_from(start, &plan_edges, &mut color, &mut path)
+            && let Some(cycle) = synchronous_cycle_from(
+                start,
+                &plan_edge_offsets,
+                &plan_edge_targets,
+                &mut color,
+                &mut path,
+            )
         {
             let names = cycle
                 .iter()
@@ -532,61 +546,28 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
 
     // Check 2: every synchronous entry reachable through the selected providers'
     // possible edges must fit the calling requirement's `invokes` ceiling.
-    let mut plan_offsets = Vec::with_capacity(rows_by_plan.len());
-    let mut total_rows = 0usize;
-    for rows in &rows_by_plan {
-        plan_offsets.push(total_rows);
-        total_rows += rows.len();
-    }
-    let mut visited_gen = vec![0u32; total_rows];
+    let mut visited_gen = vec![0u32; flat_rows.len()];
     let mut current_gen = 0u32;
     let mut stack = Vec::new();
     let mut uncovered: Vec<&SynchronousEntryIdentity> = Vec::new();
-    for (plan_index, rows) in rows_by_plan.iter().enumerate() {
-        for (row_index, row) in rows.iter().enumerate() {
-            if row.edges.is_empty() {
-                if row.direct_entries.is_empty() {
-                    continue;
-                }
-                uncovered.clear();
-                for entry in &row.direct_entries {
-                    if !entry.covered_by(row.allowed_entries) {
-                        uncovered.push(entry);
-                    }
-                }
-                if uncovered.is_empty() {
-                    continue;
-                }
-                if uncovered.len() > 1 {
-                    uncovered.sort_unstable();
-                    uncovered.dedup();
-                }
-                for entry in &uncovered {
-                    diagnostics.push(diagnostics::Diagnostic::error(format!(
-                        "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
-                        selected[row.plan_index].name,
-                        row.requirement,
-                        entry.display_name(),
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
-                }
+    for (flat_index, row) in flat_rows.iter().enumerate() {
+        if row.edges.is_empty() {
+            if row.direct_entries.is_empty() {
                 continue;
             }
-            current_gen = current_gen.wrapping_add(1);
-            if current_gen == 0 {
-                visited_gen.fill(0);
-                current_gen = 1;
+            uncovered.clear();
+            for entry in &row.direct_entries {
+                if !entry.covered_by(row.allowed_entries) {
+                    uncovered.push(entry);
+                }
             }
-            collect_uncovered_reachable_entries(
-                &rows_by_plan,
-                &plan_offsets,
-                &mut visited_gen,
-                current_gen,
-                &mut stack,
-                plan_index,
-                row_index,
-                row.allowed_entries,
-                &mut uncovered,
-            );
+            if uncovered.is_empty() {
+                continue;
+            }
+            if uncovered.len() > 1 {
+                uncovered.sort_unstable();
+                uncovered.dedup();
+            }
             for entry in &uncovered {
                 diagnostics.push(diagnostics::Diagnostic::error(format!(
                     "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
@@ -595,6 +576,30 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                     entry.display_name(),
                 )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
             }
+            continue;
+        }
+        current_gen = current_gen.wrapping_add(1);
+        if current_gen == 0 {
+            visited_gen.fill(0);
+            current_gen = 1;
+        }
+        collect_uncovered_reachable_entries(
+            &flat_rows,
+            &plan_row_offsets,
+            &mut visited_gen,
+            current_gen,
+            &mut stack,
+            flat_index,
+            row.allowed_entries,
+            &mut uncovered,
+        );
+        for entry in &uncovered {
+            diagnostics.push(diagnostics::Diagnostic::error(format!(
+                "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
+                selected[row.plan_index].name,
+                row.requirement,
+                entry.display_name(),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
         }
     }
     if !diagnostics.is_empty() {
@@ -605,27 +610,22 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
 
 #[allow(clippy::too_many_arguments)]
 fn collect_uncovered_reachable_entries<'a>(
-    rows_by_plan: &'a [Vec<RowComposition<'_>>],
-    plan_offsets: &[usize],
+    flat_rows: &'a [RowComposition<'_>],
+    plan_row_offsets: &[usize],
     visited_gen: &mut [u32],
     current_gen: u32,
-    stack: &mut Vec<(usize, usize)>,
-    start_plan: usize,
-    start_row: usize,
+    stack: &mut Vec<usize>,
+    start_flat_index: usize,
     allowed_entries: &[ServiceSynchronousInvocation],
     uncovered: &mut Vec<&'a SynchronousEntryIdentity>,
 ) {
     uncovered.clear();
     stack.clear();
-    stack.push((start_plan, start_row));
-    while let Some((plan_index, row_index)) = stack.pop() {
-        let Some(rows) = rows_by_plan.get(plan_index) else {
+    stack.push(start_flat_index);
+    while let Some(flat_index) = stack.pop() {
+        let Some(row) = flat_rows.get(flat_index) else {
             continue;
         };
-        let Some(row) = rows.get(row_index) else {
-            continue;
-        };
-        let flat_index = plan_offsets[plan_index] + row_index;
         if visited_gen[flat_index] == current_gen {
             continue;
         }
@@ -636,13 +636,21 @@ fn collect_uncovered_reachable_entries<'a>(
             }
         }
         for &(target_plan, target_row) in &row.edges {
+            if target_plan + 1 >= plan_row_offsets.len() {
+                continue;
+            }
+            let target_start = plan_row_offsets[target_plan];
+            let target_end = plan_row_offsets[target_plan + 1];
             match target_row {
-                Some(row_index) => stack.push((target_plan, row_index)),
+                Some(row_index) => {
+                    let target_flat = target_start + row_index;
+                    if target_flat < target_end {
+                        stack.push(target_flat);
+                    }
+                }
                 None => {
-                    if let Some(rows) = rows_by_plan.get(target_plan) {
-                        for row_index in 0..rows.len() {
-                            stack.push((target_plan, row_index));
-                        }
+                    for target_flat in target_start..target_end {
+                        stack.push(target_flat);
                     }
                 }
             }
@@ -752,19 +760,22 @@ fn exact_selected_synchronous_plans<'plan>(
 
 fn synchronous_cycle_from(
     node: usize,
-    edges: &[Vec<usize>],
+    edge_offsets: &[usize],
+    edge_targets: &[usize],
     color: &mut [u8],
     path: &mut Vec<usize>,
 ) -> Option<Vec<usize>> {
     color[node] = 1;
     path.push(node);
-    for target in &edges[node] {
-        if color[*target] == 0 {
-            if let Some(cycle) = synchronous_cycle_from(*target, edges, color, path) {
+    for &target in &edge_targets[edge_offsets[node]..edge_offsets[node + 1]] {
+        if color[target] == 0 {
+            if let Some(cycle) =
+                synchronous_cycle_from(target, edge_offsets, edge_targets, color, path)
+            {
                 return Some(cycle);
             }
-        } else if color[*target] == 1 {
-            let start = path.iter().position(|member| member == target)?;
+        } else if color[target] == 1 {
+            let start = path.iter().position(|&member| member == target)?;
             return Some(path[start..].to_vec());
         }
     }
