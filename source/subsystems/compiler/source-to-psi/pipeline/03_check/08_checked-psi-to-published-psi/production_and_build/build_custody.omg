@@ -162,9 +162,7 @@ machine receiver_error(
 machine scan_source_records(
     source_records: @[SourceRecordRow],
     structural_type_id: u32
-) -> SourceRecordScanOutcome
-    terminates?
-{
+) -> SourceRecordScanOutcome {
     mutable empty_row: SourceRecordRow;
     let initial: SourceRecordScanOutcome = SourceRecordScanOutcome { match_count: 0u32, row: empty_row };
     scan_loop(source_records, structural_type_id, 0u64, initial)
@@ -175,7 +173,8 @@ machine scan_source_records(
         record_index: u64,
         accumulated: SourceRecordScanOutcome
     ) -> SourceRecordScanOutcome
-        terminates?
+        requires record_index <= records.length
+        terminates by records.length - record_index
     {
         transition record_index >= records.length {
             true -> accumulated,
@@ -194,7 +193,7 @@ machine scan_source_records(
                         }
                     }
                 };
-                scan_loop(records, target_type_id, record_index +% 1u64, updated)
+                scan_loop(records, target_type_id, record_index + 1u64, updated)
             }
         }
     }
@@ -205,9 +204,7 @@ public machine verify_build_receiver_from_source(
     source_entry: SourceBuildEntrySummary,
     accepted_entry: AcceptedBuildEntrySummary,
     source_records: @[SourceRecordRow]
-) -> BuildReceiverAdmissionResult
-    terminates?
-{
+) -> BuildReceiverAdmissionResult {
     let is_free_root_or_module: bool = source_entry.parent_valid && (source_entry.parent_kind == SYMBOL_PARENT_ROOT || source_entry.parent_kind == SYMBOL_PARENT_MODULE)
         && source_entry.has_attached_data == false;
     transition is_free_root_or_module == false {
@@ -242,9 +239,7 @@ machine verify_accepted_receiver(
     source_entry: SourceBuildEntrySummary,
     accepted_entry: AcceptedBuildEntrySummary,
     source_records: @[SourceRecordRow]
-) -> BuildReceiverAdmissionResult
-    terminates?
-{
+) -> BuildReceiverAdmissionResult {
     let invocation_valid: bool = accepted_entry.is_invocation && accepted_entry.has_invocation_scope && accepted_entry.entry_matches_selected_symbol;
     transition invocation_valid == false {
         true -> receiver_error(BUILD_ERR_INVOCATION_ROOT_MISMATCH),
@@ -352,17 +347,19 @@ machine companion_site_equals(
 machine sort_companion_sites(
     sites: @mutable [BuildCompanionSite],
     site_count: u64
-)
-    terminates?
-{
-    sort_outer(sites, site_count, 1u64)
+) {
+    transition sites.length <= 1u64 {
+        true -> {
+        },
+        false -> sort_outer(sites, site_count, 1u64)
+    }
 
     machine shift_down(
         buffer: @mutable [BuildCompanionSite],
         insert_slot: u64,
         candidate: BuildCompanionSite
     )
-        terminates?
+        terminates by insert_slot
     {
         transition insert_slot == 0u64 {
             true -> {
@@ -401,7 +398,8 @@ machine sort_companion_sites(
         limit: u64,
         sort_index: u64
     )
-        terminates?
+        requires sort_index <= buffer.length
+        terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
             true -> {
@@ -409,7 +407,7 @@ machine sort_companion_sites(
             false -> {
                 let candidate: BuildCompanionSite = buffer[sort_index];
                 shift_down(buffer, sort_index, candidate);
-                sort_outer(buffer, limit, sort_index +% 1u64)
+                sort_outer(buffer, limit, sort_index + 1u64)
             }
         }
     }
@@ -419,9 +417,7 @@ machine collect_emitted_boundary_calls(
     emitted_calls: @[EmittedBoundaryCallSite],
     collect_sites: bool,
     emitted_scratch: @mutable [BuildCompanionSite]
-) -> EmittedCollectOutcome
-    terminates?
-{
+) -> EmittedCollectOutcome {
     collect_loop(emitted_calls, collect_sites, emitted_scratch, 0u64, 0u64)
 
     machine collect_loop(
@@ -431,7 +427,8 @@ machine collect_emitted_boundary_calls(
         emitted_index: u64,
         collected_count: u64
     ) -> EmittedCollectOutcome
-        terminates?
+        requires emitted_index <= calls.length
+        terminates by calls.length - emitted_index
     {
         transition emitted_index >= calls.length {
             true -> EmittedCollectOutcome { status: BUILD_CUSTODY_OK, emitted_count: collected_count },
@@ -454,7 +451,7 @@ machine collect_emitted_boundary_calls(
                             },
                             false -> collected_count
                         };
-                        collect_loop(calls, should_collect, scratch, emitted_index +% 1u64, next_count)
+                        collect_loop(calls, should_collect, scratch, emitted_index + 1u64, next_count)
                     }
                 }
             }
@@ -465,9 +462,7 @@ machine collect_emitted_boundary_calls(
 machine copy_companion_sites(
     companion_sites: @[BuildCompanionSite],
     companion_scratch: @mutable [BuildCompanionSite]
-) -> u64
-    terminates?
-{
+) -> u64 {
     copy_loop(companion_sites, companion_scratch, 0u64)
 
     machine copy_loop(
@@ -475,13 +470,14 @@ machine copy_companion_sites(
         destination: @mutable [BuildCompanionSite],
         companion_index: u64
     ) -> u64
-        terminates?
+        requires companion_index <= source.length
+        terminates by source.length - companion_index
     {
         transition companion_index >= source.length || companion_index >= destination.length {
             true -> companion_index,
             false -> {
                 destination[companion_index] = source[companion_index];
-                copy_loop(source, destination, companion_index +% 1u64)
+                copy_loop(source, destination, companion_index + 1u64)
             }
         }
     }
@@ -490,17 +486,19 @@ machine copy_companion_sites(
 machine has_duplicate_companion_site(
     sorted_companions: @[BuildCompanionSite],
     companion_count: u64
-) -> bool
-    terminates?
-{
-    check_pair(sorted_companions, companion_count, 1u64)
+) -> bool {
+    transition sorted_companions.length <= 1u64 {
+        true -> false,
+        false -> check_pair(sorted_companions, companion_count, 1u64)
+    }
 
     machine check_pair(
         sites: @[BuildCompanionSite],
         limit: u64,
         pair_index: u64
     ) -> bool
-        terminates?
+        requires pair_index <= sites.length
+        terminates by sites.length - pair_index
     {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= sites.length {
             true -> false,
@@ -510,7 +508,7 @@ machine has_duplicate_companion_site(
                 let right: BuildCompanionSite = sites[pair_index];
                 transition left.machine_id == right.machine_id && left.operation_id == right.operation_id {
                     true -> true,
-                    false -> check_pair(sites, limit, pair_index +% 1u64)
+                    false -> check_pair(sites, limit, pair_index + 1u64)
                 }
             }
         }
@@ -521,20 +519,23 @@ machine binary_search_companion_site(
     sorted_emitted: @[BuildCompanionSite],
     emitted_count: u64,
     target: BuildCompanionSite
-) -> bool
-    terminates?
-{
-    search_loop(sorted_emitted, target, 0u64, emitted_count)
+) -> bool {
+    let bounded_count: u64 = match emitted_count <= sorted_emitted.length {
+        true -> emitted_count,
+        false -> sorted_emitted.length
+    };
+    search_loop(sorted_emitted, target, 0u64, bounded_count, bounded_count)
 
     machine search_loop(
         sites: @[BuildCompanionSite],
         target_site: BuildCompanionSite,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> bool
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> false,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -546,8 +547,8 @@ machine binary_search_companion_site(
                             true -> true,
                             false -> {
                                 transition companion_site_is_less(entry, target_site) {
-                                    true -> search_loop(sites, target_site, midpoint +% 1u64, high),
-                                    false -> search_loop(sites, target_site, low, midpoint)
+                                    true -> search_loop(sites, target_site, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> search_loop(sites, target_site, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -563,9 +564,7 @@ machine all_companions_emitted(
     companion_count: u64,
     sorted_emitted: @[BuildCompanionSite],
     emitted_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     verify_loop(sorted_companions, companion_count, sorted_emitted, emitted_count, 0u64)
 
     machine verify_loop(
@@ -575,7 +574,8 @@ machine all_companions_emitted(
         emitted_limit: u64,
         check_index: u64
     ) -> bool
-        terminates?
+        requires check_index <= companions.length
+        terminates by companions.length - check_index
     {
         transition check_index >= companion_limit || check_index >= companions.length {
             true -> true,
@@ -583,7 +583,7 @@ machine all_companions_emitted(
                 let target: BuildCompanionSite = companions[check_index];
                 transition binary_search_companion_site(emitted, emitted_limit, target) == false {
                     true -> false,
-                    false -> verify_loop(companions, companion_limit, emitted, emitted_limit, check_index +% 1u64)
+                    false -> verify_loop(companions, companion_limit, emitted, emitted_limit, check_index + 1u64)
                 }
             }
         }
@@ -596,9 +596,7 @@ public machine validate_build_companions(
     companion_sites: @[BuildCompanionSite],
     emitted_scratch: @mutable [BuildCompanionSite],
     companion_scratch: @mutable [BuildCompanionSite]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let has_companions: bool = companion_sites.length > 0u64;
     let emitted_outcome: EmittedCollectOutcome = collect_emitted_boundary_calls(emitted_calls, has_companions, emitted_scratch);
     transition emitted_outcome.status != BUILD_CUSTODY_OK {
@@ -637,9 +635,7 @@ public machine build_provider_declaration_matches(
 public machine verify_provider_from_distribution(
     candidate_declaration_identities: @[u64],
     selected_declaration_identity: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     search_candidates(candidate_declaration_identities, selected_declaration_identity, 0u64)
 
     machine search_candidates(
@@ -647,14 +643,15 @@ public machine verify_provider_from_distribution(
         selected_identity: u64,
         candidate_index: u64
     ) -> u32
-        terminates?
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
     {
         transition candidate_index >= candidates.length {
             true -> BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER,
             false -> {
                 transition candidates[candidate_index] == selected_identity {
                     true -> BUILD_CUSTODY_OK,
-                    false -> search_candidates(candidates, selected_identity, candidate_index +% 1u64)
+                    false -> search_candidates(candidates, selected_identity, candidate_index + 1u64)
                 }
             }
         }

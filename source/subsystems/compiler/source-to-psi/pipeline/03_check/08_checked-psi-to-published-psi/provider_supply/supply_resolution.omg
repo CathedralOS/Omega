@@ -150,9 +150,7 @@ machine saturate_u64_to_u32(
 public machine choose_supply(
     supplies: @[ProviderSupplyCandidate],
     supply_count: u64
-) -> ChooseSupplyResult
-    terminates?
-{
+) -> ChooseSupplyResult {
     let bounded_count: u64 = match supply_count <= supplies.length {
         true -> supply_count,
         false -> supplies.length
@@ -166,7 +164,8 @@ public machine choose_supply(
         first_winner_index: u32,
         best_count: u32
     ) -> ChooseSupplyResult
-        terminates?
+        requires supply_index <= rows.length
+        terminates by rows.length - supply_index
     {
         transition supply_index >= count || supply_index >= rows.length {
             true ->
@@ -195,11 +194,11 @@ public machine choose_supply(
             false -> {
                 let candidate: ProviderSupplyCandidate = rows[supply_index];
                 transition candidate.authority > best_authority {
-                    true -> scan(rows, count, supply_index +% 1u64, candidate.authority, saturate_u64_to_u32(supply_index), 1u32),
+                    true -> scan(rows, count, supply_index + 1u64, candidate.authority, saturate_u64_to_u32(supply_index), 1u32),
                     false -> {
                         transition candidate.authority == best_authority && best_count > 0u32 {
-                            true -> scan(rows, count, supply_index +% 1u64, best_authority, first_winner_index, best_count +% 1u32),
-                            false -> scan(rows, count, supply_index +% 1u64, best_authority, first_winner_index, best_count)
+                            true -> scan(rows, count, supply_index + 1u64, best_authority, first_winner_index, best_count +% 1u32),
+                            false -> scan(rows, count, supply_index + 1u64, best_authority, first_winner_index, best_count)
                         }
                     }
                 }
@@ -212,23 +211,22 @@ public machine choose_supply(
 public machine build_declared_boundary_index(
     declared_requirements: @[|validation|::ReachedBoundaryRequirement],
     out_index_by_boundary: @mutable [u32]
-)
-    terminates?
-{
+) {
     clear_table(out_index_by_boundary, 0u64);
     fill_table(declared_requirements, 0u64, out_index_by_boundary)
     machine clear_table(
         table: @mutable [u32],
         slot_index: u64
     )
-        terminates?
+        requires slot_index <= table.length
+        terminates by table.length - slot_index
     {
         transition slot_index >= table.length {
             true -> {
             },
             false -> {
                 table[slot_index] = |validation|::NO_INDEX;
-                clear_table(table, slot_index +% 1u64)
+                clear_table(table, slot_index + 1u64)
             }
         }
     }
@@ -237,7 +235,8 @@ public machine build_declared_boundary_index(
         requirement_index: u64,
         table: @mutable [u32]
     )
-        terminates?
+        requires requirement_index <= requirements.length
+        terminates by requirements.length - requirement_index
     {
         transition requirement_index >= requirements.length {
             true -> {
@@ -251,7 +250,7 @@ public machine build_declared_boundary_index(
                     false -> {
                     }
                 };
-                fill_table(requirements, requirement_index +% 1u64, table)
+                fill_table(requirements, requirement_index + 1u64, table)
             }
         }
     }
@@ -261,23 +260,22 @@ public machine build_declared_boundary_index(
 public machine build_declaration_boundary_index(
     boundary_declarations: @[|validation|::BoundaryDeclarationRow],
     out_index_by_boundary: @mutable [u32]
-)
-    terminates?
-{
+) {
     clear_table(out_index_by_boundary, 0u64);
     fill_table(boundary_declarations, 0u64, out_index_by_boundary)
     machine clear_table(
         table: @mutable [u32],
         slot_index: u64
     )
-        terminates?
+        requires slot_index <= table.length
+        terminates by table.length - slot_index
     {
         transition slot_index >= table.length {
             true -> {
             },
             false -> {
                 table[slot_index] = |validation|::NO_INDEX;
-                clear_table(table, slot_index +% 1u64)
+                clear_table(table, slot_index + 1u64)
             }
         }
     }
@@ -286,7 +284,8 @@ public machine build_declaration_boundary_index(
         declaration_index: u64,
         table: @mutable [u32]
     )
-        terminates?
+        requires declaration_index <= declarations.length
+        terminates by declarations.length - declaration_index
     {
         transition declaration_index >= declarations.length {
             true -> {
@@ -300,7 +299,7 @@ public machine build_declaration_boundary_index(
                     false -> {
                     }
                 };
-                fill_table(declarations, declaration_index +% 1u64, table)
+                fill_table(declarations, declaration_index + 1u64, table)
             }
         }
     }
@@ -312,7 +311,8 @@ machine count_provider_declarations(
     declaration_index: u64,
     counted: u64
 ) -> u64
-    terminates?
+    requires declaration_index <= boundary_declarations.length
+    terminates by boundary_declarations.length - declaration_index
 {
     transition declaration_index >= boundary_declarations.length {
         true -> counted,
@@ -326,7 +326,7 @@ machine count_provider_declarations(
                 true -> counted,
                 false -> counted +% 1u64
             };
-            count_provider_declarations(boundary_declarations, accessor_bitmap, declaration_index +% 1u64, next_counted)
+            count_provider_declarations(boundary_declarations, accessor_bitmap, declaration_index + 1u64, next_counted)
         }
     }
 }
@@ -338,7 +338,8 @@ machine matches_provider_candidate(
     expected_identity_id: u32,
     candidate_index: u64
 ) -> bool
-    terminates?
+    requires candidate_index <= provider_candidates.length
+    terminates by provider_candidates.length - candidate_index
 {
     transition candidate_index >= provider_candidates.length {
         true -> false,
@@ -346,7 +347,7 @@ machine matches_provider_candidate(
             let candidate: ProviderCandidateRow = provider_candidates[candidate_index];
             transition candidate.boundary_id == boundary_id && candidate.candidate_machine_id == machine_id && candidate.provider_identity_id == expected_identity_id {
                 true -> true,
-                false -> matches_provider_candidate(provider_candidates, boundary_id, machine_id, expected_identity_id, candidate_index +% 1u64)
+                false -> matches_provider_candidate(provider_candidates, boundary_id, machine_id, expected_identity_id, candidate_index + 1u64)
             }
         }
     }
@@ -361,7 +362,8 @@ machine find_judged_realization(
     required_application_identity_id: u32,
     judged_index: u64
 ) -> u32
-    terminates?
+    requires judged_index <= judged_providers.length
+    terminates by judged_providers.length - judged_index
 {
     transition judged_index >= judged_providers.length {
         true -> |validation|::NO_INDEX,
@@ -385,7 +387,7 @@ machine find_judged_realization(
                         provider_symbol,
                         requirement_symbol,
                         required_application_identity_id,
-                        judged_index +% 1u64
+                        judged_index + 1u64
                     )
             }
         }
@@ -395,20 +397,23 @@ machine find_judged_realization(
 machine sort_demanded_requirements_by_boundary(
     rows: @mutable [DemandedRequirementRow],
     row_count: u64
-)
-    terminates?
-{
+) {
     let bounded_count: u64 = match row_count <= rows.length {
         true -> row_count,
         false -> rows.length
     };
-    insertion_step(rows, bounded_count, 1u64)
+    transition bounded_count <= 1u64 {
+        true -> {
+        },
+        false -> insertion_step(rows, bounded_count, 1u64)
+    }
     machine insertion_step(
         buffer: @mutable [DemandedRequirementRow],
         count: u64,
         position: u64
     )
-        terminates?
+        requires position <= buffer.length
+        terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
             true -> {
@@ -416,7 +421,7 @@ machine sort_demanded_requirements_by_boundary(
             false -> {
                 let candidate: DemandedRequirementRow = buffer[position];
                 shift_row(buffer, candidate, position);
-                insertion_step(buffer, count, position +% 1u64)
+                insertion_step(buffer, count, position + 1u64)
             }
         }
     }
@@ -425,7 +430,7 @@ machine sort_demanded_requirements_by_boundary(
         candidate: DemandedRequirementRow,
         slot_index: u64
     )
-        terminates?
+        terminates by slot_index
     {
         transition slot_index == 0u64 || slot_index >= buffer.length {
             true -> {
@@ -438,7 +443,7 @@ machine sort_demanded_requirements_by_boundary(
                 }
             },
             false -> {
-                let previous_index: u64 = slot_index -% 1u64;
+                let previous_index: u64 = slot_index - 1u64;
                 let previous_row: DemandedRequirementRow = buffer[previous_index];
                 transition previous_row.boundary_id > candidate.boundary_id {
                     true -> {
@@ -457,20 +462,23 @@ machine sort_demanded_requirements_by_boundary(
 machine sort_demanded_numeric_by_boundary(
     rows: @mutable [DemandedNumericRow],
     row_count: u64
-)
-    terminates?
-{
+) {
     let bounded_count: u64 = match row_count <= rows.length {
         true -> row_count,
         false -> rows.length
     };
-    insertion_step(rows, bounded_count, 1u64)
+    transition bounded_count <= 1u64 {
+        true -> {
+        },
+        false -> insertion_step(rows, bounded_count, 1u64)
+    }
     machine insertion_step(
         buffer: @mutable [DemandedNumericRow],
         count: u64,
         position: u64
     )
-        terminates?
+        requires position <= buffer.length
+        terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
             true -> {
@@ -478,7 +486,7 @@ machine sort_demanded_numeric_by_boundary(
             false -> {
                 let candidate: DemandedNumericRow = buffer[position];
                 shift_row(buffer, candidate, position);
-                insertion_step(buffer, count, position +% 1u64)
+                insertion_step(buffer, count, position + 1u64)
             }
         }
     }
@@ -487,7 +495,7 @@ machine sort_demanded_numeric_by_boundary(
         candidate: DemandedNumericRow,
         slot_index: u64
     )
-        terminates?
+        terminates by slot_index
     {
         transition slot_index == 0u64 || slot_index >= buffer.length {
             true -> {
@@ -500,7 +508,7 @@ machine sort_demanded_numeric_by_boundary(
                 }
             },
             false -> {
-                let previous_index: u64 = slot_index -% 1u64;
+                let previous_index: u64 = slot_index - 1u64;
                 let previous_row: DemandedNumericRow = buffer[previous_index];
                 transition previous_row.boundary_id > candidate.boundary_id {
                     true -> {
@@ -520,14 +528,15 @@ machine clear_bool_slice(
     flags: @mutable [bool],
     slot_index: u64
 )
-    terminates?
+    requires slot_index <= flags.length
+    terminates by flags.length - slot_index
 {
     transition slot_index >= flags.length {
         true -> {
         },
         false -> {
             flags[slot_index] = false;
-            clear_bool_slice(flags, slot_index +% 1u64)
+            clear_bool_slice(flags, slot_index + 1u64)
         }
     }
 }
@@ -537,14 +546,15 @@ machine clear_u32_slice(
     fill_value: u32,
     slot_index: u64
 )
-    terminates?
+    requires slot_index <= values.length
+    terminates by values.length - slot_index
 {
     transition slot_index >= values.length {
         true -> {
         },
         false -> {
             values[slot_index] = fill_value;
-            clear_u32_slice(values, fill_value, slot_index +% 1u64)
+            clear_u32_slice(values, fill_value, slot_index + 1u64)
         }
     }
 }
@@ -608,9 +618,7 @@ public machine prepare_target_supply(
     scratch_supplies: @mutable [ProviderSupplyCandidate],
     out_demanded_requirements: @mutable [DemandedRequirementRow],
     out_demanded_numeric: @mutable [DemandedNumericRow]
-) -> PrepareSupplySummary
-    terminates?
-{
+) -> PrepareSupplySummary {
     let initial_unplanned: u8 = match purpose == PURPOSE_PRODUCT {
         true -> |validation|::unplanned_demands_mask(demand_summary, callbacks, task_activation_origins),
         false -> |validation|::UNPLANNED_NONE
@@ -680,13 +688,14 @@ public machine prepare_target_supply(
         machine_queue: @mutable [u32],
         queue_tail: u64
     ) -> u64
-        terminates?
+        requires root_index <= roots.length
+        terminates by roots.length - root_index
     {
         transition root_index >= roots.length {
             true -> queue_tail,
             false -> {
                 let next_tail: u64 = enqueue_machine_if_unvisited(roots[root_index], visited_machines, machine_queue, queue_tail);
-                seed_initial_roots(roots, root_index +% 1u64, visited_machines, machine_queue, next_tail)
+                seed_initial_roots(roots, root_index + 1u64, visited_machines, machine_queue, next_tail)
             }
         }
     }
@@ -697,7 +706,8 @@ public machine prepare_target_supply(
         machine_queue: @mutable [u32],
         queue_tail: u64
     ) -> u64
-        terminates?
+        requires callback_index <= callback_rows.length
+        terminates by callback_rows.length - callback_index
     {
         transition callback_index >= callback_rows.length {
             true -> queue_tail,
@@ -707,7 +717,7 @@ public machine prepare_target_supply(
                     true -> enqueue_machine_if_unvisited(row.body_machine_id, visited_machines, machine_queue, queue_tail),
                     false -> queue_tail
                 };
-                seed_admitted_callbacks(callback_rows, callback_index +% 1u64, visited_machines, machine_queue, next_tail)
+                seed_admitted_callbacks(callback_rows, callback_index + 1u64, visited_machines, machine_queue, next_tail)
             }
         }
     }
@@ -719,9 +729,7 @@ public machine prepare_target_supply(
         native_rows: @[NativeBindingRow],
         family_coordinates: @[|validation|::SymbolIdentity],
         supplies_buffer: @mutable [ProviderSupplyCandidate]
-    ) -> CollectSuppliesOutcome
-        terminates?
-    {
+    ) -> CollectSuppliesOutcome {
         let after_build: u64 = collect_build(requirement, target_id, build_rows, family_coordinates, 0u64, supplies_buffer, 0u64);
         let after_defaults: u64 = collect_defaults(requirement, target_id, default_rows, family_coordinates, 0u64, supplies_buffer, after_build);
         collect_native(requirement, target_id, native_rows, 0u64, supplies_buffer, after_defaults, false)
@@ -735,7 +743,8 @@ public machine prepare_target_supply(
         supplies_buffer: @mutable [ProviderSupplyCandidate],
         written_count: u64
     ) -> u64
-        terminates?
+        requires selection_index <= build_rows.length
+        terminates by build_rows.length - selection_index
     {
         transition selection_index >= build_rows.length || written_count >= supplies_buffer.length {
             true -> written_count,
@@ -753,9 +762,9 @@ public machine prepare_target_supply(
                             selection_kind: SUPPLY_KIND_CHECKED,
                             source_index: saturate_u64_to_u32(selection_index)
                         };
-                        collect_build(requirement, target_id, build_rows, family_coordinates, selection_index +% 1u64, supplies_buffer, written_count +% 1u64)
+                        collect_build(requirement, target_id, build_rows, family_coordinates, selection_index + 1u64, supplies_buffer, written_count +% 1u64)
                     },
-                    false -> collect_build(requirement, target_id, build_rows, family_coordinates, selection_index +% 1u64, supplies_buffer, written_count)
+                    false -> collect_build(requirement, target_id, build_rows, family_coordinates, selection_index + 1u64, supplies_buffer, written_count)
                 }
             }
         }
@@ -769,7 +778,8 @@ public machine prepare_target_supply(
         supplies_buffer: @mutable [ProviderSupplyCandidate],
         written_count: u64
     ) -> u64
-        terminates?
+        requires default_index <= default_rows.length
+        terminates by default_rows.length - default_index
     {
         transition default_index >= default_rows.length || written_count >= supplies_buffer.length {
             true -> written_count,
@@ -788,17 +798,9 @@ public machine prepare_target_supply(
                             selection_kind: SUPPLY_KIND_CHECKED,
                             source_index: saturate_u64_to_u32(default_index)
                         };
-                        collect_defaults(
-                            requirement,
-                            target_id,
-                            default_rows,
-                            family_coordinates,
-                            default_index +% 1u64,
-                            supplies_buffer,
-                            written_count +% 1u64
-                        )
+                        collect_defaults(requirement, target_id, default_rows, family_coordinates, default_index + 1u64, supplies_buffer, written_count +% 1u64)
                     },
-                    false -> collect_defaults(requirement, target_id, default_rows, family_coordinates, default_index +% 1u64, supplies_buffer, written_count)
+                    false -> collect_defaults(requirement, target_id, default_rows, family_coordinates, default_index + 1u64, supplies_buffer, written_count)
                 }
             }
         }
@@ -812,7 +814,8 @@ public machine prepare_target_supply(
         written_count: u64,
         had_error: bool
     ) -> CollectSuppliesOutcome
-        terminates?
+        requires binding_index <= native_rows.length
+        terminates by native_rows.length - binding_index
     {
         transition binding_index >= native_rows.length {
             true -> CollectSuppliesOutcome { supply_count: written_count, had_native_error: had_error },
@@ -820,17 +823,17 @@ public machine prepare_target_supply(
                 let binding: NativeBindingRow = native_rows[binding_index];
                 let slot_match: bool = binding.target_id == target_id && |validation|::symbol_equals(binding.slot_symbol, requirement.slot_symbol);
                 transition !slot_match {
-                    true -> collect_native(requirement, target_id, native_rows, binding_index +% 1u64, supplies_buffer, written_count, had_error),
+                    true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error),
                     false -> {
                         let req_match: bool = binding.matches_any_slot_requirement || |validation|::symbol_equals(
                             binding.requirement_symbol,
                             requirement.requirement_symbol
                         );
                         transition !req_match {
-                            true -> collect_native(requirement, target_id, native_rows, binding_index +% 1u64, supplies_buffer, written_count, had_error),
+                            true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error),
                             false -> {
                                 transition !binding.materialization_ok {
-                                    true -> collect_native(requirement, target_id, native_rows, binding_index +% 1u64, supplies_buffer, written_count, true),
+                                    true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, true),
                                     false -> {
                                         let next_written: u64 = match written_count < supplies_buffer.length {
                                             true -> {
@@ -843,7 +846,7 @@ public machine prepare_target_supply(
                                             },
                                             false -> written_count
                                         };
-                                        collect_native(requirement, target_id, native_rows, binding_index +% 1u64, supplies_buffer, next_written, had_error)
+                                        collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, next_written, had_error)
                                     }
                                 }
                             }
@@ -883,9 +886,7 @@ public machine prepare_target_supply(
         requirement_count: u64,
         numeric_count: u64,
         refusal_mask: u32
-    ) -> BoundaryDecisionState
-        terminates?
-    {
+    ) -> BoundaryDecisionState {
         let boundary_slot: u64 = boundary_id as u64;
         let already_visited: bool = match boundary_slot < scratch_visited_boundaries.length {
             true -> scratch_visited_boundaries[boundary_slot],
@@ -991,9 +992,7 @@ public machine prepare_target_supply(
         requirement_count: u64,
         numeric_count: u64,
         refusal_mask: u32
-    ) -> BoundaryDecisionState
-        terminates?
-    {
+    ) -> BoundaryDecisionState {
         let should_check_numeric: bool = purpose == PURPOSE_PRODUCT && declaration.has_numeric_intrinsic && requested_target_id != |validation|::ANY_TARGET;
         transition !should_check_numeric {
             true ->
@@ -1109,9 +1108,7 @@ public machine prepare_target_supply(
         requirement_count: u64,
         numeric_count: u64,
         refusal_mask: u32
-    ) -> BoundaryDecisionState
-        terminates?
-    {
+    ) -> BoundaryDecisionState {
         let boundary_slot: u64 = boundary_id as u64;
         let requirement_index: u32 = match boundary_slot < declared_index_by_boundary.length {
             true -> declared_index_by_boundary[boundary_slot],
@@ -1230,9 +1227,7 @@ public machine prepare_target_supply(
         default_selections: @[TargetDefaultSelectionRow],
         judged_providers: @[JudgedProviderRow],
         provider_candidates: @[ProviderCandidateRow]
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         match chosen.status != CHOOSE_UNIQUE || chosen_candidate.selection_kind != SUPPLY_KIND_CHECKED {
             true -> |validation|::NO_INDEX,
             false -> {
@@ -1282,13 +1277,14 @@ public machine prepare_target_supply(
         machine_queue: @mutable [u32],
         queue_tail: u64
     ) -> u64
-        terminates?
+        requires edge_index <= callee_ids.length
+        terminates by callee_ids.length - edge_index
     {
         transition edge_index >= edge_end || edge_index >= callee_ids.length {
             true -> queue_tail,
             false -> {
                 let next_tail: u64 = enqueue_machine_if_unvisited(callee_ids[edge_index], visited_machines, machine_queue, queue_tail);
-                expand_machine_callees(callee_ids, edge_index +% 1u64, edge_end, visited_machines, machine_queue, next_tail)
+                expand_machine_callees(callee_ids, edge_index + 1u64, edge_end, visited_machines, machine_queue, next_tail)
             }
         }
     }
@@ -1325,7 +1321,8 @@ public machine prepare_target_supply(
         numeric_count: u64,
         refusal_mask: u32
     ) -> BoundaryDecisionState
-        terminates?
+        requires edge_index <= boundary_ids.length
+        terminates by boundary_ids.length - edge_index
     {
         transition edge_index >= edge_end || edge_index >= boundary_ids.length {
             true ->
@@ -1369,7 +1366,7 @@ public machine prepare_target_supply(
                 );
                 expand_machine_boundaries(
                     boundary_ids,
-                    edge_index +% 1u64,
+                    edge_index + 1u64,
                     edge_end,
                     purpose,
                     requested_target_id,
@@ -1443,7 +1440,7 @@ public machine prepare_target_supply(
         explicit_processed: bool,
         remaining_steps: u32
     ) -> PrepareSupplySummary
-        terminates?
+        terminates by remaining_steps
     {
         transition remaining_steps == 0u32 {
             true ->
@@ -1466,9 +1463,13 @@ public machine prepare_target_supply(
                             true -> machine_callee_offsets[machine_slot +% 1u64] as u64,
                             false -> callee_start
                         };
+                        let bounded_callee_start: u64 = match callee_start <= machine_callee_ids.length {
+                            true -> callee_start,
+                            false -> machine_callee_ids.length
+                        };
                         let tail_after_callees: u64 = expand_machine_callees(
                             machine_callee_ids,
-                            callee_start,
+                            bounded_callee_start,
                             callee_end,
                             scratch_visited_machines,
                             scratch_machine_queue,
@@ -1482,9 +1483,13 @@ public machine prepare_target_supply(
                             true -> machine_boundary_offsets[machine_slot +% 1u64] as u64,
                             false -> boundary_start
                         };
+                        let bounded_boundary_start: u64 = match boundary_start <= machine_boundary_ids.length {
+                            true -> boundary_start,
+                            false -> machine_boundary_ids.length
+                        };
                         let after_boundaries: BoundaryDecisionState = expand_machine_boundaries(
                             machine_boundary_ids,
-                            boundary_start,
+                            bounded_boundary_start,
                             boundary_end,
                             purpose,
                             requested_target_id,
@@ -1553,7 +1558,7 @@ public machine prepare_target_supply(
                             after_boundaries.refusal_mask,
                             rounds_completed +% 1u32,
                             explicit_processed,
-                            remaining_steps -% 1u32
+                            remaining_steps - 1u32
                         )
                     },
                     false -> {
@@ -1630,7 +1635,7 @@ public machine prepare_target_supply(
                                     after_explicit.refusal_mask,
                                     rounds_completed +% 1u32,
                                     true,
-                                    remaining_steps -% 1u32
+                                    remaining_steps - 1u32
                                 )
                             },
                             false ->
@@ -1671,9 +1676,7 @@ public machine collect_reached_native_bindings(
     boundary_callable_identity_ids: @[u32],
     scratch_seen_symbols: @mutable [|validation|::SymbolIdentity],
     out_rows: @mutable [ReachedNativeBindingRow]
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk_supplies(
         requested_target_id,
         native_bindings,
@@ -1696,7 +1699,8 @@ public machine collect_reached_native_bindings(
         out_buffer: @mutable [ReachedNativeBindingRow],
         written_count: u64
     ) -> u64
-        terminates?
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
     {
         transition binding_index >= bindings.length || written_count >= out_buffer.length {
             true -> written_count,
@@ -1710,7 +1714,7 @@ public machine collect_reached_native_bindings(
                             reached_ids,
                             source_symbols,
                             callable_identities,
-                            binding_index +% 1u64,
+                            binding_index + 1u64,
                             seen_symbols,
                             out_buffer,
                             written_count
@@ -1734,7 +1738,7 @@ public machine collect_reached_native_bindings(
                             reached_ids,
                             source_symbols,
                             callable_identities,
-                            binding_index +% 1u64,
+                            binding_index + 1u64,
                             seen_symbols,
                             out_buffer,
                             next_written
@@ -1750,14 +1754,15 @@ public machine collect_reached_native_bindings(
         needle: |validation|::SymbolIdentity,
         cursor_index: u64
     ) -> bool
-        terminates?
+        requires cursor_index <= seen_symbols.length
+        terminates by seen_symbols.length - cursor_index
     {
         transition cursor_index >= seen_count || cursor_index >= seen_symbols.length {
             true -> false,
             false -> {
                 transition |validation|::symbol_equals(seen_symbols[cursor_index], needle) {
                     true -> true,
-                    false -> symbol_in_seen(seen_symbols, seen_count, needle, cursor_index +% 1u64)
+                    false -> symbol_in_seen(seen_symbols, seen_count, needle, cursor_index + 1u64)
                 }
             }
         }
@@ -1774,7 +1779,8 @@ public machine collect_reached_native_bindings(
         out_buffer: @mutable [ReachedNativeBindingRow],
         written_count: u64
     ) -> u64
-        terminates?
+        requires reached_index <= reached_ids.length
+        terminates by reached_ids.length - reached_index
     {
         transition reached_index >= reached_ids.length || written_count >= out_buffer.length {
             true -> written_count,
@@ -1789,7 +1795,7 @@ public machine collect_reached_native_bindings(
                             reached_ids,
                             source_symbols,
                             callable_identities,
-                            reached_index +% 1u64,
+                            reached_index + 1u64,
                             seen_symbols,
                             seen_count,
                             out_buffer,
@@ -1807,7 +1813,7 @@ public machine collect_reached_native_bindings(
                                     reached_ids,
                                     source_symbols,
                                     callable_identities,
-                                    reached_index +% 1u64,
+                                    reached_index + 1u64,
                                     seen_symbols,
                                     seen_count,
                                     out_buffer,
@@ -1827,7 +1833,7 @@ public machine collect_reached_native_bindings(
                                             reached_ids,
                                             source_symbols,
                                             callable_identities,
-                                            reached_index +% 1u64,
+                                            reached_index + 1u64,
                                             seen_symbols,
                                             seen_count,
                                             out_buffer,
@@ -1849,7 +1855,7 @@ public machine collect_reached_native_bindings(
                                                     reached_ids,
                                                     source_symbols,
                                                     callable_identities,
-                                                    reached_index +% 1u64,
+                                                    reached_index + 1u64,
                                                     seen_symbols,
                                                     seen_count,
                                                     out_buffer,
@@ -1883,7 +1889,7 @@ public machine collect_reached_native_bindings(
                                                     reached_ids,
                                                     source_symbols,
                                                     callable_identities,
-                                                    reached_index +% 1u64,
+                                                    reached_index + 1u64,
                                                     seen_symbols,
                                                     next_seen_count,
                                                     out_buffer,
@@ -1911,16 +1917,17 @@ public machine collect_package_review_bindings(
     declared_requirements: @[|validation|::ReachedBoundaryRequirement],
     scratch_sorted_indices: @mutable [u32],
     out_entries: @mutable [PackageReviewBindingEntry]
-) -> PackageReviewBindingsResult
-    terminates?
-{
+) -> PackageReviewBindingsResult {
     let target_supply_exists: bool = any_target_supply(native_bindings, requested_target_id, 0u64);
     transition !target_supply_exists {
         true -> PackageReviewBindingsResult { status: REVIEW_BINDINGS_OK, entry_count: 0u64 },
         false -> {
             let indexed_count: u64 = fill_declaration_indices(declared_requirements.length, 0u64, scratch_sorted_indices);
             sort_declaration_indices(declared_requirements, scratch_sorted_indices, indexed_count);
-            let has_duplicate: bool = any_duplicate_slot_requirement(declared_requirements, scratch_sorted_indices, indexed_count, 1u64);
+            let has_duplicate: bool = match scratch_sorted_indices.length <= 1u64 {
+                true -> false,
+                false -> any_duplicate_slot_requirement(declared_requirements, scratch_sorted_indices, indexed_count, 1u64)
+            };
             transition has_duplicate {
                 true -> PackageReviewBindingsResult {
                         status: REVIEW_BINDINGS_ERR_DUPLICATE_DECLARATION,
@@ -1945,14 +1952,15 @@ public machine collect_package_review_bindings(
         target_id: u32,
         binding_index: u64
     ) -> bool
-        terminates?
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
     {
         transition binding_index >= bindings.length {
             true -> false,
             false -> {
                 transition bindings[binding_index].target_id == target_id {
                     true -> true,
-                    false -> any_target_supply(bindings, target_id, binding_index +% 1u64)
+                    false -> any_target_supply(bindings, target_id, binding_index + 1u64)
                 }
             }
         }
@@ -1962,13 +1970,14 @@ public machine collect_package_review_bindings(
         position: u64,
         indices: @mutable [u32]
     ) -> u64
-        terminates?
+        requires position <= indices.length
+        terminates by indices.length - position
     {
         transition position >= total_count || position >= indices.length {
             true -> position,
             false -> {
                 indices[position] = saturate_u64_to_u32(position);
-                fill_declaration_indices(total_count, position +% 1u64, indices)
+                fill_declaration_indices(total_count, position + 1u64, indices)
             }
         }
     }
@@ -1986,17 +1995,20 @@ public machine collect_package_review_bindings(
         requirements: @[|validation|::ReachedBoundaryRequirement],
         indices: @mutable [u32],
         count: u64
-    )
-        terminates?
-    {
-        insertion_step(requirements, indices, count, 1u64)
+    ) {
+        transition indices.length <= 1u64 {
+            true -> {
+            },
+            false -> insertion_step(requirements, indices, count, 1u64)
+        }
         machine insertion_step(
             reqs: @[|validation|::ReachedBoundaryRequirement],
             buffer: @mutable [u32],
             total: u64,
             position: u64
         )
-            terminates?
+            requires position <= buffer.length
+            terminates by buffer.length - position
         {
             transition position >= total || position >= buffer.length {
                 true -> {
@@ -2004,7 +2016,7 @@ public machine collect_package_review_bindings(
                 false -> {
                     let candidate: u32 = buffer[position];
                     shift_index(reqs, buffer, candidate, position);
-                    insertion_step(reqs, buffer, total, position +% 1u64)
+                    insertion_step(reqs, buffer, total, position + 1u64)
                 }
             }
         }
@@ -2014,7 +2026,7 @@ public machine collect_package_review_bindings(
             candidate: u32,
             slot_index: u64
         )
-            terminates?
+            terminates by slot_index
         {
             transition slot_index == 0u64 || slot_index >= buffer.length {
                 true -> {
@@ -2027,7 +2039,7 @@ public machine collect_package_review_bindings(
                     }
                 },
                 false -> {
-                    let previous_index: u64 = slot_index -% 1u64;
+                    let previous_index: u64 = slot_index - 1u64;
                     let previous_value: u32 = buffer[previous_index];
                     let prev_slot: u64 = previous_value as u64;
                     let cand_slot: u64 = candidate as u64;
@@ -2057,7 +2069,8 @@ public machine collect_package_review_bindings(
         count: u64,
         position: u64
     ) -> bool
-        terminates?
+        requires position <= sorted_indices.length
+        terminates by sorted_indices.length - position
     {
         transition position == 0u64 || position >= count || position >= sorted_indices.length {
             true -> false,
@@ -2071,7 +2084,7 @@ public machine collect_package_review_bindings(
                 };
                 transition same {
                     true -> true,
-                    false -> any_duplicate_slot_requirement(requirements, sorted_indices, count, position +% 1u64)
+                    false -> any_duplicate_slot_requirement(requirements, sorted_indices, count, position + 1u64)
                 }
             }
         }
@@ -2082,11 +2095,12 @@ public machine collect_package_review_bindings(
         count: u64,
         target_slot: |validation|::SymbolIdentity,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let middle: u64 = low +% ((high -% low) / 2u64);
@@ -2098,8 +2112,8 @@ public machine collect_package_review_bindings(
                             false -> low,
                             true -> {
                                 transition |validation|::compare_symbol_identity(requirements[req_slot].slot_symbol, target_slot) == |validation|::ORDER_LESS {
-                                    true -> slot_partition_point(requirements, sorted_indices, count, target_slot, middle +% 1u64, high),
-                                    false -> slot_partition_point(requirements, sorted_indices, count, target_slot, low, middle)
+                                    true -> slot_partition_point(requirements, sorted_indices, count, target_slot, middle +% 1u64, high, remaining_steps - 1u64),
+                                    false -> slot_partition_point(requirements, sorted_indices, count, target_slot, low, middle, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -2119,7 +2133,8 @@ public machine collect_package_review_bindings(
         out_buffer: @mutable [PackageReviewBindingEntry],
         written_count: u64
     ) -> PackageReviewBindingsResult
-        terminates?
+        requires cursor_index <= sorted_indices.length
+        terminates by sorted_indices.length - cursor_index
     {
         transition cursor_index >= count || cursor_index >= sorted_indices.length {
             true -> PackageReviewBindingsResult { status: REVIEW_BINDINGS_OK, entry_count: written_count },
@@ -2145,7 +2160,7 @@ public machine collect_package_review_bindings(
                                             requirements,
                                             sorted_indices,
                                             count,
-                                            cursor_index +% 1u64,
+                                            cursor_index + 1u64,
                                             out_buffer,
                                             written_count
                                         ),
@@ -2163,7 +2178,7 @@ public machine collect_package_review_bindings(
                                                     requirements,
                                                     sorted_indices,
                                                     count,
-                                                    cursor_index +% 1u64,
+                                                    cursor_index + 1u64,
                                                     out_buffer,
                                                     written_count
                                                 ),
@@ -2193,7 +2208,7 @@ public machine collect_package_review_bindings(
                                                             requirements,
                                                             sorted_indices,
                                                             count,
-                                                            cursor_index +% 1u64,
+                                                            cursor_index + 1u64,
                                                             out_buffer,
                                                             next_written
                                                         )
@@ -2220,17 +2235,22 @@ public machine collect_package_review_bindings(
         out_buffer: @mutable [PackageReviewBindingEntry],
         written_count: u64
     ) -> PackageReviewBindingsResult
-        terminates?
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
     {
         transition binding_index >= bindings.length {
             true -> PackageReviewBindingsResult { status: REVIEW_BINDINGS_OK, entry_count: written_count },
             false -> {
                 let binding: NativeBindingRow = bindings[binding_index];
                 transition binding.target_id != target_id {
-                    true -> walk_review_supplies(target_id, bindings, requirements, sorted_indices, count, binding_index +% 1u64, out_buffer, written_count),
+                    true -> walk_review_supplies(target_id, bindings, requirements, sorted_indices, count, binding_index + 1u64, out_buffer, written_count),
                     false -> {
                         let generic_import: bool = !binding.application_present && binding.is_import_locator && binding.has_type_parameters;
-                        let start_index: u64 = slot_partition_point(requirements, sorted_indices, count, binding.slot_symbol, 0u64, count);
+                        let start_index: u64 = slot_partition_point(requirements, sorted_indices, count, binding.slot_symbol, 0u64, count, count);
+                        let bounded_start_index: u64 = match start_index <= sorted_indices.length {
+                            true -> start_index,
+                            false -> sorted_indices.length
+                        };
                         let scan_result: PackageReviewBindingsResult = scan_slot_applications(
                             binding,
                             saturate_u64_to_u32(binding_index),
@@ -2238,7 +2258,7 @@ public machine collect_package_review_bindings(
                             requirements,
                             sorted_indices,
                             count,
-                            start_index,
+                            bounded_start_index,
                             out_buffer,
                             written_count
                         );
@@ -2253,7 +2273,7 @@ public machine collect_package_review_bindings(
                                             requirements,
                                             sorted_indices,
                                             count,
-                                            binding_index +% 1u64,
+                                            binding_index + 1u64,
                                             out_buffer,
                                             scan_result.entry_count
                                         ),
@@ -2295,7 +2315,7 @@ public machine collect_package_review_bindings(
                                                                     requirements,
                                                                     sorted_indices,
                                                                     count,
-                                                                    binding_index +% 1u64,
+                                                                    binding_index + 1u64,
                                                                     out_buffer,
                                                                     next_written
                                                                 )

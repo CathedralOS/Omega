@@ -367,9 +367,7 @@ public machine verify_native_action_agreement(
 machine scan_record_owner(
     records: @[RecordOwnerRow],
     structural_type_id: u32
-) -> RecordMatchOutcome
-    terminates?
-{
+) -> RecordMatchOutcome {
     mutable empty_row: RecordOwnerRow;
     let initial: RecordMatchOutcome = RecordMatchOutcome { match_count: 0u32, row: empty_row };
     scan_loop(records, structural_type_id, 0u64, initial)
@@ -380,7 +378,8 @@ machine scan_record_owner(
         record_index: u64,
         accumulated: RecordMatchOutcome
     ) -> RecordMatchOutcome
-        terminates?
+        requires record_index <= rows.length
+        terminates by rows.length - record_index
     {
         transition record_index >= rows.length {
             true -> accumulated,
@@ -399,7 +398,7 @@ machine scan_record_owner(
                         }
                     }
                 };
-                scan_loop(rows, target_type_id, record_index +% 1u64, updated)
+                scan_loop(rows, target_type_id, record_index + 1u64, updated)
             }
         }
     }
@@ -408,9 +407,7 @@ machine scan_record_owner(
 machine all_provider_cases_valid(
     prelude_type_code: u32,
     cases: @[ProviderOptionCaseRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     check_case(prelude_type_code, cases, 0u64)
 
     machine check_case(
@@ -418,7 +415,8 @@ machine all_provider_cases_valid(
         rows: @[ProviderOptionCaseRow],
         case_index: u64
     ) -> bool
-        terminates?
+        requires case_index <= rows.length
+        terminates by rows.length - case_index
     {
         transition case_index >= rows.length {
             true -> true,
@@ -434,7 +432,7 @@ machine all_provider_cases_valid(
                 };
                 transition case_valid == false {
                     true -> false,
-                    false -> check_case(type_code, rows, case_index +% 1u64)
+                    false -> check_case(type_code, rows, case_index + 1u64)
                 }
             }
         }
@@ -447,9 +445,7 @@ public machine verify_provider_option_operand(
     signature: BoundaryOperandSignature,
     records: @[RecordOwnerRow],
     sum_cases: @[ProviderOptionCaseRow]
-) -> ProviderOptionOutcome
-    terminates?
-{
+) -> ProviderOptionOutcome {
     transition signature.structural_parameter_count != 1u32 {
         true ->
             ProviderOptionOutcome {
@@ -554,9 +550,7 @@ machine site_pair_is_less(
 public machine consume_and_verify_designated_operands(
     sorted_operands: @mutable [DesignatedOperandSite],
     selection_calls: @[SelectionCallSite]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let consume_status: u32 = consume_calls(sorted_operands, selection_calls, 0u64);
     transition consume_status != COMPANION_OK {
         true -> consume_status,
@@ -568,11 +562,12 @@ public machine consume_and_verify_designated_operands(
         machine_id: u32,
         operation_id: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> operands.length,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -584,8 +579,8 @@ public machine consume_and_verify_designated_operands(
                             true -> midpoint,
                             false -> {
                                 transition site_pair_is_less(row.machine_id, row.operation_id, machine_id, operation_id) {
-                                    true -> find_operand_slot(operands, machine_id, operation_id, midpoint +% 1u64, high),
-                                    false -> find_operand_slot(operands, machine_id, operation_id, low, midpoint)
+                                    true -> find_operand_slot(operands, machine_id, operation_id, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> find_operand_slot(operands, machine_id, operation_id, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -600,14 +595,15 @@ public machine consume_and_verify_designated_operands(
         calls: @[SelectionCallSite],
         call_index: u64
     ) -> u32
-        terminates?
+        requires call_index <= calls.length
+        terminates by calls.length - call_index
     {
         transition call_index >= calls.length {
             true -> COMPANION_OK,
             false -> {
                 let call: SelectionCallSite = calls[call_index];
                 let operand_count: u64 = operands.length;
-                let slot: u64 = find_operand_slot(operands, call.machine_id, call.operation_id, 0u64, operand_count);
+                let slot: u64 = find_operand_slot(operands, call.machine_id, call.operation_id, 0u64, operand_count, operand_count);
                 transition slot >= operands.length {
                     true -> COMPANION_ERR_DESIGNATED_OPERAND_MISSING,
                     false -> {
@@ -615,7 +611,7 @@ public machine consume_and_verify_designated_operands(
                             true -> COMPANION_ERR_DESIGNATED_OPERAND_MISSING,
                             false -> {
                                 operands[slot].consumed = true;
-                                consume_calls(operands, calls, call_index +% 1u64)
+                                consume_calls(operands, calls, call_index + 1u64)
                             }
                         }
                     }
@@ -628,14 +624,15 @@ public machine consume_and_verify_designated_operands(
         operands: @[DesignatedOperandSite],
         operand_index: u64
     ) -> u32
-        terminates?
+        requires operand_index <= operands.length
+        terminates by operands.length - operand_index
     {
         transition operand_index >= operands.length {
             true -> COMPANION_OK,
             false -> {
                 transition operands[operand_index].consumed == false {
                     true -> COMPANION_ERR_DESIGNATED_OPERAND_UNCONSUMED,
-                    false -> verify_none_leftover(operands, operand_index +% 1u64)
+                    false -> verify_none_leftover(operands, operand_index + 1u64)
                 }
             }
         }
