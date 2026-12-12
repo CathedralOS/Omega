@@ -242,29 +242,9 @@ pub(super) fn encode_normalized_foreign_call(
             Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
         };
     }
-    let destinations = callback_destinations(record)?;
     match target.architecture {
         Architecture::X86_64 => {
-            let destinations = destinations
-                .iter()
-                .map(|destination| match destination {
-                    CallbackAddressDestination::Register(register) => Ok(
-                        X86_64CallbackMaterializationDestination::Register(*register),
-                    ),
-                    CallbackAddressDestination::RecordField {
-                        root_register,
-                        placements,
-                    } => Ok(X86_64CallbackMaterializationDestination::RecordField {
-                        root_register: *root_register,
-                        placements: placements.clone(),
-                    }),
-                    CallbackAddressDestination::OutgoingStack { byte_offset } => {
-                        Ok(X86_64CallbackMaterializationDestination::OutgoingStack {
-                            byte_offset: *byte_offset,
-                        })
-                    }
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let destinations = x86_64_callback_destinations(record)?;
             let encoded = encode_x86_64_selected_normalized_foreign_call_template(
                 target,
                 physical,
@@ -329,24 +309,7 @@ pub(super) fn encode_normalized_foreign_call(
             )
         }
         Architecture::Aarch64 => {
-            let destinations = destinations
-                .iter()
-                .map(|destination| match destination {
-                    CallbackAddressDestination::Register(register) => Ok(
-                        Aarch64CallbackMaterializationDestination::Register(*register),
-                    ),
-                    CallbackAddressDestination::RecordField {
-                        root_register,
-                        placements,
-                    } => Ok(Aarch64CallbackMaterializationDestination::RecordField {
-                        root_register: *root_register,
-                        placements: placements.clone(),
-                    }),
-                    CallbackAddressDestination::OutgoingStack { .. } => {
-                        Err(Error::ArtifactMismatch)
-                    }
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let destinations = aarch64_callback_destinations(record)?;
             let encoded = encode_aarch64_selected_normalized_foreign_call_template(
                 target,
                 physical,
@@ -412,43 +375,80 @@ pub(super) fn encode_normalized_foreign_call(
     }
 }
 
-fn callback_destinations(
+fn x86_64_callback_destinations(
     record: &SelectedNormalizedForeignCall,
-) -> Result<Vec<CallbackAddressDestination>, Error> {
-    record
-        .call
-        .callbacks
-        .iter()
-        .map(|callback| {
-            match (
-                &callback.destination,
-                callback.application.placement.locations.as_slice(),
-            ) {
-                (NativePlace::Parameter(_), [ValueLocation::Register { register, .. }]) => {
-                    Ok(CallbackAddressDestination::Register(*register))
-                }
-                (
-                    NativePlace::Parameter(_),
-                    [
-                        ValueLocation::Stack {
-                            stack_byte_offset, ..
-                        },
-                    ],
-                ) => Ok(CallbackAddressDestination::OutgoingStack {
-                    byte_offset: *stack_byte_offset,
-                }),
-                (NativePlace::Field { .. }, [ValueLocation::Register { register, .. }]) => {
-                    let placements = callback
-                        .field_placements
-                        .clone()
-                        .ok_or(Error::ArtifactMismatch)?;
-                    Ok(CallbackAddressDestination::RecordField {
-                        root_register: *register,
-                        placements,
-                    })
-                }
-                _ => Err(Error::ArtifactMismatch),
+) -> Result<Vec<X86_64CallbackMaterializationDestination>, Error> {
+    if record.call.callbacks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut destinations = Vec::with_capacity(record.call.callbacks.len());
+    for callback in &record.call.callbacks {
+        match (
+            &callback.destination,
+            callback.application.placement.locations.as_slice(),
+        ) {
+            (NativePlace::Parameter(_), [ValueLocation::Register { register, .. }]) => {
+                destinations.push(X86_64CallbackMaterializationDestination::Register(
+                    *register,
+                ));
             }
-        })
-        .collect()
+            (
+                NativePlace::Parameter(_),
+                [
+                    ValueLocation::Stack {
+                        stack_byte_offset, ..
+                    },
+                ],
+            ) => {
+                destinations.push(X86_64CallbackMaterializationDestination::OutgoingStack {
+                    byte_offset: *stack_byte_offset,
+                });
+            }
+            (NativePlace::Field { .. }, [ValueLocation::Register { register, .. }]) => {
+                let placements = callback
+                    .field_placements
+                    .clone()
+                    .ok_or(Error::ArtifactMismatch)?;
+                destinations.push(X86_64CallbackMaterializationDestination::RecordField {
+                    root_register: *register,
+                    placements,
+                });
+            }
+            _ => return Err(Error::ArtifactMismatch),
+        }
+    }
+    Ok(destinations)
+}
+
+fn aarch64_callback_destinations(
+    record: &SelectedNormalizedForeignCall,
+) -> Result<Vec<Aarch64CallbackMaterializationDestination>, Error> {
+    if record.call.callbacks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut destinations = Vec::with_capacity(record.call.callbacks.len());
+    for callback in &record.call.callbacks {
+        match (
+            &callback.destination,
+            callback.application.placement.locations.as_slice(),
+        ) {
+            (NativePlace::Parameter(_), [ValueLocation::Register { register, .. }]) => {
+                destinations.push(Aarch64CallbackMaterializationDestination::Register(
+                    *register,
+                ));
+            }
+            (NativePlace::Field { .. }, [ValueLocation::Register { register, .. }]) => {
+                let placements = callback
+                    .field_placements
+                    .clone()
+                    .ok_or(Error::ArtifactMismatch)?;
+                destinations.push(Aarch64CallbackMaterializationDestination::RecordField {
+                    root_register: *register,
+                    placements,
+                });
+            }
+            _ => return Err(Error::ArtifactMismatch),
+        }
+    }
+    Ok(destinations)
 }
