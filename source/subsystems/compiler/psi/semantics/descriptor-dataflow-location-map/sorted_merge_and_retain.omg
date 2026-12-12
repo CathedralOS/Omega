@@ -114,6 +114,85 @@ machine copy_tail(
     }
 }
 
+// Location keys are in tree order. Each replacement names the inclusive
+// last key of its subtree, which can fall in a later chunk of the same page.
+public data SubtreeReplacement [copy] {
+    row: RowEntry;
+    last_key: u64;
+}
+
+public data SubtreeCoverage [copy] {
+    case None;
+    case Through(last_key: u64);
+}
+
+public data SubtreeWrite [copy] {
+    case InvalidRange;
+    case InsufficientSpace;
+    case Written(count: u64, coverage: SubtreeCoverage);
+}
+
+machine covered(
+    coverage: SubtreeCoverage,
+    key: u64
+) -> bool {
+    match coverage {
+        SubtreeCoverage::None -> false,
+        SubtreeCoverage::Through { last_key as last } -> key <= last
+    }
+}
+
+// Pass strictly increasing inputs for the same chunk. Start a page with
+// default coverage and pass only a successful result to the next chunk.
+public machine replace_sorted_subtrees(
+    existing: @[RowEntry],
+    replacements: @[SubtreeReplacement],
+    coverage: SubtreeCoverage,
+    output: @mutable [RowEntry]
+) -> SubtreeWrite {
+    merge(existing, replacements, coverage, output, 0u64, 0u64, 0u64)
+
+    machine merge(
+        existing: @[RowEntry],
+        replacements: @[SubtreeReplacement],
+        coverage: SubtreeCoverage,
+        output: @mutable [RowEntry],
+        prior: u64,
+        update: u64,
+        written: u64
+    ) -> SubtreeWrite
+        requires prior <= existing.length && update <= replacements.length
+        requires written <= output.length
+        terminates by 0u128 + ((existing.length - prior) as u128) + ((replacements.length - update) as u128)
+    {
+        transition {
+            prior == existing.length && update == replacements.length -> SubtreeWrite::Written { count: written, coverage: coverage },
+            prior < existing.length && covered(coverage, existing[prior].key) -> merge(existing, replacements, coverage, output, prior + 1u64, update, written),
+            written == output.length -> SubtreeWrite::InsufficientSpace,
+            prior < existing.length && (update == replacements.length || existing[prior].key < replacements[update].row.key) -> {
+                output[written] = existing[prior];
+                merge(existing, replacements, SubtreeCoverage::None, output, prior + 1u64, update, written + 1u64)
+            },
+            _ -> {
+                let replacement: SubtreeReplacement = replacements[update];
+                transition replacement.row.key <= replacement.last_key {
+                    true -> {
+                        // A nested write restores its own key without shortening
+                        // the range that still hides old sibling rows.
+                        let next: SubtreeCoverage = match covered(coverage, replacement.last_key) {
+                            true -> coverage,
+                            false -> SubtreeCoverage::Through { last_key: replacement.last_key }
+                        };
+                        output[written] = replacement.row;
+                        merge(existing, replacements, next, output, prior, update + 1u64, written + 1u64)
+                    },
+                    false -> SubtreeWrite::InvalidRange
+                }
+            }
+        }
+    }
+}
+
 machine strictly_sorted_loop(
     roots: [u64; 8],
     len: u64,
