@@ -145,13 +145,21 @@ public machine test_metadata_index_and_staging()
     require_true(|md|::validate_metadata_index(1u32, @rows[..], @paths[..]) == |md|::META_OK);
     require_true(|md|::validate_metadata_index(2u32, @rows[..], @paths[..]) == |md|::META_UNSUPPORTED_POLICY);
 
-    // Lookup finds "kit/api.omg" at index 2 and "kit/sub/b.omg" at index 5
+    // Lookup finds head "", interior "kit/api.omg" (index 2), tail "kit/sub/b.omg" (index 5),
+    // and rejects interior gap and above-tail misses.
+    let q_root: [u8; 0] = "";
+    let lk_root: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_root[..]);
+    require_true(lk_root.found && lk_root.index == 0);
     let q_file: [u8; 11] = "kit/api.omg";
     let lk: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_file[..]);
     require_true(lk.found && lk.index == 2);
     let q_sib: [u8; 13] = "kit/sub/b.omg";
     let lk_sib: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_sib[..]);
     require_true(lk_sib.found && lk_sib.index == 5);
+    let q_gap: [u8; 11] = "kit/mid.omg";
+    require_true(!|md|::lookup_metadata_row(@rows[..], @paths[..], @q_gap[..]).found);
+    let q_above: [u8; 3] = "zzz";
+    require_true(!|md|::lookup_metadata_row(@rows[..], @paths[..], @q_above[..]).found);
 
     // Reject missing parent directory
     let no_parent: [|md|::MetadataRowRef; 2] = [rows[0], rows[2]];

@@ -161,6 +161,61 @@ machine search_case_name(
     }
 }
 
+machine search_case_name_tail_first(
+    pool: @[u8],
+    seen: @[CaseNameSpan],
+    target: CaseNameSpan
+) -> CaseSearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+{
+    match seen.length == 0u64 {
+        true -> CaseSearchResult { found: false, index: 0u64 },
+        false -> {
+            let last_index: u64 = seen.length - 1u64;
+            let last: CaseNameSpan = seen[last_index];
+            match last.start <= pool.length && last.len <= pool.length - last.start {
+                true -> {
+                    let last_ord: i8 = compare_bytes_at(pool, last, target, 0u64);
+                    match last_ord < 0i8 {
+                        true -> CaseSearchResult { found: false, index: seen.length },
+                        false ->
+                            match last_ord == 0i8 {
+                                true -> CaseSearchResult { found: true, index: last_index },
+                                false ->
+                                    match last_index == 0u64 {
+                                        true -> CaseSearchResult { found: false, index: 0u64 },
+                                        false -> {
+                                            let first: CaseNameSpan = seen[0u64];
+                                            match first.start <= pool.length && first.len <= pool.length - first.start {
+                                                true -> {
+                                                    let first_ord: i8 = compare_bytes_at(pool, first, target, 0u64);
+                                                    match first_ord > 0i8 {
+                                                        true -> CaseSearchResult { found: false, index: 0u64 },
+                                                        false ->
+                                                            match first_ord == 0i8 {
+                                                                true -> CaseSearchResult { found: true, index: 0u64 },
+                                                                false ->
+                                                                    match last_index == 1u64 {
+                                                                        true -> CaseSearchResult { found: false, index: 1u64 },
+                                                                        false -> search_case_name(pool, seen, target, 1u64, last_index - 1u64)
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                false -> CaseSearchResult { found: false, index: 0u64 }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false -> CaseSearchResult { found: false, index: 0u64 }
+            }
+        }
+    }
+}
+
 machine shift_case_spans_right(
     seen: @mutable [CaseNameSpan],
     insert_at: u64,
@@ -195,13 +250,17 @@ public machine register_case_name(
     match validity != CASE_OK {
         true -> RegisterCaseResult { status: validity, new_len: seen_len },
         false -> {
-            let search: CaseSearchResult = search_case_name(pool, @seen[0u64..seen_len], target, 0u64, seen_len);
+            let search: CaseSearchResult = search_case_name_tail_first(pool, @seen[0u64..seen_len], target);
             match search.found {
                 true -> RegisterCaseResult { status: CASE_ERR_DUPLICATE, new_len: seen_len },
                 false ->
                     match seen_len < seen.length && search.index <= seen_len {
                         true -> {
-                            shift_case_spans_right(seen, search.index, seen_len);
+                            match search.index < seen_len {
+                                true -> shift_case_spans_right(seen, search.index, seen_len),
+                                false -> {
+                                }
+                            };
                             seen[search.index] = target;
                             RegisterCaseResult { status: CASE_OK, new_len: seen_len + 1u64 }
                         },
@@ -256,6 +315,85 @@ machine search_host_binding(
     }
 }
 
+machine search_host_binding_tail_first(
+    entries: @[HostBindingEntry],
+    boundary: u32
+) -> BindingSearchResult {
+    match entries.length == 0u64 {
+        true -> BindingSearchResult { found: false, index: 0u64 },
+        false -> {
+            let last_index: u64 = entries.length - 1u64;
+            let last: u32 = entries[last_index].boundary;
+            match last < boundary {
+                true -> BindingSearchResult { found: false, index: entries.length },
+                false ->
+                    match last == boundary {
+                        true -> BindingSearchResult { found: true, index: last_index },
+                        false ->
+                            match last_index == 0u64 {
+                                true -> BindingSearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let first: u32 = entries[0u64].boundary;
+                                    match boundary < first {
+                                        true -> BindingSearchResult { found: false, index: 0u64 },
+                                        false ->
+                                            match first == boundary {
+                                                true -> BindingSearchResult { found: true, index: 0u64 },
+                                                false ->
+                                                    match last_index == 1u64 {
+                                                        true -> BindingSearchResult { found: false, index: 1u64 },
+                                                        false -> search_host_binding(entries, boundary, 1u64, last_index - 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine search_host_binding_fast(
+    entries: @[HostBindingEntry],
+    boundary: u32
+) -> BindingSearchResult {
+    match entries.length == 0u64 {
+        true -> BindingSearchResult { found: false, index: 0u64 },
+        false -> {
+            let first: u32 = entries[0u64].boundary;
+            match first == boundary {
+                true -> BindingSearchResult { found: true, index: 0u64 },
+                false ->
+                    match boundary < first {
+                        true -> BindingSearchResult { found: false, index: 0u64 },
+                        false -> {
+                            let last_index: u64 = entries.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> BindingSearchResult { found: false, index: 1u64 },
+                                false -> {
+                                    let last: u32 = entries[last_index].boundary;
+                                    match last == boundary {
+                                        true -> BindingSearchResult { found: true, index: last_index },
+                                        false ->
+                                            match last < boundary {
+                                                true -> BindingSearchResult { found: false, index: entries.length },
+                                                false ->
+                                                    match last_index > 1u64 {
+                                                        true -> search_host_binding(entries, boundary, 1u64, last_index - 1u64),
+                                                        false -> BindingSearchResult { found: false, index: 1u64 }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine shift_bindings_right(
     entries: @mutable [HostBindingEntry],
     insert_at: u64,
@@ -284,7 +422,7 @@ public machine record_host_binding(
 ) -> RecordBindingResult
     requires len <= entries.length
 {
-    let search: BindingSearchResult = search_host_binding(@entries[0u64..len], boundary, 0u64, len);
+    let search: BindingSearchResult = search_host_binding_tail_first(@entries[0u64..len], boundary);
     match search.found {
         true ->
             match search.index < len {
@@ -298,7 +436,11 @@ public machine record_host_binding(
         false ->
             match len < entries.length && search.index <= len {
                 true -> {
-                    shift_bindings_right(entries, search.index, len);
+                    match search.index < len {
+                        true -> shift_bindings_right(entries, search.index, len),
+                        false -> {
+                        }
+                    };
                     entries[search.index] = HostBindingEntry { boundary: boundary, kind: kind };
                     RecordBindingResult { status: HOST_BINDING_OK, new_len: len + 1u64 }
                 },
@@ -314,7 +456,7 @@ public machine lookup_host_binding(
 ) -> LookupBindingResult
     requires len <= entries.length
 {
-    let search: BindingSearchResult = search_host_binding(@entries[0u64..len], boundary, 0u64, len);
+    let search: BindingSearchResult = search_host_binding_fast(@entries[0u64..len], boundary);
     match search.found && search.index < len {
         true -> LookupBindingResult { found: true, kind: entries[search.index].kind },
         false -> LookupBindingResult { found: false, kind: 0u8 }

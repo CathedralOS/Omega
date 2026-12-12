@@ -20,13 +20,10 @@ impl TerminalBuildFilesystemHost {
                 let bytes = read_input(runtime, path, remaining)?;
                 remaining -= bytes.len();
                 let entry: Arc<[u8]> = bytes.into();
-                if files.last().is_some_and(|(last, _)| last < path) || files.is_empty() {
-                    files.push((path.clone(), entry));
-                } else {
-                    match files.binary_search_by(|(existing, _)| existing.cmp(path)) {
-                        Ok(index) => files[index].1 = entry,
-                        Err(index) => files.insert(index, (path.clone(), entry)),
-                    }
+                match lookup_sorted_tail_first_by(&files, |(existing, _)| existing.cmp(path)) {
+                    Ok(index) => files[index].1 = entry,
+                    Err(index) if index == files.len() => files.push((path.clone(), entry)),
+                    Err(index) => files.insert(index, (path.clone(), entry)),
                 }
             }
             Ok(files)
@@ -121,4 +118,36 @@ fn read_input(
         return Err("program input close failed".into());
     }
     captured
+}
+
+fn lookup_sorted_tail_first_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match compare(last) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match compare(&slice[0]) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }

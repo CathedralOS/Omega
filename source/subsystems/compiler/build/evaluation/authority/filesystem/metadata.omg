@@ -161,7 +161,52 @@ public machine lookup_metadata_row(
     paths: @[u8],
     relative_path: @[u8]
 ) -> RowLookupResult {
-    bsearch(rows, paths, relative_path, 0, rows.length)
+    match rows.length == 0 {
+        true -> RowLookupResult { found: false, index: 0 },
+        _ -> {
+            let first: MetadataRowRef = rows[0];
+            match first.path_start <= paths.length && first.path_len <= paths.length - first.path_start && first.path_start <= U64_MAX - first.path_len {
+                true -> {
+                    let first_cmp: i8 = cmp_bytes(@paths[first.path_start..first.path_start + first.path_len], relative_path);
+                    match first_cmp == 0i8 {
+                        true -> RowLookupResult { found: true, index: 0 },
+                        _ ->
+                            match first_cmp > 0i8 {
+                                true -> RowLookupResult { found: false, index: 0 },
+                                _ -> {
+                                    let last_index: u64 = rows.length - 1;
+                                    match last_index == 0 {
+                                        true -> RowLookupResult { found: false, index: 1 },
+                                        _ -> {
+                                            let last: MetadataRowRef = rows[last_index];
+                                            match last.path_start <= paths.length && last.path_len <= paths.length - last.path_start && last.path_start <= U64_MAX - last.path_len {
+                                                true -> {
+                                                    let last_cmp: i8 = cmp_bytes(@paths[last.path_start..last.path_start + last.path_len], relative_path);
+                                                    match last_cmp == 0i8 {
+                                                        true -> RowLookupResult { found: true, index: last_index },
+                                                        _ ->
+                                                            match last_cmp < 0i8 {
+                                                                true -> RowLookupResult { found: false, index: rows.length },
+                                                                _ ->
+                                                                    match last_index > 1 {
+                                                                        true -> bsearch(rows, paths, relative_path, 1, last_index),
+                                                                        _ -> RowLookupResult { found: false, index: 1 }
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                _ -> RowLookupResult { found: false, index: 0 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ -> RowLookupResult { found: false, index: 0 }
+            }
+        }
+    }
 
     machine bsearch(
         rs: @[MetadataRowRef],
