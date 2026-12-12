@@ -15,7 +15,6 @@ use source_admission::RetainedDeclaration;
 use source_admission::SourceOrigin;
 use source_admission::SourceResolutionStratum;
 use source_symbol_table::source_inputs::SourceMap;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const fn source_origin_tag(origin: SourceOrigin) -> u8 {
@@ -35,7 +34,7 @@ const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AdmittedSourceKeyHeader {
     source_ptr: usize,
     source_len: usize,
@@ -43,6 +42,32 @@ struct AdmittedSourceKeyHeader {
     origin: u8,
     resolution_stratum: u8,
     package_identity: Option<PackageKeyIdentity>,
+}
+
+impl AdmittedSourceKeyHeader {
+    fn hash_u64(&self) -> u64 {
+        const MIX: u64 = 0x517c_c1b7_2722_0a95;
+        let bundle = self.bundle_package.digest();
+        let bundle_word = u64::from_le_bytes([
+            bundle[0], bundle[1], bundle[2], bundle[3], bundle[4], bundle[5], bundle[6], bundle[7],
+        ]);
+        let package_word = match self.package_identity {
+            Some(identity) => {
+                let bytes = identity.digest();
+                u64::from_le_bytes([
+                    bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                ])
+            }
+            None => 0,
+        };
+        let tags = ((self.origin as u64) << 8) | (self.resolution_stratum as u64);
+        let mut hash = (self.source_ptr as u64).wrapping_mul(MIX);
+        hash = (hash ^ (self.source_len as u64)).wrapping_mul(MIX);
+        hash = (hash ^ bundle_word).wrapping_mul(MIX);
+        hash = (hash ^ package_word).wrapping_mul(MIX);
+        hash = (hash ^ tags).wrapping_mul(MIX);
+        hash ^ (hash >> 32)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -73,7 +98,8 @@ impl<'a> AdmittedSourceKeyRef<'a> {
 }
 
 struct VerifiedSourceEntry {
-    previous_in_bucket: Option<usize>,
+    header: AdmittedSourceKeyHeader,
+    header_hash: u64,
     // Retain a separate lookup path only when admission re-rooted it.
     original_path: Option<PathBuf>,
     original_package_root: Option<PathBuf>,
@@ -82,33 +108,68 @@ struct VerifiedSourceEntry {
     admitted_stratum: SourceResolutionStratum,
 }
 
+impl VerifiedSourceEntry {
+    fn matches_key(&self, header_hash: u64, key: &AdmittedSourceKeyRef<'_>) -> bool {
+        self.header_hash == header_hash
+            && self.header == key.header
+            && self.original_path.as_deref().unwrap_or(&self.admitted_path) == key.path
+            && self
+                .original_package_root
+                .as_deref()
+                .unwrap_or(&self.admitted_package_root)
+                == key.package_root
+    }
+}
+
 #[derive(Default)]
 pub(super) struct VerifiedSourceTable {
-    // Bucket heads and links index append-only storage. This keeps indices stable
-    // without allocating a separate vector for each distinct source header.
-    bucket_heads: BTreeMap<AdmittedSourceKeyHeader, usize>,
+    // Open-addressed power-of-2 index table storing `entry_index + 1` (0 = empty).
+    // Indexing append-only `entries` keeps returned indices stable across growth
+    // without B-tree node allocations or per-header bucket chains.
+    slots: Vec<usize>,
     entries: Vec<VerifiedSourceEntry>,
 }
 
 impl VerifiedSourceTable {
+    fn grow_slots(&mut self) {
+        let new_capacity = if self.slots.is_empty() {
+            8
+        } else {
+            self.slots.len() * 2
+        };
+        let mut new_slots = vec![0usize; new_capacity];
+        let mask = new_capacity - 1;
+        for &encoded in &self.slots {
+            if encoded == 0 {
+                continue;
+            }
+            let entry_index = encoded - 1;
+            let mut slot = (self.entries[entry_index].header_hash as usize) & mask;
+            while new_slots[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            new_slots[slot] = encoded;
+        }
+        self.slots = new_slots;
+    }
+
     fn lookup(&self, key: &AdmittedSourceKeyRef<'_>) -> Option<usize> {
-        let mut entry_index = *self.bucket_heads.get(&key.header)?;
+        if self.slots.is_empty() {
+            return None;
+        }
+        let header_hash = key.header.hash_u64();
+        let mask = self.slots.len() - 1;
+        let mut slot = (header_hash as usize) & mask;
         loop {
-            let entry = &self.entries[entry_index];
-            if entry
-                .original_path
-                .as_deref()
-                .unwrap_or(&entry.admitted_path)
-                == key.path
-                && entry
-                    .original_package_root
-                    .as_deref()
-                    .unwrap_or(&entry.admitted_package_root)
-                    == key.package_root
-            {
+            let encoded = self.slots[slot];
+            if encoded == 0 {
+                return None;
+            }
+            let entry_index = encoded - 1;
+            if self.entries[entry_index].matches_key(header_hash, key) {
                 return Some(entry_index);
             }
-            entry_index = entry.previous_in_bucket?;
+            slot = (slot + 1) & mask;
         }
     }
 
@@ -120,8 +181,23 @@ impl VerifiedSourceTable {
         admitted_stratum: SourceResolutionStratum,
     ) -> usize {
         let entry_index = self.entries.len();
+        if self.slots.is_empty() || (entry_index + 1) * 2 > self.slots.len() {
+            self.grow_slots();
+        }
+        let header_hash = key.header.hash_u64();
+        let mask = self.slots.len() - 1;
+        let mut slot = (header_hash as usize) & mask;
+        loop {
+            let encoded = self.slots[slot];
+            if encoded == 0 || self.entries[encoded - 1].matches_key(header_hash, &key) {
+                self.slots[slot] = entry_index + 1;
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
         self.entries.push(VerifiedSourceEntry {
-            previous_in_bucket: self.bucket_heads.insert(key.header, entry_index),
+            header: key.header,
+            header_hash,
             original_path: (key.path != admitted_path).then(|| key.path.to_path_buf()),
             original_package_root: (key.package_root != admitted_package_root)
                 .then(|| key.package_root.to_path_buf()),
@@ -133,10 +209,14 @@ impl VerifiedSourceTable {
     }
 
     fn into_seed_paths(mut self, mut indices: Vec<usize>) -> Vec<PathBuf> {
-        // Sort and deduplicate by admitted path, including aliases across buckets.
+        // Sort and deduplicate by admitted path, including aliases across slots.
         // Move each surviving path out only after the last custody check.
-        indices.sort_by_key(|&entry_index| self.admitted_path(entry_index));
-        indices.dedup_by_key(|entry_index| self.admitted_path(*entry_index));
+        if indices.len() > 1 {
+            if !indices.is_sorted_by_key(|&entry_index| self.admitted_path(entry_index)) {
+                indices.sort_unstable_by_key(|&entry_index| self.admitted_path(entry_index));
+            }
+            indices.dedup_by_key(|entry_index| self.admitted_path(*entry_index));
+        }
         indices
             .into_iter()
             .map(|entry_index| std::mem::take(&mut self.entries[entry_index].admitted_path))
@@ -1010,5 +1090,53 @@ mod tests {
                     .message
                     .contains("retained provider source differs from immutable supplier custody")
         }));
+    }
+
+    #[test]
+    fn verified_source_table_rehashes_and_preserves_stable_indices() {
+        let package = PackageKeyIdentity::from_digest([42; 32]).unwrap();
+        let root = PathBuf::from("/dep");
+        let shared_text: Arc<str> = Arc::from("machine entry() {}");
+        let mut table = VerifiedSourceTable::default();
+        let mut files = Vec::new();
+        let mut indices = Vec::new();
+
+        // Insert 20 entries sharing the same header (forcing linear probing and
+        // multiple table resizes from 8 -> 16 -> 32 -> 64).
+        for index in 0..20usize {
+            let path = root.join(format!("file_{index:02}.omg"));
+            let file = make_source_file(
+                index,
+                &root,
+                &path,
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                Arc::clone(&shared_text),
+            );
+            let key = AdmittedSourceKeyRef::from_source(package, &file);
+            let inserted = table.insert(
+                key,
+                path.clone(),
+                root.clone(),
+                SourceResolutionStratum::Base,
+            );
+            assert_eq!(inserted, index);
+            indices.push(inserted);
+            files.push(file);
+        }
+
+        assert!(table.slots.len() >= 64);
+        for (index, file) in files.iter().enumerate() {
+            let key = AdmittedSourceKeyRef::from_source(package, file);
+            assert_eq!(table.lookup(&key), Some(index));
+            assert_eq!(table.admitted_path(index), file.path.as_path());
+        }
+
+        // Verify already-sorted indices skip sorting cleanly and preserve order.
+        let paths = table.into_seed_paths(indices);
+        assert_eq!(paths.len(), 20);
+        assert_eq!(paths[0], root.join("file_00.omg"));
+        assert_eq!(paths[19], root.join("file_19.omg"));
     }
 }
