@@ -196,14 +196,18 @@ fn has_opaque_representation(
     if target == first.opaque {
         return true;
     }
-    let last = &representations[representations.len() - 1];
+    let last_index = representations.len() - 1;
+    let last = &representations[last_index];
     if target > last.opaque {
         return false;
     }
     if target == last.opaque {
         return true;
     }
-    representations
+    if last_index <= 1 {
+        return false;
+    }
+    representations[1..last_index]
         .binary_search_by_key(&target, |row| row.opaque)
         .is_ok()
 }

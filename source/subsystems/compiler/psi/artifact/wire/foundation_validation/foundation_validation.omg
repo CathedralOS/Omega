@@ -288,7 +288,11 @@ public machine validate_boundary_application_operations(
                                     false ->
                                         match needle == last {
                                             true -> last_idx,
-                                            false -> bsearch_u64(sorted, needle, 0u64, sorted.length)
+                                            false ->
+                                                match last_idx <= 1u64 {
+                                                    true -> sorted.length,
+                                                    false -> bsearch_u64(sorted, needle, 1u64, last_idx)
+                                                }
                                         }
                                 }
                             }
@@ -458,7 +462,11 @@ public machine validate_callback_registrars(
                                     false ->
                                         match pair_eq(target, last) {
                                             true -> last_idx,
-                                            false -> bsearch_pair(sorted, target, 0u64, sorted.length)
+                                            false ->
+                                                match last_idx <= 1u64 {
+                                                    true -> sorted.length,
+                                                    false -> bsearch_pair(sorted, target, 1u64, last_idx)
+                                                }
                                         }
                                 }
                             }

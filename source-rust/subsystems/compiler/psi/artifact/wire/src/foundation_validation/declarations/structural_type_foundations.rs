@@ -38,12 +38,16 @@ fn contains_sorted_structural_type(sorted: &[StructuralTypeId], target: Structur
     if target == first {
         return true;
     }
-    let last = sorted[sorted.len() - 1];
+    let last_index = sorted.len() - 1;
+    let last = sorted[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
+    }
+    if last_index <= 1 {
+        return false;
     }
     if let Some(slot) = target
         .get()
@@ -53,7 +57,7 @@ fn contains_sorted_structural_type(sorted: &[StructuralTypeId], target: Structur
     {
         return true;
     }
-    sorted.binary_search(&target).is_ok()
+    sorted[1..last_index].binary_search(&target).is_ok()
 }
 
 pub(crate) fn validate_type_shape(

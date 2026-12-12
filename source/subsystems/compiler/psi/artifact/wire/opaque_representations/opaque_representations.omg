@@ -153,7 +153,42 @@ public machine is_inert_carrier(
         && (disposition != DISP_CHECKED_SEMANTIC_COPY || spec.multiplicity == MULT_UNRESTRICTED) && !spec.is_dynamic_fixed_array && !spec.is_forbidden_shape;
     match !basic_ok {
         true -> false,
-        false -> !bsearch_u64(sorted_opaque_ids, spec.type_id, 0u64, sorted_opaque_ids.length)
+        false -> !contains_sorted_u64(sorted_opaque_ids, spec.type_id)
+    }
+
+    machine contains_sorted_u64(
+        sorted: @[u64],
+        needle: u64
+    ) -> bool {
+        match sorted.length == 0u64 {
+            true -> false,
+            false -> {
+                let first: u64 = sorted[0u64];
+                match needle < first {
+                    true -> false,
+                    false ->
+                        match needle == first {
+                            true -> true,
+                            false -> {
+                                let last_idx: u64 = sorted.length - 1u64;
+                                let last: u64 = sorted[last_idx];
+                                match needle > last {
+                                    true -> false,
+                                    false ->
+                                        match needle == last {
+                                            true -> true,
+                                            false ->
+                                                match last_idx <= 1u64 {
+                                                    true -> false,
+                                                    false -> bsearch_u64(sorted, needle, 1u64, last_idx)
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
     }
 
     machine bsearch_u64(

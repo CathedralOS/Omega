@@ -403,10 +403,13 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
             continue;
         };
         let index = if let Some(&(first_id, _)) = operations.first() {
-            if producer < first_id || producer > operations[operations.len() - 1].0 {
+            let last_index = operations.len() - 1;
+            if producer < first_id || producer > operations[last_index].0 {
                 operations.len()
             } else if producer == first_id {
                 0
+            } else if last_index == 1 {
+                1
             } else if let Some(slot) = producer
                 .get()
                 .checked_sub(1)
@@ -416,7 +419,7 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
             {
                 slot
             } else {
-                operations.partition_point(|(id, _)| *id < producer)
+                1 + operations[1..].partition_point(|(id, _)| *id < producer)
             }
         } else {
             0

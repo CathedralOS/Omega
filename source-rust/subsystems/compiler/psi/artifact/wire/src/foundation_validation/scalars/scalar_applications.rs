@@ -284,14 +284,18 @@ fn contains_sorted_pending<T: Copy + Ord>(values: &[T], target: T) -> bool {
     if target == first {
         return true;
     }
-    let last = values[values.len() - 1];
+    let last_index = values.len() - 1;
+    let last = values[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
-    values.binary_search(&target).is_ok()
+    if last_index <= 1 {
+        return false;
+    }
+    values[1..last_index].binary_search(&target).is_ok()
 }
 
 fn validate_operator_association(
@@ -315,7 +319,8 @@ fn validate_operator_association(
         .windows(2)
         .all(|pair| pair[0].terminal_operation() < pair[1].terminal_operation());
     let first_op = first_demand.terminal_operation();
-    let last_demand = &demands[demands.len() - 1];
+    let last_index = demands.len() - 1;
+    let last_demand = &demands[last_index];
     let last_op = last_demand.terminal_operation();
     for operation in module.operations() {
         if !matches!(operation.kind, terminal_psi::OperationKind::BoundaryCall { boundary: called, .. } if called == boundary.id)
@@ -330,11 +335,13 @@ fn validate_operator_association(
                 Some(first_demand)
             } else if op_id == last_op {
                 Some(last_demand)
+            } else if last_index <= 1 {
+                None
             } else {
-                demands
+                demands[1..last_index]
                     .binary_search_by_key(&op_id, |demand| demand.terminal_operation())
                     .ok()
-                    .map(|index| &demands[index])
+                    .map(|offset| &demands[1 + offset])
             }
         } else {
             demands

@@ -252,13 +252,54 @@ fn published_postcondition_is_false(
             {
                 None
             } else {
-                known_actuals
-                    .binary_search_by_key(&value, |(formal, _)| *formal)
-                    .ok()
-                    .and_then(|index| known_actuals[index].1)
+                lookup_sorted_by_key(&known_actuals, value, |(formal, _)| *formal)
+                    .and_then(|&(_, actual)| actual)
             }
         })
     }))
+}
+
+fn lookup_sorted_by_key<T, K: Copy + Ord>(
+    items: &[T],
+    target: K,
+    key: impl Fn(&T) -> K,
+) -> Option<&T> {
+    let (first, rest) = items.split_first()?;
+    match key(first).cmp(&target) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(first),
+        std::cmp::Ordering::Less => {}
+    }
+    let (last, middle) = rest.split_last()?;
+    match key(last).cmp(&target) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(last),
+        std::cmp::Ordering::Greater => {}
+    }
+    middle
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|offset| &middle[offset])
+}
+
+fn contains_sorted_ref<T: Ord>(items: &[T], target: &T) -> bool {
+    let Some((first, rest)) = items.split_first() else {
+        return false;
+    };
+    match target.cmp(first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let Some((last, middle)) = rest.split_last() else {
+        return false;
+    };
+    match target.cmp(last) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    middle.binary_search(target).is_ok()
 }
 
 pub(crate) fn validate_call_unit(
@@ -369,7 +410,7 @@ pub(crate) fn validate_call_machine(
         || bindings.len() != expected.len()
         || bindings
             .iter()
-            .any(|binding| expected.binary_search(&binding.path).is_err())
+            .any(|binding| !contains_sorted_ref(expected, &binding.path))
     {
         return malformed("machine call result changes the retained owned paths");
     }
