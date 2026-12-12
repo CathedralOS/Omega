@@ -56,6 +56,46 @@ Locator audit inspects a package source rather than editable program text. `--ki
 
 Each operation has exactly one public spelling, with no compatibility aliases.
 
+## Build arguments
+
+```text
+omega build [options] <root.omg> [--build-args <argument>...]
+omega build [options] <root.omg> [-- <argument>...]
+omega run [options] <root.omg> [--build-args <argument>...] [-- <guest-argument>...]
+```
+
+After the source path, `--build-args` ends compiler option processing. On
+`omega build` the remaining tokens belong to Build. A single `--` can start
+the same section. On `omega run` the first `--` starts the interpreted
+program's arguments, even when the Build section is absent. Saved Psi has
+no Build activation and rejects a Build section.
+
+```text
+omega run build.omg --build-args --renderer vulkan -- --fullscreen
+```
+
+Here the root Build receives two arguments, `--renderer` and `vulkan`.
+Only the program receives `--fullscreen`. Each Build argument is one
+NUL-free UTF-8 byte slice. Preserve order, duplicates, spaces, empty strings
+and option-looking tokens verbatim. There is no program name in this list.
+An absent or empty section supplies an empty list.
+
+The root Build receives `builder.arguments` as an immutable slice of
+immutable byte slices backed for the activation. These inputs participate
+in Build evaluation identity, including argument boundaries. They grant no
+authority. Dependency Builds and successor entries start with an empty list.
+The caller may pass slices to ordinary helpers. The list itself is absent
+from the published plan.
+
+The shared [argument library](../../../source/library/core/process/arguments.omg)
+accepts the same slice shape from any caller. Named queries take the name
+without dashes and recognize exact, case-sensitive `--name value` and
+`--name=value` options. A bare boolean flag means true. Explicit boolean
+values are `true` or `false`. Unsigned numbers use nonempty decimal digits.
+Queries distinguish absence, duplicate names and invalid values, and report
+numeric overflow separately. No automatic coercion, fallback or trap
+occurs. Authored code chooses its own defaults and handles failures.
+
 ## Local Build inputs
 
 A project selects additional packages in Build source; see [packages available to the initial Build](../packages/staged_inputs.md#packages-available-to-the-initial-build).
