@@ -71,12 +71,19 @@ impl ProductQueryInputs {
         for lookup in &self.declarations {
             paths.extend(lookup.sources(self, storage)?);
         }
-        paths.sort();
-        paths.dedup();
+        if paths.len() > 1 && !paths.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !paths.is_sorted() {
+                paths.sort();
+            }
+            paths.dedup();
+        }
         Ok(paths)
     }
 
-    pub fn with_successor_entry(mut self, entry: crate::build_declarations::BuildEntryPath) -> Self {
+    pub fn with_successor_entry(
+        mut self,
+        entry: crate::build_declarations::BuildEntryPath,
+    ) -> Self {
         self.successor = Some(entry);
         self
     }

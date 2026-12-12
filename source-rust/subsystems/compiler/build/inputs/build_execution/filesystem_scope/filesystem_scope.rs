@@ -625,9 +625,15 @@ impl BuildMachineFilesystemScope {
         } else {
             Vec::new()
         };
+        let mut completed_rest = sorted_completed.as_slice();
         for name in &self.required_outputs {
             let found = if completed.len() > 8 {
-                sorted_completed.binary_search(&name.as_slice()).is_ok()
+                if let Ok(offset) = completed_rest.binary_search(&name.as_slice()) {
+                    completed_rest = &completed_rest[offset + 1..];
+                    true
+                } else {
+                    false
+                }
             } else {
                 completed.iter().any(|file| file.relative_path() == name)
             };
