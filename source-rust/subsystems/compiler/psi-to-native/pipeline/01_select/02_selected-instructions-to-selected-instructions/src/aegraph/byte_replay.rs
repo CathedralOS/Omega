@@ -452,13 +452,12 @@ fn compare_retained(
         for same in group.chunk_by(|left, right| left == right) {
             let visit = &same[0];
             let actual = visit.after.map(u64::from).ok_or("unknown_bytes");
-            // Either observed sequence can attain the relaxed bound. When
-            // both miss it, search all cheaper covers including scratch costs.
+            // Only the original is available by construction. A reported
+            // rewrite price cannot witness its own order or scratch costs.
             let mut certified_minimum = minimum;
             let mut result = actual;
             let mut placed = None;
-            if let (Ok(limit), Ok(bytes), Ok(answer)) = (minimum, actual, &best)
-                && bytes > limit
+            if let (Ok(limit), Ok(_), Ok(answer)) = (minimum, actual, &best)
                 && let Some(before) = visit.before.map(u64::from)
                 && before > limit
             {
@@ -727,6 +726,23 @@ fn generated_scalar_matrix() {
     if enforce {
         assert_eq!(count, byte_matrix::CASES);
     }
+}
+
+#[test]
+fn attainable_relaxed_cost_needs_no_scratch_copy() {
+    let mut corpus = Corpus::default();
+    corpus.add("rewrite 12 6 0,0/,0,1 0,1 input~0@0|input~0@0");
+    corpus.replay("x86_64", 3, false);
+}
+
+#[test]
+#[should_panic(expected = "invalid extraction comparison")]
+fn unattainable_relaxed_cost_cannot_certify_a_rewrite() {
+    // Each destination may overwrite the other input. Either order needs
+    // a third copy, even though both output copies alone cost six bytes.
+    let mut corpus = Corpus::default();
+    corpus.add("rewrite 12 6 0,0/,0,0 0,1 input~0@0|input~0@0");
+    corpus.replay("x86_64", 3, false);
 }
 
 #[test]
