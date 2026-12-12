@@ -184,16 +184,114 @@ public data EmptyInterfaceInput [copy] {
     has_return_type: bool;
     has_writable_param_slots: bool;
     may_write_indirect_contents: bool;
-    has_unresolved_contents_writes: bool;
-    graph_valid: bool;
-    has_unknown_arg_contents: bool;
-    any_callee_invalidates_contents: bool;
 }
 
-/// Mirrors `Replay::empty_interface_summary` eligibility checks.
+// Only the root needs an empty interface. Every reached body must preserve
+// contents. Summarized calls contribute their invalidation flag directly.
+public data InterfaceBody [copy] {
+    has_unresolved_contents_writes: bool;
+    graph_valid: bool;
+    has_unknown_argument_contents: bool;
+    invalidates_contents: bool;
+    callee_start: u64;
+    callee_end: u64;
+}
+
+machine clear_callee_links(
+    links: @mutable [u64],
+    index: u64
+) -> u64
+    requires index <= links.length
+    terminates by links.length - index
+{
+    transition index < links.length {
+        false -> index,
+        true -> {
+            links[index] = 0u64;
+            clear_callee_links(links, index + 1u64)
+        }
+    }
+}
+
+// Body handles are one-based. The root (1) ends the pending chain. A link
+// stays nonzero after removal so repeated edges cannot reschedule the body.
+machine schedule_callees(
+    callees: @[u64],
+    links: @mutable [u64],
+    index: u64,
+    head: u64
+) -> u64
+    requires index <= callees.length
+    terminates by callees.length - index
+{
+    transition index < callees.length {
+        false -> head,
+        true -> {
+            let callee: u64 = callees[index];
+            transition callee > 0u64 && callee - 1u64 < links.length {
+                false -> 0u64,
+                true -> {
+                    let slot: u64 = callee - 1u64;
+                    transition links[slot] == 0u64 {
+                        false -> schedule_callees(callees, links, index + 1u64, head),
+                        true -> {
+                            links[slot] = head;
+                            schedule_callees(callees, links, index + 1u64, callee)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_interface_bodies(
+    bodies: @[InterfaceBody],
+    callees: @[u64],
+    links: @mutable [u64],
+    current: u64,
+    remaining: u64
+) -> bool
+    requires bodies.length == links.length
+    terminates by remaining
+{
+    transition remaining > 0u64 && current > 0u64 && current <= bodies.length {
+        false -> false,
+        true -> {
+            let slot: u64 = current - 1u64;
+            let body: InterfaceBody = bodies[slot];
+            let start: u64 = body.callee_start;
+            let end: u64 = body.callee_end;
+            transition body.graph_valid && !body.has_unresolved_contents_writes && !body.has_unknown_argument_contents && !body.invalidates_contents
+                    && start <= end && end <= callees.length {
+                false -> false,
+                true -> {
+                    let head: u64 = links[slot];
+                    let next: u64 = schedule_callees(@callees[..end], links, start, head);
+                    transition next == 1u64 {
+                        true -> true,
+                        false -> check_interface_bodies(bodies, callees, links, next, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors Replay::empty_interface_summary. The first body is the root.
+/// Scratch needs one link per body and can be reused after an early refusal.
 public machine empty_interface_eligible(
-    input: EmptyInterfaceInput
+    input: EmptyInterfaceInput,
+    bodies: @[InterfaceBody],
+    callees: @[u64],
+    links: @mutable [u64]
 ) -> bool {
-    !input.has_return_type && !input.has_writable_param_slots && !input.may_write_indirect_contents && !input.has_unresolved_contents_writes && input.graph_valid
-        && !input.has_unknown_arg_contents && !input.any_callee_invalidates_contents
+    transition !input.has_return_type && !input.has_writable_param_slots && !input.may_write_indirect_contents && bodies.length > 0u64 && bodies.length <= links.length {
+        false -> false,
+        true -> {
+            _ = clear_callee_links(@mutable links[..bodies.length], 1u64);
+            links[0u64] = 1u64;
+            check_interface_bodies(bodies, callees, @mutable links[..bodies.length], 1u64, bodies.length)
+        }
+    }
 }

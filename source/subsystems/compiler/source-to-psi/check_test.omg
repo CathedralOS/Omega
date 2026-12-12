@@ -5680,3 +5680,195 @@ machine check_live_call_alias_holds_backing_loan(
     require_true(|ownership|::expire_nll_loans(program, ir, 2, state));
     require_true(state.loan_active[1] == |cst|::LOAN_DEAD);
 }
+
+public trait SignedNonzeroTests {
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine signed_call_after_nonzero_guard(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 157] = "machine main(right: i32) { transition right == 0 { true -> done(), _ -> reduce(right) } machine done() {} } machine reduce(right: i32) requires right != 0 {}";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine wrapped_call_after_nonzero_guard(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 399] = "use {omega}/language/core/numeric/numeric_policy.omg; machine main(right: i32 in |numeric_policy|::Wrapping) { transition right == 0 { true -> done(), _ -> reduce(right) } machine done() {} } machine reduce(right: i32 in |numeric_policy|::Wrapping) requires right as - |numeric_policy|::Wrapping != 0 { let residue: i32 in |numeric_policy|::Wrapping = (17 as + |numeric_policy|::Wrapping) % right; }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine signed_nonzero_remainder(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 66] = "machine main(right: i32) -> i32 requires right != 0 { 17 % right }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine signed_nonzero_division(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 66] = "machine main(right: i32) -> i32 requires 0 != right { 17 / right }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine signed_nonzero_changed_slot(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 111] = "machine main(value: i32) -> i32 requires value != 0 { mutable divisor: i32 = value; divisor = 0; 17 % divisor }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
+}
+
+machine signed_nonzero_other_subject(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 82] = "machine main(value: i32, divisor: i32) -> i32 requires value != 0 { 17 / divisor }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
+}
+
+machine signed_nonzero_negative_one_overflow(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 87] = "machine main(value: i32, divisor: i32) -> i32 requires divisor != 0 { value / divisor }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
+machine signed_nonzero_does_not_infer_sign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 85] = "machine main(divisor: i32) -> i32 requires divisor != 0 { 17 / divisor + 2147483647 }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
+machine signed_zero_branch_refuses_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 157] = "machine main(value: i32) { transition value == 0 { true -> reduce(value), _ -> done() } machine done() {} } machine reduce(right: i32) requires right != 0 {}";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine signed_nonzero_remainder_can_be_zero(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 80] = "machine main(divisor: i32) -> i32 requires divisor != 0 { 100 / (17 % divisor) }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
+}
+
+machine signed_nonzero_copied_subject(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 102] = "machine main(divisor: i32) -> i32 requires divisor != 0 { let snapshot: i32 = divisor; 17 / snapshot }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine signed_nonzero_disagreeing_paths(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 86] = "machine main(value: i32, skip: bool) -> i32 requires value != 0 || skip { 17 / value }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
+}

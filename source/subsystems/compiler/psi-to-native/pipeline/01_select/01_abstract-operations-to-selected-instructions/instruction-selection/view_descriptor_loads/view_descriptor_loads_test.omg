@@ -46,6 +46,14 @@ public machine test_fp_budgets_and_pure_expr_canonicalization()
     require_true(add_key.operand0 == 3u32 && add_key.operand1 == 7u32);
     let sub_key: |vdl|::PureExprKey = |vdl|::canonicalize_pure_expr(|vdl|::EXPR_SUB_I64, 7u32, 3u32, 0u32, 0u64);
     require_true(sub_key.operand0 == 7u32 && sub_key.operand1 == 3u32);
+
+    // Pre-scan gates mirroring view_descriptor_loads.rs fast exits.
+    require_true(|vdl|::should_run_descriptor_cleanup(1u64, true));
+    require_true(!|vdl|::should_run_descriptor_cleanup(0u64, true));
+    require_true(!|vdl|::should_run_descriptor_cleanup(2u64, false));
+    require_true(|vdl|::should_run_pure_expression_reuse(4u64, 1u64, 2u64));
+    require_true(!|vdl|::should_run_pure_expression_reuse(4u64, 1u64, 1u64));
+    require_true(!|vdl|::should_run_pure_expression_reuse(0u64, 1u64, 4u64));
 }
 
 public machine test_dominators_loops_call_free_and_invalidation()

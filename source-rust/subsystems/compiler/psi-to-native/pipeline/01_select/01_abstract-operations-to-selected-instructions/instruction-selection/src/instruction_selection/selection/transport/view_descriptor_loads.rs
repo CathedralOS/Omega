@@ -155,9 +155,19 @@ fn cleanup_inner(
         return;
     }
     let view_places = collect_borrowed_view_places(function);
+    let has_descriptor_load_or_copy = !view_places.is_empty()
+        && function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 | 8 }
+                        | SelectedInstructionKind::CopyI64
+                )
+            })
+        });
     let mut any_changed = false;
 
-    if !view_places.is_empty() {
+    if has_descriptor_load_or_copy {
         let mut inst_accesses = InstructionAccessIndex::new(function);
         let mut usage = RegisterUsage::new(function);
         let mut base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
@@ -188,15 +198,20 @@ fn cleanup_inner(
         // 2. Reuse loaded descriptor words across the dominator tree (for
         //    function-wide immutable descriptors) and within each basic block.
         let vreg_count = function.virtual_registers.len();
-        let mut is_hoisted_vreg = vec![false; vreg_count];
-        for &reg in &hoisted_vregs {
-            if let Some(slot) = is_hoisted_vreg.get_mut(reg.0 as usize) {
-                *slot = true;
+        let is_hoisted_vreg = if hoisted_vregs.is_empty() {
+            Vec::new()
+        } else {
+            let mut flags = vec![false; vreg_count];
+            for &reg in &hoisted_vregs {
+                if let Some(slot) = flags.get_mut(reg.0 as usize) {
+                    *slot = true;
+                }
             }
-        }
+            flags
+        };
 
         let foreign_call_ops = collect_sorted_foreign_call_operations(function);
-        let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+        let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
         let mut any_substituted = false;
         let mut visited = vec![false; function.blocks.len()];
         if let Some(entry_idx) = cfg.entry_idx {
@@ -247,14 +262,7 @@ fn cleanup_inner(
         // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
         //    dead pure `CopyI64` (such as unused subslice length copies or copies
         //    freed when a view-descriptor load is deleted).
-        let max_inst_id = function
-            .blocks
-            .iter()
-            .flat_map(|b| b.instructions.iter())
-            .map(|i| i.id.0 as usize + 1)
-            .max()
-            .unwrap_or(0);
-        let mut deleted = vec![false; max_inst_id];
+        let mut deleted: Vec<bool> = Vec::new();
         let mut any_deleted = false;
 
         for block in &function.blocks {
@@ -292,6 +300,16 @@ fn cleanup_inner(
                     _ => false,
                 };
                 if can_delete {
+                    if deleted.is_empty() {
+                        let max_inst_id = function
+                            .blocks
+                            .iter()
+                            .flat_map(|b| b.instructions.iter())
+                            .map(|i| i.id.0 as usize + 1)
+                            .max()
+                            .unwrap_or(0);
+                        deleted.resize(max_inst_id, false);
+                    }
                     deleted[inst.id.0 as usize] = true;
                     any_deleted = true;
                     for op in &inst.operands {
@@ -980,7 +998,9 @@ fn hoist_entry_parameter_descriptor_loads(
     if entry_params.is_empty() {
         return Vec::new();
     }
-    entry_params.sort_unstable_by_key(|&(place, _)| place);
+    if entry_params.len() > 1 && !entry_params.is_sorted_by_key(|&(place, _)| place) {
+        entry_params.sort_unstable_by_key(|&(place, _)| place);
+    }
 
     // Parallel table indexed by `(param_idx * 2 + word_slot)` where `word_slot` is 0 for offset 0 and 1 for offset 8.
     let mut candidates: Vec<Option<HoistCandidate>> = vec![None; entry_params.len() * 2];
@@ -1164,7 +1184,7 @@ fn reuse_in_dom_tree(
     is_hoisted_vreg: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     visited: &mut [bool],
-    substitutions: &mut [Option<VirtualRegisterId>],
+    substitutions: &mut Vec<Option<VirtualRegisterId>>,
     any_substituted: &mut bool,
 ) {
     visited[block_idx] = true;
@@ -1252,7 +1272,7 @@ fn reuse_in_block(
     foreign_call_ops: &[semantic_vocabulary::OperationId],
     is_hoisted_vreg: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
-    substitutions: &mut [Option<VirtualRegisterId>],
+    substitutions: &mut Vec<Option<VirtualRegisterId>>,
     any_substituted: &mut bool,
 ) {
     let block = &function.blocks[block_idx];
@@ -1293,6 +1313,9 @@ fn reuse_in_block(
                     && same_register_class(function, existing, dst)
                     && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 {
+                    if substitutions.is_empty() {
+                        substitutions.resize(function.virtual_registers.len(), None);
+                    }
                     substitutions[dst.0 as usize] = Some(existing);
                     *any_substituted = true;
                 } else if let Some((_, slot)) = available_words.iter_mut().find(|(k, _)| *k == key)
@@ -1513,7 +1536,7 @@ fn compute_base_views(
     if copy_edges.is_empty() && edge_bindings.is_empty() {
         return base_view;
     }
-    if !edge_bindings.is_empty() {
+    if edge_bindings.len() > 1 && !edge_bindings.is_sorted_by_key(|&(param, _)| param) {
         edge_bindings.sort_unstable_by_key(|&(param, _)| param);
     }
 
@@ -1806,8 +1829,12 @@ fn collect_view_aliases(
             }
         }
     }
-    aliases.sort_unstable();
-    aliases.dedup();
+    if aliases.len() > 1 {
+        if !aliases.is_sorted() {
+            aliases.sort_unstable();
+        }
+        aliases.dedup();
+    }
     aliases
 }
 
@@ -2066,16 +2093,36 @@ fn flush_merged_terminator_provenance(
         };
         let term = terminator_instruction_mut(&mut function.blocks[block_idx].terminator);
         let mut data = term.provenance.clone().into_data();
-        data.operations.extend(extra.operations);
-        data.values.extend(extra.values);
-        data.obligations.extend(extra.obligations);
-        data.work.extend(extra.work);
-        data.operations.sort();
-        data.operations.dedup();
-        data.values.sort();
-        data.values.dedup();
-        data.obligations.sort();
-        data.obligations.dedup();
+        if !extra.operations.is_empty() {
+            data.operations.extend(extra.operations);
+            if data.operations.len() > 1 {
+                if !data.operations.is_sorted() {
+                    data.operations.sort_unstable();
+                }
+                data.operations.dedup();
+            }
+        }
+        if !extra.values.is_empty() {
+            data.values.extend(extra.values);
+            if data.values.len() > 1 {
+                if !data.values.is_sorted() {
+                    data.values.sort_unstable();
+                }
+                data.values.dedup();
+            }
+        }
+        if !extra.obligations.is_empty() {
+            data.obligations.extend(extra.obligations);
+            if data.obligations.len() > 1 {
+                if !data.obligations.is_sorted() {
+                    data.obligations.sort_unstable();
+                }
+                data.obligations.dedup();
+            }
+        }
+        if !extra.work.is_empty() {
+            data.work.extend(extra.work);
+        }
         term.provenance = SelectedInstructionProvenance::from_data(data);
     }
 }
@@ -2484,14 +2531,71 @@ fn is_cse_call_barrier(inst: &SelectedInstruction) -> bool {
         || inst.clobbers.len() > 2
 }
 
+fn is_pure_expr_candidate_kind(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+            | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+            | SelectedInstructionKind::BitsToFloat64
+            | SelectedInstructionKind::BitsToFloat32
+            | SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::WrappingAddI64
+            | SelectedInstructionKind::ByteViewAddress
+            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | SelectedInstructionKind::AddressOffset { .. }
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+            | SelectedInstructionKind::WrappingSubtractI64
+            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+            | SelectedInstructionKind::ExactMultiplyI64 { .. }
+            | SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            | SelectedInstructionKind::AddShiftedLeftI64 { .. }
+            | SelectedInstructionKind::ShiftedAluI64 { .. }
+            | SelectedInstructionKind::MultiplyAddI64
+            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::RotateRightI64Immediate { .. }
+            | SelectedInstructionKind::BitwiseAndI64
+            | SelectedInstructionKind::BitwiseOrI64
+            | SelectedInstructionKind::BitwiseXorI64
+            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+            | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+            | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+            | SelectedInstructionKind::BitwiseXorI64Immediate { .. }
+            | SelectedInstructionKind::ZeroExtendU8
+            | SelectedInstructionKind::ZeroExtendU16
+            | SelectedInstructionKind::ZeroExtendU32
+            | SelectedInstructionKind::SignExtendI8
+            | SelectedInstructionKind::SignExtendI16
+            | SelectedInstructionKind::SignExtendI32
+    )
+}
+
 /// Reuse identical pure SSA expressions across call-free regions in the
 /// dominator tree (for arithmetic/addressing), within each call-free block
-/// segment (for constants and scalar-float conversions), andâ€”when the target
-/// provides callee-saved FP registersâ€”for repeated scalar-float constants
+/// segment (for constants and scalar-float conversions), and—when the target
+/// provides callee-saved FP registers—for repeated scalar-float constants
 /// across ordinary calls within the same block.
 fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs: usize) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 || function.blocks.is_empty() {
+        return false;
+    }
+
+    let mut pure_expr_candidates = 0u8;
+    'count_pure: for block in &function.blocks {
+        for inst in &block.instructions {
+            if is_pure_expr_candidate_kind(inst.kind) {
+                pure_expr_candidates += 1;
+                if pure_expr_candidates >= 2 {
+                    break 'count_pure;
+                }
+            }
+        }
+    }
+    if pure_expr_candidates < 2 {
         return false;
     }
 
@@ -2510,18 +2614,11 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
     let any_block_has_call = block_has_call.iter().any(|&has_call| has_call);
     let preds = &cfg.preds;
 
-    let max_inst_id = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .map(|i| i.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
-    let mut deleted = vec![false; max_inst_id];
+    let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
+    let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<
         Option<selected_instructions::SelectedInstructionProvenanceData>,
-    > = vec![None; block_count];
+    > = Vec::new();
     let mut any_reused = false;
     let mut visited = vec![false; block_count];
     let max_cross_call_fp_consts = if callee_saved_fp_regs >= 10 {
@@ -2543,10 +2640,10 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         block_has_call: &'a [bool],
         any_block_has_call: bool,
         max_cross_call_fp_consts: usize,
-        substitutions: &'a mut [Option<VirtualRegisterId>],
-        deleted: &'a mut [bool],
+        substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
+        deleted: &'a mut Vec<bool>,
         merged_term_prov:
-            &'a mut [Option<selected_instructions::SelectedInstructionProvenanceData>],
+            &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenanceData>>,
         any_reused: &'a mut bool,
         reach_marks: Vec<u32>,
         reach_epoch: u32,
@@ -2707,6 +2804,20 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
                         && !ctx.extended_fp_consts.contains(&ext_reg)
                     {
                         ctx.extended_fp_consts.push(ext_reg);
+                    }
+                    if ctx.substitutions.is_empty() {
+                        ctx.substitutions
+                            .resize(ctx.function.virtual_registers.len(), None);
+                        let max_inst_id = ctx
+                            .function
+                            .blocks
+                            .iter()
+                            .flat_map(|b| b.instructions.iter())
+                            .map(|i| i.id.0 as usize + 1)
+                            .max()
+                            .unwrap_or(0);
+                        ctx.deleted.resize(max_inst_id, false);
+                        ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
                     }
                     ctx.substitutions[dst.0 as usize] = Some(prev_reg);
                     ctx.deleted[inst.id.0 as usize] = true;

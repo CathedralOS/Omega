@@ -500,6 +500,97 @@ public machine test_identity_scalars_and_content(
         @seg_names[..]
     );
     require_true(fp1.some && fp2.some && fp1.fingerprint != fp2.fingerprint);
+
+    // ContentProjectionScalar leaf predicate, case-alternative comparison, and validation.
+    require_true(|cnt|::content_projection_scalar_is_leaf(|cnt|::CONTENT_SCALAR_NATURAL));
+    require_true(!|cnt|::content_projection_scalar_is_leaf(|cnt|::CONTENT_SCALAR_ADD));
+
+    let case_names: [u8; 4] = "fABf";
+    let left_case_segs: [|cnt|::ContentPlaceSegmentView; 2] = [
+        |cnt|::ContentPlaceSegmentView {
+            kind: |cnt|::CONTENT_SEG_FIELD,
+            name_start: 0u64,
+            name_len: 1u64,
+            fixed_index: 0u64
+        },
+        |cnt|::ContentPlaceSegmentView {
+            kind: |cnt|::CONTENT_SEG_CASE,
+            name_start: 1u64,
+            name_len: 1u64,
+            fixed_index: 0u64
+        }
+    ];
+    let right_case_segs: [|cnt|::ContentPlaceSegmentView; 2] = [
+        |cnt|::ContentPlaceSegmentView {
+            kind: |cnt|::CONTENT_SEG_FIELD,
+            name_start: 3u64,
+            name_len: 1u64,
+            fixed_index: 0u64
+        },
+        |cnt|::ContentPlaceSegmentView {
+            kind: |cnt|::CONTENT_SEG_CASE,
+            name_start: 2u64,
+            name_len: 1u64,
+            fixed_index: 0u64
+        }
+    ];
+    require_true(|cnt|::content_places_are_case_alternatives(
+        7u64,
+        |cnt|::CONTENT_VER_CURRENT,
+        @left_case_segs[..],
+        7u64,
+        |cnt|::CONTENT_VER_CURRENT,
+        @right_case_segs[..],
+        @case_names[..]
+    ));
+    require_true(!|cnt|::content_places_are_case_alternatives(
+        7u64,
+        |cnt|::CONTENT_VER_CURRENT,
+        @left_case_segs[..],
+        7u64,
+        |cnt|::CONTENT_VER_CURRENT,
+        @left_case_segs[..],
+        @case_names[..]
+    ));
+    require_true(!|cnt|::content_places_are_case_alternatives(
+        7u64,
+        |cnt|::CONTENT_VER_ENTRY,
+        @left_case_segs[..],
+        7u64,
+        |cnt|::CONTENT_VER_CURRENT,
+        @right_case_segs[..],
+        @case_names[..]
+    ));
+
+    // Projection leaf validation prioritizes empty case name over empty field name.
+    let bad_leaf_segs: [|cnt|::ContentPlaceSegmentView; 2] = [
+        |cnt|::ContentPlaceSegmentView {
+            kind: |cnt|::CONTENT_SEG_FIELD,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 0u64
+        },
+        |cnt|::ContentPlaceSegmentView {
+            kind: |cnt|::CONTENT_SEG_CASE,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 0u64
+        }
+    ];
+    require_true(|cnt|::content_validate_projection_leaf(0u64, @left_case_segs[..]) == |cnt|::CONTENT_ERR_ZERO_FINGERPRINT);
+    require_true(|cnt|::content_validate_projection_leaf(9u64, @left_case_segs[..]) == |cnt|::CONTENT_VALID_OK);
+    require_true(|cnt|::content_validate_projection_leaf(9u64, @bad_leaf_segs[..]) == |cnt|::CONTENT_ERR_EMPTY_CASE_NAME);
+    require_true(|cnt|::content_validate_projection_leaf(9u64, @bad_leaf_segs[0..1]) == |cnt|::CONTENT_ERR_EMPTY_FIELD_NAME);
+
+    // Separation member validation: arity, nesting, strict order.
+    let sep_ok_ranks: [u64; 2] = [1u64, 2u64];
+    let sep_dup_ranks: [u64; 2] = [2u64, 2u64];
+    let sep_no_nested: [bool; 2] = [false, false];
+    let sep_nested: [bool; 2] = [false, true];
+    require_true(|cnt|::content_validate_separation_members(@sep_ok_ranks[0..1], @sep_no_nested[0..1]) == |cnt|::CONTENT_ERR_SEPARATION_ARITY);
+    require_true(|cnt|::content_validate_separation_members(@sep_ok_ranks[..], @sep_nested[..]) == |cnt|::CONTENT_ERR_NESTED_SEPARATION);
+    require_true(|cnt|::content_validate_separation_members(@sep_dup_ranks[..], @sep_no_nested[..]) == |cnt|::CONTENT_ERR_SEPARATION_ORDER);
+    require_true(|cnt|::content_validate_separation_members(@sep_ok_ranks[..], @sep_no_nested[..]) == |cnt|::CONTENT_VALID_OK);
 }
 
 public machine test_float_meaning_clauses_validation_and_substitution(
@@ -675,6 +766,11 @@ public machine test_proof_terms_and_clause_identity(
     let bad_tree: [|pt|::ProofTermNode; 2] = [nested_rec, bad_case];
     require_true(|pt|::validate_proof_term_nodes(@ok_tree[..], 2u64) == |pt|::PROOF_OK);
     require_true(|pt|::validate_proof_term_nodes(@bad_tree[..], 2u64) == |pt|::PROOF_ERR_EMPTY_CASE_IDENTITY);
+    require_true(|pt|::proof_term_can_contain_value_ids(leaf_scalar));
+    require_true(|pt|::proof_term_can_contain_value_ids(nested_rec));
+    require_true(!|pt|::proof_term_can_contain_value_ids(bad_proj));
+    require_true(|pt|::validate_proof_term_field(0u64, leaf_scalar) == |pt|::PROOF_ERR_EMPTY_FIELD_IDENTITY);
+    require_true(|pt|::validate_proof_term_field(3u64, leaf_scalar) == |pt|::PROOF_OK);
 
     // 2. ClauseDeclaration::selected domain SHA-256 commitment determinism and sensitivity.
     let sup: [u8; 4] = "Impl";

@@ -363,6 +363,7 @@ public data CfgStates {
     place_key: [u16; 2048]; // slot * 128 + p (versioned scalar/field value identity key)
     place_agg_key: [u16; 2048]; // slot * 128 + pid (versioned whole-aggregate value identity key)
     math_app_active: [u32; 16]; // slot -> active bitmask of assumed math-app entries
+    nonzero_active: [u32; 16]; // slot -> nonzero value identities valid on every incoming edge
     bobs_active: [u32; 16]; // slot -> active bitmask of proved byte-observation entries
 }
 
@@ -545,6 +546,10 @@ public data CheckState {
     math_app_args_key: [u16; 256]; // e * 8 + k -> canonical val_key of arg k
     math_app_args_val: [u16; 256]; // e * 8 + k -> ValId of arg k (for exact singleton constant matching)
     tb_save_math_app: u32; // Saved math_app_active across commit_branch / restore_branch_undo
+    nonzero_keys: [u16; 32]; // Stable indices for signed values whose intervals straddle zero.
+    nonzero_count: u8;
+    nonzero_active: u32;
+    tb_save_nonzero: u32;
     // Versioned byte-observation fact table (view key + backing version + hereditary subslice parents):
     bobs_active: u32; // Active bitmask of proved byte-observation entries (bits 0..31)
     bobs_count: u8; // Append-only count of recorded byte-observation entries (0..=32)

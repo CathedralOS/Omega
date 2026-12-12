@@ -3448,6 +3448,12 @@ public machine tighten_branch(
         requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
     {
         refine_tag_neq(a, lo_b, hi_b, cs);
+        match {
+            cs.val_known[b] == 1 && lo_b.mag == 0 && hi_b.mag == 0 && lo_a.neg == 1 && hi_a.neg == 0 -> |crel|::record_nonzero(ir, a, cs),
+            cs.val_known[a] == 1 && lo_a.mag == 0 && hi_a.mag == 0 && lo_b.neg == 1 && hi_b.neg == 0 -> |crel|::record_nonzero(ir, b, cs),
+            _ -> {
+            }
+        };
         let one: |cint|::SmInt = |cint|::SmInt { neg: 0, mag: 1 };
         let la_p1: |cint|::SmOpt = |cint|::sm_add_checked(lo_a, one);
         let ha_m1: |cint|::SmOpt = |cint|::sm_sub_checked(hi_a, one);

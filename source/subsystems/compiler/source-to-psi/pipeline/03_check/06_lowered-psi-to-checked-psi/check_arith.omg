@@ -3295,6 +3295,8 @@ public machine check_cmp_inst(
         )));
         let has_rel: bool = cs.rel_count > 0 || cs.rel_le_count > 0;
         let op: u8 = ins.op;
+        let excludes_zero: bool = (op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ) && ((lo0.mag == 0 && hi0.mag == 0 && |crel|::known_nonzero(ir, cs, a1))
+            || (lo1.mag == 0 && hi1.mag == 0 && |crel|::known_nonzero(ir, cs, a0)));
         let always_t: bool = match is_sl || is_flt {
             true -> false,
             _ ->
@@ -3315,12 +3317,8 @@ public machine check_cmp_inst(
                             a1
                         ) && |crel|::has_rel_le(ir, cs, a1, a0)), // OP_CMP_EQ
                     10 ->
-                        |cint|::sm_lt(hi0, lo1) || |cint|::sm_lt(hi1, lo0) || (has_rel && (|crel|::has_rel_lt(ir, cs, a0, a1) || |crel|::has_rel_lt(
-                            ir,
-                            cs,
-                            a1,
-                            a0
-                        ))), // OP_CMP_NEQ
+                        excludes_zero || |cint|::sm_lt(hi0, lo1) || |cint|::sm_lt(hi1, lo0) || (has_rel && (|crel|::has_rel_lt(ir, cs, a0, a1)
+                            || |crel|::has_rel_lt(ir, cs, a1, a0))), // OP_CMP_NEQ
                     28 -> (cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 && cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1), // OP_LOG_AND
                     29 -> ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1)), // OP_LOG_OR
                     _ -> false
@@ -3339,12 +3337,8 @@ public machine check_cmp_inst(
                             a0
                         )), // OP_CMP_LT
                     9 ->
-                        |cint|::sm_lt(hi0, lo1) || |cint|::sm_lt(hi1, lo0) || (has_rel && (|crel|::has_rel_lt(ir, cs, a0, a1) || |crel|::has_rel_lt(
-                            ir,
-                            cs,
-                            a1,
-                            a0
-                        ))), // OP_CMP_EQ
+                        excludes_zero || |cint|::sm_lt(hi0, lo1) || |cint|::sm_lt(hi1, lo0) || (has_rel && (|crel|::has_rel_lt(ir, cs, a0, a1)
+                            || |crel|::has_rel_lt(ir, cs, a1, a0))), // OP_CMP_EQ
                     10 ->
                         same || (|cint|::sm_eq(lo0, hi0) && |cint|::sm_eq(lo1, hi1) && |cint|::sm_eq(lo0, lo1)) || (cs.rel_le_count > 0 && |crel|::has_rel_le(
                             ir,
@@ -4153,7 +4147,7 @@ public machine check_divmod_inst(
         let hi0: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
         let lo1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
         let hi1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
-        let div_nonzero: bool = hi1.neg == 1 || (lo1.neg == 0 && lo1.mag > 0);
+        let div_nonzero: bool = hi1.neg == 1 || (lo1.neg == 0 && lo1.mag > 0) || |crel|::known_nonzero(ir, cs, a1);
         let is_sig: bool = |psi|::is_signed_type(bty);
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
@@ -4224,7 +4218,9 @@ public machine check_divmod_inst(
         requires dst < |psi|::MAX_VALS
     {
         transition {
-            is_sig && !is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_div(dst, lo0, hi0, lo1, hi1, cs),
+            // Endpoint division requires a divisor of one sign. A hole at
+            // zero alone permits both -1 and +1 inside the interval.
+            is_sig && !is_mod && lo1.neg == hi1.neg && lo1.mag > 0 && hi1.mag > 0 -> record_sig_div(dst, lo0, hi0, lo1, hi1, cs),
             is_sig && is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_mod(dst, lo0, hi0, lo1, hi1, cs),
             is_sig -> |cint|::set_val_bounds(dst, cmin, cmax, cs),
             is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_unsig_mod(dst, lo0, hi0, lo1, hi1, cs),
@@ -4296,8 +4292,9 @@ public machine check_divmod_inst(
             true -> lo1.mag,
             _ -> hi1.mag
         };
-        let min_abs_b: u64 = match lo1.mag <= hi1.mag {
-            true -> lo1.mag,
+        let min_abs_b: u64 = match {
+            lo1.neg != hi1.neg -> 1,
+            lo1.mag <= hi1.mag -> lo1.mag,
             _ -> hi1.mag
         };
         let max_rem: u64 = max_abs_b - 1;

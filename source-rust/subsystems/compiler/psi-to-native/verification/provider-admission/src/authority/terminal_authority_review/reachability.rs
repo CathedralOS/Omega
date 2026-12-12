@@ -102,13 +102,33 @@ impl<'a> AuthorityGraph<'a> {
         });
         let mut callback_targets = Vec::new();
         if !module.interfaces.callback_applications.is_empty() {
-            for callback in &module.interfaces.callback_applications {
-                for candidate in &module.machines {
-                    if candidate.declaration.as_ref() == Some(&callback.body)
-                        && functions
-                            .binary_search_by_key(&candidate.id, |(id, _)| *id)
+            let mut machines_by_callable: Vec<(terminal_psi::TerminalIdentityIndex, usize)> =
+                module
+                    .machines
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, machine)| {
+                        let decl = machine.declaration.as_ref()?;
+                        functions
+                            .binary_search_by_key(&machine.id, |(id, _)| *id)
                             .is_ok()
-                    {
+                            .then_some((decl.callable, index))
+                    })
+                    .collect();
+            if machines_by_callable.len() > 1
+                && !machines_by_callable.is_sorted_by_key(|(callable, _)| *callable)
+            {
+                machines_by_callable.sort_unstable_by_key(|(callable, _)| *callable);
+            }
+            for callback in &module.interfaces.callback_applications {
+                let start = machines_by_callable
+                    .partition_point(|(callable, _)| *callable < callback.body.callable);
+                for &(callable, index) in &machines_by_callable[start..] {
+                    if callable != callback.body.callable {
+                        break;
+                    }
+                    let candidate = &module.machines[index];
+                    if candidate.declaration.as_ref() == Some(&callback.body) {
                         callback_targets.push((
                             (callback.registrar_machine, callback.registrar),
                             candidate.id,

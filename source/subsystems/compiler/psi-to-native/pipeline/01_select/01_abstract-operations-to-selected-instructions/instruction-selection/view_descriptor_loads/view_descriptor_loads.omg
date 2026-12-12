@@ -800,3 +800,23 @@ public machine invalidate_descriptor_words(
         }
     }
 }
+
+// Mirrors the fast pre-scan gate in `view_descriptor_loads.rs::cleanup_inner`:
+// descriptor hoisting, reuse, and dead-load cleanup require at least one
+// borrowed view place and at least one candidate Load64(0|8) or CopyI64.
+public machine should_run_descriptor_cleanup(
+    borrowed_view_place_count: u64,
+    has_descriptor_load_or_copy: bool
+) -> bool {
+    borrowed_view_place_count > 0u64 && has_descriptor_load_or_copy
+}
+
+// Mirrors the fast pre-scan gate in `view_descriptor_loads.rs::reuse_pure_expressions`:
+// pure SSA CSE requires at least two candidate pure-expression instructions.
+public machine should_run_pure_expression_reuse(
+    virtual_register_count: u64,
+    block_count: u64,
+    pure_expression_candidate_count: u64
+) -> bool {
+    virtual_register_count > 0u64 && block_count > 0u64 && pure_expression_candidate_count >= 2u64
+}

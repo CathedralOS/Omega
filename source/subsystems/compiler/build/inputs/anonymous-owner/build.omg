@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use anonymous_owner_test.omg as aotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build_inputs_anonymous_owner" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|aotest|::AnonymousOwnerTests::run>();
+}

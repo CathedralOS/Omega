@@ -1,0 +1,131 @@
+// Canonical physical Source permission mode, symlink byte accounting, row-ceiling checks,
+// and `BuildSourceSelection` identity records.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/{canonical_fs.rs,assembly/build_entry.rs}` 1:1.
+// Exact Unix permission modes (`canonical_fs.rs:19-34`).
+public const CANONICAL_MODE_MASK: u32 = 511u32; // 0o777
+public const CANONICAL_DIR_MODE: u32 = 365u32; // 0o555
+public const CANONICAL_FILE_MODE: u32 = 292u32; // 0o444
+public const CANONICAL_EXECUTABLE_FILE_MODE: u32 = 365u32; // 0o555
+
+// `CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT` (`metadata.rs:8`, `canonical_fs.rs:97`).
+public const CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT: u64 = 262145u64;
+
+// `BuildSourceKind` (`assembly/build_entry.rs:12-16`).
+public const BUILD_SOURCE_AUTHORED: u8 = 0u8;
+public const BUILD_SOURCE_COMPILER_DEFAULT: u8 = 1u8;
+
+public data CanonicalFileModeResult [copy] {
+    ok: bool;
+    executable: bool;
+}
+
+public data SymlinkByteAccountResult [copy] {
+    ok: bool;
+    next_aggregate_bytes: u64;
+}
+
+public data BuildSourceSelection [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    kind: u8;
+}
+
+// `canonical_fs.rs::require_canonical_mode`.
+public machine require_canonical_mode(
+    raw_mode: u32,
+    expected_mode: u32
+) -> bool {
+    (raw_mode & CANONICAL_MODE_MASK) == expected_mode
+}
+
+// `canonical_fs.rs::canonical_file_executable`.
+public machine canonical_file_executable(
+    raw_mode: u32
+) -> CanonicalFileModeResult {
+    let masked: u32 = raw_mode & CANONICAL_MODE_MASK;
+    match masked == CANONICAL_FILE_MODE {
+        true -> CanonicalFileModeResult { ok: true, executable: false },
+        _ ->
+            match masked == CANONICAL_EXECUTABLE_FILE_MODE {
+                true -> CanonicalFileModeResult { ok: true, executable: true },
+                _ -> CanonicalFileModeResult { ok: false, executable: false }
+            }
+    }
+}
+
+// `canonical_fs.rs::canonical_symlink_target` aggregate byte accounting against `ceiling`.
+public machine account_symlink_target_bytes(
+    aggregate_content_bytes: u64,
+    target_length: u64,
+    ceiling: u64
+) -> SymlinkByteAccountResult {
+    transition aggregate_content_bytes > ceiling || target_length > ceiling - aggregate_content_bytes {
+        true -> SymlinkByteAccountResult { ok: false, next_aggregate_bytes: aggregate_content_bytes },
+        _ -> SymlinkByteAccountResult {
+                ok: true,
+                next_aggregate_bytes: aggregate_content_bytes + target_length
+            }
+    }
+}
+
+// `canonical_fs.rs::check_metadata_row_ceiling`: verifies `rows + depth + 1 <= 262145` without overflow.
+public machine check_metadata_row_ceiling(
+    rows: u64,
+    depth: u64
+) -> bool {
+    transition rows >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+        true -> false,
+        _ -> {
+            let rem: u64 = CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT - 1u64 - rows;
+            depth <= rem
+        }
+    }
+}
+
+// `BuildSourceSelection::authored` (`assembly/build_entry.rs:28-33`).
+public machine build_source_authored(
+    source_id: u64,
+    span_start: u64,
+    span_end: u64
+) -> BuildSourceSelection {
+    BuildSourceSelection {
+        source_id: source_id,
+        span_start: span_start,
+        span_end: span_end,
+        kind: BUILD_SOURCE_AUTHORED
+    }
+}
+
+// `BuildSourceSelection::compiler_default` (`assembly/build_entry.rs:34-39`).
+public machine build_source_compiler_default(
+    source_id: u64,
+    span_start: u64,
+    span_end: u64
+) -> BuildSourceSelection {
+    BuildSourceSelection {
+        source_id: source_id,
+        span_start: span_start,
+        span_end: span_end,
+        kind: BUILD_SOURCE_COMPILER_DEFAULT
+    }
+}
+
+public machine build_source_is_default(
+    selection: BuildSourceSelection
+) -> bool {
+    selection.kind == BUILD_SOURCE_COMPILER_DEFAULT
+}
+
+// `BuildSourceSelection::rejoined` (`assembly/build_entry.rs:40-45`).
+public machine build_source_rejoined(
+    selection: BuildSourceSelection,
+    new_source_id: u64
+) -> BuildSourceSelection {
+    BuildSourceSelection {
+        source_id: new_source_id,
+        span_start: selection.span_start,
+        span_end: selection.span_end,
+        kind: selection.kind
+    }
+}

@@ -151,3 +151,30 @@ public machine validate_proof_term_nodes(
             }
     }
 }
+
+// Mirrors `ProofTerm::visit_value_ids` fast classification: returns true only
+// for variants that can directly or transitively contain `ValueId` references.
+public machine proof_term_can_contain_value_ids(
+    node: ProofTermNode
+) -> bool {
+    match node.kind == PROOF_TERM_SCALAR {
+        true -> true,
+        false ->
+            match node.kind == PROOF_TERM_MATHEMATICAL_APPLICATION {
+                true -> node.arg_count > 0u64,
+                false -> proof_term_has_nested_terms(node)
+            }
+    }
+}
+
+// Mirrors `ProofTermField::validate`: requires non-empty field identity before
+// validating the field's proof term node.
+public machine validate_proof_term_field(
+    field_identity_len: u64,
+    term_node: ProofTermNode
+) -> u8 {
+    match field_identity_len == 0u64 {
+        true -> PROOF_ERR_EMPTY_FIELD_IDENTITY,
+        false -> validate_proof_term_node(term_node)
+    }
+}

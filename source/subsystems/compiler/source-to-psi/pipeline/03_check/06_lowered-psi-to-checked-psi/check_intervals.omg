@@ -312,6 +312,9 @@ public machine reset_check_state(
     cs.math_app_active = 0;
     cs.math_app_count = 0;
     cs.tb_save_math_app = 0;
+    cs.nonzero_count = 0;
+    cs.nonzero_active = 0;
+    cs.tb_save_nonzero = 0;
     cs.bobs_active = 0;
     cs.bobs_count = 0;
     cs.tb_save_bobs = 0;

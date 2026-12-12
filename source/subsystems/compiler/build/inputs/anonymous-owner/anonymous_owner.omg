@@ -1,0 +1,626 @@
+// Anonymous Build owner sealing (`provisional_check_owner`, `derive_anonymous_content_owner`,
+// `core_snapshot_identity`).
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/anonymous_owner.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+
+// Captured tree node tags (`anonymous_owner.rs:281-296`).
+public const NODE_KIND_DIRECTORY: u8 = 0u8;
+public const NODE_KIND_FILE: u8 = 1u8;
+public const NODE_KIND_SYMLINK: u8 = 2u8;
+
+// `DependencyPurpose::canonical_tag` (`declarations/dependencies.rs:10-15`).
+public const DEP_PURPOSE_PRODUCT: u8 = 0u8;
+public const DEP_PURPOSE_BUILD: u8 = 1u8;
+
+// Owner derivation status codes.
+public const ANON_OWNER_OK: u8 = 0u8;
+public const ANON_OWNER_ERR_UNORDERED_ENTRIES: u8 = 1u8;
+public const ANON_OWNER_ERR_UNORDERED_EDGES: u8 = 2u8;
+public const ANON_OWNER_ERR_DUPLICATE_EDGE: u8 = 3u8;
+public const ANON_OWNER_ERR_UNORDERED_CORE: u8 = 4u8;
+public const ANON_OWNER_ERR_INVALID_SPAN: u8 = 5u8;
+public const ANON_OWNER_ERR_ZERO_DIGEST: u8 = 6u8;
+
+public data CapturedSnapshotEntryRow [copy] {
+    rel_start: u64;
+    rel_len: u64;
+    kind: u8;
+    executable: bool;
+    payload_start: u64;
+    payload_len: u64;
+}
+
+public data ResolvedDependencyEdgeRow [copy] {
+    purpose: u8;
+    alias_start: u64;
+    alias_len: u64;
+    owner_digest: [u8; 32];
+    resolution_digest: [u8; 32];
+}
+
+public data OwnerDigestResult [copy] {
+    status: u8;
+    digest: [u8; 32];
+}
+
+// `b"OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0"` (38 bytes).
+machine provisional_owner_domain(
+) -> [u8; 38] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        67u8,
+        72u8,
+        69u8,
+        67u8,
+        75u8,
+        45u8,
+        79u8,
+        78u8,
+        76u8,
+        89u8,
+        45u8,
+        80u8,
+        82u8,
+        79u8,
+        86u8,
+        73u8,
+        83u8,
+        73u8,
+        79u8,
+        78u8,
+        65u8,
+        76u8,
+        45u8,
+        79u8,
+        87u8,
+        78u8,
+        69u8,
+        82u8,
+        45u8,
+        86u8,
+        49u8,
+        0u8
+    ]
+}
+
+// `b"OMEGA-ANONYMOUS-CONTENT-OWNER-V1\0"` (33 bytes).
+machine content_owner_domain(
+) -> [u8; 33] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        65u8,
+        78u8,
+        79u8,
+        78u8,
+        89u8,
+        77u8,
+        79u8,
+        85u8,
+        83u8,
+        45u8,
+        67u8,
+        79u8,
+        78u8,
+        84u8,
+        69u8,
+        78u8,
+        84u8,
+        45u8,
+        79u8,
+        87u8,
+        78u8,
+        69u8,
+        82u8,
+        45u8,
+        86u8,
+        49u8,
+        0u8
+    ]
+}
+
+// `b"OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0"` (42 bytes).
+machine default_build_semantics_domain(
+) -> [u8; 42] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        76u8,
+        65u8,
+        78u8,
+        71u8,
+        85u8,
+        65u8,
+        71u8,
+        69u8,
+        45u8,
+        68u8,
+        69u8,
+        70u8,
+        65u8,
+        85u8,
+        76u8,
+        84u8,
+        45u8,
+        66u8,
+        85u8,
+        73u8,
+        76u8,
+        68u8,
+        45u8,
+        83u8,
+        69u8,
+        77u8,
+        65u8,
+        78u8,
+        84u8,
+        73u8,
+        67u8,
+        83u8,
+        45u8,
+        86u8,
+        49u8,
+        0u8
+    ]
+}
+
+// `b"OMEGA-ANONYMOUS-CORE-SNAPSHOT-V1\0"` (33 bytes).
+machine core_snapshot_domain(
+) -> [u8; 33] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        65u8,
+        78u8,
+        79u8,
+        78u8,
+        89u8,
+        77u8,
+        79u8,
+        85u8,
+        83u8,
+        45u8,
+        67u8,
+        79u8,
+        82u8,
+        69u8,
+        45u8,
+        83u8,
+        78u8,
+        65u8,
+        80u8,
+        83u8,
+        72u8,
+        79u8,
+        84u8,
+        45u8,
+        86u8,
+        49u8,
+        0u8
+    ]
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8 {
+    let min_len: u64 = match a.length < b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    walk(a, b, min_len, 0u64)
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        lim: u64,
+        idx: u64
+    ) -> i8
+        requires idx <= lim && lim <= x.length && lim <= y.length
+        terminates by lim - idx
+    {
+        transition idx < lim {
+            true -> {
+                let xb: u8 = x[idx];
+                let yb: u8 = y[idx];
+                match xb < yb {
+                    true -> -1i8,
+                    _ ->
+                        match xb > yb {
+                            true -> 1i8,
+                            _ -> walk(x, y, lim, idx + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match x.length < y.length {
+                    true -> -1i8,
+                    _ ->
+                        match x.length > y.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine is_zero_digest(
+    d: [u8; 32]
+) -> bool {
+    scan(@d[..], 0u64)
+
+    machine scan(
+        bytes: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx < bytes.length {
+            true ->
+                match bytes[idx] != 0u8 {
+                    true -> false,
+                    _ -> scan(bytes, idx + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+// Encodes sorted captured source snapshot entries into `enc` (`anonymous_owner.rs::snapshot`).
+machine hash_snapshot_entries(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    entries: @[CapturedSnapshotEntryRow]
+) -> u8 {
+    let ord_status: u8 = check_order(pool, entries, 0u64);
+    transition ord_status != ANON_OWNER_OK {
+        true -> ord_status,
+        _ -> {
+            |dde|::dde_u64(enc, entries.length);
+            emit_entries(enc, pool, entries, 0u64)
+        }
+    }
+
+    machine check_order(
+        pool: @[u8],
+        rows: @[CapturedSnapshotEntryRow],
+        idx: u64
+    ) -> u8
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let cur: CapturedSnapshotEntryRow = rows[idx];
+                let cs: u64 = cur.rel_start;
+                let cl: u64 = cur.rel_len;
+                let ps: u64 = cur.payload_start;
+                let pl: u64 = cur.payload_len;
+                transition cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
+                    false -> ANON_OWNER_ERR_INVALID_SPAN,
+                    _ -> {
+                        transition idx > 0u64 {
+                            true -> {
+                                let prev: CapturedSnapshotEntryRow = rows[idx - 1u64];
+                                let prs: u64 = prev.rel_start;
+                                let prl: u64 = prev.rel_len;
+                                transition prs <= pool.length && prl <= pool.length - prs {
+                                    true ->
+                                        match cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) > 0i8 {
+                                            true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
+                                            _ -> check_order(pool, rows, idx + 1u64)
+                                        },
+                                    _ -> ANON_OWNER_ERR_INVALID_SPAN
+                                }
+                            },
+                            _ -> check_order(pool, rows, idx + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> ANON_OWNER_OK
+        }
+    }
+
+    machine emit_entries(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        rows: @[CapturedSnapshotEntryRow],
+        idx: u64
+    ) -> u8
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: CapturedSnapshotEntryRow = rows[idx];
+                let rs: u64 = row.rel_start;
+                let rl: u64 = row.rel_len;
+                let ps: u64 = row.payload_start;
+                let pl: u64 = row.payload_len;
+                transition rs <= pool.length && rl <= pool.length - rs && ps <= pool.length && pl <= pool.length - ps {
+                    false -> ANON_OWNER_ERR_INVALID_SPAN,
+                    _ -> {
+                        |dde|::dde_bytes(enc, @pool[rs..(rs + rl)]);
+                        match row.kind {
+                            0u8 -> |dde|::dde_byte(enc, 0u8),
+                            1u8 -> {
+                                |dde|::dde_byte(enc, 1u8);
+                                |dde|::dde_bool(enc, row.executable);
+                                |dde|::dde_bytes(enc, @pool[ps..(ps + pl)]);
+                            },
+                            _ -> {
+                                |dde|::dde_byte(enc, 2u8);
+                                |dde|::dde_bytes(enc, @pool[ps..(ps + pl)]);
+                            }
+                        };
+                        emit_entries(enc, pool, rows, idx + 1u64)
+                    }
+                }
+            },
+            _ -> ANON_OWNER_OK
+        }
+    }
+}
+
+// `AnonymousSourceCapture::provisional_check_owner` (`anonymous_owner.rs:95-101`).
+public machine provisional_check_owner(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    entries: @[CapturedSnapshotEntryRow]
+) -> OwnerDigestResult {
+    mutable res: OwnerDigestResult;
+    let dom: [u8; 38] = provisional_owner_domain();
+    |dde|::dde_init(enc, "");
+    |dde|::dde_bytes(enc, @dom[..]);
+    let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
+    transition snap_status != ANON_OWNER_OK {
+        true -> {
+            res.status = snap_status;
+            res
+        },
+        _ -> {
+            let dig: [u8; 32] = |dde|::dde_finish(enc);
+            match is_zero_digest(dig) {
+                true -> {
+                    res.status = ANON_OWNER_ERR_ZERO_DIGEST;
+                    res
+                },
+                _ -> OwnerDigestResult { status: ANON_OWNER_OK, digest: dig }
+            }
+        }
+    }
+}
+
+// `anonymous_owner.rs::core_snapshot_identity` (`anonymous_owner.rs:257-262`).
+public machine core_snapshot_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    entries: @[CapturedSnapshotEntryRow]
+) -> OwnerDigestResult {
+    mutable res: OwnerDigestResult;
+    let dom: [u8; 33] = core_snapshot_domain();
+    |dde|::dde_init(enc, "");
+    |dde|::dde_bytes(enc, @dom[..]);
+    let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
+    match snap_status != ANON_OWNER_OK {
+        true -> {
+            res.status = snap_status;
+            res
+        },
+        _ -> OwnerDigestResult { status: ANON_OWNER_OK, digest: |dde|::dde_finish(enc) }
+    }
+}
+
+// `anonymous_owner.rs::derive` (`anonymous_owner.rs:216-255`).
+// Requires `entries` sorted by relative path, `edges` sorted by `(purpose, alias)` with unique
+// `(purpose, alias)` keys, and `core_digests` strictly ascending (deduplicated).
+public machine derive_anonymous_content_owner(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    entries: @[CapturedSnapshotEntryRow],
+    edges: @[ResolvedDependencyEdgeRow],
+    core_digests: @[[u8; 32]]
+) -> OwnerDigestResult {
+    mutable res: OwnerDigestResult;
+    let edge_status: u8 = check_edges(pool, edges, 0u64);
+    transition edge_status != ANON_OWNER_OK {
+        true -> {
+            res.status = edge_status;
+            res
+        },
+        _ -> {
+            let core_status: u8 = check_core(core_digests, 0u64);
+            transition core_status != ANON_OWNER_OK {
+                true -> {
+                    res.status = core_status;
+                    res
+                },
+                _ -> {
+                    let dom: [u8; 33] = content_owner_domain();
+                    let sem: [u8; 42] = default_build_semantics_domain();
+                    |dde|::dde_init(enc, "");
+                    |dde|::dde_bytes(enc, @dom[..]);
+                    |dde|::dde_bytes(enc, @sem[..]);
+                    let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
+                    transition snap_status != ANON_OWNER_OK {
+                        true -> {
+                            res.status = snap_status;
+                            res
+                        },
+                        _ -> {
+                            |dde|::dde_u64(enc, edges.length);
+                            let emit_ok: bool = emit_edges(enc, pool, edges, 0u64);
+                            transition !emit_ok {
+                                true -> {
+                                    res.status = ANON_OWNER_ERR_INVALID_SPAN;
+                                    res
+                                },
+                                _ -> {
+                                    |dde|::dde_u64(enc, core_digests.length);
+                                    emit_core(enc, core_digests, 0u64);
+                                    let dig: [u8; 32] = |dde|::dde_finish(enc);
+                                    match is_zero_digest(dig) {
+                                        true -> {
+                                            res.status = ANON_OWNER_ERR_ZERO_DIGEST;
+                                            res
+                                        },
+                                        _ -> OwnerDigestResult { status: ANON_OWNER_OK, digest: dig }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_edges(
+        pool: @[u8],
+        rows: @[ResolvedDependencyEdgeRow],
+        idx: u64
+    ) -> u8
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let cur: ResolvedDependencyEdgeRow = rows[idx];
+                let cs: u64 = cur.alias_start;
+                let cl: u64 = cur.alias_len;
+                transition cs <= pool.length && cl <= pool.length - cs {
+                    false -> ANON_OWNER_ERR_INVALID_SPAN,
+                    _ -> {
+                        transition idx > 0u64 {
+                            true -> {
+                                let prev: ResolvedDependencyEdgeRow = rows[idx - 1u64];
+                                let ps: u64 = prev.alias_start;
+                                let pl: u64 = prev.alias_len;
+                                transition ps <= pool.length && pl <= pool.length - ps {
+                                    false -> ANON_OWNER_ERR_INVALID_SPAN,
+                                    _ -> {
+                                        transition prev.purpose > cur.purpose {
+                                            true -> ANON_OWNER_ERR_UNORDERED_EDGES,
+                                            _ -> {
+                                                transition prev.purpose == cur.purpose {
+                                                    true -> {
+                                                        let ca: i8 = cmp_bytes(@pool[ps..(ps + pl)], @pool[cs..(cs + cl)]);
+                                                        match ca == 0i8 {
+                                                            true -> ANON_OWNER_ERR_DUPLICATE_EDGE,
+                                                            _ ->
+                                                                match ca > 0i8 {
+                                                                    true -> ANON_OWNER_ERR_UNORDERED_EDGES,
+                                                                    _ -> check_edges(pool, rows, idx + 1u64)
+                                                                }
+                                                        }
+                                                    },
+                                                    _ -> check_edges(pool, rows, idx + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> check_edges(pool, rows, idx + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> ANON_OWNER_OK
+        }
+    }
+
+    machine check_core(
+        rows: @[[u8; 32]],
+        idx: u64
+    ) -> u8
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                transition idx > 0u64 {
+                    true -> {
+                        let prev: [u8; 32] = rows[idx - 1u64];
+                        let cur: [u8; 32] = rows[idx];
+                        match cmp_bytes(@prev[..], @cur[..]) >= 0i8 {
+                            true -> ANON_OWNER_ERR_UNORDERED_CORE,
+                            _ -> check_core(rows, idx + 1u64)
+                        }
+                    },
+                    _ -> check_core(rows, idx + 1u64)
+                }
+            },
+            _ -> ANON_OWNER_OK
+        }
+    }
+
+    machine emit_edges(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        rows: @[ResolvedDependencyEdgeRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: ResolvedDependencyEdgeRow = rows[idx];
+                let s: u64 = row.alias_start;
+                let l: u64 = row.alias_len;
+                transition s <= pool.length && l <= pool.length - s {
+                    true -> {
+                        |dde|::dde_byte(enc, row.purpose);
+                        |dde|::dde_bytes(enc, @pool[s..(s + l)]);
+                        |dde|::dde_bytes(enc, @row.owner_digest[..]);
+                        |dde|::dde_bytes(enc, @row.resolution_digest[..]);
+                        emit_edges(enc, pool, rows, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine emit_core(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[[u8; 32]],
+        idx: u64
+    )
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: [u8; 32] = rows[idx];
+                |dde|::dde_bytes(enc, @row[..]);
+                emit_core(enc, rows, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

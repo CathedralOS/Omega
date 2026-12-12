@@ -921,6 +921,103 @@ fn flow_step(
 }
 
 #[test]
+fn empty_interface_checks_shared_callees_once_and_rejects_reachable_writes() {
+    use semantic_vocabulary::{OperationId, ReferenceOriginExtent};
+
+    let [root, first, second, shared] =
+        [1_000_000, 256, 4096, 4097].map(|raw| MachineId::new(raw).unwrap());
+    let caller = |identity, target| {
+        let mut body = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
+        body.flow.insert(body.entry, flow_step([]));
+        body.insert_call(
+            body.entry,
+            DescriptorInvocation {
+                native_address_arguments: Vec::new(),
+                scalar_arguments: Vec::new(),
+                owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
+                target,
+                arguments: Vec::new(),
+                argument_contents: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        body
+    };
+    let dispatch = DescriptorInvocationTarget::Public {
+        effects_machine: Some(first),
+        realizations: vec![second, second],
+        extent: ReferenceOriginExtent::Projected,
+        results: Vec::new(),
+        contents: Vec::new(),
+        invalidates_contents: false,
+    };
+    let mut graph = [
+        caller(root, dispatch),
+        caller(first, DescriptorInvocationTarget::Machine(shared)),
+        caller(second, DescriptorInvocationTarget::Machine(shared)),
+        caller(shared, DescriptorInvocationTarget::Machine(root)),
+    ];
+    let eligible = |rows: &[DescriptorMachine]| {
+        Replay::new(&[], rows)
+            .empty_interface_summary(&rows[0])
+            .is_some()
+    };
+    assert!(eligible(&graph));
+    assert!(!eligible(&graph[..3]), "missing shared callee");
+    // Both the effects machine and a realization can independently veto the shortcut.
+    for branch in [1, 2] {
+        let entry = graph[branch].entry;
+        graph[branch].unresolved_contents_writes.insert(entry);
+        assert!(!eligible(&graph));
+        graph[branch].unresolved_contents_writes.clear();
+    }
+    let entry = graph[3].entry;
+    graph[3].unresolved_contents_writes.insert(entry);
+    assert!(!eligible(&graph));
+    graph[3].unresolved_contents_writes.clear();
+    let call = &mut graph[3].calls.get_mut(&entry).unwrap().as_mut().unwrap()[0];
+    call.arguments.push(None);
+    call.argument_contents.push(None);
+    assert!(!eligible(&graph), "unknown argument contents in the cycle");
+}
+
+#[test]
+fn empty_interface_rejects_writable_parameter_paths() {
+    let scalar = scalar_type(1);
+    let reference = reference_type(2, scalar.id, StructuralAccess::SharedBorrow);
+    let types = [scalar, reference];
+    let place = location(1).root;
+    let structural_type = types[1].id;
+    let eligible = |access| {
+        let mut body = bare_machine(
+            MachineId::new(1).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    structural_type,
+                    access,
+                },
+            }],
+            BTreeMap::from([(place, structural_type)]),
+            BTreeSet::new(),
+        );
+        body.flow.insert(body.entry, flow_step([]));
+        Replay::with_slot_kind(
+            &types,
+            std::slice::from_ref(&body),
+            DescriptorSlotKind::References,
+        )
+        .empty_interface_summary(&body)
+        .is_some()
+    };
+    assert!(eligible(StructuralAccess::SharedBorrow));
+    assert!(!eligible(StructuralAccess::MutableBorrow));
+}
+
+#[test]
 fn replay_graph_visits_sparse_cycles_in_postorder_and_rejects_incomplete_flow() {
     let identity = MachineId::new(1).unwrap();
     let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
