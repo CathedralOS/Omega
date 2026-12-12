@@ -7533,21 +7533,11 @@ machine pratt_expect_atom(
                 }
         };
         let fast_int: bool = i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_INT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_AS;
-        let raw_int_exp: u16 = match fast_int && a_exp > |psi|::TY_QUAL_BASE {
-            true -> |psi|::strip_domains(prog, a_exp),
-            _ -> a_exp
-        };
-        let peek_pid: u64 = match fast_int && raw_int_exp == |psi|::TY_NONE && i < 4093 && |lcor|::infix_bp(|lcor|::tok_kind(ts, i + 1)) >= 3
-                && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
-            true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2)),
-            _ -> 0
-        };
-        let int_exp: u16 = match peek_pid > 0 && peek_pid < 128 && |lcor|::is_int_type(|psi|::strip_domains(prog, ir.places[peek_pid].type_id)) {
-            true -> |psi|::strip_domains(prog, ir.places[peek_pid].type_id),
-            _ -> raw_int_exp
-        };
         let a: |lcor|::ExprResult = match fast_int {
-            true -> |llfp|::lower_leaf(src, ts, i, base, int_exp, ir),
+            true -> {
+                let carrier: u16 = |llfp|::integer_literal_carrier(src, prog, ts, i, base, a_exp, ir);
+                |llfp|::lower_leaf(src, ts, i, base, carrier, ir)
+            },
             _ -> lower_simple_atom(src, prog, mono, prov, ts, i, base, a_exp, ir)
         };
         transition a.val_id > 0 {

@@ -2005,6 +2005,42 @@ machine lower_qualified_domain_membership(
     require_true(!lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && !ir.ok);
 }
 
+machine lower_qualified_integer_operands(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let valid: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(48 + count) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(valid, tokens, program));
+    require_true(lower_plain(valid, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(|chk|::check_machine(program, ir, @mutable checker));
+
+    let reverse: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(count + 48) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(reverse, tokens, program));
+    require_true(lower_plain(reverse, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(|chk|::check_machine(program, ir, @mutable checker));
+
+    let local: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { let code: u64 in Trapping = 48 + count; accept(code); } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(local, tokens, program));
+    require_true(lower_plain(local, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(|chk|::check_machine(program, ir, @mutable checker));
+
+    let suffix: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(48u32 + count) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(suffix, tokens, program));
+    require_true(!lower_plain(suffix, program, mono, 1, tokens, ir) && !ir.ok);
+
+    let excess: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(49 + count) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(excess, tokens, program));
+    require_true(lower_plain(excess, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(!|chk|::check_machine(program, ir, @mutable checker) && checker.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine lower_qualified_guard_before_arms(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
