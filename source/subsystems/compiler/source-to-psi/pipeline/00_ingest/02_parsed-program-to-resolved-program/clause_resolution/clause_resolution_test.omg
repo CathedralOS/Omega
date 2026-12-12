@@ -1,5 +1,6 @@
 use domain_zero_gates.omg;
 use mathematical_binders_and_clauses.omg;
+use contract_and_case_guards.omg;
 
 public trait Stage02ClauseResolutionTests {
     machine run()
@@ -302,4 +303,222 @@ public machine test_sort_level_binder_shadowing_and_fast_skip_predicates()
         |mathematical_binders_and_clauses|::select_contract_type_scope_mode(2u32, 3u32),
         |mathematical_binders_and_clauses|::CONTRACT_SCOPE_MERGE_OWNED
     );
+}
+
+public machine test_guarded_case_selection_and_subject_identity()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0: Name(head=10, sym=10, path=1) — `x`
+    // 1: Member(member=20, receiver=0) — `x.field`
+    // 2: Name(head=10, sym=10, path=1) — another occurrence of `x`
+    // 3: Member(member=20, receiver=2) — another occurrence of `x.field`
+    // 4: Membership(subject=1, case=50) — `x.field in CaseA`
+    // 5: Membership(subject=3, case=50) — duplicate agreeing guard `x.field in CaseA`
+    // 6: BinaryAnd(left=4, right=5)
+    // 7: Membership(subject=3, case=60) — conflicting guard `x.field in CaseB`
+    // 8: BinaryAnd(left=4, right=7)
+    let exprs: [|contract_and_case_guards|::ClauseExprNode; 9] = [
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Name,
+            head_symbol: 10u32,
+            resolved_symbol: 10u32,
+            member_symbol: 0u32,
+            case_symbol: 0u32,
+            path_hash: 1u64,
+            all_members_valid: true,
+            left_or_receiver: 0u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Member,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 20u32,
+            case_symbol: 0u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 0u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Name,
+            head_symbol: 10u32,
+            resolved_symbol: 10u32,
+            member_symbol: 0u32,
+            case_symbol: 0u32,
+            path_hash: 1u64,
+            all_members_valid: true,
+            left_or_receiver: 0u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Member,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 20u32,
+            case_symbol: 0u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 2u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Membership,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 0u32,
+            case_symbol: 50u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 1u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Membership,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 0u32,
+            case_symbol: 50u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 3u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::BinaryAnd,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 0u32,
+            case_symbol: 0u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 4u64,
+            right: 5u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::Membership,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 0u32,
+            case_symbol: 60u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 3u64,
+            right: 0u64
+        },
+        |contract_and_case_guards|::ClauseExprNode {
+            kind: |contract_and_case_guards|::ClauseExprKind::BinaryAnd,
+            head_symbol: 0u32,
+            resolved_symbol: 0u32,
+            member_symbol: 0u32,
+            case_symbol: 0u32,
+            path_hash: 0u64,
+            all_members_valid: false,
+            left_or_receiver: 4u64,
+            right: 7u64
+        }
+    ];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable selections: [|contract_and_case_guards|::CaseSelectionRow; 8] = [
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
+        |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 }
+    ];
+
+    assert_equal_bool(|contract_and_case_guards|::same_case_subject(@exprs[..], 1u64, 3u64), true);
+    assert_equal_bool(|contract_and_case_guards|::same_case_subject(@exprs[..], 0u64, 1u64), false);
+
+    let count_ok: u64 = |contract_and_case_guards|::collect_and_case_selections(@exprs[..], 6u64, @mutable stack[..], @mutable selections[..]);
+    assert_equal_bool(count_ok == 2u64, true);
+    assert_equal_u32(|contract_and_case_guards|::select_guarded_case_variant(@exprs[..], @selections[..], count_ok, 3u64), 50u32);
+
+    let count_conflict: u64 = |contract_and_case_guards|::collect_and_case_selections(@exprs[..], 8u64, @mutable stack[..], @mutable selections[..]);
+    assert_equal_bool(count_conflict == 2u64, true);
+    assert_equal_u32(
+        |contract_and_case_guards|::select_guarded_case_variant(@exprs[..], @selections[..], count_conflict, 3u64),
+        |contract_and_case_guards|::CLAUSE_SYMBOL_INVALID
+    );
+}
+
+public machine test_lexical_subject_and_contract_result_rules()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let locals: [|contract_and_case_guards|::LocalSymbolRow; 3] = [
+        |contract_and_case_guards|::LocalSymbolRow { name_hash: 100u64, symbol: 7u32 },
+        |contract_and_case_guards|::LocalSymbolRow { name_hash: 200u64, symbol: 8u32 },
+        |contract_and_case_guards|::LocalSymbolRow { name_hash: 200u64, symbol: 9u32 }
+    ];
+    let unique: |contract_and_case_guards|::LexicalSubjectResult = |contract_and_case_guards|::resolve_lexical_subject(@locals[..], 100u64);
+    assert_equal_bool(
+        match unique.outcome {
+            |contract_and_case_guards|::LexicalSubjectOutcome::Bound -> true,
+            _ -> false
+        },
+        true
+    );
+    assert_equal_u32(unique.symbol, 7u32);
+
+    let ambig: |contract_and_case_guards|::LexicalSubjectResult = |contract_and_case_guards|::resolve_lexical_subject(@locals[..], 200u64);
+    assert_equal_bool(
+        match ambig.outcome {
+            |contract_and_case_guards|::LexicalSubjectOutcome::Ambiguous -> true,
+            _ -> false
+        },
+        true
+    );
+
+    let miss: |contract_and_case_guards|::LexicalSubjectResult = |contract_and_case_guards|::resolve_lexical_subject(@locals[..], 300u64);
+    assert_equal_bool(
+        match miss.outcome {
+            |contract_and_case_guards|::LexicalSubjectOutcome::NotLocal -> true,
+            _ -> false
+        },
+        true
+    );
+
+    let params_other: [u64; 2] = [10u64, 20u64];
+    let params_shadow: [u64; 2] = [10u64, 999u64];
+    assert_equal_bool(
+        match |contract_and_case_guards|::classify_contract_result_name(true, @params_other[..], 999u64) {
+            |contract_and_case_guards|::ContractResultDecision::ReservedResult -> true,
+            _ -> false
+        },
+        true
+    );
+    assert_equal_bool(
+        match |contract_and_case_guards|::classify_contract_result_name(true, @params_shadow[..], 999u64) {
+            |contract_and_case_guards|::ContractResultDecision::OrdinaryNameLookup -> true,
+            _ -> false
+        },
+        true
+    );
+
+    assert_equal_bool(|contract_and_case_guards|::callable_needs_value_symbol_pass(0u64, 0u64, 0u64, false, 0u64), false);
+    assert_equal_bool(|contract_and_case_guards|::callable_needs_value_symbol_pass(0u64, 0u64, 0u64, false, 1u64), true);
 }
