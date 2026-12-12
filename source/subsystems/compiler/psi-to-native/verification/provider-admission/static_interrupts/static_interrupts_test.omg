@@ -535,3 +535,34 @@ public machine test_settle_paths()
     no_cat.boundaries[2].in_catalog = false;
     require_true(|si|::settle_static_interrupts(@no_cat).status == |si|::SI_ERR_CATALOG_ABSENT);
 }
+
+public machine test_pre_install_reachability_csr()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // CFG with arbitrary block ordering:
+    // 0=side_exit, 1=post_install, 2=install, 3=loop_body, 4=entry, 5=unreachable
+    let edges: [|si|::CfgEdge; 6] = [
+        |si|::CfgEdge { source_block: 4u64, target_block: 3u64 },
+        |si|::CfgEdge { source_block: 4u64, target_block: 0u64 },
+        |si|::CfgEdge { source_block: 3u64, target_block: 3u64 },
+        |si|::CfgEdge { source_block: 3u64, target_block: 2u64 },
+        |si|::CfgEdge { source_block: 2u64, target_block: 1u64 },
+        |si|::CfgEdge { source_block: 5u64, target_block: 2u64 }
+    ];
+    let reach: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, true, 4u64, 2u64, @edges[..]);
+    require_true(!reach.can_reach_install[0u64]);
+    require_true(!reach.can_reach_install[1u64]);
+    require_true(reach.can_reach_install[2u64]);
+    require_true(reach.can_reach_install[3u64]);
+    require_true(reach.can_reach_install[4u64]);
+    require_true(reach.can_reach_install[5u64]);
+
+    require_true(reach.reachable_before_install[0u64]);
+    require_true(!reach.reachable_before_install[1u64]);
+    require_true(reach.reachable_before_install[2u64]);
+    require_true(reach.reachable_before_install[3u64]);
+    require_true(reach.reachable_before_install[4u64]);
+    require_true(!reach.reachable_before_install[5u64]);
+}

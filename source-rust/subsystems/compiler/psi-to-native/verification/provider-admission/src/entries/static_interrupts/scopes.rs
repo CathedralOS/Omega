@@ -933,33 +933,8 @@ fn require_masked_before_install(
         ));
     };
 
-    // Backward reachability from `install_block_idx` finds every block that can
-    // execute on a path reaching table publication, regardless of block layout.
-    let mut can_reach_install = vec![false; body.blocks.len()];
-    can_reach_install[install_block_idx] = true;
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (idx, block) in body.blocks.iter().enumerate() {
-            if can_reach_install[idx] {
-                continue;
-            }
-            let reaches = block
-                .terminator
-                .successor_targets()
-                .into_iter()
-                .any(|target| {
-                    body.blocks
-                        .iter()
-                        .position(|b| b.id == target)
-                        .is_some_and(|t_idx| can_reach_install[t_idx])
-                });
-            if reaches {
-                can_reach_install[idx] = true;
-                changed = true;
-            }
-        }
-    }
+    let (can_reach_install, reachable_before_install) =
+        compute_pre_install_reachability(body, install_block_idx);
 
     for (idx, block) in body.blocks.iter().enumerate() {
         if !can_reach_install[idx] {
@@ -993,27 +968,6 @@ fn require_masked_before_install(
         }
     }
 
-    // Forward reachability from `body.entry` stopping at `install_block_idx`
-    // catches pre-publication branches terminating in `PrivilegeExit` (which
-    // has no successors and therefore does not appear in `can_reach_install`).
-    let mut reachable_before_install = vec![false; body.blocks.len()];
-    if let Some(entry_idx) = body.blocks.iter().position(|block| block.id == body.entry) {
-        let mut queue = std::collections::VecDeque::from([entry_idx]);
-        reachable_before_install[entry_idx] = true;
-        while let Some(idx) = queue.pop_front() {
-            if idx == install_block_idx {
-                continue;
-            }
-            for target in body.blocks[idx].terminator.successor_targets() {
-                if let Some(target_idx) = body.blocks.iter().position(|b| b.id == target)
-                    && !reachable_before_install[target_idx]
-                {
-                    reachable_before_install[target_idx] = true;
-                    queue.push_back(target_idx);
-                }
-            }
-        }
-    }
     for (idx, block) in body.blocks.iter().enumerate() {
         if !reachable_before_install[idx] || idx == install_block_idx {
             continue;
@@ -1042,6 +996,136 @@ fn require_masked_before_install(
         }
     }
     Ok(())
+}
+
+/// Computes `(can_reach_install, reachable_before_install)` in O(B + E) using
+/// flat CSR adjacency:
+/// - `can_reach_install`: backward BFS from `install_block_index`.
+/// - `reachable_before_install`: forward BFS from `body.entry`, stopping at
+///   `install_block_index` so post-publication blocks are excluded.
+fn compute_pre_install_reachability(
+    body: &terminal_psi::TerminalMachine,
+    install_block_index: usize,
+) -> (Vec<bool>, Vec<bool>) {
+    let block_count = body.blocks.len();
+    let mut sorted_block_indices: Option<Vec<(semantic_vocabulary::BlockId, usize)>> = None;
+    let mut resolve_block_index = |target: semantic_vocabulary::BlockId| -> Option<usize> {
+        if let Some(direct_index) = usize::try_from(target.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && body
+                .blocks
+                .get(direct_index)
+                .is_some_and(|block| block.id == target)
+        {
+            return Some(direct_index);
+        }
+        let table = sorted_block_indices.get_or_insert_with(|| {
+            let mut entries: Vec<(semantic_vocabulary::BlockId, usize)> = body
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(block_index, block)| (block.id, block_index))
+                .collect();
+            if !entries.is_sorted_by_key(|(block_id, _)| *block_id) {
+                entries.sort_by_key(|(block_id, _)| *block_id);
+            }
+            entries.dedup_by_key(|(block_id, _)| *block_id);
+            entries
+        });
+        table
+            .binary_search_by_key(&target, |(block_id, _)| *block_id)
+            .ok()
+            .map(|entry_index| table[entry_index].1)
+    };
+
+    let mut resolved_edges: Vec<(usize, usize)> = Vec::new();
+    for (block_index, block) in body.blocks.iter().enumerate() {
+        for target in block.terminator.successor_targets() {
+            if let Some(target_block_index) = resolve_block_index(target) {
+                resolved_edges.push((block_index, target_block_index));
+            }
+        }
+    }
+    let entry_block_index = resolve_block_index(body.entry);
+
+    compute_pre_install_reachability_from_edges(
+        block_count,
+        entry_block_index,
+        install_block_index,
+        &resolved_edges,
+    )
+}
+
+fn compute_pre_install_reachability_from_edges(
+    block_count: usize,
+    entry_block_index: Option<usize>,
+    install_block_index: usize,
+    edges: &[(usize, usize)],
+) -> (Vec<bool>, Vec<bool>) {
+    let mut forward_offsets = vec![0usize; block_count + 1];
+    let mut reverse_offsets = vec![0usize; block_count + 1];
+    for &(source_block_index, target_block_index) in edges {
+        forward_offsets[source_block_index + 1] += 1;
+        reverse_offsets[target_block_index + 1] += 1;
+    }
+    for block_index in 0..block_count {
+        forward_offsets[block_index + 1] += forward_offsets[block_index];
+        reverse_offsets[block_index + 1] += reverse_offsets[block_index];
+    }
+    let mut forward_targets = vec![0usize; edges.len()];
+    let mut reverse_sources = vec![0usize; edges.len()];
+    let mut forward_cursors = forward_offsets[..block_count].to_vec();
+    let mut reverse_cursors = reverse_offsets[..block_count].to_vec();
+    for &(source_block_index, target_block_index) in edges {
+        let forward_slot = forward_cursors[source_block_index];
+        forward_targets[forward_slot] = target_block_index;
+        forward_cursors[source_block_index] = forward_slot + 1;
+
+        let reverse_slot = reverse_cursors[target_block_index];
+        reverse_sources[reverse_slot] = source_block_index;
+        reverse_cursors[target_block_index] = reverse_slot + 1;
+    }
+
+    let mut can_reach_install = vec![false; block_count];
+    let mut queue = std::collections::VecDeque::new();
+    if install_block_index < block_count {
+        can_reach_install[install_block_index] = true;
+        queue.push_back(install_block_index);
+        while let Some(block_index) = queue.pop_front() {
+            for &predecessor_index in
+                &reverse_sources[reverse_offsets[block_index]..reverse_offsets[block_index + 1]]
+            {
+                if !can_reach_install[predecessor_index] {
+                    can_reach_install[predecessor_index] = true;
+                    queue.push_back(predecessor_index);
+                }
+            }
+        }
+    }
+
+    let mut reachable_before_install = vec![false; block_count];
+    if let Some(entry_index) = entry_block_index
+        && entry_index < block_count
+    {
+        reachable_before_install[entry_index] = true;
+        queue.push_back(entry_index);
+        while let Some(block_index) = queue.pop_front() {
+            if block_index == install_block_index {
+                continue;
+            }
+            for &target_block_index in
+                &forward_targets[forward_offsets[block_index]..forward_offsets[block_index + 1]]
+            {
+                if !reachable_before_install[target_block_index] {
+                    reachable_before_install[target_block_index] = true;
+                    queue.push_back(target_block_index);
+                }
+            }
+        }
+    }
+
+    (can_reach_install, reachable_before_install)
 }
 
 /// Require `InterruptControl` authority on both `Work` and the installer
@@ -1211,3 +1295,31 @@ fn changes_configuration(operation: RegisterOperation) -> bool {
 
 #[cfg(test)]
 mod assumption_owner_tests;
+
+#[cfg(test)]
+mod reachability_tests {
+    use super::compute_pre_install_reachability_from_edges;
+
+    #[test]
+    fn csr_pre_install_reachability_matches_backward_and_forward_semantics() {
+        // CFG with arbitrary block ordering (0=side_exit, 1=post_install, 2=install, 3=loop_body, 4=entry, 5=unreachable):
+        // entry(4) -> loop_body(3), side_exit(0)
+        // loop_body(3) -> loop_body(3), install(2)
+        // install(2) -> post_install(1)
+        // unreachable(5) -> install(2)
+        let edges = [(4, 3), (4, 0), (3, 3), (3, 2), (2, 1), (5, 2)];
+        let (can_reach_install, reachable_before_install) =
+            compute_pre_install_reachability_from_edges(6, Some(4), 2, &edges);
+
+        // Blocks that can reach install(2): 2, 3, 4, 5 (not 0=side_exit, not 1=post_install).
+        assert_eq!(
+            can_reach_install,
+            vec![false, false, true, true, true, true]
+        );
+        // Blocks reachable from entry(4) stopping at install(2): 0, 2, 3, 4 (not 1=post_install, not 5=unreachable).
+        assert_eq!(
+            reachable_before_install,
+            vec![true, false, true, true, true, false]
+        );
+    }
+}
