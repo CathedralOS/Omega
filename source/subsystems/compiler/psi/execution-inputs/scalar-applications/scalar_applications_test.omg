@@ -501,6 +501,14 @@ public machine test_adaptive_sorted_lookup_and_extend_unique()
     require_true(!|cond|::contains_u64_adaptive(@unsorted_members[..], 3u64));
     require_true(|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, false, true, 38u64, @sorted_members[..]));
     require_true(!|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, false, true, 39u64, @sorted_members[..]));
+    let dense_zero: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    require_true(|cond|::contains_sorted_u64(@dense_zero[..], 0u64) && |cond|::contains_sorted_u64(@dense_zero[..], 3u64));
+    require_true(!|cond|::contains_sorted_u64(@dense_zero[..], 4u64));
+    require_true(|cond|::contains_u64_adaptive(@dense_zero[..], 2u64) && !|cond|::contains_u64_adaptive(@dense_zero[..], 5u64));
+    let dense_one: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    require_true(|cond|::contains_sorted_u64(@dense_one[..], 1u64) && |cond|::contains_sorted_u64(@dense_one[..], 4u64));
+    require_true(!|cond|::contains_sorted_u64(@dense_one[..], 0u64) && !|cond|::contains_sorted_u64(@dense_one[..], 5u64));
+    require_true(|cond|::contains_u64_adaptive(@dense_one[..], 4u64) && !|cond|::contains_u64_adaptive(@dense_one[..], 0u64));
 
     mutable selected_buffer: [u64; 24] = [
         2u64,

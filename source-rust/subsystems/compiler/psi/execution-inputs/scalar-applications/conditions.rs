@@ -529,9 +529,13 @@ fn extend_unique<T: Copy + Ord>(selected: &mut Vec<T>, extra: impl IntoIterator<
             .enumerate()
             .map(|(order, value)| (value, order))
             .collect();
-        indexed.sort_unstable();
+        if indexed.len() > 1 && !indexed.is_sorted() {
+            indexed.sort_unstable();
+        }
         indexed.dedup_by(|right, left| left.0 == right.0);
-        indexed.sort_unstable_by_key(|&(_, order)| order);
+        if indexed.len() > 1 && !indexed.is_sorted_by_key(|&(_, order)| order) {
+            indexed.sort_unstable_by_key(|&(_, order)| order);
+        }
         selected.extend(indexed.into_iter().map(|(value, _)| value));
     }
 }

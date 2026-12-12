@@ -711,11 +711,10 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         position: usize,
         address_model: Option<(&BigInt, &BigInt)>,
     ) -> Result<(), String> {
-        if self
-            .inherited
-            .as_ref()
-            .is_some_and(|scope| scope.conditions.ranges.binary_search(&position).is_ok())
-        {
+        if self.inherited.as_ref().is_some_and(|scope| {
+            scope.conditions.ranges.get(position) == Some(&position)
+                || scope.conditions.ranges.binary_search(&position).is_ok()
+        }) {
             return Ok(());
         }
         let conditions = &self
@@ -753,11 +752,10 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
     }
 
     pub fn discharge_predicate(&self, position: usize) -> Result<(), String> {
-        if self
-            .inherited
-            .as_ref()
-            .is_some_and(|scope| scope.conditions.predicates.binary_search(&position).is_ok())
-        {
+        if self.inherited.as_ref().is_some_and(|scope| {
+            scope.conditions.predicates.get(position) == Some(&position)
+                || scope.conditions.predicates.binary_search(&position).is_ok()
+        }) {
             return Ok(());
         }
         let condition = self

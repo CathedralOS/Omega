@@ -66,6 +66,14 @@ impl ScalarScopeInputs {
             .proof_scope
             .callable_declaration(terminal_psi::TargetMachineCallable::Machine(machine))
             .is_some_and(|owner| {
+                let slot = owner.0 as usize;
+                if members.get(slot) == Some(&owner)
+                    || slot
+                        .checked_sub(1)
+                        .is_some_and(|prev| members.get(prev) == Some(&owner))
+                {
+                    return true;
+                }
                 if members.len() > 16 && members.is_sorted() {
                     members.binary_search(&owner).is_ok()
                 } else {
@@ -431,7 +439,9 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         let ranges_sorted = conditions.ranges().is_sorted();
         let predicates_sorted = conditions.predicates().is_sorted();
         let contains_position = |slice: &[usize], sorted: bool, position: usize| {
-            if sorted {
+            if slice.get(position) == Some(&position) {
+                true
+            } else if sorted {
                 slice.binary_search(&position).is_ok()
             } else {
                 slice.contains(&position)
