@@ -1,0 +1,527 @@
+// Source-free public boundary value graph (`BoundaryValueShape`, `BoundaryValueField`)
+// and calling-policy ABI classification via a zero-allocation streaming `LeafClassifier`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/boundary_values.rs`
+// and `classify_scalar_leaves` in `structural_shapes.rs` 1:1.
+
+use vocabulary.omg as voc;
+
+// BoundaryOpaqueRepresentationMovementRole kinds.
+public const OPAQUE_ROLE_PARAMETER: u8 = 0u8;
+public const OPAQUE_ROLE_RESULT: u8 = 1u8;
+
+public data BoundaryOpaqueRepresentationMovementRole [copy] {
+    kind: u8;
+    formal_ordinal: u32;
+    native_ordinal: u32;
+}
+
+// BoundaryValueClass tags.
+public const BOUNDARY_CLASS_INTEGER: u8 = 0u8;
+public const BOUNDARY_CLASS_FLOAT: u8 = 1u8;
+public const BOUNDARY_CLASS_REFERENCE: u8 = 2u8;
+public const BOUNDARY_CLASS_FIXED_ARRAY: u8 = 3u8;
+public const BOUNDARY_CLASS_RECORD: u8 = 4u8;
+
+// Classification & validation error codes.
+public const BV_OK: u8 = 0u8;
+public const BV_ERR_ROOT_OUT_OF_RANGE: u8 = 1u8;
+public const BV_ERR_NESTING_LIMIT: u8 = 2u8;
+public const BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE: u8 = 3u8;
+public const BV_ERR_ARRAY_OFFSET_OVERFLOW: u8 = 4u8;
+public const BV_ERR_FIELD_RANGE_OVERFLOW: u8 = 5u8;
+public const BV_ERR_FIELD_RANGE_OUT_OF_RANGE: u8 = 6u8;
+public const BV_ERR_FIELD_OFFSET_OVERFLOW: u8 = 7u8;
+public const BV_ERR_ZERO_WIDTH_LEAF: u8 = 8u8;
+public const BV_ERR_CROSS_EIGHTBYTE_LEAF: u8 = 9u8;
+public const BV_ERR_NO_SCALAR_LEAVES: u8 = 10u8;
+public const BV_ERR_UNCOVERED_SECOND_EIGHTBYTE: u8 = 11u8;
+public const BV_ERR_UNREPRESENTABLE_ONE_EIGHTBYTE_SSE: u8 = 12u8;
+public const BV_ERR_SIZE_ALIGNMENT_MISMATCH: u8 = 13u8;
+public const BV_ERR_CLASS_MISMATCH: u8 = 14u8;
+
+public const MAX_BOUNDARY_NESTING: u64 = 32u64;
+const TRAVERSAL_STEP_LIMIT: u64 = 1048576u64;
+
+// Frame modes for iterative DFS over the boundary value graph.
+const FRAME_ENTER: u8 = 0u8;
+const FRAME_ARRAY: u8 = 1u8;
+const FRAME_RECORD: u8 = 2u8;
+
+public data BoundaryValueShape [copy] {
+    class_kind: u8;
+    // FixedArray: element shape index; Record: first_field index.
+    aux_a: u16;
+    // FixedArray: array length; Record: field_count.
+    aux_b: u16;
+    byte_size: u16;
+    alignment: u16;
+}
+
+public data BoundaryValueField [copy] {
+    shape: u16;
+    byte_offset: u16;
+}
+
+public data BoundaryClassifyResult [copy] {
+    error: u8;
+    shape: |voc|::ValueShape;
+}
+
+public machine bshape_integer(
+    byte_size: u16,
+    alignment: u16
+) -> BoundaryValueShape {
+    BoundaryValueShape {
+        class_kind: BOUNDARY_CLASS_INTEGER,
+        aux_a: 0u16,
+        aux_b: 0u16,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine bshape_float(
+    byte_size: u16,
+    alignment: u16
+) -> BoundaryValueShape {
+    BoundaryValueShape {
+        class_kind: BOUNDARY_CLASS_FLOAT,
+        aux_a: 0u16,
+        aux_b: 0u16,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine bshape_reference(
+    byte_size: u16,
+    alignment: u16
+) -> BoundaryValueShape {
+    BoundaryValueShape {
+        class_kind: BOUNDARY_CLASS_REFERENCE,
+        aux_a: 0u16,
+        aux_b: 0u16,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine bshape_fixed_array(
+    element: u16,
+    length: u16,
+    byte_size: u16,
+    alignment: u16
+) -> BoundaryValueShape {
+    BoundaryValueShape {
+        class_kind: BOUNDARY_CLASS_FIXED_ARRAY,
+        aux_a: element,
+        aux_b: length,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+public machine bshape_record(
+    first_field: u16,
+    field_count: u16,
+    byte_size: u16,
+    alignment: u16
+) -> BoundaryValueShape {
+    BoundaryValueShape {
+        class_kind: BOUNDARY_CLASS_RECORD,
+        aux_a: first_field,
+        aux_b: field_count,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+// Streaming zero-allocation accumulator for `classify_scalar_leaves`.
+// Tracks HFA eligibility (up to 4 contiguous 4-byte or 8-byte float leaves)
+// and System V AMD64 two-eightbyte classification in O(1) stack space.
+public data LeafClassifier [copy] {
+    referent: |voc|::ValueShape;
+    policy: u8;
+    hfa_possible: bool;
+    hfa_member_size: u32;
+    hfa_count: u8;
+    eb0_seen: bool;
+    eb0_sse: bool;
+    eb1_seen: bool;
+    eb1_sse: bool;
+    sysv_error: u8;
+}
+
+public machine leaf_classifier_new(
+    referent: |voc|::ValueShape,
+    policy: u8
+) -> LeafClassifier {
+    LeafClassifier {
+        referent: referent,
+        policy: policy,
+        hfa_possible: true,
+        hfa_member_size: 0u32,
+        hfa_count: 0u8,
+        eb0_seen: false,
+        eb0_sse: false,
+        eb1_seen: false,
+        eb1_sse: false,
+        sysv_error: BV_OK
+    }
+}
+
+public machine leaf_classifier_push(
+    acc: @mutable LeafClassifier,
+    offset: u32,
+    byte_size: u32,
+    is_float: bool
+) {
+    // 1. Update HFA candidate tracking.
+    match acc.hfa_possible {
+        true -> {
+            match acc.hfa_count == 0u8 {
+                true -> {
+                    match is_float && offset == 0u32 && (byte_size == 4u32 || byte_size == 8u32) {
+                        true -> {
+                            acc.hfa_member_size = byte_size;
+                            acc.hfa_count = 1u8;
+                        },
+                        _ -> {
+                            acc.hfa_possible = false;
+                        }
+                    };
+                },
+                _ -> {
+                    let count: u8 = acc.hfa_count;
+                    let msize: u32 = acc.hfa_member_size;
+                    match count < 4u8 && is_float && byte_size == msize && (msize == 4u32 || msize == 8u32) && offset == (count as u32) * msize {
+                        true -> {
+                            acc.hfa_count = count + 1u8;
+                        },
+                        _ -> {
+                            acc.hfa_possible = false;
+                        }
+                    };
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+
+    // 2. Update System V AMD64 two-eightbyte state (only needed for <= 16-byte aggregates).
+    match acc.policy == |voc|::POLICY_SYSTEM_V_AMD64 && acc.referent.byte_size <= 16u32 && acc.sysv_error == BV_OK {
+        true -> {
+            transition {
+                offset > 4294967295u32 - byte_size || offset + byte_size == 0u32 -> {
+                    acc.sysv_error = BV_ERR_ZERO_WIDTH_LEAF;
+                },
+                _ -> {
+                    let eightbyte: u32 = offset / 8u32;
+                    let last: u32 = (offset + byte_size) - 1u32;
+                    match eightbyte > 1u32 || (last / 8u32) != eightbyte {
+                        true -> {
+                            acc.sysv_error = BV_ERR_CROSS_EIGHTBYTE_LEAF;
+                        },
+                        _ -> {
+                            match eightbyte == 0u32 {
+                                true -> {
+                                    acc.eb0_sse = match acc.eb0_seen {
+                                        true -> acc.eb0_sse && is_float,
+                                        _ -> is_float
+                                    };
+                                    acc.eb0_seen = true;
+                                },
+                                _ -> {
+                                    acc.eb1_sse = match acc.eb1_seen {
+                                        true -> acc.eb1_sse && is_float,
+                                        _ -> is_float
+                                    };
+                                    acc.eb1_seen = true;
+                                }
+                            };
+                        }
+                    };
+                }
+            }
+        },
+        _ -> {
+        }
+    };
+}
+
+public machine leaf_classifier_finish(
+    acc: @LeafClassifier
+) -> BoundaryClassifyResult {
+    let ref_s: |voc|::ValueShape = acc.referent;
+    let policy: u8 = acc.policy;
+    transition {
+        policy == |voc|::POLICY_MICROSOFT_X64 -> BoundaryClassifyResult {
+                error: BV_OK,
+                shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
+            },
+        _ -> {
+            let msize: u32 = acc.hfa_member_size;
+            let count: u8 = acc.hfa_count;
+            let is_hfa: bool = acc.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && ref_s.byte_size == msize * (count as u32)
+                && ref_s.alignment == (msize as u16);
+            transition {
+                is_hfa && (|voc|::policy_is_aapcs64(policy) || (policy == |voc|::POLICY_SYSTEM_V_AMD64 && count > 1u8 && ref_s.byte_size <= 16u32)) ->
+                    BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_hfa(msize as u16, count) },
+                is_hfa && policy == |voc|::POLICY_SYSTEM_V_AMD64 && count == 1u8 ->
+                    BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_float(msize as u16) },
+                policy == |voc|::POLICY_DARWIN_AAPCS64 ->
+                    BoundaryClassifyResult {
+                        error: BV_OK,
+                        shape: |voc|::shape_integer_aggregate(ref_s.byte_size, ref_s.alignment)
+                    },
+                policy != |voc|::POLICY_SYSTEM_V_AMD64 || ref_s.byte_size > 16u32 ->
+                    BoundaryClassifyResult {
+                        error: BV_OK,
+                        shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
+                    },
+                acc.sysv_error != BV_OK -> BoundaryClassifyResult { error: acc.sysv_error, shape: ref_s },
+                !acc.eb0_seen -> BoundaryClassifyResult { error: BV_ERR_NO_SCALAR_LEAVES, shape: ref_s },
+                ref_s.byte_size > 8u32 && !acc.eb1_seen -> BoundaryClassifyResult { error: BV_ERR_UNCOVERED_SECOND_EIGHTBYTE, shape: ref_s },
+                _ -> {
+                    let first: bool = acc.eb0_sse;
+                    let second: bool = match ref_s.byte_size > 8u32 {
+                        true -> acc.eb1_sse,
+                        _ -> false
+                    };
+                    transition {
+                        !first && !second -> BoundaryClassifyResult {
+                                error: BV_OK,
+                                shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
+                            },
+                        ref_s.byte_size <= 8u32 -> BoundaryClassifyResult {
+                                error: BV_ERR_UNREPRESENTABLE_ONE_EIGHTBYTE_SSE,
+                                shape: ref_s
+                            },
+                        _ -> {
+                            let c0: u8 = match first {
+                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
+                                _ -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                            };
+                            let c1: u8 = match second {
+                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
+                                _ -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                            };
+                            BoundaryClassifyResult {
+                                error: BV_OK,
+                                shape: |voc|::shape_system_v_aggregate(ref_s.byte_size, ref_s.alignment, c0, c1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data WalkStack [copy] {
+    mode: [u8; 34];
+    shape_id: [u16; 34];
+    base_offset: [u16; 34];
+    cursor: [u16; 34];
+    limit: [u16; 34];
+    stride: [u16; 34];
+}
+
+// Classify a root shape in a normalized boundary value graph under `policy`.
+public machine classify_boundary_value(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    root: u16,
+    policy: u8
+) -> BoundaryClassifyResult {
+    let dummy: |voc|::ValueShape = |voc|::shape_integer(0u32, 1u16);
+    transition (root as u64) < shapes.length {
+        true -> {
+            let s: BoundaryValueShape = shapes[root as u64];
+            let sz: u32 = s.byte_size as u32;
+            let al: u16 = s.alignment;
+            transition {
+                s.class_kind == BOUNDARY_CLASS_INTEGER || s.class_kind == BOUNDARY_CLASS_REFERENCE ->
+                    BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_integer(sz, al) },
+                s.class_kind == BOUNDARY_CLASS_FLOAT ->
+                    BoundaryClassifyResult {
+                        error: BV_OK,
+                        shape: |voc|::ValueShape {
+                            class_kind: |voc|::VAL_CLASS_FLOAT,
+                            aux_a: 0u8,
+                            aux_b: 0u8,
+                            byte_size: sz,
+                            alignment: al
+                        }
+                    },
+                policy == |voc|::POLICY_MICROSOFT_X64 -> BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_integer(sz, al) },
+                _ -> {
+                    mutable acc: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(sz, al), policy);
+                    mutable st: WalkStack;
+                    st.mode[0u64] = FRAME_ENTER;
+                    st.shape_id[0u64] = root;
+                    st.base_offset[0u64] = 0u16;
+                    let walk_err: u8 = walk_graph(shapes, fields, @mutable st, 1u64, @mutable acc, TRAVERSAL_STEP_LIMIT);
+                    transition walk_err == BV_OK {
+                        true -> leaf_classifier_finish(@acc),
+                        _ -> BoundaryClassifyResult { error: walk_err, shape: dummy }
+                    }
+                }
+            }
+        },
+        _ -> BoundaryClassifyResult { error: BV_ERR_ROOT_OUT_OF_RANGE, shape: dummy }
+    }
+
+    machine walk_graph(
+        shapes: @[BoundaryValueShape],
+        fields: @[BoundaryValueField],
+        st: @mutable WalkStack,
+        sp: u64,
+        acc: @mutable LeafClassifier,
+        steps: u64
+    ) -> u8
+        requires sp <= 34u64
+        terminates by steps
+    {
+        transition {
+            sp == 0u64 -> BV_OK,
+            steps == 0u64 -> BV_ERR_NESTING_LIMIT,
+            _ -> {
+                let top: u64 = sp - 1u64;
+                let mode: u8 = st.mode[top];
+                transition {
+                    mode == FRAME_ENTER -> {
+                        let sid: u16 = st.shape_id[top];
+                        let base: u16 = st.base_offset[top];
+                        transition (sid as u64) < shapes.length {
+                            true -> {
+                                let sh: BoundaryValueShape = shapes[sid as u64];
+                                transition {
+                                    sh.class_kind == BOUNDARY_CLASS_INTEGER || sh.class_kind == BOUNDARY_CLASS_REFERENCE -> {
+                                        leaf_classifier_push(acc, base as u32, sh.byte_size as u32, false);
+                                        walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                                    },
+                                    sh.class_kind == BOUNDARY_CLASS_FLOAT -> {
+                                        leaf_classifier_push(acc, base as u32, sh.byte_size as u32, true);
+                                        walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                                    },
+                                    sh.class_kind == BOUNDARY_CLASS_FIXED_ARRAY -> {
+                                        let elem: u16 = sh.aux_a;
+                                        let len: u16 = sh.aux_b;
+                                        transition (elem as u64) < shapes.length {
+                                            true -> {
+                                                let es: BoundaryValueShape = shapes[elem as u64];
+                                                st.mode[top] = FRAME_ARRAY;
+                                                st.shape_id[top] = elem;
+                                                st.cursor[top] = 0u16;
+                                                st.limit[top] = len;
+                                                st.stride[top] = es.byte_size;
+                                                walk_graph(shapes, fields, st, sp, acc, steps - 1u64)
+                                            },
+                                            _ -> BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE
+                                        }
+                                    },
+                                    sh.class_kind == BOUNDARY_CLASS_RECORD -> {
+                                        let first: u64 = sh.aux_a as u64;
+                                        let count: u64 = sh.aux_b as u64;
+                                        transition {
+                                            first > 65535u64 - count -> BV_ERR_FIELD_RANGE_OVERFLOW,
+                                            first + count > fields.length -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE,
+                                            _ -> {
+                                                st.mode[top] = FRAME_RECORD;
+                                                st.cursor[top] = sh.aux_a;
+                                                st.limit[top] = (first + count) as u16;
+                                                walk_graph(shapes, fields, st, sp, acc, steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    _ -> BV_ERR_ROOT_OUT_OF_RANGE
+                                }
+                            },
+                            _ -> BV_ERR_ROOT_OUT_OF_RANGE
+                        }
+                    },
+                    mode == FRAME_ARRAY -> {
+                        let cur: u16 = st.cursor[top];
+                        let lim: u16 = st.limit[top];
+                        transition cur < lim {
+                            true -> {
+                                let stride: u32 = st.stride[top] as u32;
+                                let mul: u32 = stride * (cur as u32);
+                                let base: u32 = st.base_offset[top] as u32;
+                                transition {
+                                    mul > 65535u32 || base + mul > 65535u32 -> BV_ERR_ARRAY_OFFSET_OVERFLOW,
+                                    sp > MAX_BOUNDARY_NESTING -> BV_ERR_NESTING_LIMIT,
+                                    _ -> {
+                                        st.cursor[top] = cur + 1u16;
+                                        st.mode[sp] = FRAME_ENTER;
+                                        st.shape_id[sp] = st.shape_id[top];
+                                        st.base_offset[sp] = (base + mul) as u16;
+                                        walk_graph(shapes, fields, st, sp + 1u64, acc, steps - 1u64)
+                                    }
+                                }
+                            },
+                            _ -> walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                        }
+                    },
+                    _ -> {
+                        let cur: u16 = st.cursor[top];
+                        let lim: u16 = st.limit[top];
+                        transition cur < lim {
+                            true -> {
+                                transition (cur as u64) < fields.length {
+                                    true -> {
+                                        let f: BoundaryValueField = fields[cur as u64];
+                                        let base: u32 = st.base_offset[top] as u32;
+                                        let foff: u32 = f.byte_offset as u32;
+                                        transition {
+                                            base + foff > 65535u32 -> BV_ERR_FIELD_OFFSET_OVERFLOW,
+                                            sp > MAX_BOUNDARY_NESTING -> BV_ERR_NESTING_LIMIT,
+                                            _ -> {
+                                                st.cursor[top] = cur + 1u16;
+                                                st.mode[sp] = FRAME_ENTER;
+                                                st.shape_id[sp] = f.shape;
+                                                st.base_offset[sp] = (base + foff) as u16;
+                                                walk_graph(shapes, fields, st, sp + 1u64, acc, steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    _ -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE
+                                }
+                            },
+                            _ -> walk_graph(shapes, fields, st, top, acc, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate that `abi` matches the semantic size/alignment and calling-policy class of `root`.
+public machine validate_abi_shape(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    root: u16,
+    abi: |voc|::ValueShape,
+    policy: u8
+) -> u8 {
+    transition (root as u64) < shapes.length {
+        true -> {
+            let s: BoundaryValueShape = shapes[root as u64];
+            transition abi.byte_size == (s.byte_size as u32) && abi.alignment == s.alignment {
+                true -> {
+                    let cls: BoundaryClassifyResult = classify_boundary_value(shapes, fields, root, policy);
+                    transition {
+                        cls.error != BV_OK -> cls.error,
+                        |voc|::shape_eq(abi, cls.shape) -> BV_OK,
+                        _ -> BV_ERR_CLASS_MISMATCH
+                    }
+                },
+                _ -> BV_ERR_SIZE_ALIGNMENT_MISMATCH
+            }
+        },
+        _ -> BV_ERR_ROOT_OUT_OF_RANGE
+    }
+}

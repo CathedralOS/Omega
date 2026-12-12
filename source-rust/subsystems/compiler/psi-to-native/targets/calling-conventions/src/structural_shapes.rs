@@ -28,9 +28,9 @@ pub fn classified_boundary_shape(
         .map_err(|_| InvalidStructuralShape)?;
     let class = match &declaration.shape {
         terminal_psi::record_or_fixed_array_shape_pattern!() => {
-            let mut leaves = Vec::new();
-            collect_scalar_leaves(structural_type, 0, layouts, &mut leaves, 0, None)?;
-            classify_scalar_leaves(&leaves, referent, policy).map_err(|_| InvalidStructuralShape)?
+            let mut classifier = LeafClassifier::new(referent, policy);
+            collect_scalar_leaves(structural_type, 0, layouts, &mut classifier, 0, None)?;
+            classifier.finish().map_err(|_| InvalidStructuralShape)?
         }
         StructuralTypeShape::PrimitiveScalar(_)
         | StructuralTypeShape::Reference { .. }
@@ -41,11 +41,28 @@ pub fn classified_boundary_shape(
     Ok(ValueShape { class, ..referent })
 }
 
-fn collect_scalar_leaves(
+trait ScalarLeafSink {
+    fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool);
+}
+
+impl ScalarLeafSink for LeafClassifier {
+    fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool) {
+        self.push(offset, byte_size, is_float);
+    }
+}
+
+#[cfg(test)]
+impl ScalarLeafSink for Vec<(u32, u32, bool)> {
+    fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool) {
+        self.push((offset, byte_size, is_float));
+    }
+}
+
+fn collect_scalar_leaves<S: ScalarLeafSink>(
     structural_type: StructuralTypeId,
     base_offset: u32,
     layouts: &StructuralLayoutResolver<'_>,
-    leaves: &mut Vec<(u32, u32, bool)>,
+    leaves: &mut S,
     depth: usize,
     authored_stride: Option<u32>,
 ) -> Result<(), InvalidStructuralShape> {
@@ -57,13 +74,13 @@ fn collect_scalar_leaves(
         .map_err(|_| InvalidStructuralShape)?;
     match &declaration.shape {
         StructuralTypeShape::PrimitiveScalar(scalar) => {
-            leaves.push((
+            leaves.push_leaf(
                 base_offset,
                 scalar_shape(*scalar)
                     .map_err(|_| InvalidStructuralShape)?
                     .byte_size,
                 matches!(scalar, ScalarType::IeeeFloat(_)),
-            ));
+            );
         }
         StructuralTypeShape::Reference { .. }
         | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
@@ -71,7 +88,7 @@ fn collect_scalar_leaves(
             let referent = layouts
                 .shape(structural_type)
                 .map_err(|_| InvalidStructuralShape)?;
-            leaves.push((base_offset, referent.byte_size, false));
+            leaves.push_leaf(base_offset, referent.byte_size, false);
         }
         StructuralTypeShape::Record { fields, .. } => {
             let mut local_offset = 0;
@@ -90,11 +107,11 @@ fn collect_scalar_leaves(
                     .as_ref()
                     .and_then(|storage| storage.stored_scalar())
                 {
-                    leaves.push((
+                    leaves.push_leaf(
                         offset,
                         placement.shape.byte_size,
                         matches!(stored, ScalarType::IeeeFloat(_)),
-                    ));
+                    );
                 } else {
                     collect_field_leaves(
                         &field.field_type,
@@ -141,12 +158,12 @@ fn collect_scalar_leaves(
     Ok(())
 }
 
-fn collect_field_leaves(
+fn collect_field_leaves<S: ScalarLeafSink>(
     field: &StructuralFieldType,
     owner: StructuralTypeId,
     base_offset: u32,
     layouts: &StructuralLayoutResolver<'_>,
-    leaves: &mut Vec<(u32, u32, bool)>,
+    leaves: &mut S,
     depth: usize,
     authored_stride: Option<u32>,
 ) -> Result<(), InvalidStructuralShape> {
@@ -167,11 +184,11 @@ fn collect_field_leaves(
         StructuralFieldType::RefinedScalar(refinement)
             if matches!(refinement.carrier(), ScalarType::IeeeFloat(_)) =>
         {
-            leaves.push((base_offset, leaf.byte_size, true));
+            leaves.push_leaf(base_offset, leaf.byte_size, true);
         }
         StructuralFieldType::Scalar(ScalarType::IeeeFloat(_))
         | StructuralFieldType::IeeeFloat(_) => {
-            leaves.push((base_offset, leaf.byte_size, true));
+            leaves.push_leaf(base_offset, leaf.byte_size, true);
         }
         StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
         | StructuralFieldType::PredicateByteSequence {
@@ -179,104 +196,160 @@ fn collect_field_leaves(
             ..
         } => {
             for offset in 0..leaf.byte_size {
-                leaves.push((
+                leaves.push_leaf(
                     base_offset
                         .checked_add(offset)
                         .ok_or(InvalidStructuralShape)?,
                     1,
                     false,
-                ));
+                );
             }
         }
-        _ => leaves.push((base_offset, leaf.byte_size, false)),
+        _ => leaves.push_leaf(base_offset, leaf.byte_size, false),
     }
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LeafClassifier {
+    referent: ValueShape,
+    policy: CallingPolicy,
+    hfa_possible: bool,
+    hfa_member_size: u32,
+    hfa_count: u8,
+    classes: [Option<bool>; 2],
+    sysv_error: Option<&'static str>,
+}
+
+impl LeafClassifier {
+    pub(crate) const fn new(referent: ValueShape, policy: CallingPolicy) -> Self {
+        Self {
+            referent,
+            policy,
+            hfa_possible: true,
+            hfa_member_size: 0,
+            hfa_count: 0,
+            classes: [None, None],
+            sysv_error: None,
+        }
+    }
+
+    pub(crate) fn push(&mut self, offset: u32, byte_size: u32, is_float: bool) {
+        if self.hfa_possible {
+            if self.hfa_count == 0 {
+                if is_float && offset == 0 && matches!(byte_size, 4 | 8) {
+                    self.hfa_member_size = byte_size;
+                    self.hfa_count = 1;
+                } else {
+                    self.hfa_possible = false;
+                }
+            } else if self.hfa_count < 4
+                && is_float
+                && byte_size == self.hfa_member_size
+                && offset == u32::from(self.hfa_count) * self.hfa_member_size
+            {
+                self.hfa_count += 1;
+            } else {
+                self.hfa_possible = false;
+            }
+        }
+
+        if self.policy == CallingPolicy::SystemVAMD64
+            && self.referent.byte_size <= 16
+            && self.sysv_error.is_none()
+        {
+            let Some(last) = offset
+                .checked_add(byte_size)
+                .and_then(|end| end.checked_sub(1))
+            else {
+                self.sysv_error = Some("aggregate contains a zero-width scalar leaf");
+                return;
+            };
+            let eightbyte = offset / 8;
+            if eightbyte > 1 || last / 8 != eightbyte {
+                self.sysv_error =
+                    Some("aggregate has a scalar leaf crossing a SysV eightbyte boundary");
+                return;
+            }
+            let eightbyte = eightbyte as usize;
+            self.classes[eightbyte] = Some(match self.classes[eightbyte] {
+                Some(existing_is_sse) => existing_is_sse && is_float,
+                None => is_float,
+            });
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<ValueClass, &'static str> {
+        if self.policy == CallingPolicy::MicrosoftX64 {
+            return Ok(ValueClass::Integer);
+        }
+        if self.hfa_possible
+            && (1..=4).contains(&self.hfa_count)
+            && matches!(self.hfa_member_size, 4 | 8)
+            && self.referent.byte_size == self.hfa_member_size * u32::from(self.hfa_count)
+            && self.referent.alignment == u16::try_from(self.hfa_member_size).unwrap_or(0)
+        {
+            let members = self.hfa_count;
+            if self.policy.is_aapcs64()
+                || (self.policy == CallingPolicy::SystemVAMD64
+                    && members > 1
+                    && self.referent.byte_size <= 16)
+            {
+                return Ok(ValueClass::HomogeneousFloatAggregate { members });
+            }
+            if self.policy == CallingPolicy::SystemVAMD64 && members == 1 {
+                return Ok(ValueClass::Float);
+            }
+        }
+        if self.policy == CallingPolicy::DarwinAapcs64 {
+            return Ok(ValueClass::IntegerAggregate);
+        }
+        if self.policy != CallingPolicy::SystemVAMD64 || self.referent.byte_size > 16 {
+            return Ok(ValueClass::Integer);
+        }
+        if let Some(err) = self.sysv_error {
+            return Err(err);
+        }
+        let first = self.classes[0].ok_or("aggregate has no scalar leaves")?;
+        let second = if self.referent.byte_size > 8 {
+            self.classes[1].ok_or("aggregate leaves do not cover its second eightbyte")?
+        } else {
+            false
+        };
+        if !first && !second {
+            return Ok(ValueClass::Integer);
+        }
+        if self.referent.byte_size <= 8 {
+            return Err(
+                "one-eightbyte non-homogeneous SSE aggregates are not representable in the closed ABI vocabulary",
+            );
+        }
+        Ok(ValueClass::SystemVAggregate {
+            first: if first {
+                SystemVEightbyteClass::Sse
+            } else {
+                SystemVEightbyteClass::Integer
+            },
+            second: if second {
+                SystemVEightbyteClass::Sse
+            } else {
+                SystemVEightbyteClass::Integer
+            },
+        })
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn classify_scalar_leaves(
     leaves: &[(u32, u32, bool)],
     referent: ValueShape,
     policy: CallingPolicy,
 ) -> Result<ValueClass, &'static str> {
-    if policy == CallingPolicy::MicrosoftX64 {
-        return Ok(ValueClass::Integer);
-    }
-    if let Some(members) = homogeneous_float_leaves(leaves, referent) {
-        if policy.is_aapcs64()
-            || (policy == CallingPolicy::SystemVAMD64 && members > 1 && referent.byte_size <= 16)
-        {
-            return Ok(ValueClass::HomogeneousFloatAggregate { members });
-        }
-        if policy == CallingPolicy::SystemVAMD64 && members == 1 {
-            return Ok(ValueClass::Float);
-        }
-    }
-    if policy == CallingPolicy::DarwinAapcs64 {
-        return Ok(ValueClass::IntegerAggregate);
-    }
-    if policy != CallingPolicy::SystemVAMD64 || referent.byte_size > 16 {
-        return Ok(ValueClass::Integer);
-    }
-    let mut classes = [None, None];
+    let mut classifier = LeafClassifier::new(referent, policy);
     for &(offset, byte_size, is_float) in leaves {
-        let eightbyte = offset / 8;
-        let last = offset
-            .checked_add(byte_size)
-            .and_then(|end| end.checked_sub(1))
-            .ok_or("aggregate contains a zero-width scalar leaf")?;
-        if eightbyte > 1 || last / 8 != eightbyte {
-            return Err("aggregate has a scalar leaf crossing a SysV eightbyte boundary");
-        }
-        let eightbyte = eightbyte as usize;
-        classes[eightbyte] = Some(match classes[eightbyte] {
-            Some(existing_is_sse) => existing_is_sse && is_float,
-            None => is_float,
-        });
+        classifier.push(offset, byte_size, is_float);
     }
-    let first = classes[0].ok_or("aggregate has no scalar leaves")?;
-    let second = if referent.byte_size > 8 {
-        classes[1].ok_or("aggregate leaves do not cover its second eightbyte")?
-    } else {
-        false
-    };
-    if !first && !second {
-        return Ok(ValueClass::Integer);
-    }
-    if referent.byte_size <= 8 {
-        return Err(
-            "one-eightbyte non-homogeneous SSE aggregates are not representable in the closed ABI vocabulary",
-        );
-    }
-    Ok(ValueClass::SystemVAggregate {
-        first: if first {
-            SystemVEightbyteClass::Sse
-        } else {
-            SystemVEightbyteClass::Integer
-        },
-        second: if second {
-            SystemVEightbyteClass::Sse
-        } else {
-            SystemVEightbyteClass::Integer
-        },
-    })
-}
-
-fn homogeneous_float_leaves(leaves: &[(u32, u32, bool)], referent: ValueShape) -> Option<u8> {
-    let &(0, member_size, true) = leaves.first()? else {
-        return None;
-    };
-    let members = u8::try_from(leaves.len()).ok()?;
-    ((1..=4).contains(&members)
-        && matches!(member_size, 4 | 8)
-        && leaves
-            .iter()
-            .enumerate()
-            .all(|(index, &(offset, size, is_float))| {
-                is_float && size == member_size && offset == index as u32 * member_size
-            })
-        && referent.byte_size == member_size * u32::from(members)
-        && referent.alignment == u16::try_from(member_size).unwrap_or(0))
-    .then_some(members)
+    classifier.finish()
 }
 
 #[cfg(test)]
