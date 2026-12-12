@@ -185,8 +185,9 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
             owner_is_declared_slot: false
         }
     ];
-    let provider_services: [u64; 1] = [9u64];
-    require_true(|inventory_and_calling|::validate_service_inventory(@declared[..], 3u64, @provider_services[..], 1u64, @cited_out[..], 2u64));
+    let provider_services: [u64; 4] = [3u64, 7u64, 9u64, 15u64];
+    require_true(|inventory_and_calling|::validate_service_inventory(@declared[..], 3u64, @provider_services[..], 4u64, @cited_out[..], 2u64));
+    require_true(!|inventory_and_calling|::validate_service_inventory(@declared[..], 3u64, @provider_services[..], 2u64, @cited_out[..], 2u64));
     require_true(!|inventory_and_calling|::validate_service_inventory(@declared[..], 3u64, @provider_services[..], 0u64, @cited_out[..], 2u64));
 
     mutable pairs: [|inventory_and_calling|::KeyValuePair; 5] = [
@@ -249,11 +250,15 @@ public machine test_native_bindings_and_provider_projection()
     satisfies BuildPlanningProviderReviewTests::run
     crashes? Trap
 {
-    let closure_packages: [u64; 2] = [10u64, 20u64];
-    require_true(|native_bindings_and_projection|::validate_native_binding_producer(10u64, 10u64, @closure_packages[..], 2u64));
-    require_true(|native_bindings_and_projection|::validate_native_binding_producer(20u64, 20u64, @closure_packages[..], 2u64));
-    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(20u64, 10u64, @closure_packages[..], 2u64));
-    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(30u64, 30u64, @closure_packages[..], 2u64));
+    let closure_packages: [u64; 4] = [10u64, 15u64, 20u64, 30u64];
+    require_true(|native_bindings_and_projection|::validate_native_binding_producer(10u64, 10u64, @closure_packages[..], 4u64));
+    require_true(|native_bindings_and_projection|::validate_native_binding_producer(15u64, 15u64, @closure_packages[..], 4u64));
+    require_true(|native_bindings_and_projection|::validate_native_binding_producer(20u64, 20u64, @closure_packages[..], 4u64));
+    require_true(|native_bindings_and_projection|::validate_native_binding_producer(30u64, 30u64, @closure_packages[..], 4u64));
+    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(5u64, 5u64, @closure_packages[..], 4u64));
+    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(17u64, 17u64, @closure_packages[..], 4u64));
+    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(20u64, 10u64, @closure_packages[..], 4u64));
+    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(40u64, 40u64, @closure_packages[..], 4u64));
 
     require_true(|native_bindings_and_projection|::classify_native_binding_policy_row(true, true, true, 10u64, 10u64) == |native_bindings_and_projection|::NATIVE_ROW_EMIT);
     require_true(|native_bindings_and_projection|::classify_native_binding_policy_row(true, true, true, 20u64, 10u64) == |native_bindings_and_projection|::NATIVE_ROW_SETTLED_EXTERNAL);
@@ -376,6 +381,30 @@ public machine test_native_bindings_and_provider_projection()
         4u64
     );
     require_true(unbound_missing.status == |native_bindings_and_projection|::REACH_RESOLUTION_NONE);
+    let unbound_below: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        false,
+        5u64,
+        0u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(unbound_below.status == |native_bindings_and_projection|::REACH_RESOLUTION_NONE);
+    let unbound_above: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        false,
+        30u64,
+        0u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(unbound_above.status == |native_bindings_and_projection|::REACH_RESOLUTION_NONE);
+    let bound_head: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        true,
+        10u64,
+        1u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(bound_head.status == |native_bindings_and_projection|::REACH_RESOLUTION_MATCHED && bound_head.resolution_index == 0u64);
     let bound_exact: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
         true,
         20u64,
