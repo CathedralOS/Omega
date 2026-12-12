@@ -15,11 +15,11 @@ used by execution, preventing target lowering from reconstructing authority from
 a candidate machine ID alone.
 */
 
-mod replay;
+mod call_validation;
 
 use abstract_operations::AbstractOperationPlan;
+use call_validation::validate_installed_provider_calls;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
-use replay::replay_installed_provider_calls;
 use semantic_vocabulary::{InvocationSite, MachineId, OperationId};
 use terminal_psi::ProviderCandidateConformance;
 
@@ -44,7 +44,7 @@ pub enum ProviderInstallationError {
         claim: semantic_vocabulary::ClaimId,
         reason: &'static str,
     },
-    InstalledCallReplayMismatch {
+    InstalledCallMismatch {
         caller: MachineId,
         invocation_site: InvocationSite,
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -97,7 +97,7 @@ pub(crate) fn admit_provider_installation_with_projection(
         select_provider_candidates(&plan.provider_candidates, &plan.identities, selected)?;
     let installation = psi_provider_selections::admit_provider_installation(artifact, &selections)
         .map_err(ProviderInstallationError::PsiAdmission)?;
-    let installed_calls = replay_installed_provider_calls(plan, module, &installed_candidates)?;
+    let installed_calls = validate_installed_provider_calls(plan, module, &installed_candidates)?;
     Ok(AdmittedProviderInstallation {
         terminal_selection: installation,
         installed_candidates,

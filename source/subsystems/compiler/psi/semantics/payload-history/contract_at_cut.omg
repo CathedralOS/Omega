@@ -1,0 +1,303 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/contract_at_cut.rs`.
+// Classifies invocation write-effect actions, private-grant retention modes,
+// derivation skipping (with empty `storage_derivations` fast path), and cut extraction.
+
+public const CUT_BEFORE_OP: u8 = 0u8;
+public const CUT_NORMAL_COMPLETION: u8 = 1u8;
+
+public const EFFECT_EXACT_WRITES: u8 = 0u8;
+public const EFFECT_RETAIN_UNEXPOSED_LOCALS: u8 = 1u8;
+public const EFFECT_RETAIN_ALL_PRIVATE: u8 = 2u8;
+public const EFFECT_CLEAR_EXCEPT_PRIVATE: u8 = 3u8;
+
+public const HISTORY_OK: u8 = 0u8;
+public const HISTORY_ERR_BUDGET: u8 = 1u8;
+public const HISTORY_ERR_MISSING: u8 = 2u8;
+
+public data CallEffectQuery [copy] {
+    has_exact_writes: bool;
+    typed_memory: bool;
+    is_direct_machine_call: bool;
+    is_read_only_boundary_call: bool;
+    all_providers_effectless: bool;
+}
+
+public data PayloadHistoryStep [copy] {
+    relevant: bool;
+    redefines_scalar_mask: u64;
+    retire_qual_mask: u64;
+    content_independent_mask: u64;
+    add_ambient_req_mask: u64;
+}
+
+public data PayloadAtCut [copy] {
+    error: u8;
+    qual_mask: u64;
+    req_mask: u64;
+}
+
+public machine classify_call_write_effect(
+    q: CallEffectQuery
+) -> u8 {
+    transition (q.has_exact_writes) {
+        true -> EFFECT_EXACT_WRITES,
+        false -> {
+            transition (q.typed_memory && q.is_direct_machine_call) {
+                true -> EFFECT_RETAIN_UNEXPOSED_LOCALS,
+                false -> {
+                    transition (q.is_read_only_boundary_call && q.all_providers_effectless) {
+                        true -> EFFECT_RETAIN_ALL_PRIVATE,
+                        false -> EFFECT_CLEAR_EXCEPT_PRIVATE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine should_skip_derivation(
+    has_storage_derivations: bool,
+    is_storage_derivation_hit: bool,
+    is_producer_dest: bool
+) -> bool {
+    is_producer_dest || (has_storage_derivations && is_storage_derivation_hit)
+}
+
+machine apply_history_steps(
+    steps: @[PayloadHistoryStep],
+    cut_pos: u64,
+    cut_kind: u8,
+    idx: u64,
+    qual_mask: u64,
+    req_mask: u64,
+    budget: u64
+) -> PayloadAtCut
+    requires idx <= steps.length
+    terminates by budget
+{
+    transition (idx == steps.length) {
+        true -> PayloadAtCut { error: HISTORY_ERR_MISSING, qual_mask: 0u64, req_mask: 0u64 },
+        false -> {
+            transition (budget == 0u64) {
+                true -> PayloadAtCut { error: HISTORY_ERR_BUDGET, qual_mask: 0u64, req_mask: 0u64 },
+                false -> {
+                    let s: PayloadHistoryStep = steps[idx];
+                    transition (!s.relevant) {
+                        true -> apply_history_steps(steps, cut_pos, cut_kind, idx + 1u64, qual_mask, req_mask, budget - 1u64),
+                        false -> {
+                            // Retire scalar instances redefined at entry to this step.
+                            let before_req: u64 = req_mask & ~s.redefines_scalar_mask;
+                            transition (idx == cut_pos && cut_kind == CUT_BEFORE_OP) {
+                                true -> PayloadAtCut {
+                                        error: HISTORY_OK,
+                                        qual_mask: qual_mask,
+                                        req_mask: before_req
+                                    },
+                                false -> {
+                                    // Apply step retirement (preserving content-independent memberships) and ambient additions.
+                                    let retired: u64 = s.retire_qual_mask & ~s.content_independent_mask;
+                                    let after_qual: u64 = qual_mask & ~retired;
+                                    let after_req: u64 = before_req | s.add_ambient_req_mask;
+                                    transition (idx == cut_pos && cut_kind == CUT_NORMAL_COMPLETION) {
+                                        true -> PayloadAtCut {
+                                                error: HISTORY_OK,
+                                                qual_mask: after_qual,
+                                                req_mask: after_req
+                                            },
+                                        false -> apply_history_steps(steps, cut_pos, cut_kind, idx + 1u64, after_qual, after_req, budget - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine analyze_payload_to_cut(
+    steps: @[PayloadHistoryStep],
+    cut_pos: u64,
+    cut_kind: u8,
+    initial_qual_mask: u64,
+    initial_req_mask: u64,
+    budget: u64
+) -> PayloadAtCut {
+    apply_history_steps(steps, cut_pos, cut_kind, 0u64, initial_qual_mask, initial_req_mask, budget)
+}
+
+public data CallRestorationPosition [copy] {
+    block_id: u64;
+    op_index: u32;
+}
+
+public data CallRestorationRow [copy] {
+    position: CallRestorationPosition;
+    restored_qual_mask: u64;
+    row_count: u64;
+}
+
+public data CallRestorationHit [copy] {
+    found: bool;
+    restored_qual_mask: u64;
+    row_count: u64;
+}
+
+machine restoration_pos_lt(
+    left: CallRestorationPosition,
+    right: CallRestorationPosition
+) -> bool {
+    match left.block_id < right.block_id {
+        true -> true,
+        false -> left.block_id == right.block_id && left.op_index < right.op_index
+    }
+}
+
+machine restoration_pos_eq(
+    left: CallRestorationPosition,
+    right: CallRestorationPosition
+) -> bool {
+    left.block_id == right.block_id && left.op_index == right.op_index
+}
+
+machine restoration_lower_bound(
+    rows: @[CallRestorationRow],
+    lo: u64,
+    span: u64,
+    target: CallRestorationPosition
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match restoration_pos_lt(rows[mid].position, target) {
+                        true -> restoration_lower_bound(rows, mid + 1u64, span_m1 - half, target),
+                        false -> restoration_lower_bound(rows, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine restoration_shift_right(
+    rows: @mutable [CallRestorationRow],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < rows.length
+    terminates by cur - pos
+{
+    match cur == pos {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            rows[cur] = rows[prev];
+            restoration_shift_right(rows, pos, prev)
+        }
+    }
+}
+
+// Mirrors Rust `PrivateStorage::call_restorations_at`: O(log N) binary search.
+public machine call_restorations_at(
+    rows: @[CallRestorationRow],
+    count: u64,
+    position: CallRestorationPosition
+) -> CallRestorationHit {
+    match count <= rows.length {
+        false -> CallRestorationHit { found: false, restored_qual_mask: 0u64, row_count: 0u64 },
+        true -> {
+            let pos: u64 = restoration_lower_bound(rows, 0u64, count, position);
+            match pos < count && pos < rows.length && restoration_pos_eq(rows[pos].position, position) {
+                true -> CallRestorationHit {
+                        found: true,
+                        restored_qual_mask: rows[pos].restored_qual_mask,
+                        row_count: rows[pos].row_count
+                    },
+                false -> CallRestorationHit { found: false, restored_qual_mask: 0u64, row_count: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `PrivateStorage::record_call_restorations`: O(1) ascending
+// tail-push / tail-merge fast path with O(log N) binary-search fallback.
+public machine call_restorations_record(
+    rows: @mutable [CallRestorationRow],
+    count: @mutable u64,
+    position: CallRestorationPosition,
+    restored_qual_mask: u64,
+    added_rows: u64
+) -> bool {
+    let cur_count: u64 = $count;
+    match cur_count <= rows.length {
+        false -> false,
+        true ->
+            match cur_count > 0u64 && restoration_pos_eq(rows[cur_count - 1u64].position, position) {
+                true -> {
+                    let last_idx: u64 = cur_count - 1u64;
+                    let old: CallRestorationRow = rows[last_idx];
+                    rows[last_idx] = CallRestorationRow {
+                        position: old.position,
+                        restored_qual_mask: old.restored_qual_mask | restored_qual_mask,
+                        row_count: old.row_count +% added_rows
+                    };
+                    true
+                },
+                false ->
+                    match cur_count > 0u64 && restoration_pos_lt(rows[cur_count - 1u64].position, position) {
+                        true ->
+                            match cur_count < rows.length {
+                                false -> false,
+                                true -> {
+                                    rows[cur_count] = CallRestorationRow {
+                                        position: position,
+                                        restored_qual_mask: restored_qual_mask,
+                                        row_count: added_rows
+                                    };
+                                    $count = cur_count + 1u64;
+                                    true
+                                }
+                            },
+                        false -> {
+                            let pos: u64 = restoration_lower_bound(rows, 0u64, cur_count, position);
+                            match pos < cur_count && pos < rows.length && restoration_pos_eq(rows[pos].position, position) {
+                                true -> {
+                                    let old: CallRestorationRow = rows[pos];
+                                    rows[pos] = CallRestorationRow {
+                                        position: old.position,
+                                        restored_qual_mask: old.restored_qual_mask | restored_qual_mask,
+                                        row_count: old.row_count +% added_rows
+                                    };
+                                    true
+                                },
+                                false ->
+                                    match cur_count < rows.length && pos <= cur_count {
+                                        false -> false,
+                                        true -> {
+                                            restoration_shift_right(rows, pos, cur_count);
+                                            rows[pos] = CallRestorationRow {
+                                                position: position,
+                                                restored_qual_mask: restored_qual_mask,
+                                                row_count: added_rows
+                                            };
+                                            $count = cur_count + 1u64;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

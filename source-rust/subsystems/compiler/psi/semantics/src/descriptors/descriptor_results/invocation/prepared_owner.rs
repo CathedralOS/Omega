@@ -76,7 +76,7 @@ fn backing_from_owner(
     preparation: BoundaryMachineId,
     worker_result: Option<Vec<DescriptorPathSegment>>,
 ) -> DescriptorStoredOrigin {
-    DescriptorStoredOrigin::OwnerBacking(replay::OwnerBacking {
+    DescriptorStoredOrigin::OwnerBacking(dataflow::OwnerBacking {
         preparation,
         worker_result,
         owner: Box::new(DescriptorStoredOrigin::IncomingSlot {
@@ -365,7 +365,7 @@ pub(super) fn invocation(
         });
     }
     let stack = (!stack_sources.is_empty() || !worker_result.is_empty()).then_some(
-        replay::ActivationBacking {
+        dataflow::ActivationBacking {
             preparation,
             sources: stack_sources,
             worker_result,
@@ -376,7 +376,7 @@ pub(super) fn invocation(
         hidden.extend_from_slice(&prefix);
     }
     hidden.push(DescriptorPathSegment::UnknownContents);
-    let packet = replay::ProducedContents {
+    let packet = dataflow::ProducedContents {
         producer: DescriptorInvocationSite {
             machine: machine.id,
             owner,
@@ -384,7 +384,7 @@ pub(super) fn invocation(
         path: hidden.clone(),
         structural_type: owner_type,
         activation_backing: stack,
-        lifetime_dependencies: replay::retained_parameter_debts(
+        lifetime_dependencies: dataflow::retained_parameter_debts(
             types,
             formals.iter().enumerate().filter(|(_, formal)| {
                 // A successful reply or lease open consumes the answer permit. Its

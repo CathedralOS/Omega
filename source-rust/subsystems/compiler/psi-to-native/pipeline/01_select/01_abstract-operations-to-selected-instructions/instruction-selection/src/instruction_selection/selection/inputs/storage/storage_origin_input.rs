@@ -225,11 +225,11 @@ pub(crate) fn scalar_storage_origins(
     }
 }
 
-pub(crate) fn replay_memory_origins(
+pub(crate) fn resolve_memory_origins(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     accesses: &mut Vec<SelectedMemoryAccess>,
 ) -> Result<(), SelectedInstructionError> {
-    let needs_replay = accesses.iter().any(|access| {
+    let needs_resolution = accesses.iter().any(|access| {
         matches!(
             access.role,
             R::ReadByteSequence { .. }
@@ -238,12 +238,13 @@ pub(crate) fn replay_memory_origins(
                 | R::ReadIndexedPrimitive { .. }
         )
     });
-    if !needs_replay {
+    if !needs_resolution {
         return Ok(());
     }
     let mut geometry = SourceGeometry::new(source);
-    let mut replayed = Vec::with_capacity(accesses.len());
-    for access in accesses.iter() {
+    let mut producers = Vec::new();
+    let mut additional_reads = Vec::new();
+    for (index, access) in accesses.iter_mut().enumerate() {
         if !matches!(
             access.role,
             R::ReadByteSequence { .. }
@@ -251,30 +252,64 @@ pub(crate) fn replay_memory_origins(
                 | R::ReadElementView { .. }
                 | R::ReadIndexedPrimitive { .. }
         ) {
-            replayed.push(access.clone());
             continue;
         }
-        let mut producers = Vec::new();
+        producers.clear();
         let mut visited = OriginInventory::default();
         for coordinate in access_coordinates(&mut geometry, access)? {
             collect_calls(&mut geometry, &coordinate, &mut visited, &mut producers)?;
         }
         visited.validate()?;
-        if producers.is_empty() {
-            replayed.push(access.clone());
-        } else {
-            for (producer, place) in producers {
-                let mut row = access.clone();
-                row.place = place;
-                row.byte_offset = 0;
-                row.byte_count = 0;
-                row.role = R::ReadReturnedView { producer };
-                replayed.push(row);
-            }
-        }
+        resolve_returned_views(access, index, &producers, &mut additional_reads);
     }
-    *accesses = replayed;
+    insert_additional_reads(accesses, additional_reads);
     Ok(())
+}
+
+fn resolve_returned_views(
+    access: &mut SelectedMemoryAccess,
+    index: usize,
+    producers: &[(OperationId, PlaceId)],
+    additional_reads: &mut Vec<(usize, SelectedMemoryAccess)>,
+) {
+    let Some((&(producer, place), remaining)) = producers.split_first() else {
+        return;
+    };
+    access.place = place;
+    access.byte_offset = 0;
+    access.byte_count = 0;
+    access.role = R::ReadReturnedView { producer };
+    for &(producer, place) in remaining {
+        additional_reads.push((
+            index,
+            SelectedMemoryAccess {
+                place,
+                role: R::ReadReturnedView { producer },
+                ..*access
+            },
+        ));
+    }
+}
+
+/// Only reads with multiple producers grow the table. Merge them in source
+/// order in one pass so a series of expansions never shifts a suffix twice.
+fn insert_additional_reads(
+    accesses: &mut Vec<SelectedMemoryAccess>,
+    additional_reads: Vec<(usize, SelectedMemoryAccess)>,
+) {
+    if additional_reads.is_empty() {
+        return;
+    }
+    let mut expanded = Vec::with_capacity(accesses.len() + additional_reads.len());
+    let mut original = accesses.drain(..);
+    let mut consumed = 0;
+    for (index, read) in additional_reads {
+        expanded.extend(original.by_ref().take(index + 1 - consumed));
+        consumed = index + 1;
+        expanded.push(read);
+    }
+    expanded.extend(original);
+    *accesses = expanded;
 }
 
 fn borrowed_argument_sources(

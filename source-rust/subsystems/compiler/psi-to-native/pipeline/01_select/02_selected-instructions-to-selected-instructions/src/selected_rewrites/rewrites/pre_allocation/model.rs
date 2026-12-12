@@ -12,8 +12,7 @@ use crate::selected_rewrites::{
     ValidatedRedundantCompare, ValidatedRedundantExtension, ValidatedStoredLoadForwarding,
 };
 use optimization_core::{
-    Optimization, OptimizationSelectionIdentity, OptimizationSelections, OptimizationWorkBudget,
-    OptimizationWorkUsage,
+    Optimization, OptimizationSelectionIdentity, OptimizationWorkBudget, OptimizationWorkUsage,
 };
 use selected_instructions::{SelectedInstructionId, SelectedInstructionPlan};
 
@@ -181,35 +180,13 @@ impl StagedOptimizedPreAllocationAttempt {
 #[derive(Debug)]
 pub struct StagedPreAllocationOptimizationRun {
     pub(crate) source: StagedOptimizedAllocationLegality,
-    pub(crate) selections: OptimizationSelections,
-    pub(crate) pre_allocation_selections: OptimizationSelections,
-    pub(crate) policy: PreAllocationPolicy,
     pub(crate) steps: Vec<StagedOptimizedPreAllocationStep>,
-    pub(crate) attempt: StagedOptimizedPreAllocationAttempt,
     pub(crate) custody: StagedPreAllocationOptimizationCustodyReceipt,
 }
 
 impl StagedPreAllocationOptimizationRun {
     pub const fn source_legality_stage(&self) -> &StagedOptimizedAllocationLegality {
         &self.source
-    }
-    pub const fn selections(&self) -> &OptimizationSelections {
-        &self.selections
-    }
-    pub const fn pre_allocation_selections(&self) -> &OptimizationSelections {
-        &self.pre_allocation_selections
-    }
-    receipt_accessor_rows!(ref StagedPreAllocationOptimizationRun {
-        policy: PreAllocationPolicy,
-    });
-    pub fn steps(&self) -> &[StagedOptimizedPreAllocationStep] {
-        &self.steps
-    }
-    pub const fn attempt(&self) -> &StagedOptimizedPreAllocationAttempt {
-        &self.attempt
-    }
-    pub const fn custody(&self) -> &StagedPreAllocationOptimizationCustodyReceipt {
-        &self.custody
     }
     pub fn current(&self) -> crate::selected_rewrites::SelectedProgramRef<'_> {
         match self.steps.last() {
@@ -348,11 +325,6 @@ pub enum OptimizedPreAllocationCustodyError {
     RemainingTransitions {
         count: usize,
     },
-    StepMismatch {
-        step: usize,
-    },
-    TerminalAttemptMismatch,
-    ReceiptMismatch,
     MissingPreAllocationOptimization,
     UnsupportedPreAllocationOptimization(Optimization),
     PreAllocationMeasureMismatch {

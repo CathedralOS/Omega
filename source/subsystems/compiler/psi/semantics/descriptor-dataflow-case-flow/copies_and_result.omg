@@ -1,0 +1,444 @@
+// 1:1 Omega port of `Copies` partition tracking, `path_overwrites_tag`,
+// and `ResultCases` join / payload exclusion from
+// `descriptors/dataflow/case_flow/{values.rs, result.rs}`.
+// Path segment encoding for compact 4-segment paths:
+// kind: 0 = Field(id), 1 = Case(id), 2 = FixedIndex(ord),
+//       3 = FixedRange(id), 4 = RuntimeIndex(id), 5 = AnyElement, 6 = Referent.
+public data PathSeg [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data CompactPath [copy] {
+    len: u64;
+    segs: [PathSeg; 4];
+}
+
+public machine seg_field(
+    id: u64
+) -> PathSeg {
+    PathSeg { kind: 0u64, id: id }
+}
+
+public machine seg_case(
+    id: u64
+) -> PathSeg {
+    PathSeg { kind: 1u64, id: id }
+}
+
+public machine seg_fixed_index(
+    ord: u64
+) -> PathSeg {
+    PathSeg { kind: 2u64, id: ord }
+}
+
+public machine seg_any_element(
+) -> PathSeg {
+    PathSeg { kind: 5u64, id: 0u64 }
+}
+
+public machine seg_referent(
+) -> PathSeg {
+    PathSeg { kind: 6u64, id: 0u64 }
+}
+
+public machine path_empty(
+) -> CompactPath
+    ensures result.len == 0u64
+{
+    let zero: PathSeg = PathSeg { kind: 0u64, id: 0u64 };
+    CompactPath { len: 0u64, segs: [zero, zero, zero, zero] }
+}
+
+public machine seg_eq(
+    a: PathSeg,
+    b: PathSeg
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine prefix_match_loop(
+    write: CompactPath,
+    subject: CompactPath,
+    idx: u64
+) -> bool
+    requires write.len <= 4u64
+    requires subject.len <= 4u64
+    requires idx <= subject.len
+    requires subject.len <= write.len
+    terminates by subject.len - idx
+{
+    transition (idx < subject.len) {
+        false -> true,
+        true -> {
+            transition (seg_eq(write.segs[idx], subject.segs[idx])) {
+                false -> false,
+                true -> prefix_match_loop(write, subject, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine seg_may_overlap(
+    a: PathSeg,
+    b: PathSeg
+) -> bool {
+    transition (seg_eq(a, b)) {
+        true -> true,
+        false -> {
+            let a_elem: bool = a.kind == 2u64 || a.kind == 3u64 || a.kind == 4u64 || a.kind == 5u64;
+            let b_elem: bool = b.kind == 2u64 || b.kind == 3u64 || b.kind == 4u64 || b.kind == 5u64;
+            transition (a_elem && b_elem) {
+                false -> false,
+                true -> {
+                    a.kind == 5u64 || b.kind == 5u64 || a.kind == 4u64 || b.kind == 4u64 || a.kind == 3u64 || b.kind == 3u64
+                }
+            }
+        }
+    }
+}
+
+machine paths_overlap_loop(
+    a: CompactPath,
+    b: CompactPath,
+    idx: u64
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+    requires idx <= 4u64
+    terminates by 4u64 - idx
+{
+    transition (idx < a.len) {
+        false -> true,
+        true -> {
+            transition (idx < b.len) {
+                false -> true,
+                true -> {
+                    transition (seg_may_overlap(a.segs[idx], b.segs[idx])) {
+                        false -> false,
+                        true -> paths_overlap_loop(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `values::path_overwrites_tag`: a store to a payload field
+// (`subject.Field(_)` or `subject.Case(_).Field(_)`) preserves the sum tag.
+public machine path_overwrites_tag(
+    write: CompactPath,
+    subject: CompactPath
+) -> bool
+    requires write.len <= 4u64
+    requires subject.len <= 4u64
+{
+    transition (subject.len < write.len) {
+        true -> {
+            transition (prefix_match_loop(write, subject, 0u64)) {
+                true -> {
+                    let tail0: PathSeg = write.segs[subject.len];
+                    transition (tail0.kind == 0u64) {
+                        true -> false,
+                        false -> {
+                            transition (tail0.kind == 1u64) {
+                                false -> paths_overlap_loop(write, subject, 0u64),
+                                true -> {
+                                    let next_idx: u64 = subject.len + 1u64;
+                                    transition (next_idx < write.len) {
+                                        false -> paths_overlap_loop(write, subject, 0u64),
+                                        true -> {
+                                            transition (write.segs[next_idx].kind == 0u64) {
+                                                true -> false,
+                                                false -> paths_overlap_loop(write, subject, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> paths_overlap_loop(write, subject, 0u64)
+            }
+        },
+        false -> paths_overlap_loop(write, subject, 0u64)
+    }
+}
+
+// Sorted partition table mirroring `Copies`.
+public data Copies [copy] {
+    len: u64;
+    groups: u64;
+    locs: [u64; 8];
+    labels: [u64; 8];
+}
+
+public machine copies_empty(
+) -> Copies
+    ensures result.len == 0u64
+{
+    Copies {
+        len: 0u64,
+        groups: 0u64,
+        locs: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        labels: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+// All groups occur. With equal group counts a consistent mapping pairs
+// the two partitions one to one. Zero in the table means unpaired.
+machine same_partition(
+    left: @Copies,
+    right: @Copies,
+    paired: @mutable [u64],
+    index: u64
+) -> bool
+    requires left.len <= 8u64 && left.len == right.len
+    requires index <= left.len && paired.length == 8u64
+    reaches none
+    terminates by left.len - index
+{
+    transition index < left.len {
+        false -> true,
+        true -> {
+            let left_group: u64 = left.labels[index];
+            let right_group: u64 = right.labels[index];
+            transition left.locs[index] == right.locs[index] && left_group < paired.length && right_group < 8u64 {
+                false -> false,
+                true -> {
+                    let existing: u64 = paired[left_group];
+                    let label: u64 = right_group + 1u64;
+                    transition existing == 0u64 || existing == label {
+                        false -> false,
+                        true -> {
+                            paired[left_group] = label;
+                            same_partition(left, right, paired, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copies_equal(
+    left: Copies,
+    right: Copies
+) -> bool
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+{
+    transition left.groups == right.groups && left.len == right.len {
+        false -> false,
+        true -> {
+            mutable paired: [u64; 8];
+            same_partition(@left, @right, @mutable paired[..], 0u64)
+        }
+    }
+}
+
+// One slot per left location. Zero means unmatched for a pair key and
+// unconfirmed for an output label. Only a second occurrence confirms a class.
+data CopyMatches {
+    keys: [u64; 8];
+    labels: [u64; 8];
+}
+
+machine first_pair(
+    keys: @[u64],
+    key: u64,
+    index: u64
+) -> u64
+    requires index <= keys.length
+    ensures result <= keys.length
+    reaches none
+    terminates by keys.length - index
+{
+    match index < keys.length && keys[index] != key {
+        true -> first_pair(keys, key, index + 1u64),
+        false -> index
+    }
+}
+
+machine record_pair(
+    matches: @mutable CopyMatches,
+    index: u64,
+    key: u64,
+    groups: u64
+) -> u64
+    requires index < 8u64 && groups <= index
+    ensures result <= index + 1u64
+    reaches none
+{
+    let first: u64 = first_pair(@matches.keys[..index], key, 0u64);
+    transition first < index {
+        false -> {
+            matches.keys[index] = key;
+            groups
+        },
+        true -> {
+            let label: u64 = matches.labels[first];
+            transition label == 0u64 {
+                true -> {
+                    matches.labels[first] = groups + 1u64;
+                    matches.labels[index] = groups + 1u64;
+                    groups + 1u64
+                },
+                false -> {
+                    matches.labels[index] = label;
+                    groups
+                }
+            }
+        }
+    }
+}
+
+machine match_copies(
+    left: @Copies,
+    right: @Copies,
+    matches: @mutable CopyMatches,
+    left_index: u64,
+    right_index: u64,
+    groups: u64
+) -> u64
+    requires left.len <= 8u64 && right.len <= 8u64
+    requires left_index <= left.len && right_index <= right.len
+    requires groups <= left_index
+    reaches none
+    terminates by 16u64 - left_index - right_index
+{
+    transition left_index < left.len && right_index < right.len {
+        false -> groups,
+        true -> {
+            let left_location: u64 = left.locs[left_index];
+            let right_location: u64 = right.locs[right_index];
+            transition left_location < right_location {
+                true -> match_copies(left, right, matches, left_index + 1u64, right_index, groups),
+                false -> {
+                    transition left_location > right_location {
+                        true -> match_copies(left, right, matches, left_index, right_index + 1u64, groups),
+                        false -> {
+                            let left_label: u64 = left.labels[left_index];
+                            let right_label: u64 = right.labels[right_index];
+                            transition left_label < 16u64 && right_label < 16u64 {
+                                false -> 0u64,
+                                true -> {
+                                    let key: u64 = 1u64 + left_label * 16u64 + right_label;
+                                    let next_groups: u64 = record_pair(matches, left_index, key, groups);
+                                    match_copies(left, right, matches, left_index + 1u64, right_index + 1u64, next_groups)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_copy_classes(
+    left: @Copies,
+    matches: @CopyMatches,
+    joined: @mutable Copies,
+    index: u64,
+    written: u64
+) -> u64
+    requires left.len <= 8u64 && index <= left.len && written <= index
+    ensures result <= 8u64
+    reaches none
+    terminates by left.len - index
+{
+    transition index < left.len {
+        false -> written,
+        true -> {
+            let label: u64 = matches.labels[index];
+            transition label == 0u64 {
+                true -> write_copy_classes(left, matches, joined, index + 1u64, written),
+                false -> {
+                    joined.locs[written] = left.locs[index];
+                    joined.labels[written] = label - 1u64;
+                    write_copy_classes(left, matches, joined, index + 1u64, written + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine copies_meet(
+    left: Copies,
+    right: Copies
+) -> Copies
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition left.len == 0u64 || right.len == 0u64 {
+        true -> copies_empty(),
+        false -> {
+            transition copies_equal(left, right) {
+                true -> left,
+                false -> {
+                    mutable matches: CopyMatches;
+                    let groups: u64 = match_copies(@left, @right, @mutable matches, 0u64, 0u64, 0u64);
+                    transition groups == 0u64 {
+                        true -> copies_empty(),
+                        false -> {
+                            mutable joined: Copies;
+                            let count: u64 = write_copy_classes(@left, @matches, @mutable joined, 0u64, 0u64);
+                            joined.len = count;
+                            joined.groups = groups;
+                            joined
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ResultCases` root-type check and case-bitmask join / payload exclusion.
+public data ResultCasesSummary [copy] {
+    root_type: u64;
+    active_case_mask: u64;
+    has_zeroed: bool;
+}
+
+public machine result_cases_join(
+    left: ResultCasesSummary,
+    right: ResultCasesSummary
+) -> ResultCasesSummary {
+    transition (left.root_type != right.root_type || left.root_type == 0u64) {
+        true -> ResultCasesSummary { root_type: 0u64, active_case_mask: 0u64, has_zeroed: false },
+        false -> {
+            let left_empty: bool = left.active_case_mask == 0u64 && !left.has_zeroed;
+            let right_empty: bool = right.active_case_mask == 0u64 && !right.has_zeroed;
+            transition (left_empty || right_empty) {
+                true -> ResultCasesSummary {
+                        root_type: left.root_type,
+                        active_case_mask: 0u64,
+                        has_zeroed: false
+                    },
+                false ->
+                    ResultCasesSummary {
+                        root_type: left.root_type,
+                        active_case_mask: left.active_case_mask | right.active_case_mask,
+                        has_zeroed: left.has_zeroed && right.has_zeroed
+                    }
+            }
+        }
+    }
+}
+
+public machine result_cases_excludes_case(
+    summary: ResultCasesSummary,
+    root_type: u64,
+    case_bit: u64
+) -> bool {
+    transition (root_type == 0u64 || summary.root_type != root_type || summary.active_case_mask == 0u64) {
+        true -> false,
+        false -> {
+            (summary.active_case_mask & case_bit) == 0u64
+        }
+    }
+}

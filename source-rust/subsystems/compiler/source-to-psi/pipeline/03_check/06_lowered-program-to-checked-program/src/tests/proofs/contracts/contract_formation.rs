@@ -105,7 +105,7 @@ fn a_bodyless_contract_is_not_exempt_from_formation() {
         .push(declared);
     let mut activity = crate::ProofSearchActivity::default();
     assert_eq!(
-        crate::prepare_replay(&mut elaboration, &mut activity)
+        crate::prepare_contract_checking(&mut elaboration, &mut activity)
             .err()
             .unwrap()
             .reason,
@@ -328,7 +328,7 @@ fn replay_formation_is_an_explicit_searching_entrance() {
     .unwrap();
     let mut activity = crate::ProofSearchActivity::default();
     let before = activity.started();
-    let _scope = crate::prepare_replay(&mut elaboration, &mut activity).unwrap();
+    let _scope = crate::prepare_contract_checking(&mut elaboration, &mut activity).unwrap();
     assert!(activity.started() > before);
 }
 

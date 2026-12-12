@@ -1,0 +1,8 @@
+use descriptor_dataflow_engine_test.omg as retest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_descriptor_dataflow_engine" };
+    _ = builder.tests.group::<|retest|::DescriptorDataflowEngineTests::run>();
+}

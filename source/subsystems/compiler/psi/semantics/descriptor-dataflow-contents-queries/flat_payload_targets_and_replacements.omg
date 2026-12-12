@@ -1,0 +1,433 @@
+// 1:1 Omega port of flat sorted `PayloadTargetSet` (`extend_sorted_targets`)
+// and `PayloadReplacementMap` (`insert_replacement`, `merge_replacement`,
+// `get_replacement`, `remove_replacement`) from
+// `descriptors/dataflow/contents_queries.rs`.
+// Target kinds: 0 = Storage, 1 = Incoming.
+// `completed_cut == 0` represents `completed: None` (live);
+// `completed_cut > 0` represents `completed: Some(cut)` (frozen).
+public data PayloadTargetKey [copy] {
+    kind: u64;
+    location_id: u64;
+    completed_cut: u64;
+}
+
+public machine live_storage_key(
+    location_id: u64
+) -> PayloadTargetKey {
+    PayloadTargetKey { kind: 0u64, location_id: location_id, completed_cut: 0u64 }
+}
+
+public machine frozen_storage_key(
+    location_id: u64,
+    cut: u64
+) -> PayloadTargetKey {
+    PayloadTargetKey { kind: 0u64, location_id: location_id, completed_cut: cut }
+}
+
+public machine incoming_key(
+    query_id: u64
+) -> PayloadTargetKey {
+    PayloadTargetKey { kind: 1u64, location_id: query_id, completed_cut: 0u64 }
+}
+
+machine target_key_eq(
+    a: PayloadTargetKey,
+    b: PayloadTargetKey
+) -> bool {
+    a.kind == b.kind && a.location_id == b.location_id && a.completed_cut == b.completed_cut
+}
+
+machine target_key_lt(
+    a: PayloadTargetKey,
+    b: PayloadTargetKey
+) -> bool {
+    (a.kind < b.kind) || (a.kind == b.kind && a.location_id < b.location_id) || (a.kind == b.kind && a.location_id == b.location_id && a.completed_cut < b.completed_cut)
+}
+
+public data FlatPayloadTargetSet [copy] {
+    items: [PayloadTargetKey; 16];
+    len: u64;
+}
+
+machine target_lower_bound(
+    xs: @[PayloadTargetKey],
+    lo: u64,
+    span: u64,
+    key: PayloadTargetKey
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match (span == 0u64) {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match (half <= span_m1 && half < xs.length - lo) {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match (target_key_lt(xs[mid], key)) {
+                        true -> target_lower_bound(xs, mid + 1u64, span_m1 - half, key),
+                        false -> target_lower_bound(xs, lo, half, key)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine target_shift_right(
+    set: @mutable FlatPayloadTargetSet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < 16u64
+    reaches none
+    terminates by cur - pos
+{
+    transition (cur > pos) {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = cur - 1u64;
+            set.items[cur] = set.items[prev];
+            target_shift_right(set, pos, prev)
+        }
+    }
+}
+
+machine target_insert_at(
+    set: @mutable FlatPayloadTargetSet,
+    pos: u64,
+    key: PayloadTargetKey
+) -> bool {
+    let len: u64 = set.len;
+    transition (len < 16u64 && pos <= len) {
+        false -> false,
+        true -> {
+            target_shift_right(set, pos, len);
+            set.items[pos] = key;
+            set.len = len + 1u64;
+            true
+        }
+    }
+}
+
+public machine target_set_insert(
+    set: @mutable FlatPayloadTargetSet,
+    key: PayloadTargetKey
+) -> bool {
+    let len: u64 = set.len;
+    transition (len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = target_lower_bound(set.items[0u64..len], 0u64, len, key);
+            transition (pos < len) {
+                true -> {
+                    transition (target_key_eq(set.items[pos], key)) {
+                        true -> true,
+                        false -> target_insert_at(set, pos, key)
+                    }
+                },
+                false -> target_insert_at(set, pos, key)
+            }
+        }
+    }
+}
+
+machine target_extend_loop(
+    dst: @mutable FlatPayloadTargetSet,
+    src: FlatPayloadTargetSet,
+    idx: u64
+) -> bool
+    requires src.len <= 16u64 && idx <= src.len
+    reaches none
+    terminates by src.len - idx
+{
+    transition (idx < src.len) {
+        false -> true,
+        true -> {
+            transition (target_set_insert(dst, src.items[idx])) {
+                false -> false,
+                true -> target_extend_loop(dst, src, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine target_set_extend(
+    dst: @mutable FlatPayloadTargetSet,
+    src: FlatPayloadTargetSet
+) -> bool {
+    transition (src.len <= 16u64) {
+        false -> false,
+        true -> target_extend_loop(dst, src, 0u64)
+    }
+}
+
+machine target_has_frozen_loop(
+    items: [PayloadTargetKey; 16],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 16u64 && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> false,
+        true -> {
+            let t: PayloadTargetKey = items[idx];
+            transition (t.kind == 0u64 && t.completed_cut > 0u64) {
+                true -> true,
+                false -> target_has_frozen_loop(items, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine target_set_has_frozen(
+    set: FlatPayloadTargetSet
+) -> bool {
+    transition (set.len <= 16u64) {
+        false -> true,
+        true -> target_has_frozen_loop(set.items, set.len, 0u64)
+    }
+}
+
+public data PayloadReplacementEntry [copy] {
+    target: PayloadTargetKey;
+    known: bool;
+    origins_mask: u64;
+}
+
+public data FlatPayloadReplacementMap [copy] {
+    entries: [PayloadReplacementEntry; 16];
+    len: u64;
+}
+
+machine repl_lower_bound(
+    xs: @[PayloadReplacementEntry],
+    lo: u64,
+    span: u64,
+    key: PayloadTargetKey
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match (span == 0u64) {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match (half <= span_m1 && half < xs.length - lo) {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match (target_key_lt(xs[mid].target, key)) {
+                        true -> repl_lower_bound(xs, mid + 1u64, span_m1 - half, key),
+                        false -> repl_lower_bound(xs, lo, half, key)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine repl_shift_right(
+    map: @mutable FlatPayloadReplacementMap,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < 16u64
+    reaches none
+    terminates by cur - pos
+{
+    transition (cur > pos) {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = cur - 1u64;
+            map.entries[cur] = map.entries[prev];
+            repl_shift_right(map, pos, prev)
+        }
+    }
+}
+
+machine repl_shift_left(
+    map: @mutable FlatPayloadReplacementMap,
+    cur: u64,
+    last: u64
+)
+    requires last < 16u64 && cur <= last
+    reaches none
+    terminates by last - cur
+{
+    transition (cur < last) {
+        false -> {
+        },
+        true -> {
+            map.entries[cur] = map.entries[cur + 1u64];
+            repl_shift_left(map, cur + 1u64, last)
+        }
+    }
+}
+
+machine repl_insert_new_at(
+    map: @mutable FlatPayloadReplacementMap,
+    pos: u64,
+    entry: PayloadReplacementEntry
+) -> bool {
+    let len: u64 = map.len;
+    transition (len < 16u64 && pos <= len) {
+        false -> false,
+        true -> {
+            repl_shift_right(map, pos, len);
+            map.entries[pos] = entry;
+            map.len = len + 1u64;
+            true
+        }
+    }
+}
+
+public machine replacement_map_insert(
+    map: @mutable FlatPayloadReplacementMap,
+    target: PayloadTargetKey,
+    known: bool,
+    origins_mask: u64
+) -> bool {
+    let len: u64 = map.len;
+    let entry: PayloadReplacementEntry = PayloadReplacementEntry {
+        target: target,
+        known: known,
+        origins_mask: match (known) {
+            true -> origins_mask,
+            false -> 0u64
+        }
+    };
+    transition (len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
+            transition (pos < len) {
+                true -> {
+                    transition (target_key_eq(map.entries[pos].target, target)) {
+                        true -> {
+                            map.entries[pos] = entry;
+                            true
+                        },
+                        false -> repl_insert_new_at(map, pos, entry)
+                    }
+                },
+                false -> repl_insert_new_at(map, pos, entry)
+            }
+        }
+    }
+}
+
+public machine replacement_map_merge(
+    map: @mutable FlatPayloadReplacementMap,
+    target: PayloadTargetKey,
+    known: bool,
+    origins_mask: u64
+) -> bool {
+    let len: u64 = map.len;
+    let fresh: PayloadReplacementEntry = PayloadReplacementEntry {
+        target: target,
+        known: known,
+        origins_mask: match (known) {
+            true -> origins_mask,
+            false -> 0u64
+        }
+    };
+    transition (len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
+            transition (pos < len) {
+                true -> {
+                    transition (target_key_eq(map.entries[pos].target, target)) {
+                        true -> {
+                            let existing: PayloadReplacementEntry = map.entries[pos];
+                            transition (existing.known && known) {
+                                true -> {
+                                    map.entries[pos] = PayloadReplacementEntry {
+                                        target: target,
+                                        known: true,
+                                        origins_mask: existing.origins_mask | origins_mask
+                                    };
+                                    true
+                                },
+                                false -> {
+                                    map.entries[pos] = PayloadReplacementEntry { target: target, known: false, origins_mask: 0u64 };
+                                    true
+                                }
+                            }
+                        },
+                        false -> repl_insert_new_at(map, pos, fresh)
+                    }
+                },
+                false -> repl_insert_new_at(map, pos, fresh)
+            }
+        }
+    }
+}
+
+public data ReplacementLookup [copy] {
+    found: bool;
+    known: bool;
+    origins_mask: u64;
+}
+
+public machine replacement_map_get(
+    map: FlatPayloadReplacementMap,
+    target: PayloadTargetKey
+) -> ReplacementLookup {
+    let len: u64 = map.len;
+    transition (len <= 16u64) {
+        false -> ReplacementLookup { found: false, known: false, origins_mask: 0u64 },
+        true -> {
+            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
+            transition (pos < len) {
+                true -> {
+                    let e: PayloadReplacementEntry = map.entries[pos];
+                    transition (target_key_eq(e.target, target)) {
+                        true -> ReplacementLookup { found: true, known: e.known, origins_mask: e.origins_mask },
+                        false -> ReplacementLookup { found: false, known: false, origins_mask: 0u64 }
+                    }
+                },
+                false -> ReplacementLookup { found: false, known: false, origins_mask: 0u64 }
+            }
+        }
+    }
+}
+
+public machine replacement_map_remove(
+    map: @mutable FlatPayloadReplacementMap,
+    target: PayloadTargetKey
+) -> bool {
+    let len: u64 = map.len;
+    transition (len > 0u64 && len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
+            transition (pos < len) {
+                true -> {
+                    transition (target_key_eq(map.entries[pos].target, target)) {
+                        true -> {
+                            let last: u64 = len - 1u64;
+                            repl_shift_left(map, pos, last);
+                            map.len = last;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}

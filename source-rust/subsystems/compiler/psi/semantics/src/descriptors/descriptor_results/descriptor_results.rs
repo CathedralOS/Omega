@@ -1,4 +1,4 @@
-pub(crate) use super::replay;
+pub(crate) use super::dataflow;
 
 pub(crate) use crate::exactly_one::exactly_one;
 
@@ -108,6 +108,12 @@ pub(crate) use provider_invocation::{
 mod definitions;
 #[path = "terminal_flow/terminal_flow.rs"]
 pub(crate) mod terminal_flow;
+pub use dataflow::{
+    DescriptorAnalysis, DescriptorResultContents, DescriptorSlotInventory, DescriptorSlotKind,
+    DescriptorSourceObservation, DescriptorSourceObservations, DescriptorStoredEffect,
+    DescriptorStoredOrigin, LocalReturnBacking, ModuleSummaries, UnknownContentsKind,
+    UnknownDescriptorContents,
+};
 pub use invocation::{
     DescriptorMachineSignature, machine_invocation_for_signature, public_invocation,
     writable_descriptor_slots,
@@ -115,12 +121,6 @@ pub use invocation::{
 pub(crate) use invocation::{
     machine_invocation, public_invocation_indexed, public_result_slots,
     public_result_slots_indexed, writable_descriptor_slots_indexed,
-};
-pub use replay::{
-    DescriptorAnalysis, DescriptorResultContents, DescriptorSlotInventory, DescriptorSlotKind,
-    DescriptorSourceObservation, DescriptorSourceObservations, DescriptorStoredEffect,
-    DescriptorStoredOrigin, LocalReturnBacking, ModuleSummaries, UnknownContentsKind,
-    UnknownDescriptorContents,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -189,7 +189,7 @@ pub fn native_code_layout_regions(
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DescriptorSourceOrigin {
-    OwnerBacking(replay::OwnerBacking<DescriptorSourceOrigin>),
+    OwnerBacking(dataflow::OwnerBacking<DescriptorSourceOrigin>),
     Provider(DescriptorProviderOrigin<DescriptorSourceOrigin>),
     Backing(DescriptorCallOrigin),
     IncomingSlot(DescriptorLocation),
@@ -199,7 +199,7 @@ pub enum DescriptorSourceOrigin {
     },
 }
 
-impl replay::OwnerBacking<DescriptorSourceOrigin> {
+impl dataflow::OwnerBacking<DescriptorSourceOrigin> {
     /// The incoming owner retains the borrow. Its own address is never the
     /// address of the slice released by a returning step.
     pub(crate) fn owner_query(&self) -> Option<DescriptorContentsQuery> {
@@ -904,7 +904,7 @@ impl DescriptorMachine {
         position: DescriptorPosition,
         owner: DescriptorInvocationOwner,
     ) -> Option<&DescriptorInvocation> {
-        // Prepared replay validates the entire owner roster once before
+        // Prepared dataflow validates the entire owner roster once before
         // publishing any state. Query its sorted rows without rewalking
         // every action, and retain local duplicate refusal for raw users.
         let calls = self.calls_at(position);
@@ -1431,7 +1431,7 @@ impl DescriptorInvocation {
             return;
         };
         if integer.bits().is_some_and(|bits| bits > 0) {
-            // Keep the supplied address during storage replay, and preserve
+            // Keep the supplied address during storage analysis, and preserve
             // the public region when the result is forwarded or published.
             *projection = Projection::new(&[]);
             projection.exact = false;
@@ -1489,7 +1489,7 @@ impl DescriptorResultSlot {
                     return None;
                 };
                 let origins = Self::matching(account.1, prefix)?.origins_at(prefix)?;
-                crate::descriptors::replay::DescriptorStoredOrigin::element_at(
+                crate::descriptors::dataflow::DescriptorStoredOrigin::element_at(
                     &origins, element, ordinal,
                 )?;
                 Some(element)
@@ -1644,7 +1644,7 @@ pub fn reconstruct_call_origins(
     caller: MachineId,
     result: PlaceId,
 ) -> Option<Vec<DescriptorCallOrigin>> {
-    replay::call_origins(types, machines, caller, result)
+    dataflow::call_origins(types, machines, caller, result)
 }
 
 pub(crate) fn external_backing<'a>(

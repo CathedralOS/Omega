@@ -1,0 +1,438 @@
+/*
+Semantics/descriptor-dataflow-case-flow/flat_result_cases_and_equivalents.omg:
+1:1 Omega port of the flat sorted structures in:
+- `descriptors/dataflow/case_flow/result.rs::ResultCases` (`facts: Vec<(path, CaseSet)>`,
+  O(log N) `get_fact`, sorted `join`, and multi-segment `excludes_payload`),
+- `descriptors/dataflow/case_flow/values.rs::Copies::equivalents` (flat sorted worklist
+  closure over copy classes without `BTreeSet`),
+- `descriptors/dataflow/case_flow/case_flow.rs::validate_graph` (borrowed sorted keys
+  and one visited bit per row).
+*/
+
+use copies_and_result.omg as cr;
+
+public const RC_MAX_FACTS: u64 = 16u64;
+
+public data ResultFactEntry [copy] {
+    path: |cr|::CompactPath;
+    case_mask: u64;
+}
+
+// A zero root type invalidates the entire table, including any retained rows.
+public data FlatResultCases [copy] {
+    root_type: u64;
+    facts: [ResultFactEntry; 16];
+    len: u64;
+}
+
+public data FactLookup [copy] {
+    found: bool;
+    case_mask: u64;
+}
+
+machine path_seg_cmp(
+    a: |cr|::PathSeg,
+    b: |cr|::PathSeg
+) -> i8
+    reaches none
+{
+    match a.kind < b.kind {
+        true -> -1i8,
+        false ->
+            match a.kind > b.kind {
+                true -> 1i8,
+                false ->
+                    match a.id < b.id {
+                        true -> -1i8,
+                        false ->
+                            match a.id > b.id {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine compact_path_cmp_loop(
+    a: |cr|::CompactPath,
+    b: |cr|::CompactPath,
+    idx: u64,
+    min_len: u64,
+    a_len: u64,
+    b_len: u64
+) -> i8
+    requires idx <= min_len && min_len <= 4u64
+    reaches none
+    terminates by min_len - idx
+{
+    match idx < min_len {
+        true -> {
+            let cmp: i8 = path_seg_cmp(a.segs[idx], b.segs[idx]);
+            match cmp == 0i8 {
+                true -> compact_path_cmp_loop(a, b, idx + 1u64, min_len, a_len, b_len),
+                false -> cmp
+            }
+        },
+        false ->
+            match a_len < b_len {
+                true -> -1i8,
+                false ->
+                    match a_len > b_len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+public machine compact_path_cmp(
+    a: |cr|::CompactPath,
+    b: |cr|::CompactPath
+) -> i8
+    reaches none
+{
+    let a_len: u64 = match a.len > 4u64 {
+        true -> 4u64,
+        false -> a.len
+    };
+    let b_len: u64 = match b.len > 4u64 {
+        true -> 4u64,
+        false -> b.len
+    };
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        false -> b_len
+    };
+    compact_path_cmp_loop(a, b, 0u64, min_len, a_len, b_len)
+}
+
+public machine compact_path_prefix(
+    p: |cr|::CompactPath,
+    prefix_len: u64
+) -> |cr|::CompactPath
+    reaches none
+{
+    let p_len: u64 = match p.len > 4u64 {
+        true -> 4u64,
+        false -> p.len
+    };
+    let final_len: u64 = match prefix_len > p_len {
+        true -> p_len,
+        false -> prefix_len
+    };
+    |cr|::CompactPath { len: final_len, segs: p.segs }
+}
+
+machine fact_lower_bound(
+    entries: @[ResultFactEntry],
+    lo: u64,
+    span: u64,
+    path: |cr|::CompactPath
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match compact_path_cmp(entries[mid].path, path) < 0i8 {
+                        true -> fact_lower_bound(entries, mid + 1u64, span_m1 - half, path),
+                        false -> fact_lower_bound(entries, lo, half, path)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine fact_shift_right(
+    cases: @mutable FlatResultCases,
+    position: u64,
+    cursor: u64
+)
+    requires position <= cursor && cursor < RC_MAX_FACTS
+    reaches none
+    terminates by cursor - position
+{
+    transition cursor > position {
+        true -> {
+            cases.facts[cursor] = cases.facts[cursor - 1u64];
+            fact_shift_right(cases, position, cursor - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine flat_result_cases_init(
+    cases: @mutable FlatResultCases,
+    root_type: u64
+)
+    reaches none
+{
+    cases.root_type = root_type;
+    cases.len = 0u64;
+}
+
+public machine flat_result_cases_get_fact(
+    cases: @FlatResultCases,
+    path: |cr|::CompactPath
+) -> FactLookup
+    reaches none
+{
+    let missing: FactLookup = FactLookup { found: false, case_mask: 0u64 };
+    let count: u64 = cases.len;
+    transition cases.root_type != 0u64 && count <= RC_MAX_FACTS {
+        true -> {
+            let position: u64 = fact_lower_bound(@cases.facts[0u64..count], 0u64, count, path);
+            transition position < count {
+                true -> {
+                    let entry: ResultFactEntry = cases.facts[position];
+                    match compact_path_cmp(entry.path, path) == 0i8 {
+                        true -> FactLookup { found: true, case_mask: entry.case_mask },
+                        false -> missing
+                    }
+                },
+                _ -> missing
+            }
+        },
+        _ -> missing
+    }
+}
+
+public machine flat_result_cases_insert_fact(
+    cases: @mutable FlatResultCases,
+    path: |cr|::CompactPath,
+    case_mask: u64
+) -> bool
+    reaches none
+{
+    let count: u64 = cases.len;
+    transition cases.root_type != 0u64 && count <= RC_MAX_FACTS {
+        true -> {
+            let position: u64 = fact_lower_bound(@cases.facts[0u64..count], 0u64, count, path);
+            let hit: bool = match position < count {
+                true -> compact_path_cmp(cases.facts[position].path, path) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> {
+                    cases.facts[position].case_mask = case_mask;
+                    true
+                },
+                _ -> {
+                    transition count < RC_MAX_FACTS && position <= count {
+                        true -> {
+                            fact_shift_right(cases, position, count);
+                            cases.facts[position] = ResultFactEntry { path: path, case_mask: case_mask };
+                            cases.len = count + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Both inputs are sorted by path. Each match consumes one row from each
+// input, so the output always fits and is already in path order.
+machine join_facts_loop(
+    left: @[ResultFactEntry],
+    right: @[ResultFactEntry],
+    joined: @mutable [ResultFactEntry],
+    left_index: u64,
+    right_index: u64,
+    written: u64
+) -> u64
+    requires left.length <= RC_MAX_FACTS && right.length <= RC_MAX_FACTS
+    requires left.length <= joined.length
+    requires left_index <= left.length && right_index <= right.length
+    requires written <= left_index
+    ensures result <= left.length
+    reaches none
+    terminates by RC_MAX_FACTS * 2u64 - left_index - right_index
+{
+    transition left_index < left.length && right_index < right.length {
+        false -> written,
+        true -> {
+            let first: ResultFactEntry = left[left_index];
+            let second: ResultFactEntry = right[right_index];
+            let ordering: i8 = compact_path_cmp(first.path, second.path);
+            transition ordering < 0i8 {
+                true -> join_facts_loop(left, right, joined, left_index + 1u64, right_index, written),
+                false -> {
+                    transition ordering > 0i8 {
+                        true -> join_facts_loop(left, right, joined, left_index, right_index + 1u64, written),
+                        false -> {
+                            joined[written] = ResultFactEntry {
+                                path: first.path,
+                                case_mask: first.case_mask | second.case_mask
+                            };
+                            join_facts_loop(left, right, joined, left_index + 1u64, right_index + 1u64, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flat_result_cases_join(
+    left: @FlatResultCases,
+    right: @FlatResultCases,
+    joined: @mutable FlatResultCases
+)
+    reaches none
+{
+    joined.len = 0u64;
+    transition left.root_type != 0u64 && left.root_type == right.root_type {
+        false -> {
+            joined.root_type = 0u64;
+        },
+        true -> {
+            joined.root_type = left.root_type;
+            let left_count: u64 = left.len;
+            let right_count: u64 = right.len;
+            transition left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS {
+                true -> {
+                    let count: u64 = join_facts_loop(@left.facts[..left_count], @right.facts[..right_count], @mutable joined.facts[..], 0u64, 0u64, 0u64);
+                    joined.len = count;
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine excludes_payload_loop(
+    cases: @FlatResultCases,
+    path: |cr|::CompactPath,
+    position: u64,
+    limit: u64
+) -> bool
+    requires position <= limit && limit <= 4u64
+    reaches none
+    terminates by limit - position
+{
+    match position < limit {
+        false -> false,
+        true -> {
+            let segment: |cr|::PathSeg = path.segs[position];
+            let excluded_here: bool = match segment.kind == 1u64 && segment.id < 64u64 {
+                true -> {
+                    let prefix: |cr|::CompactPath = compact_path_prefix(path, position);
+                    let active: FactLookup = flat_result_cases_get_fact(cases, prefix);
+                    let case_bit: u64 = 1u64 << segment.id;
+                    active.found && active.case_mask != 0u64 && (active.case_mask & case_bit) == 0u64
+                },
+                false -> false
+            };
+            match excluded_here {
+                true -> true,
+                false -> excludes_payload_loop(cases, path, position + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine flat_result_cases_excludes_payload(
+    cases: @FlatResultCases,
+    root_type: u64,
+    path: |cr|::CompactPath
+) -> bool
+    reaches none
+{
+    match cases.root_type == 0u64 || cases.root_type != root_type || cases.len == 0u64 {
+        true -> false,
+        false -> {
+            let path_length: u64 = match path.len > 4u64 {
+                true -> 4u64,
+                false -> path.len
+            };
+            excludes_payload_loop(cases, path, 0u64, path_length)
+        }
+    }
+}
+
+public const GRAPH_INVALID: u8 = 0u8;
+public const GRAPH_ENTERED: u8 = 1u8;
+public const GRAPH_REVISITED: u8 = 2u8;
+
+machine graph_key_lower_bound(
+    keys: @[u64],
+    start: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires start <= keys.length && span <= keys.length - start
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> start,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= remaining && half < keys.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match keys[middle] < target {
+                        true -> graph_key_lower_bound(keys, middle + 1u64, remaining - half, target),
+                        false -> graph_key_lower_bound(keys, start, half, target)
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+// Keys are the sorted flow positions. Start each traversal with zeroed words.
+// The bit follows the row index even when the position keys are sparse.
+public machine graph_keys_enter(
+    keys: @[u64],
+    visited: @mutable [u64],
+    target: u64
+) -> u8
+    reaches none
+{
+    transition keys.length > 0u64 && (keys.length - 1u64) / 64u64 < visited.length {
+        false -> GRAPH_INVALID,
+        true -> {
+            let position: u64 = graph_key_lower_bound(keys, 0u64, keys.length, target);
+            transition position < keys.length && keys[position] == target {
+                false -> GRAPH_INVALID,
+                true -> {
+                    let word: u64 = position / 64u64;
+                    let bit: u64 = position % 64u64;
+                    transition word < visited.length && bit < 64u64 {
+                        false -> GRAPH_INVALID,
+                        true -> {
+                            let mask: u64 = 1u64 << bit;
+                            let previous: u64 = visited[word];
+                            transition (previous & mask) == 0u64 {
+                                false -> GRAPH_REVISITED,
+                                true -> {
+                                    visited[word] = previous | mask;
+                                    GRAPH_ENTERED
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

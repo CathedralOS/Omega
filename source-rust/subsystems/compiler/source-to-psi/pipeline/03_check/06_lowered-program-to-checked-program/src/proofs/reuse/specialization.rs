@@ -191,10 +191,10 @@ fn specialized_index(
 /// every conformance wrapper emitted by preparation independently.
 #[cfg(any(test, feature = "test-support"))]
 pub fn reverify_specialization(
-    generic_scope: &crate::ReplayScope<'_>,
+    generic_scope: &crate::ContractCheckingScope<'_>,
     found: &Discharge,
     template: MachineId,
-    consumer_scope: &mut crate::ReplayScope<'_>,
+    consumer_scope: &mut crate::ContractCheckingScope<'_>,
     specialization: MachineId,
     selections: &[Selection<'_>],
     _activity: &mut crate::ProofSearchActivity,
@@ -930,8 +930,9 @@ ensures result <= Units
         let carry_into = |generic: &mut Elaboration, found: &Discharge, spec_source: &str| {
             let mut consumer = elaborate_entry(spec_source);
             let mut activity = crate::ProofSearchActivity::default();
-            let generic_scope = crate::prepare_replay(generic, &mut activity).unwrap();
-            let mut consumer_scope = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+            let generic_scope = crate::prepare_contract_checking(generic, &mut activity).unwrap();
+            let mut consumer_scope =
+                crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
             reverify_specialization(
                 &generic_scope,
                 found,

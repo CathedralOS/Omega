@@ -1,4 +1,4 @@
-//! Shared module replays, machine structure and checked-machine preparation.
+//! Shared module analyses, machine structure and checked-machine preparation.
 
 use super::machine::{fill_contract_facts, form_body_facts};
 use super::{Discharged, refusal, terminal_machine};
@@ -17,10 +17,10 @@ use terminal_psi::{TerminalMachine, TerminalModule};
 /// What one module's machine checks share: the module's analyses (its
 /// descriptor rows, type index and borrowed-storage summaries) and the
 /// callee summaries of graphs the analyses do not share, so each callee is
-/// replayed once per module rather than once per checked caller. Each
+/// analyzed once per module rather than once per checked caller. Each
 /// summary table serves graphs built one way, and a summary from one does
 /// not describe another's rows.
-pub(crate) struct ModuleReplays<'r, 'm> {
+pub(crate) struct ModuleCheckContext<'r, 'm> {
     /// Built from the module every table here was built from. A check of
     /// any other module, even an equal copy, builds its own.
     pub(crate) analyses: &'r terminal_semantics::ModuleAnalyses<'m>,
@@ -36,12 +36,12 @@ pub(crate) struct ModuleReplays<'r, 'm> {
     pub(super) received_claims: &'r [(MachineId, minted::ReceivedClaims)],
 }
 
-impl<'r, 'm> ModuleReplays<'r, 'm> {
+impl<'r, 'm> ModuleCheckContext<'r, 'm> {
     fn built_from(&self, module: &TerminalModule) -> bool {
         std::ptr::eq(self.analyses.module(), module)
     }
 
-    /// The module's analyses, when these replays were built from `module`.
+    /// The module's analyses, when these checks were built from `module`.
     pub(crate) fn analyses(
         &self,
         module: &TerminalModule,
@@ -49,7 +49,7 @@ impl<'r, 'm> ModuleReplays<'r, 'm> {
         self.built_from(module).then_some(self.analyses)
     }
 
-    /// The cleanup catalog, when these replays were built from `module`.
+    /// The cleanup catalog, when these checks were built from `module`.
     pub(crate) fn cleanup_catalog(
         &self,
         module: &TerminalModule,
@@ -300,7 +300,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     rows: minted::ClaimRows<'_, 'r, '_>,
     check: impl FnOnce(PreparedMachine<'_, '_>, &mut MachineTables) -> Checked<Outcome>,
 ) -> Checked<(Prepared<'r>, Outcome)> {
-    let summaries = rows.replays();
+    let summaries = rows.module_checks();
     let module = formed.source();
     let machines = &module.machines;
     let lowered = terminal_machine(machines, id, id)?;

@@ -617,7 +617,7 @@ impl<'a> Storage<'a> {
                 let result = produced.ok_or_else(|| {
                     self.foreign(concerns, "zero establishment has no structural result")
                 })?;
-                // prepare_replay already checks this exact immutable module's
+                // prepare_contract_checking already checks this exact immutable module's
                 // zero eligibility and qualifications through the shared
                 // zeroed-declaration graph in scalar_qualifications::validate.
                 // Retain fresh-result authorization here without a second

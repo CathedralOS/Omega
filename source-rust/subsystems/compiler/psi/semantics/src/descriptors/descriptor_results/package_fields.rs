@@ -133,7 +133,7 @@ fn package_field_paths(
             if elements.iter().all(|(a, b)| a == b) {
                 paths.push((prefix_a.clone(), prefix_b.clone()));
             } else {
-                // Use the same finite expansion admitted by descriptor replay.
+                // Use the same finite expansion admitted by descriptor dataflow.
                 let count = usize::try_from(length.literal()?).ok()?;
                 let extra = count.checked_mul(elements.len())?;
                 if extra.checked_add(paths.len())? > 4096 {

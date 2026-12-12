@@ -374,11 +374,11 @@ data or scalar domains. An inferred input or result contract is formed before
 anything uses it. What the check observes and proves stays private to it: it
 adds no runtime operation and no saved evidence table.
 
-`prepare_replay` runs formation and returns an exclusive borrow of the
-elaboration. Replay borrows that formed module and checks the existing
+`prepare_contract_checking` runs formation and returns an exclusive borrow of the
+elaboration. The checker borrows that formed module and checks the existing
 proof evidence records without searching for proofs. A declaration changes only through
 a function that forms the new contract first, and no caller can change the
-module while replay holds it.
+module while the checker holds it.
 
 ## What it decides
 
@@ -453,7 +453,7 @@ is in `MachineTables::propositions`. The kernel gets a row for an obligation
 only when the row's point dominates the obligation's. Requires and guarantees
 go in as assumptions and result equations as semantic axioms, which is how
 the kernel's definition rules cite them. A formed goal's structural observations
-supply their intrinsic bounds after those rows. Proof replay reconstructs the
+supply their intrinsic bounds after those rows. Proof checking reconstructs the
 same bounds from the consumer's selected locations after checking access and
 index obligations.
 
@@ -570,7 +570,7 @@ machines with last-use candidates. It verifies every machine’s cleanup schedul
 and claim rows with `verify_with_claims`. The machine checks share
 the same analyses, and `follow_the_lowered_form` reads the claim rows the
 affine check received. Inference (result summaries, input conditions,
-crash routes) replays a machine on a copy of its tables while the module is
+crash routes) checks a machine on a copy of its tables while the module is
 still changing. It checks the same rows but walks no claims
 (`ClaimRows::Deferred`): it reads no claim row, and the machine check of the
 settled module checks every machine's rows again, claims included.

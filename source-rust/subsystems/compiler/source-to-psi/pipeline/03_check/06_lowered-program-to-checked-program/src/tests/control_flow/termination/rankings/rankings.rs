@@ -173,9 +173,10 @@ fn finite_integer_rankings_use_real_kernel_checked_edge_goals() {
                     assert_kernel_checked(&elaboration, 1, obligation, evidence);
                     let mut consumer = elaboration.clone();
                     let mut activity = crate::ProofSearchActivity::default();
-                    let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+                    let mut checking =
+                        crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
                     reverify(
-                        &mut replay,
+                        &mut checking,
                         id(1),
                         obligation,
                         &evidence.proof_evidence,

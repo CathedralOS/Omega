@@ -145,7 +145,7 @@ public machine expose_private_candidates(
     }
 }
 
-// Mirrors path_overwrites_tag in descriptors/replay/case_flow/values.rs
+// Mirrors path_overwrites_tag in descriptors/dataflow/case_flow/values.rs
 machine segment_eq(
     a: PathSegment,
     b: PathSegment

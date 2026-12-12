@@ -1001,7 +1001,7 @@ fn check_publication(
 ) -> (
     native_artifact::NativeArtifactIdentity,
     Option<image_emission::FragmentReplay>,
-    published_object_verification::NativeStageReplay,
+    published_object_verification::RetainedStageInputs,
 ) {
     check_canonical_publication(
         constant_artifact(through_boundary),
@@ -1101,7 +1101,7 @@ fn check_canonical_publication(
 ) -> (
     native_artifact::NativeArtifactIdentity,
     Option<image_emission::FragmentReplay>,
-    published_object_verification::NativeStageReplay,
+    published_object_verification::RetainedStageInputs,
 ) {
     let profile = target::TargetProfile::WindowsX64;
     let (bootstrap_entry, coverage, selected, admitted) =
@@ -1172,7 +1172,7 @@ fn check_canonical_publication(
         originals,
     } = projection;
     let archive =
-        published_object_verification::NativeStageReplay::from_bodies(originals, Vec::new())
+        published_object_verification::RetainedStageInputs::from_bodies(originals, Vec::new())
             .unwrap();
     let unrelated = constant_artifact(!through_boundary);
     assert!(
@@ -1390,7 +1390,11 @@ fn placed_scalar_return_has_the_expected_bytes_on_every_hosted_target() {
         let ordinary = emit(false);
         // Return 7 in the ABI result register, then return to the caller.
         let expected: &[u8] = match profile.native_target().architecture {
-            target::Architecture::X86_64 => &[0xb8, 7, 0, 0, 0, 0xc3],
+            // Text placement pads the six-byte x86-64 function to 16 bytes
+            // with a nine-byte NOP followed by a single-byte NOP.
+            target::Architecture::X86_64 => &[
+                0xb8, 7, 0, 0, 0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0x90,
+            ],
             target::Architecture::Aarch64 => &[0xe0, 0, 0x80, 0xd2, 0xc0, 3, 0x5f, 0xd6],
             target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
                 unreachable!("machine-code ELF/Mach-O/PE object test targets X86_64/Aarch64")
@@ -1402,44 +1406,50 @@ fn placed_scalar_return_has_the_expected_bytes_on_every_hosted_target() {
 }
 
 #[test]
-fn selected_rewrite_handoff_preserves_published_bytes_and_replay() {
+fn selected_rewrite_handoff_preserves_published_bytes_and_history() {
     let artifact = constant_artifact(false);
     let profile = target::TargetProfile::LinuxArm64;
-    let selections = optimization_core::PostTerminalOptimizationSelections::new(
-        optimization_core::OptimizationSelections::new([
-            optimization_core::Optimization::SelectedIncomingLiteralCopyMaterialization,
-        ])
-        .unwrap(),
-    )
-    .unwrap();
-    for retain in [false, true] {
-        let (_, _, _, admitted) = admit_fixture(&artifact, false, profile);
-        let (body, _) =
-            emit_body_inspecting_physical(admitted, profile, retain, &selections, |_| {}, |_| {});
-        let object = body.projection.object();
-        assert_eq!(
-            object.text_bytes(),
-            &[0xe0, 0, 0x80, 0xd2, 0xc0, 3, 0x5f, 0xd6]
-        );
-        if retain {
-            let mut originals = body.originals.unwrap();
-            assert!(
-                published_object_verification::verify_body_selected_optimization(
-                    object, &originals
-                )
-                .unwrap()
+    use optimization_core::{
+        Optimization, OptimizationSelections, PostTerminalOptimizationSelections,
+    };
+    for optimization in [
+        Optimization::SelectedIncomingLiteralCopyMaterialization,
+        Optimization::SelectedSameBlockCopyI64Removal,
+    ] {
+        let selections = PostTerminalOptimizationSelections::new(
+            OptimizationSelections::new([optimization]).unwrap(),
+        )
+        .unwrap();
+        for retain in [false, true] {
+            let (_, _, _, admitted) = admit_fixture(&artifact, false, profile);
+            let (body, _) = emit_body_inspecting_physical(
+                admitted,
+                profile,
+                retain,
+                &selections,
+                |_| {},
+                |_| {},
             );
-            published_object_verification::verify_body_fixed_frame(object, &originals).unwrap();
-            originals.selected_optimization = None;
-            assert!(
-                published_object_verification::verify_body_selected_optimization(
-                    object, &originals
-                )
-                .is_err(),
-                "a rewritten program cannot be replayed after its producer evidence is removed"
+            let object = body.projection.object();
+            assert_eq!(
+                object.text_bytes(),
+                &[0xe0, 0, 0x80, 0xd2, 0xc0, 3, 0x5f, 0xd6]
             );
-        } else {
-            assert!(body.originals.is_none());
+            if retain {
+                let originals = body.originals.unwrap();
+                let history = originals.allocation.current().history();
+                assert_eq!(
+                    history.selected_lowering_output.is_some(),
+                    optimization == Optimization::SelectedIncomingLiteralCopyMaterialization
+                );
+                assert_eq!(
+                    history.pre_allocation_output.is_some(),
+                    optimization == Optimization::SelectedSameBlockCopyI64Removal
+                );
+                published_object_verification::verify_body_fixed_frame(object, &originals).unwrap();
+            } else {
+                assert!(body.originals.is_none());
+            }
         }
     }
 }

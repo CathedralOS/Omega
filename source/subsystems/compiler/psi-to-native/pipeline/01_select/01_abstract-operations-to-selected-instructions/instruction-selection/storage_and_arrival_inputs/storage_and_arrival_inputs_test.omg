@@ -139,15 +139,15 @@ public machine test_arrival_store_structural_local_and_copied_view()
     assert_true(!|sa|::validate_copied_projected_view(mut_non_affine));
 }
 
-public machine test_storage_origin_inventory_and_replay_planning()
+public machine test_storage_origin_inventory_and_resolution()
     satisfies StorageAndArrivalInputsTests::run
     crashes? Trap
 {
     // Replayable memory role detection & fast-path skip check.
-    let no_replay_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_OTHER];
-    let with_replay_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_READ_BYTE_SEQUENCE];
-    assert_true(!|soi|::any_memory_access_needs_replay(@no_replay_roles[..]));
-    assert_true(|soi|::any_memory_access_needs_replay(@with_replay_roles[..]));
+    let no_resolution_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_OTHER];
+    let with_resolution_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_READ_BYTE_SEQUENCE];
+    assert_true(!|soi|::any_memory_access_needs_resolution(@no_resolution_roles[..]));
+    assert_true(|soi|::any_memory_access_needs_resolution(@with_resolution_roles[..]));
     assert_true(|soi|::shape_contains_borrowed_storage(|soi|::SHAPE_REFERENCE));
     assert_true(!|soi|::shape_contains_borrowed_storage(|soi|::SHAPE_BYTE_SEQ_BOUNDED_OWNED));
 

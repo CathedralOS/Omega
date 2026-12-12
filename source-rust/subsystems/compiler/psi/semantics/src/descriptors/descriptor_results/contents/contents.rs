@@ -325,7 +325,7 @@ impl DescriptorContentsQuery {
         }
     }
 
-    // When a local selector cannot travel into a caller, replay enumerates
+    // When a local selector cannot travel into a caller, dataflow enumerates
     // a fixed array and combines the old and new loans for each possible
     // destination. That requires a finite set of inline storage locations.
     fn can_identify_packet_storage(

@@ -194,7 +194,7 @@ fn preserve_call_memberships_indexed<'input>(
             source(place)
         }
     };
-    let mut replay = None;
+    let mut descriptor_analysis = None;
     let mut retained = Vec::new();
     let mappings_strictly_sorted = mappings.is_sorted_by(|left, right| left.path < right.path);
     for (ordinal, mapping) in mappings.iter().enumerate() {
@@ -251,7 +251,7 @@ fn preserve_call_memberships_indexed<'input>(
                     &path,
                     None,
                 )?;
-                let (graph, analysis) = replay.get_or_insert_with(|| {
+                let (graph, analysis) = descriptor_analysis.get_or_insert_with(|| {
                     let graph = graph();
                     (
                         graph,

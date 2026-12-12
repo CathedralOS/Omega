@@ -1,0 +1,592 @@
+use super::dispatch::join;
+use super::*;
+use crate::descriptors::descriptor_lifetimes;
+use crate::descriptors::descriptor_lifetimes::DescriptorFlowSource;
+use prepared_worker::prepared_worker_summary;
+use std::sync::Arc;
+
+mod origin_set;
+mod prepared_worker;
+mod state;
+mod states;
+mod storage_resolution;
+mod substitution;
+mod summaries;
+mod transfer;
+mod write_frames;
+
+pub(crate) use origin_set::OriginSet;
+#[cfg(test)]
+use state::Slots;
+use state::{
+    AliasIndex, TransferDestination, is_empty_case_slot, merge_state, shared_none_value,
+    sort_and_merge_assigned,
+};
+pub(crate) use state::{
+    EffectObservations, InvocationStates, ResultObservations, State, States, StorageFrame,
+    StorageResolution, UnobservedWrite,
+};
+pub(crate) use summaries::Summary;
+use summaries::{direct_target_summary, selected_target_summary};
+pub(crate) use write_frames::{
+    ForwardedWriteSite, RawDirectWriteFrameDependency, RawWriteFrameMapping, RawWriteFrameTarget,
+    StaticCallbackWriteSite,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Origin {
+    Provider(DescriptorProviderOrigin<Origin>),
+    Backing(DescriptorCallOrigin),
+    Incoming(DescriptorLocation),
+    IncomingContents(DescriptorContentsQuery, Projection),
+    ProducedContents(ProducedContents<Origin>),
+    OwnerBacking(OwnerBacking<Origin>),
+    Storage(DescriptorLocation),
+    /// A borrowed header captures an address account, not a fresh lookup
+    /// through a descriptor that may subsequently be replaced.
+    CapturedStorage(StorageResolution),
+}
+pub(crate) type Value = Option<OriginSet>;
+
+/// One completed preparation owns every observation of a machine. Keeping
+/// these views together prevents a before-call history from being mistaken
+/// for its cleanup-action or normal-exit history.
+pub(crate) struct PreparedStates {
+    pub(crate) before: Arc<States>,
+    /// Pre-operation snapshots for case-pruned (provably unreachable) blocks,
+    /// kept separate from `before` so frames, summaries, effects, and
+    /// reachability stay strictly over reachable executions while per-position
+    /// loan and storage checks on exhaustive arms still see live outer borrows.
+    pub(crate) pruned_before: Arc<States>,
+    pub(crate) arrivals: States,
+    pub(crate) invocations: InvocationStates,
+    pub(crate) normal_exits: States,
+    /// The summaries this analysis asked for, sorted and unique. Recorded
+    /// only while module summaries are shared (`ModuleSummaries`).
+    pub(crate) callees: Vec<MachineId>,
+    #[cfg(test)]
+    visits: usize,
+}
+
+impl PreparedStates {
+    pub(crate) fn state_at(&self, position: &DescriptorPosition) -> Option<&State> {
+        self.before
+            .get(position)
+            .or_else(|| self.pruned_before.get(position))
+    }
+}
+
+pub(crate) enum PreparedStateCache {
+    Preparing,
+    Ready(PreparedStates),
+    Failed(DescriptorGraphError),
+}
+
+impl PreparedStateCache {
+    pub(crate) fn ready(&self) -> Option<&PreparedStates> {
+        match self {
+            Self::Ready(states) => Some(states),
+            Self::Preparing | Self::Failed(_) => None,
+        }
+    }
+}
+
+// Plain data occupies its resident home. References, views and access
+// records carry a location or permission for other storage.
+fn carries_backing(shape: &StructuralTypeShape) -> bool {
+    shape.is_borrowed_descriptor()
+        || matches!(
+            shape,
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::AccessView(_)
+                    | terminal_psi::StructuralRecordStorage::Accessor(_),
+                ..
+            }
+        )
+}
+
+/// The type index an analysis reads. An analysis over a `ModuleAnalyses` bundle
+/// borrows the bundle's index; any other analysis builds its own.
+pub(crate) enum DataflowTypeIndex<'a> {
+    Built(descriptor_lifetimes::locations::StructuralTypeIndex<'a>),
+    Borrowed(&'a descriptor_lifetimes::locations::StructuralTypeIndex<'a>),
+}
+
+impl<'a> std::ops::Deref for DataflowTypeIndex<'a> {
+    type Target = descriptor_lifetimes::locations::StructuralTypeIndex<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Built(index) => index,
+            Self::Borrowed(index) => index,
+        }
+    }
+}
+
+/// A contiguous run of one-based machine identities can be probed directly.
+/// Sparse runs use the same sorted lookup for dataflow rows and mutable tables.
+fn machine_position<Row>(
+    rows: &[Row],
+    identity: MachineId,
+    key: impl Fn(&Row) -> MachineId,
+) -> Result<usize, usize> {
+    if let Ok(position) = usize::try_from(identity.get() - 1)
+        && rows.get(position).is_some_and(|row| key(row) == identity)
+    {
+        return Ok(position);
+    }
+    rows.binary_search_by_key(&identity, key)
+}
+
+fn unique_machine_row<Row>(
+    rows: &[Row],
+    identity: MachineId,
+    key: impl Fn(&Row) -> MachineId,
+) -> Option<&Row> {
+    let position = machine_position(rows, identity, &key).ok()?;
+    // Either lookup may hit the middle of a run of equal identities.
+    if (position > 0 && key(&rows[position - 1]) == identity)
+        || rows
+            .get(position + 1)
+            .is_some_and(|row| key(row) == identity)
+    {
+        return None;
+    }
+    Some(&rows[position])
+}
+
+/// Borrow ordered input directly. Reordered input needs just one reference
+/// per row and keeps duplicates visible for uniqueness checks.
+pub(crate) enum SliceRowsById<'a> {
+    Ordered(&'a [DescriptorMachine]),
+    Indexed(Box<[&'a DescriptorMachine]>),
+}
+
+impl<'a> SliceRowsById<'a> {
+    pub(crate) fn new(rows: &'a [DescriptorMachine]) -> Self {
+        if rows.is_sorted_by_key(|row| row.id) {
+            return Self::Ordered(rows);
+        }
+        let mut ordered: Box<[_]> = rows.iter().collect();
+        ordered.sort_unstable_by_key(|row| row.id);
+        Self::Indexed(ordered)
+    }
+
+    fn unique(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {
+        match self {
+            Self::Ordered(rows) => unique_machine_row(rows, identity, |row| row.id),
+            Self::Indexed(rows) => unique_machine_row(rows, identity, |row| row.id).copied(),
+        }
+    }
+}
+
+enum DataflowSliceRows<'a> {
+    Owned(SliceRowsById<'a>),
+    Borrowed(&'a SliceRowsById<'a>),
+}
+
+impl<'a> DataflowSliceRows<'a> {
+    fn unique(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {
+        match self {
+            Self::Owned(rows) => rows.unique(identity),
+            Self::Borrowed(rows) => rows.unique(identity),
+        }
+    }
+}
+
+/// Known scalar arguments belong only to this invocation. Nested calls share
+/// the same work allowance so a chain of helpers making two calls each
+/// cannot expand exponentially. Exhausting it retains all possible lenders.
+struct CallInputs<'a> {
+    machine: MachineId,
+    values: Vec<(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ScalarTerm,
+    )>,
+    remaining: &'a std::sync::atomic::AtomicUsize,
+}
+
+/// Flat table keyed by `MachineId`, keeping sorted order without tree nodes.
+pub(crate) struct MachineTable<T> {
+    rows: Vec<(MachineId, T)>,
+}
+
+impl<T> MachineTable<T> {
+    pub(crate) fn new() -> Self {
+        Self { rows: Vec::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    fn position(&self, identity: MachineId) -> Result<usize, usize> {
+        machine_position(&self.rows, identity, |(key, _)| *key)
+    }
+
+    pub(crate) fn contains_key(&self, id: &MachineId) -> bool {
+        self.position(*id).is_ok()
+    }
+
+    pub(crate) fn get(&self, id: &MachineId) -> Option<&T> {
+        self.position(*id).ok().map(|index| &self.rows[index].1)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: &MachineId) -> Option<&mut T> {
+        self.position(*id).ok().map(|index| &mut self.rows[index].1)
+    }
+
+    pub(crate) fn insert(&mut self, id: MachineId, value: T) -> Option<T> {
+        if self.rows.last().is_none_or(|(last, _)| *last < id) {
+            self.rows.push((id, value));
+            return None;
+        }
+        match self.position(id) {
+            Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
+            Err(index) => {
+                self.rows.insert(index, (id, value));
+                None
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&MachineId, &T)> {
+        self.rows.iter().map(|(id, value)| (id, value))
+    }
+}
+
+impl<T> std::ops::Index<&MachineId> for MachineTable<T> {
+    type Output = T;
+
+    fn index(&self, id: &MachineId) -> &Self::Output {
+        self.get(id).expect("no entry found for MachineId")
+    }
+}
+
+pub(crate) struct DescriptorDataflow<'a> {
+    pub(crate) types: &'a [StructuralTypeDeclaration],
+    pub(crate) type_index: DataflowTypeIndex<'a>,
+    pub(crate) slot_kind: DescriptorSlotKind,
+    pub(crate) follows_current_returns: bool,
+    /// Exact Boolean inputs for a call whose possible returned loans depend on them.
+    call_inputs: Option<CallInputs<'a>>,
+    pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
+    /// Present when `machines` is a caller's slice.
+    slice_rows: Option<DataflowSliceRows<'a>>,
+    /// Summaries are shared, not copied: a summary hit, an adoption from
+    /// `ModuleSummaries` and a publication each clone only the `Arc`. Adding
+    /// a storage frame later copies the summary first if anything else
+    /// still holds it (`Arc::make_mut`).
+    pub(crate) summaries: MachineTable<Option<Arc<Summary>>>,
+    /// Completed summaries (with write frames attached) from earlier
+    /// bottom-up DAG nodes in `derive_write_frames`, indexed by `MachineId::get()`.
+    pub(crate) precomputed: Option<&'a [std::sync::OnceLock<Option<Arc<Summary>>>]>,
+    /// Shared validated graph postorders across parallel `derive_write_frames`
+    /// workers, indexed by `MachineId::get()`.
+    pub(crate) precomputed_graphs:
+        Option<&'a [std::sync::OnceLock<Option<Arc<[DescriptorPosition]>>>]>,
+    pub(crate) snapshots: MachineTable<PreparedStateCache>,
+    /// Local validated graph postorder cache when neither `shared` nor
+    /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
+    validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<[DescriptorPosition]>>>>>,
+    /// Completed summaries this module's other analyses may already hold.
+    pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
+    /// While sharing, one frame per state analysis in progress, holding the
+    /// summaries it has asked for so far.
+    requested: Vec<Vec<MachineId>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HistoryStates<'state> {
+    Map(&'state States),
+    Ranked {
+        states: &'state [Option<State>],
+        ranks: &'state states::RankTable,
+    },
+}
+
+impl<'state> HistoryStates<'state> {
+    #[inline]
+    pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<&'state State> {
+        match self {
+            Self::Map(map) => map.get(position),
+            Self::Ranked { states, ranks } => ranks
+                .get(position)
+                .and_then(|rank| states.get(rank)?.as_ref()),
+        }
+    }
+}
+
+/// A state analysis this many nested calls deep is refused rather than
+/// overflowing the stack.
+const DATAFLOW_CALL_DEPTH_LIMIT: usize = 128;
+#[derive(Default)]
+pub(crate) struct DescriptorReadDepth<'state> {
+    depth: std::cell::Cell<usize>,
+    pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>,
+    pub(super) history: Option<(&'state DescriptorMachine, HistoryStates<'state>)>,
+    pub(super) history_fallback: Option<&'state States>,
+    pub(super) live: Option<(&'state DescriptorMachine, &'state State)>,
+}
+
+pub(crate) struct DescriptorReadGuard<'depth> {
+    depth: &'depth std::cell::Cell<usize>,
+    captured: &'depth std::cell::Cell<Option<(MachineId, DescriptorPosition)>>,
+    previous: Option<(MachineId, DescriptorPosition)>,
+    entered: bool,
+}
+
+impl<'state> DescriptorReadDepth<'state> {
+    pub(crate) fn at(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: Option<&'state States>,
+    ) -> Self {
+        Self::at_history(machine, live, history.map(HistoryStates::Map))
+    }
+
+    pub(crate) fn at_history(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: Option<HistoryStates<'state>>,
+    ) -> Self {
+        Self {
+            history: history.map(|history| (machine, history)),
+            live: Some((machine, live)),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn at_with_fallback(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: &'state States,
+        fallback: &'state States,
+    ) -> Self {
+        Self::at_history_with_fallback(machine, live, HistoryStates::Map(history), fallback)
+    }
+
+    pub(crate) fn at_history_with_fallback(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: HistoryStates<'state>,
+        fallback: &'state States,
+    ) -> Self {
+        Self {
+            history: Some((machine, history)),
+            history_fallback: Some(fallback),
+            live: Some((machine, live)),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn enter(&self) -> Option<DescriptorReadGuard<'_>> {
+        let depth = self.depth.get();
+        if depth >= DATAFLOW_CALL_DEPTH_LIMIT {
+            return None;
+        }
+        self.depth.set(depth + 1);
+        Some(DescriptorReadGuard {
+            depth: &self.depth,
+            captured: &self.captured,
+            previous: self.captured.get(),
+            entered: true,
+        })
+    }
+
+    pub(crate) fn capture(
+        &self,
+        cut: Option<(MachineId, DescriptorPosition)>,
+    ) -> DescriptorReadGuard<'_> {
+        let guard = DescriptorReadGuard {
+            depth: &self.depth,
+            captured: &self.captured,
+            previous: self.captured.get(),
+            entered: false,
+        };
+        self.captured.set(cut);
+        guard
+    }
+}
+
+impl Drop for DescriptorReadGuard<'_> {
+    fn drop(&mut self) {
+        self.captured.set(self.previous);
+        if self.entered {
+            self.depth.set(self.depth.get() - 1);
+        }
+    }
+}
+
+impl<'a> DescriptorDataflow<'a> {
+    pub(crate) fn new(
+        types: &'a [StructuralTypeDeclaration],
+        machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
+    ) -> Self {
+        Self::with_slot_kind(types, machines, DescriptorSlotKind::Views)
+    }
+    pub(crate) fn with_slot_kind(
+        types: &'a [StructuralTypeDeclaration],
+        machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
+        slot_kind: DescriptorSlotKind,
+    ) -> Self {
+        Self::over(
+            types,
+            DataflowTypeIndex::Built(descriptor_lifetimes::locations::StructuralTypeIndex::new(
+                types,
+            )),
+            machines.into(),
+            slot_kind,
+        )
+    }
+
+    /// An analysis that reads a type index built elsewhere over `types`, such
+    /// as a `ModuleAnalyses` bundle's.
+    pub(crate) fn with_type_index(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: &'a descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+        machines: crate::module_analyses::DescriptorRowView<'a>,
+        slot_kind: DescriptorSlotKind,
+    ) -> Self {
+        Self::over(
+            types,
+            DataflowTypeIndex::Borrowed(type_index),
+            machines,
+            slot_kind,
+        )
+    }
+
+    pub(crate) fn with_type_index_and_rows(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: &'a descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+        machines: crate::module_analyses::DescriptorRowView<'a>,
+        slice_rows: &'a SliceRowsById<'a>,
+        slot_kind: DescriptorSlotKind,
+    ) -> Self {
+        Self {
+            types,
+            type_index: DataflowTypeIndex::Borrowed(type_index),
+            slot_kind,
+            follows_current_returns: false,
+            call_inputs: None,
+            slice_rows: Some(DataflowSliceRows::Borrowed(slice_rows)),
+            machines,
+            summaries: MachineTable::new(),
+            precomputed: None,
+            precomputed_graphs: None,
+            snapshots: MachineTable::new(),
+            validated_graphs: std::sync::Mutex::new(Vec::new()),
+            shared: None,
+            requested: Vec::new(),
+        }
+    }
+
+    fn over(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: DataflowTypeIndex<'a>,
+        machines: crate::module_analyses::DescriptorRowView<'a>,
+        slot_kind: DescriptorSlotKind,
+    ) -> Self {
+        Self {
+            types,
+            type_index,
+            slot_kind,
+            follows_current_returns: false,
+            call_inputs: None,
+            slice_rows: machines
+                .as_slice()
+                .map(|rows| DataflowSliceRows::Owned(SliceRowsById::new(rows))),
+            machines,
+            summaries: MachineTable::new(),
+            precomputed: None,
+            precomputed_graphs: None,
+            snapshots: MachineTable::new(),
+            validated_graphs: std::sync::Mutex::new(Vec::new()),
+            shared: None,
+            requested: Vec::new(),
+        }
+    }
+
+    /// The row for this machine, or `None` when no row or more than one row
+    /// has its identity.
+    pub(crate) fn machine(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {
+        match &self.slice_rows {
+            Some(rows) => rows.unique(identity),
+            None => self.machines.unique(identity),
+        }
+    }
+
+    pub(crate) fn validate_graph_cached(
+        &self,
+        machine: &DescriptorMachine,
+    ) -> Option<Arc<[DescriptorPosition]>> {
+        if let Some(shared) = self.shared {
+            return shared.validated_graph_or_init(machine.id, || {
+                super::case_flow::validate_graph(self, machine)
+            });
+        }
+        if let Some(slot) = self
+            .precomputed_graphs
+            .and_then(|table| table.get(machine.id.get() as usize))
+        {
+            return slot
+                .get_or_init(|| super::case_flow::validate_graph(self, machine).map(Arc::from))
+                .clone();
+        }
+        let slot = usize::try_from(machine.id.get())
+            .ok()
+            .filter(|&idx| idx < 1_048_576);
+        if let Some(idx) = slot
+            && let Some(Some(cached)) = self
+                .validated_graphs
+                .lock()
+                .expect("validated graphs")
+                .get(idx)
+        {
+            return cached.clone();
+        }
+        let order = super::case_flow::validate_graph(self, machine).map(Arc::from);
+        if let Some(idx) = slot {
+            let mut cache = self.validated_graphs.lock().expect("validated graphs");
+            if idx >= cache.len() {
+                cache.resize(idx + 1, None);
+            }
+            cache[idx] = Some(order.clone());
+        }
+        order
+    }
+    pub(crate) fn parameter(
+        &self,
+        machine: &'a DescriptorMachine,
+        root: PlaceId,
+    ) -> Option<(usize, StructuralAccess, StructuralTypeId)> {
+        let row = machine.unique_place(root)?;
+        match row.definition {
+            DescriptorDefinition::Parameter {
+                position,
+                access,
+                structural_type,
+            } => Some((position, access, structural_type)),
+            _ => None,
+        }
+    }
+    pub(crate) fn storage_projection(
+        &self,
+        machine: &DescriptorMachine,
+        location: &DescriptorLocation,
+    ) -> Option<DescriptorCallOrigin> {
+        let path = machine.location_path_indexed(&self.type_index, location, None)?;
+        Some(DescriptorCallOrigin::Argument {
+            source: location.root,
+            projection: Projection::new(&path),
+        })
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests;

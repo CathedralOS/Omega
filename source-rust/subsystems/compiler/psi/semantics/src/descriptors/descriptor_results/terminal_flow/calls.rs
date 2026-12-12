@@ -70,7 +70,7 @@ impl FlowAdapter<'_> {
         }
         // A public callable supplies result origins and access ceilings.
         // When the module provides a closed finite roster of realized
-        // descriptors for this contract, replay joins their summaries instead
+        // descriptors for this contract, dataflow joins their summaries instead
         // of retiring every writable argument slot.
         let has_realizations = !realizations.is_empty();
         let call = public_invocation_indexed(
@@ -257,7 +257,7 @@ impl FlowAdapter<'_> {
                     let all_lifetime_dependencies = if inventory.unknown_contents.is_empty() {
                         Vec::new()
                     } else {
-                        replay::retained_input_debts_indexed(
+                        dataflow::retained_input_debts_indexed(
                             self.zeroed_cases.types(),
                             &public.contract().structural_parameters,
                         )?
@@ -321,7 +321,7 @@ impl FlowAdapter<'_> {
                         } else {
                             all_lifetime_dependencies.clone()
                         };
-                        let produced = crate::descriptors::replay::ProducedContents {
+                        let produced = crate::descriptors::dataflow::ProducedContents {
                             producer: DescriptorInvocationSite {
                                 machine: self.machine.id,
                                 owner: call.owner,
@@ -394,7 +394,7 @@ impl FlowAdapter<'_> {
                 result,
                 selector,
             )?;
-            // Replay (`states.rs`) and invocation flow (`flow_preparation.rs`)
+            // Dataflow (`states.rs`) and invocation flow (`flow_preparation.rs`)
             // apply the callee summary whenever every argument has a contents
             // query, including runtime-indexed borrows like `@mutable view[i]`.
             // Fall back to opaque call occupancy only when an argument lacks a

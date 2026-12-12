@@ -4,8 +4,8 @@ Semantic judgments for borrowed byte/element descriptors, observable descriptor 
 (`descriptor_results`), and membership presentations across selections and primitive stores.
 */
 
-#[path = "descriptors/replay/replay.rs"]
-pub(crate) mod replay;
+#[path = "descriptors/dataflow/dataflow.rs"]
+pub(crate) mod dataflow;
 
 #[path = "descriptors/descriptor_lifetimes/descriptor_lifetimes.rs"]
 pub mod descriptor_lifetimes;

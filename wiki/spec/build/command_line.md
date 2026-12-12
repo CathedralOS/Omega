@@ -160,9 +160,9 @@ With `--check`, the command reports proposed edits without writing files, exitin
 
 <a id="independent-stage-validators"></a>
 
-## Independent stage validators and determinism checks
+## Independent stage validators
 
-`--validator <ExactName>` runs a named stage-output check inside this compilation; repeat it to run multiple validators. Independent correspondence validators and producer replay checks give different guarantees—a replay is not independent validation. `--every-validator` enumerates the compiler's deterministic validator registry and runs every applicable validator; it is a quantifier, not a curated assurance profile. Combining `--every-validator` with explicit `--validator` flags runs each validator at most once, while every explicit flag still requires applicability.
+`--validator <ExactName>` runs a named stage-output check inside this compilation; repeat it to run multiple validators. `--every-validator` enumerates the compiler's deterministic validator registry and runs every applicable validator; it is a quantifier, not a curated assurance profile. Combining `--every-validator` with explicit `--validator` flags runs each validator at most once, while every explicit flag still requires applicability.
 
 Validators add checking work only—they never alter semantics, grant compiler authority, trigger extra stages, emit native artifacts under `--check`, relax admission, or replace required source and boundary checks. Unknown names reject. Naming a validator whose stage is not produced or whose target or product requirements are missing fails the invocation, even alongside `--every-validator`.
 
@@ -170,9 +170,9 @@ For the enumerated set, the compile report lists which validators ran and which 
 
 `--verify` keeps its separate role: with `--check`, it withholds retained package trust acceptance and re-verifies against pinned sources rather than running stage validators. Default compilation enforces verification at its own stage boundaries; full source-to-executable correspondence requires separate justification.
 
-`FixedFrameCorrespondence` checks final fixed-frame output against its original allocation, instruction encoding, and baseline layout, retaining those inputs for the audit. Default compilation already enforces encoding, frame, exit, and machine-state rules during realization; independent checks on the final executable image live in [backend tests](machine_state_evidence.md#final-artifact-validation-placement) outside the validator registry.
+`TargetOperationCorrespondence` checks the target execution plan against the optimized abstract operations.
 
-`SelectedInstructionRewriteReplay` replays each selected-instruction rewrite step by step from its own input using the producer, checking that the allocated program's optimization record matches that exact run. Requesting it retains the run for auditing (default compilation trusts it and drops it). This proves producer repeatability and record custody only—it cannot catch a deterministic buggy rewrite and does not satisfy the independent validation requirement in [optimizations](optimizations.md#atomic-candidates-and-independent-validation). Its report states this determinism scope even on pass, and it reports inapplicable when no instruction-rewrite rule was selected.
+`FixedFrameCorrespondence` checks final fixed-frame output against its original allocation, instruction encoding, and baseline layout, retaining those inputs for the audit. Default compilation already enforces encoding, frame, exit, and machine-state rules during realization; independent checks on the final executable image live in [backend tests](machine_state_evidence.md#final-artifact-validation-placement) outside the validator registry.
 
 ## Required acceptance
 

@@ -186,7 +186,7 @@ pub fn decode_closed_parts_within(
     Ok((module, bytes.to_vec(), types))
 }
 
-/// Replays the lowered-form checker's judgments that execution relies on, for
+/// Checks the lowered-form judgments that execution relies on, for
 /// a module received from outside this process.
 ///
 /// Inspection does not need these: decoding checks only canonical form and
@@ -194,14 +194,14 @@ pub fn decode_closed_parts_within(
 /// for execution, so an authorized program cannot carry a domain membership,
 /// external-completion provider or dynamic view result the checker would
 /// refuse. Code this process produced was checked by its own checker and
-/// needs no replay.
+/// needs no additional validation.
 pub fn prepare_received_execution(module: &TerminalModule) -> Result<(), CodecError> {
     let mut account = crate::LoadAccount::open(Default::default(), 0)?;
     prepare_received_execution_within(module, &mut account)
 }
 
 /// [`prepare_received_execution`] drawing on the load account the module was
-/// decoded under. It pays the replay's upper bound before it starts.
+/// decoded under. It pays the validation cost bound before it starts.
 pub fn prepare_received_execution_within(
     module: &TerminalModule,
     account: &mut crate::LoadAccount,
@@ -211,18 +211,18 @@ pub fn prepare_received_execution_within(
         crate::loading::preparation_units(module),
     )?;
     if module.types.opaque_representations.is_empty() {
-        return replay_execution_judgments(module);
+        return validate_received_execution_contracts(module);
     }
     // The checker judges guest operations with physical opaque storage
-    // hidden; replay them the same way on a private copy.
+    // hidden; check them the same way on a private copy.
     let mut hidden = module.clone();
     let _shapes = hidden
         .take_opaque_storage_shapes()
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    replay_execution_judgments(&hidden)
+    validate_received_execution_contracts(&hidden)
 }
 
-fn replay_execution_judgments(module: &TerminalModule) -> Result<(), CodecError> {
+fn validate_received_execution_contracts(module: &TerminalModule) -> Result<(), CodecError> {
     let analyses = terminal_semantics::ModuleAnalyses::new(module)
         .map_err(|_| CodecError::NonCanonicalOrder("machines by MachineId"))?;
     // Judge structural memberships exactly as the lowered checker does; an

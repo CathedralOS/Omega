@@ -120,12 +120,12 @@ fn with_history(
         return false;
     };
     let types = &module.types.structural_types;
-    let replay = DescriptorAnalysis::with_borrowed_storage_slots(types, &graph);
+    let descriptor_analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, &graph);
     check(&mut StorageHistory {
         machine,
         types,
         graph: &graph,
-        replay,
+        descriptor_analysis,
         transfers: OnceCell::new(),
         now,
         record,
@@ -143,7 +143,7 @@ struct StorageHistory<'a> {
     machine: &'a TerminalMachine,
     types: &'a [terminal_psi::StructuralTypeDeclaration],
     graph: &'a [DescriptorMachine],
-    replay: DescriptorAnalysis<'a>,
+    descriptor_analysis: DescriptorAnalysis<'a>,
     transfers: OnceCell<Option<ResidentValueCaptures>>,
     now: DescriptorPosition,
     record: StructuralTypeId,
@@ -162,7 +162,7 @@ impl StorageHistory<'_> {
             return None;
         }
         let root = self.machine.structural_place_type(place)?;
-        let type_index = self.replay.type_index();
+        let type_index = self.descriptor_analysis.type_index();
         if crate::runtime_structural_path_tip(type_index, root, path)?.id != self.record {
             return None;
         }
@@ -177,14 +177,16 @@ impl StorageHistory<'_> {
     ) -> Option<Observation> {
         let root = self.machine.structural_place_type(slot.root)?;
         if self
-            .replay
+            .descriptor_analysis
             .type_index()
             .descriptor_location_type(root, &slot.path)?
             != self.record
         {
             return None;
         }
-        let location = self.replay.location(self.machine.id, at, slot)?;
+        let location = self
+            .descriptor_analysis
+            .location(self.machine.id, at, slot)?;
         let home = DescriptorLocation::captured(location.root, &location.path)?;
         Some(Observation { home, at })
     }
@@ -217,7 +219,7 @@ impl StorageHistory<'_> {
             require_unchanged_between_inputs(
                 self.types,
                 self.graph,
-                &mut self.replay,
+                &mut self.descriptor_analysis,
                 self.machine.id,
                 from,
                 to,
@@ -239,7 +241,7 @@ impl StorageHistory<'_> {
                     require_unchanged_entry_storage(
                         self.types,
                         self.graph,
-                        &mut self.replay,
+                        &mut self.descriptor_analysis,
                         self.machine.id,
                         at,
                         &target,
@@ -298,7 +300,7 @@ impl StorageHistory<'_> {
         let sources = projected_stored_sources_in(
             self.types,
             self.graph,
-            &mut self.replay,
+            &mut self.descriptor_analysis,
             self.machine.id,
             destination.at,
             &destination.home,

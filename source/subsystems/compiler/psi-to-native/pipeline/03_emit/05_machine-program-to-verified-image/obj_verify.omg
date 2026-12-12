@@ -1220,9 +1220,8 @@ public const VAL_PROVIDER_ADMISSION: u64 = 4; // bit 2: ProviderAdmission / prov
 public const VAL_PROVIDER_CORRESPONDENCE: u64 = 8; // bit 3: ProviderCorrespondence / provider-correspondence
 public const VAL_TARGET_OP_CORRESPONDENCE: u64 = 16; // bit 4: TargetOperationCorrespondence
 public const VAL_FIXED_FRAME_CORRESPONDENCE: u64 = 32; // bit 5: FixedFrameCorrespondence
-public const VAL_SELECTED_INST_REWRITE_REPLAY: u64 = 64; // bit 6: SelectedInstructionRewriteReplay
-public const VAL_STAGE_ROSTER_ALL: u64 = 112; // Bits 4..=6 (`--every-validator` stage roster)
-public const VAL_ALL_BACKEND: u64 = 127; // Bits 0..=6 (all backend validators)
+public const VAL_STAGE_ROSTER_ALL: u64 = 48; // Bits 4..=5 (`--every-validator` stage roster)
+public const VAL_ALL_BACKEND: u64 = 63; // Bits 0..=5 (all backend validators)
 
 public data BackendValidateReport [copy] {
     ok: bool;
@@ -1288,7 +1287,6 @@ public machine parse_validator_name_span(
     let v3b: [u8; 23] = "provider-correspondence";
     let v4: [u8; 29] = "TargetOperationCorrespondence";
     let v5: [u8; 24] = "FixedFrameCorrespondence";
-    let v6: [u8; 32] = "SelectedInstructionRewriteReplay";
     transition {
         val_span_eq(buf, start, len, @v0a[..]) || val_span_eq(buf, start, len, @v0b[..]) -> VAL_PUBLISHED_OBJECT,
         val_span_eq(buf, start, len, @v1a[..]) || val_span_eq(buf, start, len, @v1b[..]) -> VAL_INSTALLATION_ADMISSION,
@@ -1296,7 +1294,6 @@ public machine parse_validator_name_span(
         val_span_eq(buf, start, len, @v3a[..]) || val_span_eq(buf, start, len, @v3b[..]) -> VAL_PROVIDER_CORRESPONDENCE,
         val_span_eq(buf, start, len, @v4[..]) -> VAL_TARGET_OP_CORRESPONDENCE,
         val_span_eq(buf, start, len, @v5[..]) -> VAL_FIXED_FRAME_CORRESPONDENCE,
-        val_span_eq(buf, start, len, @v6[..]) -> VAL_SELECTED_INST_REWRITE_REPLAY,
         _ -> 0
     }
 }

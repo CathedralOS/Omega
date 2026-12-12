@@ -4,7 +4,7 @@ use super::*;
 /// hypotheses are this consumer's own, the proof evidence is the saved one.
 #[cfg(any(test, feature = "test-support"))]
 pub fn reverify(
-    scope: &mut crate::ReplayScope<'_>,
+    scope: &mut crate::ContractCheckingScope<'_>,
     machine: MachineId,
     obligation: ObligationId,
     saved: &ProofEvidenceEnvelope,
@@ -106,7 +106,7 @@ pub fn reverify(
 /// moved to the caller and is refused.
 #[cfg(any(test, feature = "test-support"))]
 pub fn reverify_at_call(
-    scope: &crate::ReplayScope<'_>,
+    scope: &crate::ContractCheckingScope<'_>,
     discharge: &Discharge,
     caller: MachineId,
     invocation: InvocationId,

@@ -1,0 +1,8 @@
+use descriptor_dataflow_case_flow_test.omg as rcftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_descriptor_dataflow_case_flow" };
+    _ = builder.tests.group::<|rcftest|::DescriptorDataflowCaseFlowTests::run>();
+}

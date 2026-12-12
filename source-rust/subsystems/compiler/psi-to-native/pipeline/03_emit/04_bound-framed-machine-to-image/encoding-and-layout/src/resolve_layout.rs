@@ -10,7 +10,7 @@
 //! relocation-free section, and publishes a [`published_object::PublishedFunctionObject`].
 //! Independent replay verification enters through
 //! [`validate_optimized_fixed_frame_text_section`],
-//! [`verify_frame_requirements`], and
+//! [`verify_reconstructed_frame_requirements`], and
 //! [`validate_optimized_relocation_free_object_container`].
 //!
 //! Module layout:
@@ -116,7 +116,9 @@ pub mod test_support {
 
 pub use entry_layout::BridgePlacementError;
 pub use fragment_container::validate_optimized_relocation_free_object_container;
-pub use frame_application::{FunctionFragmentFrameApplicationError, verify_frame_requirements};
+pub use frame_application::{
+    FunctionFragmentFrameApplicationError, verify_reconstructed_frame_requirements,
+};
 pub use function_realization::FunctionRelativeOptimizationRealizationError;
 pub use settled::ResolvedLayoutOptimizationError;
 pub use text_placement::{

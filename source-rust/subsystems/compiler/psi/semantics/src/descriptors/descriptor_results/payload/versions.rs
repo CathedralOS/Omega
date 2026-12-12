@@ -278,7 +278,7 @@ pub fn require_unchanged_observed_storage(
     )
 }
 
-/// Replay the observation on every path, permitting only writes proved to preserve
+/// Check the observation on every path, permitting only writes proved to preserve
 /// the property being observed. Ordinary value and descriptor observations permit none.
 pub(crate) fn require_preserved_observed_storage(
     types: &[StructuralTypeDeclaration],

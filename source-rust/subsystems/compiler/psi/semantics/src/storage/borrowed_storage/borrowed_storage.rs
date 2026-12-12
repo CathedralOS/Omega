@@ -477,10 +477,10 @@ pub fn precise_call_write_regions(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
-    analysis: &mut crate::descriptors::replay::DescriptorAnalysis<'_>,
+    analysis: &mut crate::descriptors::dataflow::DescriptorAnalysis<'_>,
 ) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    use crate::descriptors::dataflow::StorageWriteTarget;
     use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
-    use crate::descriptors::replay::StorageWriteTarget;
     use semantic_vocabulary::CanonicalStructuralPathSegment;
 
     let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {

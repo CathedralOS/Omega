@@ -11,10 +11,8 @@ use image_emission::{FragmentReplay, ObjectArtifact};
 use target_lowering::RetainedTargetOperations;
 
 use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
-use selected_instruction_analyses::SelectedOptimizationRecord;
-pub use selected_rewrites::SelectedOptimizationReplay;
 
-/// The original stage outputs a validator request keeps for replay.
+/// The original stage outputs retained for an explicit validator.
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
     pub target_operations: RetainedTargetOperations,
@@ -22,9 +20,6 @@ pub struct RetainedPhysicalInputs {
     pub machine: RetainedPostAllocationMachine,
     pub encoding: machine_code::EncodedMachineProgram,
     pub baseline_layout: machine_code::ResolvedMachineProgram,
-    /// The stage 07 rewrite run behind the allocated program, when a rewrite
-    /// phase ran. Only its own validator reads it.
-    pub selected_optimization: Option<SelectedOptimizationReplay>,
 }
 
 impl RetainedPhysicalInputs {
@@ -49,18 +44,6 @@ impl RetainedPhysicalInputs {
             && program.encoding.as_ref() == self.encoding.encoding.as_ref()
             && program.control_alternatives == self.baseline_layout.control_alternatives
             && layout.baseline == self.baseline_layout.layout.roots()
-    }
-
-    pub fn selected_optimization_evidence(
-        &self,
-    ) -> (
-        Option<&SelectedOptimizationReplay>,
-        &SelectedOptimizationRecord,
-    ) {
-        (
-            self.selected_optimization.as_ref(),
-            self.allocation.current().history(),
-        )
     }
 
     fn check_object<'body>(
@@ -90,7 +73,7 @@ fn missing_originals() -> diagnostics::Diagnostic {
 
 /// The compilation report owns the inputs requested for independent verification.
 #[derive(Debug, Default)]
-pub struct NativeStageReplay {
+pub struct RetainedStageInputs {
     root: Option<Box<RetainedPhysicalInputs>>,
     private: Vec<(
         function_identity::MachineFunctionIdentity,
@@ -99,7 +82,7 @@ pub struct NativeStageReplay {
     components: Vec<([u8; 32], Box<RetainedPhysicalInputs>)>,
 }
 
-impl NativeStageReplay {
+impl RetainedStageInputs {
     pub fn from_bodies(
         root: Option<Box<RetainedPhysicalInputs>>,
         mut private: Vec<(
@@ -112,7 +95,7 @@ impl NativeStageReplay {
         }
         if private.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(diagnostics::Diagnostic::error(
-                "duplicate private body in native stage replay",
+                "duplicate private body in retained stage inputs",
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
         }
@@ -144,7 +127,7 @@ impl NativeStageReplay {
                 })
             {
                 return Err(diagnostics::Diagnostic::error(
-                    "duplicate component object in native stage replay",
+                    "duplicate component object in retained stage inputs",
                 )
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
             }
@@ -172,20 +155,17 @@ impl NativeStageReplay {
         &self,
         artifact: &ObjectArtifact,
         originals: &RetainedPhysicalInputs,
-        check: fn(
-            &ObjectArtifact,
-            &RetainedPhysicalInputs,
-        ) -> Result<bool, diagnostics::Diagnostic>,
-    ) -> Result<bool, diagnostics::Diagnostic> {
-        let mut checked = check(artifact, originals)?;
+        check: fn(&ObjectArtifact, &RetainedPhysicalInputs) -> Result<(), diagnostics::Diagnostic>,
+    ) -> Result<(), diagnostics::Diagnostic> {
+        check(artifact, originals)?;
         for body in artifact.private_functions() {
             let index = self
                 .private
                 .binary_search_by_key(&body.identity.to_bytes(), |(key, _)| key.to_bytes())
                 .map_err(|_| missing_originals())?;
-            checked |= self.check_bodies(&body.body, &self.private[index].1, check)?;
+            self.check_bodies(&body.body, &self.private[index].1, check)?;
         }
-        Ok(checked)
+        Ok(())
     }
 }
 
@@ -194,15 +174,13 @@ impl NativeStageReplay {
 /// one physical planning used. Missing originals refuse this explicit audit.
 pub fn verify_retained_fixed_frame(
     artifact: &ObjectArtifact,
-    archive: &NativeStageReplay,
+    archive: &RetainedStageInputs,
 ) -> Result<(), diagnostics::Diagnostic> {
-    archive
-        .check_bodies(
-            artifact,
-            archive.root().ok_or_else(missing_originals)?,
-            |object, originals| verify_body_fixed_frame(object, originals).map(|()| true),
-        )
-        .map(|_| ())
+    archive.check_bodies(
+        artifact,
+        archive.root().ok_or_else(missing_originals)?,
+        verify_body_fixed_frame,
+    )
 }
 
 pub fn verify_body_fixed_frame(
@@ -234,13 +212,17 @@ pub fn verify_body_fixed_frame(
     let layout = current.relaxed_layout();
     let requirements =
         physical::verify_originals(originals, &encoded.physical, layout).map_err(|error| {
-            diagnostics::Diagnostic::error(format!("fixed-frame original replay failed: {error:?}"))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-        })?;
-    placement::verify_frame_requirements(current, &requirements).map_err(|error| {
-        diagnostics::Diagnostic::error(error.to_string())
+            diagnostics::Diagnostic::error(format!(
+                "fixed-frame input verification failed: {error:?}"
+            ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
+        })?;
+    placement::verify_reconstructed_frame_requirements(current, &requirements).map_err(
+        |error| {
+            diagnostics::Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+        },
+    )?;
     let original = retained_target(replay, &originals.target_operations, "fixed-frame")?;
     let expected = original
         .target_for_correspondence()
@@ -310,34 +292,9 @@ fn verify_physical_origins(
     Ok(())
 }
 
-/// Replay each body's retained selected-instruction rewrite run against the record its
-/// allocated program carries. Returns whether any body had a run to check;
-/// `false` means no selected-instruction rewrite phase produced this artifact.
-pub fn verify_retained_selected_optimization(
-    artifact: &ObjectArtifact,
-    archive: &NativeStageReplay,
-) -> Result<bool, diagnostics::Diagnostic> {
-    archive.check_bodies(
-        artifact,
-        archive.root().ok_or_else(missing_originals)?,
-        verify_body_selected_optimization,
-    )
-}
-
-pub fn verify_body_selected_optimization(
-    artifact: &ObjectArtifact,
-    originals: &RetainedPhysicalInputs,
-) -> Result<bool, diagnostics::Diagnostic> {
-    originals.check_object(artifact)?;
-    physical::verify_selected_optimization_replay(originals).map_err(|error| {
-        diagnostics::Diagnostic::error(format!("selected-instruction replay failed: {error:?}"))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })
-}
-
 pub fn verify_retained_target_operations(
     artifact: &ObjectArtifact,
-    archive: &NativeStageReplay,
+    archive: &RetainedStageInputs,
 ) -> Result<(), diagnostics::Diagnostic> {
     let root = archive.root().ok_or_else(|| {
         diagnostics::Diagnostic::error(
@@ -345,11 +302,7 @@ pub fn verify_retained_target_operations(
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
-    archive
-        .check_bodies(artifact, root, |object, originals| {
-            verify_body_target_operations(object, originals).map(|()| true)
-        })
-        .map(|_| ())
+    archive.check_bodies(artifact, root, verify_body_target_operations)
 }
 
 pub fn verify_body_target_operations(
@@ -699,22 +652,8 @@ pub mod physical {
         Ok(requirements)
     }
 
-    pub fn verify_selected_optimization_replay(
-        originals: &RetainedPhysicalInputs,
-    ) -> Result<bool, VerificationError> {
-        match originals.selected_optimization_evidence() {
-            (Some(run), record) => run
-                .validate(record)
-                .map(|()| true)
-                .map_err(|error| refused("selected-instruction optimization replay", error)),
-            (None, record) if record.is_rewritten() => Err(VerificationError::ReplayUnavailable),
-            (None, _) => Ok(false),
-        }
-    }
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum VerificationError {
-        /// The compile did not retain the originals this audit compares with.
-        ReplayUnavailable,
         /// The current program differs from the original allocation and machine plan.
         CurrentProgram(post_allocation_machine::program_validation::PhysicalProgramValidationError),
         /// The current form names different original roots.

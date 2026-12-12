@@ -2,25 +2,20 @@ use std::sync::Arc;
 
 use selected_instructions::PreparedMachineEffectCatalog;
 
-use super::{
-    OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage,
-    ValidatedSelectedAnalysis,
-};
+use super::{OptimizationSelections, OptimizationWorkBudget, ValidatedSelectedAnalysis};
 use crate::selected_rewrites::analyses::prepared_machine_effect_catalog;
 use crate::selected_rewrites::analyses::{RecoveryReanalysisError, reanalyze_rewritten_functions};
-use crate::selected_rewrites::resolve_selected_lowering_rules;
 use crate::selected_rewrites::rewrites::fold_selected_incoming_literal;
 use crate::selected_rewrites::{
     LiteralFoldPolicy, OptimizedLiteralFoldCustodyError, SelectedProgramView,
     StagedOptimizedAllocationLegality, StagedOptimizedLiteralFoldAttempt,
-    StagedOptimizedLiteralFoldStep, StagedSelectedLoweringOptimizationCustodyReceipt,
-    StagedSelectedLoweringOptimizationRun, ValidatedAllocationLegality, ValidatedLiveRanges,
-    ValidatedLiveness,
+    StagedOptimizedLiteralFoldStep, StagedSelectedLoweringOptimizationRun,
+    ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness,
 };
 
 use super::accounting::{
     add_usage, applied_action_count, attempt_usage, ensure_selected_lowering_budget,
-    selected_lowering_custody_receipt, step_usage, validate_selected_lowering_policies,
+    selected_lowering_custody_receipt,
 };
 pub(crate) fn execute_selected_lowering_optimizations(
     source: StagedOptimizedAllocationLegality,
@@ -108,134 +103,9 @@ pub(crate) fn execute_selected_lowering_optimizations(
     );
     Ok(StagedSelectedLoweringOptimizationRun {
         source,
-        selections,
-        selected_lowering_selections,
         steps,
-        attempt,
         custody,
     })
-}
-
-pub(crate) fn validate_selected_lowering_optimization_custody(
-    run: &StagedSelectedLoweringOptimizationRun,
-) -> Result<StagedSelectedLoweringOptimizationCustodyReceipt, OptimizedLiteralFoldCustodyError> {
-    let upstream = run.source.custody();
-    let expected_budget = run.source.budget_per_pass();
-    let selected_lowering = run
-        .selections
-        .project_phase(optimization_core::OptimizationExecutionPhase::SelectedLowering);
-    let (projected, fold_policy) = resolve_selected_lowering_rules(&selected_lowering)?;
-    if run.selections != *run.source.selections()
-        || run.custody.selections != run.source.selections().identity()
-        || run.custody.budget != expected_budget
-        || projected != run.selected_lowering_selections
-    {
-        return Err(OptimizedLiteralFoldCustodyError::SelectionProjectionMismatch);
-    }
-    for step in &run.steps {
-        validate_selected_lowering_policies(step.fold(), expected_budget, fold_policy)?;
-    }
-    validate_selected_lowering_policies(run.attempt.fold(), expected_budget, fold_policy)?;
-    let environment = run.source.register_environment();
-    let effect_catalog =
-        prepared_machine_effect_catalog(environment.target(), environment.constraints())
-            .map_err(OptimizedLiteralFoldCustodyError::MachineEffects)?;
-    let selected = run.source.selected();
-    let mut replayed = Vec::with_capacity(run.steps.len());
-    if let Some(first) = run.steps.first() {
-        replayed.push(replay_step(
-            0,
-            selected,
-            run.source.liveness(),
-            run.source.ranges(),
-            run.source.legality(),
-            &run.source,
-            &effect_catalog,
-            first,
-        )?);
-        for step_index in 1..run.steps.len() {
-            let previous = replayed.last().expect("first replayed step exists");
-            replayed.push(replay_step(
-                step_index,
-                previous.fold(),
-                previous.liveness(),
-                previous.ranges(),
-                previous.legality(),
-                &run.source,
-                &effect_catalog,
-                &run.steps[step_index],
-            )?);
-        }
-    }
-    let terminal = match replayed.last() {
-        Some(previous) => build_attempt(
-            previous.fold(),
-            &run.source,
-            &effect_catalog,
-            fold_policy,
-            expected_budget,
-        )?,
-        None => build_attempt(
-            selected,
-            &run.source,
-            &effect_catalog,
-            fold_policy,
-            expected_budget,
-        )?,
-    };
-    if terminal.fold.receipt().applied_count() != 0
-        || (!Arc::ptr_eq(
-            &terminal.fold.plan().source_selected,
-            &terminal.fold.plan().transformed_selected,
-        ) && terminal.fold.plan().source_selected != terminal.fold.plan().transformed_selected)
-    {
-        return Err(OptimizedLiteralFoldCustodyError::TerminalAttemptApplied);
-    }
-    let mut previous_measure = run.source.legality().receipt().virtual_register_count();
-    for step in &replayed {
-        previous_measure = charge_step_measure(previous_measure, step)?;
-    }
-    let mut usage = OptimizationWorkUsage::default();
-    for step in &replayed {
-        usage = add_usage(usage, step_usage(step))?;
-    }
-    usage = add_usage(usage, attempt_usage(&terminal))?;
-    ensure_selected_lowering_budget(usage, expected_budget)?;
-    let action_count = applied_action_count(&replayed)?;
-    let receipt = selected_lowering_custody_receipt(
-        upstream,
-        &run.selections,
-        &run.selected_lowering_selections,
-        &run.source,
-        &replayed,
-        &terminal,
-        expected_budget,
-        usage,
-        run.source.legality().receipt().virtual_register_count(),
-        action_count,
-    );
-    if replayed != run.steps || terminal != run.attempt || receipt != run.custody {
-        return Err(OptimizedLiteralFoldCustodyError::StepMismatch { step: 0 });
-    }
-    Ok(receipt)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_step<S: ValidatedSelectedAnalysis>(
-    selected: &S,
-    liveness: &ValidatedLiveness,
-    ranges: &ValidatedLiveRanges,
-    legality: &ValidatedAllocationLegality,
-    source: &StagedOptimizedAllocationLegality,
-    effect_catalog: &PreparedMachineEffectCatalog,
-    fold_policy: LiteralFoldPolicy,
-    budget: OptimizationWorkBudget,
-) -> Result<StagedOptimizedLiteralFoldStep, OptimizedLiteralFoldCustodyError> {
-    let attempt = build_attempt(selected, source, effect_catalog, fold_policy, budget)?;
-    if attempt.fold.receipt().applied_count() == 0 {
-        return Err(OptimizedLiteralFoldCustodyError::NoAppliedFold);
-    }
-    complete_attempt(attempt, selected, liveness, ranges, legality, source)
 }
 
 fn build_attempt<S: ValidatedSelectedAnalysis>(
@@ -304,33 +174,6 @@ fn complete_attempt(
         ranges,
         legality,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn replay_step<S: ValidatedSelectedAnalysis>(
-    step_index: usize,
-    selected: &S,
-    liveness: &ValidatedLiveness,
-    ranges: &ValidatedLiveRanges,
-    legality: &ValidatedAllocationLegality,
-    source: &StagedOptimizedAllocationLegality,
-    effect_catalog: &PreparedMachineEffectCatalog,
-    expected: &StagedOptimizedLiteralFoldStep,
-) -> Result<StagedOptimizedLiteralFoldStep, OptimizedLiteralFoldCustodyError> {
-    let replayed = build_step(
-        selected,
-        liveness,
-        ranges,
-        legality,
-        source,
-        effect_catalog,
-        expected.fold.receipt().policy(),
-        expected.fold.plan().budget,
-    )?;
-    if replayed != *expected {
-        return Err(OptimizedLiteralFoldCustodyError::StepMismatch { step: step_index });
-    }
-    Ok(replayed)
 }
 
 fn charge_step_measure(

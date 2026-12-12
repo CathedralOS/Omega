@@ -350,9 +350,9 @@ fn derive_write_frames(
         include: &'scope (dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
         type_index: &'scope crate::descriptor_lifetimes::locations::StructuralTypeIndex<'scope>,
         graph: &'scope [DescriptorMachine],
-        slice_rows: &'scope crate::descriptors::replay::engine::SliceRowsById<'scope>,
+        slice_rows: &'scope crate::descriptors::dataflow::engine::SliceRowsById<'scope>,
         completed: &'scope [std::sync::OnceLock<
-            Option<std::sync::Arc<crate::descriptors::replay::engine::Summary>>,
+            Option<std::sync::Arc<crate::descriptors::dataflow::engine::Summary>>,
         >],
         validated_graphs: &'scope [std::sync::OnceLock<
             Option<std::sync::Arc<[crate::descriptors::descriptor_results::DescriptorPosition]>>,
@@ -582,7 +582,7 @@ fn machine_write_frame(
     };
     let mut paths = Vec::with_capacity(written.len());
     for target in written {
-        use crate::descriptors::replay::StorageWriteTarget;
+        use crate::descriptors::dataflow::StorageWriteTarget;
         let StorageWriteTarget::Storage(region) = target else {
             let StorageWriteTarget::NativeAddress(formal) = target else {
                 return Ok(None);
@@ -861,9 +861,9 @@ fn translate_native_formal(
 
 fn translate_raw_target(
     machine: &terminal_psi::TerminalMachine,
-    target: &crate::descriptors::replay::engine::RawWriteFrameTarget,
+    target: &crate::descriptors::dataflow::engine::RawWriteFrameTarget,
 ) -> Result<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>, &'static str> {
-    use crate::descriptors::replay::engine::RawWriteFrameTarget;
+    use crate::descriptors::dataflow::engine::RawWriteFrameTarget;
     use terminal_psi::WriteFrameTarget;
 
     match target {
@@ -890,8 +890,8 @@ pub fn direct_write_frame_dependencies(
     module: &terminal_psi::TerminalModule,
     requests: &[DirectWriteFrameRequest<'_>],
 ) -> Result<Vec<DirectWriteFrameDependency>, WriteFrameError> {
-    use crate::descriptors::replay::StorageWriteTarget;
-    use crate::descriptors::replay::engine::{
+    use crate::descriptors::dataflow::StorageWriteTarget;
+    use crate::descriptors::dataflow::engine::{
         ForwardedWriteSite, RawWriteFrameMapping, StaticCallbackWriteSite,
     };
 

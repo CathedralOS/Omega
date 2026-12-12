@@ -14,8 +14,7 @@ Publishing moves shared plans, receipts and per-function counts without walking
 them. Neither package contains analysis procedures, callbacks or replay methods.
 Allocation chooses its required register availability and asks the analysis
 implementation to reuse matching legality or derive it from the issued ranges
-when absent or different. The native driver keeps optional producer replay
-evidence outside this product.
+when absent or different.
 
 Start at [`src/lib.rs`](src/lib.rs) for the body handoff and
 [`facts/src/lib.rs`](facts/src/lib.rs) for its analysis input.

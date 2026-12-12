@@ -1,0 +1,8 @@
+use descriptor_dataflow_location_map_test.omg as rlmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_descriptor_dataflow_location_map" };
+    _ = builder.tests.group::<|rlmtest|::DescriptorDataflowLocationMapTests::run>();
+}
