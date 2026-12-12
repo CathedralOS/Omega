@@ -195,7 +195,6 @@ enum Descent {
     /// A constant integer: one nesting level, then the arithmetic chain.
     ConstInteger,
     Membership(ExpressionContext),
-    Arithmetic(ExpressionContext),
     Unary(ExpressionContext),
     Postfix(PostfixContext),
     DestructureFields,
@@ -372,7 +371,11 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 });
                 let context = context.boolean();
                 self.push_chain(ChainKind::Logical, context);
-                Ok(Step::Descend(Descent::Membership(context), input))
+                if context.allows_membership() {
+                    self.frames.push(Frame::Membership { context });
+                }
+                self.push_chain(ChainKind::Arithmetic, context);
+                self.descend_unary(syntax_trees, context, input)
             }
             Descent::ConstInteger => {
                 let depth = input.depth();
@@ -384,57 +387,17 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 });
                 let context = ExpressionContext::NoStructLiteral;
                 self.push_chain(ChainKind::StaticArgument, context);
-                Ok(Step::Descend(Descent::Unary(context), input))
+                self.descend_unary(syntax_trees, context, input)
             }
             Descent::Membership(context) => {
-                self.frames.push(Frame::Membership { context });
-                Ok(Step::Descend(Descent::Arithmetic(context), input))
-            }
-            Descent::Arithmetic(context) => {
-                self.push_chain(ChainKind::Arithmetic, context);
-                Ok(Step::Descend(Descent::Unary(context), input))
-            }
-            Descent::Unary(context) => {
-                let prefix_start = input;
-                let Some((first, mut input)) = take_unary_prefix(input, context)? else {
-                    return Ok(Step::Descend(
-                        Descent::Postfix(PostfixContext {
-                            expression: context,
-                            stage: SuffixStage::AfterPrefixes,
-                        }),
-                        input,
-                    ));
-                };
-                let source_start = prefix_start.current_source_span();
-                let base = self.prefixes.len();
-                self.prefixes.push(first);
-                while let Some((prefix, rest)) = take_unary_prefix(input, context)? {
-                    self.prefixes.push(prefix);
-                    input = rest;
+                if context.allows_membership() {
+                    self.frames.push(Frame::Membership { context });
                 }
-                self.frames.push(Frame::Unary {
-                    base,
-                    context,
-                    source_start,
-                });
-                Ok(Step::Descend(
-                    Descent::Postfix(PostfixContext {
-                        expression: context,
-                        stage: SuffixStage::BeforePrefixes,
-                    }),
-                    input,
-                ))
+                self.push_chain(ChainKind::Arithmetic, context);
+                self.descend_unary(syntax_trees, context, input)
             }
-            Descent::Postfix(context) => {
-                let Some(first) = input.first_token() else {
-                    return self.primary(syntax_trees, input, context.expression);
-                };
-                self.frames.push(Frame::Suffixes {
-                    context,
-                    source_start: input.source_span(first),
-                });
-                self.primary(syntax_trees, input, context.expression)
-            }
+            Descent::Unary(context) => self.descend_unary(syntax_trees, context, input),
+            Descent::Postfix(context) => self.descend_postfix(syntax_trees, context, input),
             Descent::DestructureFields => {
                 let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
                 self.destructure_fields(
@@ -445,6 +408,61 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 )
             }
         }
+    }
+
+    fn descend_unary(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        context: ExpressionContext,
+        input: Input<'tokens, 'source>,
+    ) -> StepResult<'tokens, 'source> {
+        let prefix_start = input;
+        let Some((first, mut input)) = take_unary_prefix(input, context)? else {
+            return self.descend_postfix(
+                syntax_trees,
+                PostfixContext {
+                    expression: context,
+                    stage: SuffixStage::AfterPrefixes,
+                },
+                input,
+            );
+        };
+        let source_start = prefix_start.current_source_span();
+        let base = self.prefixes.len();
+        self.prefixes.push(first);
+        while let Some((prefix, rest)) = take_unary_prefix(input, context)? {
+            self.prefixes.push(prefix);
+            input = rest;
+        }
+        self.frames.push(Frame::Unary {
+            base,
+            context,
+            source_start,
+        });
+        self.descend_postfix(
+            syntax_trees,
+            PostfixContext {
+                expression: context,
+                stage: SuffixStage::BeforePrefixes,
+            },
+            input,
+        )
+    }
+
+    fn descend_postfix(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        context: PostfixContext,
+        input: Input<'tokens, 'source>,
+    ) -> StepResult<'tokens, 'source> {
+        let Some(first) = input.first_token() else {
+            return self.primary(syntax_trees, input, context.expression);
+        };
+        self.frames.push(Frame::Suffixes {
+            context,
+            source_start: input.source_span(first),
+        });
+        self.primary(syntax_trees, input, context.expression)
     }
 
     fn resume(
@@ -764,81 +782,83 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         mut input: Input<'tokens, 'source>,
         source_start: SourceSpan,
     ) -> StepResult<'tokens, 'source> {
-        loop {
-            if input.at_expression_arguments() {
-                let (machine_arguments, rest) =
-                    try_parse_static_machine_arguments(syntax_trees, input)?.ok_or_else(|| {
+        while let Some(token) = input.first_token() {
+            match token.kind {
+                tokens::TokenKind::Punctuation(PunctuationKind::ColonColon)
+                    if input.at_expression_arguments() =>
+                {
+                    let (machine_arguments, rest) = try_parse_static_machine_arguments(
+                        syntax_trees,
+                        input,
+                    )?
+                    .ok_or_else(|| {
                         input.error_here("expected explicit generic arguments followed by a call")
                     })?;
-                let after_open = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                return self.begin_arguments(
-                    syntax_trees,
-                    context.expression,
-                    ArgumentsPurpose::Call {
-                        callee: expression,
-                        machine_arguments,
-                        context,
-                    },
-                    after_open,
-                    source_start,
-                );
-            }
-
-            if input.at_punctuation(PunctuationKind::LeftParen) {
-                let after_open = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                return self.begin_arguments(
-                    syntax_trees,
-                    context.expression,
-                    ArgumentsPurpose::Call {
-                        callee: expression,
-                        machine_arguments: StaticCallArguments::default(),
-                        context,
-                    },
-                    after_open,
-                    source_start,
-                );
-            }
-
-            if input.at_punctuation(PunctuationKind::LeftBracket) {
-                let operator_span = input
-                    .first_source_span()
-                    .expect("recognized index punctuation has a source token");
-                let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
-                let site = IndexSite {
-                    source_start,
-                    collection: expression,
-                    operator_span,
-                    context,
-                };
-                if let Some(end_inclusive) = range_separator(&input) {
-                    return self.range_end(
+                    let after_open = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                    return self.begin_arguments(
                         syntax_trees,
-                        site,
-                        ExpressionHandle::invalid(),
-                        end_inclusive,
-                        input,
+                        context.expression,
+                        ArgumentsPurpose::Call {
+                            callee: expression,
+                            machine_arguments,
+                            context,
+                        },
+                        after_open,
+                        source_start,
                     );
                 }
-                self.frames.push(Frame::IndexStart(site));
-                return Ok(Step::Descend(
-                    Descent::Expression(context.expression.value()),
-                    input,
-                ));
+                tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
+                    let after_open = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                    return self.begin_arguments(
+                        syntax_trees,
+                        context.expression,
+                        ArgumentsPurpose::Call {
+                            callee: expression,
+                            machine_arguments: StaticCallArguments::default(),
+                            context,
+                        },
+                        after_open,
+                        source_start,
+                    );
+                }
+                tokens::TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
+                    let operator_span = input.source_span(token);
+                    let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+                    let site = IndexSite {
+                        source_start,
+                        collection: expression,
+                        operator_span,
+                        context,
+                    };
+                    if let Some(end_inclusive) = range_separator(&input) {
+                        return self.range_end(
+                            syntax_trees,
+                            site,
+                            ExpressionHandle::invalid(),
+                            end_inclusive,
+                            input,
+                        );
+                    }
+                    self.frames.push(Frame::IndexStart(site));
+                    return Ok(Step::Descend(
+                        Descent::Expression(context.expression.value()),
+                        input,
+                    ));
+                }
+                tokens::TokenKind::Punctuation(PunctuationKind::Dot) => {
+                    (expression, input) = parse_member_suffix(syntax_trees, expression, input)?;
+                    continue;
+                }
+                // Accesses form the operand before its prefixes. A cast then
+                // applies to that completed operand, including a formed borrow.
+                tokens::TokenKind::Keyword(KeywordKind::As)
+                    if context.stage == SuffixStage::AfterPrefixes =>
+                {
+                    (expression, input) = parse_cast_suffix(syntax_trees, expression, input)?;
+                    continue;
+                }
+                _ => break,
             }
-
-            if input.at_punctuation(PunctuationKind::Dot) {
-                (expression, input) = parse_member_suffix(syntax_trees, expression, input)?;
-                continue;
-            }
-
-            // Accesses form the operand before its prefixes. A cast then
-            // applies to that completed operand, including a formed borrow.
-            if context.stage == SuffixStage::AfterPrefixes && input.at_keyword(KeywordKind::As) {
-                (expression, input) = parse_cast_suffix(syntax_trees, expression, input)?;
-                continue;
-            }
-
-            break;
         }
         Ok(Step::Value(expression, input))
     }
@@ -853,14 +873,14 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         end_inclusive: bool,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let separator = input.error_here_with_kind(
-            diagnostics::ParseRefusalKind::InclusiveRangeMissingEnd,
-            "inclusive range `..=` requires an end expression",
-        );
+        let separator_input = input;
         let input = take_range_separator(input, end_inclusive)?;
         if input.at_punctuation(PunctuationKind::RightBracket) {
             if end_inclusive {
-                return Err(separator);
+                return Err(separator_input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InclusiveRangeMissingEnd,
+                    "inclusive range `..=` requires an end expression",
+                ));
             }
             let range =
                 syntax_trees
@@ -1034,313 +1054,383 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         input: Input<'tokens, 'source>,
         context: ExpressionContext,
     ) -> StepResult<'tokens, 'source> {
-        if context.allows_type_expression() && starts_lifetime_reference_type(input) {
-            let reference_start = input;
-            let (reference, after_reference) = parse_type_reference_handle(syntax_trees, input)?;
-            let expression = spanned(
-                syntax_trees,
-                ExpressionNode::TypeExpression(reference),
-                reference_start.source_span_until(after_reference),
-            );
-            return Ok(Step::Value(expression, after_reference));
-        }
-        if input.at_keyword(KeywordKind::True) {
-            let source_span = input
-                .first_source_span()
-                .expect("recognized boolean literal has a source token");
-            let input = input.take_keyword(KeywordKind::True, "true")?;
-            let expression = spanned(syntax_trees, ExpressionNode::Boolean(true), source_span);
-            return Ok(Step::Value(expression, input));
-        }
-
-        if input.at_keyword(KeywordKind::False) {
-            let source_span = input
-                .first_source_span()
-                .expect("recognized boolean literal has a source token");
-            let input = input.take_keyword(KeywordKind::False, "false")?;
-            let expression = spanned(syntax_trees, ExpressionNode::Boolean(false), source_span);
-            return Ok(Step::Value(expression, input));
-        }
-
-        if input.at_keyword(KeywordKind::SelfValue) {
-            if context.allows_logical_subject() {
-                let source_span = input.first_source_span().expect("logical subject token");
-                let input = input.take_keyword(KeywordKind::SelfValue, "self")?;
-                let member = syntax_trees
+        let Some(first) = input.first_token() else {
+            return Err(input.error_here("expected expression"));
+        };
+        match first.kind {
+            tokens::TokenKind::Identifier => {
+                match input.spelling(first) {
+                    "zero_value" => {
+                        let after_name = input.take_contextual("zero_value")?;
+                        if after_name.at_expression_arguments() {
+                            let after_separator =
+                                after_name.take_punctuation(PunctuationKind::ColonColon, "::")?;
+                            let after_less =
+                                after_separator.take_punctuation(PunctuationKind::Less, "<")?;
+                            let (type_reference, rest) =
+                                parse_type_reference_handle(syntax_trees, after_less)?;
+                            let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
+                            let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                            let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
+                            return Ok(Step::Value(
+                                syntax_trees
+                                    .expressions
+                                    .insert(ExpressionNode::ZeroValue(type_reference)),
+                                rest,
+                            ));
+                        }
+                    }
+                    "utf16" if input.at_contextual_then_string("utf16") => {
+                        let literal_start = input;
+                        let input = input.take_contextual("utf16")?;
+                        let (literal_text, input) = input.take_string()?;
+                        let utf16_units: Vec<_> = literal_text
+                            .encode_utf16()
+                            .map(|unit| {
+                                syntax_trees.expressions.insert(ExpressionNode::Integer(
+                                    IntegerLiteral::from_value(i64::from(unit)),
+                                ))
+                            })
+                            .collect();
+                        let utf16_units = syntax_trees
+                            .expressions
+                            .insert_expression_handles(utf16_units);
+                        let expression = syntax_trees
+                            .expressions
+                            .insert(ExpressionNode::ArrayLiteral(utf16_units));
+                        syntax_trees
+                            .expressions
+                            .set_source_span(expression, literal_start.source_span_until(input));
+                        return Ok(Step::Value(expression, input));
+                    }
+                    "spawn"
+                        if context.allows_struct_literal()
+                            && input
+                                .restarted_after_first()
+                                .at_punctuation(PunctuationKind::LeftBrace) =>
+                    {
+                        return Err(input.error_here(
+                            "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
+                        ));
+                    }
+                    _ => {}
+                }
+                self.primary_identifier_head(syntax_trees, input, input.source_span(first), context)
+            }
+            tokens::TokenKind::NumericLiteral(tokens::NumericLiteralKind::Integer(_)) => {
+                let source_span = input.source_span(first);
+                let (literal, input) = input.take_integer_literal()?;
+                let expression =
+                    spanned(syntax_trees, ExpressionNode::Integer(literal), source_span);
+                Ok(Step::Value(expression, input))
+            }
+            tokens::TokenKind::NumericLiteral(tokens::NumericLiteralKind::Float(_)) => {
+                let source_span = input.source_span(first);
+                let (value, input) = input.take_float_text()?;
+                let expression = spanned(syntax_trees, ExpressionNode::Float(value), source_span);
+                Ok(Step::Value(expression, input))
+            }
+            tokens::TokenKind::StringLiteral => {
+                let span = input.source_span(first);
+                let (value, input) = input.take_string_bytes()?;
+                let expression = syntax_trees
                     .expressions
-                    .append_identifier_path_member(Identifier::new("self", source_span));
-                let expression = spanned(
-                    syntax_trees,
-                    ExpressionNode::Name {
-                        members: HandleSpan::from_parts(member, 1),
-                        application: None,
-                    },
-                    source_span,
-                );
-                return Ok(Step::Value(expression, input));
+                    .insert(ExpressionNode::String(value));
+                syntax_trees.expressions.set_source_span(expression, span);
+                Ok(Step::Value(expression, input))
             }
-            return Err(input.error_here(
-                "implicit `self` is retired; name the explicit parameter or domain subject",
-            ));
-        }
-
-        if input.at_keyword(KeywordKind::Match) {
-            let start = input;
-            let input = input.take_keyword(KeywordKind::Match, "match")?;
-            let subjectless = input.at_punctuation(PunctuationKind::LeftBrace);
-            let tuple = input.leading_paren_group_has_top_level_comma()
-                && input.at_punctuation(PunctuationKind::LeftParen);
-            let state = Box::new(MatchFrame {
-                start,
-                subjects: Vec::new(),
-                tuple,
-                arms: Vec::new(),
-                arm_start: start,
-                phase: MatchPhase::Subject,
-            });
-            // `match { a > b -> a, _ -> b }`: no subject; each arm tests a
-            // condition over existing values (patterns.md, "Bare names in
-            // dispatch arms").
-            if subjectless {
-                let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-                return self.match_arms(syntax_trees, state, input);
-            }
-            let input = if tuple {
-                input.take_punctuation(PunctuationKind::LeftParen, "(")?
-            } else {
-                input
-            };
-            self.frames.push(Frame::Match(state));
-            return Ok(Step::Descend(
-                Descent::Expression(ExpressionContext::NoStructLiteral),
-                input,
-            ));
-        }
-
-        if input.at_contextual("zero_value") {
-            let after_name = input.take_contextual("zero_value")?;
-            if after_name.at_expression_arguments() {
-                let after_separator =
-                    after_name.take_punctuation(PunctuationKind::ColonColon, "::")?;
-                let after_less = after_separator.take_punctuation(PunctuationKind::Less, "<")?;
-                let (type_reference, rest) = parse_type_reference_handle(syntax_trees, after_less)?;
-                let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
-                let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
-                return Ok(Step::Value(
-                    syntax_trees
-                        .expressions
-                        .insert(ExpressionNode::ZeroValue(type_reference)),
-                    rest,
-                ));
-            }
-        }
-
-        if input.at_integer() {
-            let source_span = input
-                .first_source_span()
-                .expect("recognized integer literal has a source token");
-            let (literal, input) = input.take_integer_literal()?;
-            let expression = spanned(syntax_trees, ExpressionNode::Integer(literal), source_span);
-            return Ok(Step::Value(expression, input));
-        }
-
-        if input.at_float() {
-            let source_span = input.current_source_span();
-            let (value, input) = input.take_float_text()?;
-            let expression = spanned(syntax_trees, ExpressionNode::Float(value), source_span);
-            return Ok(Step::Value(expression, input));
-        }
-
-        if input.at_contextual("utf16") && input.at_contextual_then_string("utf16") {
-            let literal_start = input;
-            let input = input.take_contextual("utf16")?;
-            let (literal_text, input) = input.take_string()?;
-            let utf16_units: Vec<_> = literal_text
-                .encode_utf16()
-                .map(|unit| {
-                    syntax_trees.expressions.insert(ExpressionNode::Integer(
-                        IntegerLiteral::from_value(i64::from(unit)),
+            tokens::TokenKind::Keyword(keyword) => match keyword {
+                KeywordKind::True => {
+                    let source_span = input.source_span(first);
+                    let input = input.take_keyword(KeywordKind::True, "true")?;
+                    let expression =
+                        spanned(syntax_trees, ExpressionNode::Boolean(true), source_span);
+                    Ok(Step::Value(expression, input))
+                }
+                KeywordKind::False => {
+                    let source_span = input.source_span(first);
+                    let input = input.take_keyword(KeywordKind::False, "false")?;
+                    let expression =
+                        spanned(syntax_trees, ExpressionNode::Boolean(false), source_span);
+                    Ok(Step::Value(expression, input))
+                }
+                KeywordKind::SelfValue => {
+                    if context.allows_logical_subject() {
+                        let source_span = input.source_span(first);
+                        let input = input.take_keyword(KeywordKind::SelfValue, "self")?;
+                        let member = syntax_trees
+                            .expressions
+                            .append_identifier_path_member(Identifier::new("self", source_span));
+                        let expression = spanned(
+                            syntax_trees,
+                            ExpressionNode::Name {
+                                members: HandleSpan::from_parts(member, 1),
+                                application: None,
+                            },
+                            source_span,
+                        );
+                        return Ok(Step::Value(expression, input));
+                    }
+                    Err(input.error_here(
+                        "implicit `self` is retired; name the explicit parameter or domain subject",
                     ))
-                })
-                .collect();
-            let utf16_units = syntax_trees
-                .expressions
-                .insert_expression_handles(utf16_units);
+                }
+                KeywordKind::Match => {
+                    let start = input;
+                    let input = input.take_keyword(KeywordKind::Match, "match")?;
+                    let subjectless = input.at_punctuation(PunctuationKind::LeftBrace);
+                    let tuple = input.at_punctuation(PunctuationKind::LeftParen)
+                        && input.leading_paren_group_has_top_level_comma();
+                    let state = Box::new(MatchFrame {
+                        start,
+                        subjects: Vec::new(),
+                        tuple,
+                        arms: Vec::new(),
+                        arm_start: start,
+                        phase: MatchPhase::Subject,
+                    });
+                    // `match { a > b -> a, _ -> b }`: no subject; each arm tests a
+                    // condition over existing values (patterns.md, "Bare names in
+                    // dispatch arms").
+                    if subjectless {
+                        let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
+                        return self.match_arms(syntax_trees, state, input);
+                    }
+                    let input = if tuple {
+                        input.take_punctuation(PunctuationKind::LeftParen, "(")?
+                    } else {
+                        input
+                    };
+                    self.frames.push(Frame::Match(state));
+                    Ok(Step::Descend(
+                        Descent::Expression(ExpressionContext::NoStructLiteral),
+                        input,
+                    ))
+                }
+                _ if input.at_name_like() => self.primary_path_head(syntax_trees, input, context),
+                _ => Err(input.error_here("expected expression")),
+            },
+            tokens::TokenKind::Punctuation(punctuation) => match punctuation {
+                PunctuationKind::At
+                    if context.allows_type_expression()
+                        && starts_lifetime_reference_type(input) =>
+                {
+                    let reference_start = input;
+                    let (reference, after_reference) =
+                        parse_type_reference_handle(syntax_trees, input)?;
+                    let expression = spanned(
+                        syntax_trees,
+                        ExpressionNode::TypeExpression(reference),
+                        reference_start.source_span_until(after_reference),
+                    );
+                    Ok(Step::Value(expression, after_reference))
+                }
+                PunctuationKind::LeftParen => {
+                    let input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                    self.frames.push(Frame::Group);
+                    Ok(Step::Descend(Descent::Expression(context.grouped()), input))
+                }
+                PunctuationKind::LeftBracket => {
+                    if context.allows_type_expression() && starts_fixed_array_type(input) {
+                        let array_type_start = input;
+                        let (type_reference, input) =
+                            parse_type_reference_handle(syntax_trees, input)?;
+                        let expression = syntax_trees
+                            .expressions
+                            .insert(ExpressionNode::TypeExpression(type_reference));
+                        syntax_trees
+                            .expressions
+                            .set_source_span(expression, array_type_start.source_span_until(input));
+                        return Ok(Step::Value(expression, input));
+                    }
+                    let start = input;
+                    let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+                    if input.at_punctuation(PunctuationKind::RightBracket) {
+                        return finish_array_literal(syntax_trees, start, Vec::new(), input);
+                    }
+                    self.frames
+                        .push(Frame::ArrayLiteral(Box::new(ArrayLiteralFrame {
+                            start,
+                            values: Vec::new(),
+                        })));
+                    Ok(Step::Descend(
+                        Descent::Expression(ExpressionContext::Default),
+                        input,
+                    ))
+                }
+                PunctuationKind::Pipe => self.primary_path_head(syntax_trees, input, context),
+                _ => Err(input.error_here("expected expression")),
+            },
+            _ => Err(input.error_here("expected expression")),
+        }
+    }
+
+    /// Fast path for an identifier-headed primary operand: when the identifier is
+    /// not followed by `::`, skip the multi-segment path and static-application
+    /// probes completely and emit bare names and single-segment struct literals
+    /// without leaking an identifier-path arena entry or allocating a joined string.
+    fn primary_identifier_head(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        input: Input<'tokens, 'source>,
+        source_span: SourceSpan,
+        context: ExpressionContext,
+    ) -> StepResult<'tokens, 'source> {
+        let after_first = input.restarted_after_first();
+        if after_first.at_path_member() || after_first.at_expression_arguments() {
+            return self.primary_path_head(syntax_trees, input, context);
+        }
+        let start = input;
+        let (name, rest) = input.take_identifier()?;
+        if context.allows_type_expression()
+            && (rest.at_punctuation(PunctuationKind::Less) || rest.at_contextual("in"))
+            && let Some((type_reference, after_type)) = try_generic_type_operand(
+                syntax_trees,
+                start,
+                !context.allows_struct_literal(),
+                |after_type| self.is_equality_operand(after_type),
+            )
+        {
             let expression = syntax_trees
                 .expressions
-                .insert(ExpressionNode::ArrayLiteral(utf16_units));
+                .insert(ExpressionNode::TypeExpression(type_reference));
             syntax_trees
                 .expressions
-                .set_source_span(expression, literal_start.source_span_until(input));
-            return Ok(Step::Value(expression, input));
+                .set_source_span(expression, start.source_span_until(after_type));
+            return Ok(Step::Value(expression, after_type));
         }
-
-        if input.at_string_literal() {
-            let span = input.current_source_span();
-            let (value, input) = input.take_string_bytes()?;
-            let expression = syntax_trees
-                .expressions
-                .insert(ExpressionNode::String(value));
-            syntax_trees.expressions.set_source_span(expression, span);
-            return Ok(Step::Value(expression, input));
+        if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {
+            return self.begin_struct_literal(
+                syntax_trees,
+                context,
+                rest,
+                name,
+                TypeReferenceHandle::invalid(),
+            );
         }
+        let member = syntax_trees.expressions.append_identifier_path_member(name);
+        let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
+            members: HandleSpan::from_parts(member, 1),
+            application: None,
+        });
+        syntax_trees
+            .expressions
+            .set_source_span(expression, source_span);
+        Ok(Step::Value(expression, rest))
+    }
 
-        if input.at_punctuation(PunctuationKind::LeftParen) {
-            let input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-            self.frames.push(Frame::Group);
-            return Ok(Step::Descend(Descent::Expression(context.grouped()), input));
-        }
-
-        if input.at_punctuation(PunctuationKind::LeftBracket) {
-            if context.allows_type_expression() && starts_fixed_array_type(input) {
-                let array_type_start = input;
-                let (type_reference, input) = parse_type_reference_handle(syntax_trees, input)?;
-                let expression = syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::TypeExpression(type_reference));
-                syntax_trees
-                    .expressions
-                    .set_source_span(expression, array_type_start.source_span_until(input));
-                return Ok(Step::Value(expression, input));
-            }
-            let start = input;
-            let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
-            if input.at_punctuation(PunctuationKind::RightBracket) {
-                return finish_array_literal(syntax_trees, start, Vec::new(), input);
-            }
-            self.frames
-                .push(Frame::ArrayLiteral(Box::new(ArrayLiteralFrame {
-                    start,
-                    values: Vec::new(),
-                })));
-            return Ok(Step::Descend(
-                Descent::Expression(ExpressionContext::Default),
-                input,
-            ));
-        }
-
-        if context.allows_struct_literal() && input.at_contextual("spawn") {
-            let after_spawn = input.take_contextual("spawn")?;
-            if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
-                return Err(input.error_here(
-                    "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
-                ));
-            }
-        }
-
-        if input.at_path_head() {
-            let start = input;
-            if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None) {
-                if context.allows_struct_literal()
-                    && rest.at_punctuation(PunctuationKind::LeftBrace)
-                {
-                    let constructor = path
-                        .selected_name(syntax_trees)
-                        .expect("a parsed constructor has a path");
-                    let application = syntax_trees
-                        .type_references
-                        .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
-                    return self.begin_struct_literal(
-                        syntax_trees,
-                        context,
-                        rest,
-                        constructor,
-                        application,
-                    );
-                }
-                let mut members = HandleSpan::empty();
-                for member in path.path {
-                    syntax_trees
-                        .expressions
-                        .append_identifier_path_member_to_span(&mut members, member);
-                }
-                let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
-                    members,
-                    application: path.application,
-                });
-                syntax_trees
-                    .expressions
-                    .set_source_span(expression, start.source_span_until(rest));
-                return Ok(Step::Value(expression, rest));
-            }
-            if let Some((application, rest)) = try_applied_requirement_head(syntax_trees, start) {
-                let receiver = syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::TypeExpression(application));
-                syntax_trees
-                    .expressions
-                    .set_source_span(receiver, start.source_span_until(rest));
-                let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
-                let (target, rest) = rest.take_identifier()?;
-                let (machine_arguments, rest) =
-                    match try_parse_static_machine_arguments(syntax_trees, rest)? {
-                        Some((machine_arguments, rest)) => (machine_arguments, rest),
-                        None => (StaticCallArguments::default(), rest),
-                    };
-                let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                return self.begin_arguments(
-                    syntax_trees,
-                    ExpressionContext::Default,
-                    ArgumentsPurpose::AppliedRequirement {
-                        receiver,
-                        target,
-                        machine_arguments,
-                    },
-                    rest,
-                    start.current_source_span(),
-                );
-            }
-            let (path, input) = parse_path_handle_span(input, |member| {
-                syntax_trees
-                    .expressions
-                    .append_identifier_path_member(member)
-            })?;
-
-            if context.allows_type_expression()
-                && (input.at_punctuation(PunctuationKind::Less) || input.at_contextual("in"))
-                && let Some((type_reference, rest)) = try_generic_type_operand(
-                    syntax_trees,
-                    start,
-                    !context.allows_struct_literal(),
-                    |rest| self.is_equality_operand(rest),
-                )
-            {
-                let expression = syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::TypeExpression(type_reference));
-                syntax_trees
-                    .expressions
-                    .set_source_span(expression, start.source_span_until(rest));
-                return Ok(Step::Value(expression, rest));
-            }
-
-            if context.allows_struct_literal() && input.at_punctuation(PunctuationKind::LeftBrace) {
-                let members = syntax_trees.expressions.identifier_path_members(path);
-                let constructor = Identifier::new(
-                    members.joined_path_in(syntax_trees),
-                    start.source_span_until(input),
-                );
+    fn primary_path_head(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        input: Input<'tokens, 'source>,
+        context: ExpressionContext,
+    ) -> StepResult<'tokens, 'source> {
+        let start = input;
+        if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None) {
+            if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {
+                let constructor = path
+                    .selected_name(syntax_trees)
+                    .expect("a parsed constructor has a path");
+                let application = syntax_trees
+                    .type_references
+                    .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
                 return self.begin_struct_literal(
                     syntax_trees,
                     context,
-                    input,
+                    rest,
                     constructor,
-                    TypeReferenceHandle::invalid(),
+                    application,
                 );
             }
-
+            let mut members = HandleSpan::empty();
+            for member in path.path {
+                syntax_trees
+                    .expressions
+                    .append_identifier_path_member_to_span(&mut members, member);
+            }
             let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
-                members: path,
-                application: None,
+                members,
+                application: path.application,
             });
             syntax_trees
                 .expressions
-                .set_source_span(expression, start.source_span_until(input));
-            return Ok(Step::Value(expression, input));
+                .set_source_span(expression, start.source_span_until(rest));
+            return Ok(Step::Value(expression, rest));
+        }
+        if let Some((application, rest)) = try_applied_requirement_head(syntax_trees, start) {
+            let receiver = syntax_trees
+                .expressions
+                .insert(ExpressionNode::TypeExpression(application));
+            syntax_trees
+                .expressions
+                .set_source_span(receiver, start.source_span_until(rest));
+            let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
+            let (target, rest) = rest.take_identifier()?;
+            let (machine_arguments, rest) =
+                match try_parse_static_machine_arguments(syntax_trees, rest)? {
+                    Some((machine_arguments, rest)) => (machine_arguments, rest),
+                    None => (StaticCallArguments::default(), rest),
+                };
+            let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
+            return self.begin_arguments(
+                syntax_trees,
+                ExpressionContext::Default,
+                ArgumentsPurpose::AppliedRequirement {
+                    receiver,
+                    target,
+                    machine_arguments,
+                },
+                rest,
+                start.current_source_span(),
+            );
+        }
+        let (path, input) = parse_path_handle_span(input, |member| {
+            syntax_trees
+                .expressions
+                .append_identifier_path_member(member)
+        })?;
+
+        if context.allows_type_expression()
+            && (input.at_punctuation(PunctuationKind::Less) || input.at_contextual("in"))
+            && let Some((type_reference, rest)) = try_generic_type_operand(
+                syntax_trees,
+                start,
+                !context.allows_struct_literal(),
+                |rest| self.is_equality_operand(rest),
+            )
+        {
+            let expression = syntax_trees
+                .expressions
+                .insert(ExpressionNode::TypeExpression(type_reference));
+            syntax_trees
+                .expressions
+                .set_source_span(expression, start.source_span_until(rest));
+            return Ok(Step::Value(expression, rest));
         }
 
-        Err(input.error_here("expected expression"))
+        if context.allows_struct_literal() && input.at_punctuation(PunctuationKind::LeftBrace) {
+            let members = syntax_trees.expressions.identifier_path_members(path);
+            let constructor = Identifier::new(
+                members.joined_path_in(syntax_trees),
+                start.source_span_until(input),
+            );
+            return self.begin_struct_literal(
+                syntax_trees,
+                context,
+                input,
+                constructor,
+                TypeReferenceHandle::invalid(),
+            );
+        }
+
+        let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
+            members: path,
+            application: None,
+        });
+        syntax_trees
+            .expressions
+            .set_source_span(expression, start.source_span_until(input));
+        Ok(Step::Value(expression, input))
     }
 
     fn begin_struct_literal(
@@ -1352,6 +1442,17 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         application_type: TypeReferenceHandle,
     ) -> StepResult<'tokens, 'source> {
         let input = start.take_punctuation(PunctuationKind::LeftBrace, "{")?;
+        if input.at_punctuation(PunctuationKind::RightBrace) {
+            return finish_struct_literal(
+                syntax,
+                start,
+                constructor_name,
+                application_type,
+                Vec::new(),
+                false,
+                input,
+            );
+        }
         self.struct_literal_fields(
             syntax,
             Box::new(StructLiteralFrame {
@@ -1393,16 +1494,28 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             (false, input)
         };
         if !input.at_punctuation(PunctuationKind::RightBrace) {
-            let (qualifier, name, rest) = if let Ok((head, after_head)) = input.take_path_head()
-                && after_head.at_punctuation(PunctuationKind::ColonColon)
-            {
-                let after_colons =
-                    after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
-                let (name, rest) = after_colons.take_identifier()?;
-                (Some(head), name, rest)
+            let (qualifier, name, rest) = if input.at_punctuation(PunctuationKind::Pipe) {
+                if let Ok((head, after_head)) = input.take_path_head()
+                    && after_head.at_punctuation(PunctuationKind::ColonColon)
+                {
+                    let after_colons =
+                        after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
+                    let (name, rest) = after_colons.take_identifier()?;
+                    (Some(head), name, rest)
+                } else {
+                    let (name, rest) = input.take_identifier()?;
+                    (None, name, rest)
+                }
             } else {
-                let (name, rest) = input.take_identifier()?;
-                (None, name, rest)
+                let (head, after_head) = input.take_identifier()?;
+                if after_head.at_punctuation(PunctuationKind::ColonColon) {
+                    let after_colons =
+                        after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
+                    let (name, rest) = after_colons.take_identifier()?;
+                    (Some(head), name, rest)
+                } else {
+                    (None, head, after_head)
+                }
             };
             let input = rest.take_punctuation(PunctuationKind::Colon, ":")?;
             frame.qualifier = qualifier;
@@ -1418,27 +1531,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             fields,
             ..
         } = *frame;
-        let type_name_span = constructor_name.source_span();
-        let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-        let fields = syntax_trees.expressions.insert_struct_fields(fields);
-        let expression = syntax_trees
-            .expressions
-            .insert(ExpressionNode::StructLiteral(TableStructLiteral {
-                zero_omitted_fields,
-                application_type,
-                constructor_name,
-                fields,
-            }));
-        let literal_tail_span = start.source_span_until(input);
-        debug_assert_eq!(type_name_span.source_id, literal_tail_span.source_id);
-        syntax_trees.expressions.set_source_span(
-            expression,
-            SourceSpan::new(
-                type_name_span.source_id,
-                Span::new(type_name_span.span.start, literal_tail_span.span.end),
-            ),
-        );
-        Ok(Step::Value(expression, input))
+        finish_struct_literal(
+            syntax_trees,
+            start,
+            constructor_name,
+            application_type,
+            fields,
+            zero_omitted_fields,
+            input,
+        )
     }
 
     fn match_value(
@@ -1508,9 +1609,13 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         if state.arms.is_empty() {
             return Err(input.error_here("match expression must have at least one arm"));
         }
-        let subjects = syntax_trees
-            .expressions
-            .insert_match_captures(state.subjects);
+        let subjects = if state.subjects.is_empty() {
+            HandleSpan::empty()
+        } else {
+            syntax_trees
+                .expressions
+                .insert_match_captures(state.subjects)
+        };
         let arms = syntax_trees.expressions.insert_match_arms(state.arms);
         let expression =
             syntax_trees
@@ -1703,6 +1808,42 @@ fn push_destructure_field(
     Ok(())
 }
 
+fn finish_struct_literal<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    start: Input<'tokens, 'source>,
+    constructor_name: Identifier,
+    application_type: TypeReferenceHandle,
+    fields: Vec<TableStructLiteralField>,
+    zero_omitted_fields: bool,
+    input: Input<'tokens, 'source>,
+) -> StepResult<'tokens, 'source> {
+    let type_name_span = constructor_name.source_span();
+    let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+    let fields = if fields.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees.expressions.insert_struct_fields(fields)
+    };
+    let expression = syntax_trees
+        .expressions
+        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+            zero_omitted_fields,
+            application_type,
+            constructor_name,
+            fields,
+        }));
+    let literal_tail_span = start.source_span_until(input);
+    debug_assert_eq!(type_name_span.source_id, literal_tail_span.source_id);
+    syntax_trees.expressions.set_source_span(
+        expression,
+        SourceSpan::new(
+            type_name_span.source_id,
+            Span::new(type_name_span.span.start, literal_tail_span.span.end),
+        ),
+    );
+    Ok(Step::Value(expression, input))
+}
+
 fn finish_array_literal<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     start: Input<'tokens, 'source>,
@@ -1710,7 +1851,11 @@ fn finish_array_literal<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> StepResult<'tokens, 'source> {
     let input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
-    let values = syntax_trees.expressions.insert_expression_handles(values);
+    let values = if values.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees.expressions.insert_expression_handles(values)
+    };
     let expression = syntax_trees
         .expressions
         .insert(ExpressionNode::ArrayLiteral(values));
