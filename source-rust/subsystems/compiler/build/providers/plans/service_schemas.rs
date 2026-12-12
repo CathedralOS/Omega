@@ -279,6 +279,8 @@ impl ServiceSchema {
 
     pub fn receiver_application_index(&self, demanded: &Self) -> Option<usize> {
         let root = demanded.declaration.receiver_applications.first()?;
+        let mut left_buffer = Vec::new();
+        let mut right_buffer = Vec::new();
         self.declaration
             .receiver_applications
             .iter()
@@ -288,6 +290,8 @@ impl ServiceSchema {
                     demanded,
                     root,
                     CallingAgreement::ExactApplication,
+                    &mut left_buffer,
+                    &mut right_buffer,
                 )
             })
     }
@@ -297,19 +301,30 @@ impl ServiceSchema {
     // commitment names the selecting owner and its policy, so comparing it here
     // would let two policies that publish the same plan escape the conflict.
     pub fn shares_receiver_application(&self, other: &Self) -> bool {
+        let mut left_buffer = Vec::new();
+        let mut right_buffer = Vec::new();
         self.declaration.receiver_applications.iter().any(|left| {
             other.declaration.receiver_applications.iter().any(|right| {
-                self.receiver_contract_matches(left, other, right, CallingAgreement::PlanPromise)
+                self.receiver_contract_matches(
+                    left,
+                    other,
+                    right,
+                    CallingAgreement::PlanPromise,
+                    &mut left_buffer,
+                    &mut right_buffer,
+                )
             })
         })
     }
 
-    fn receiver_contract_matches(
-        &self,
+    fn receiver_contract_matches<'a>(
+        &'a self,
         application: &ServiceReceiverApplication,
-        other: &Self,
+        other: &'a Self,
         other_application: &ServiceReceiverApplication,
         agreement: CallingAgreement,
+        left_buffer: &mut Vec<&'a ServiceCallingApplication>,
+        right_buffer: &mut Vec<&'a ServiceCallingApplication>,
     ) -> bool {
         if !application.eq_in(
             &self.declaration.identities,
@@ -318,8 +333,6 @@ impl ServiceSchema {
         ) {
             return false;
         }
-        let mut left_buffer = Vec::new();
-        let mut right_buffer = Vec::new();
         application.requirement_identities.iter().all(|identity| {
             let Some(method) = self
                 .declaration
@@ -339,8 +352,8 @@ impl ServiceSchema {
                     other,
                     other_method.requirement_identity,
                     agreement,
-                    &mut left_buffer,
-                    &mut right_buffer,
+                    left_buffer,
+                    right_buffer,
                 )
             })
         })
