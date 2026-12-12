@@ -50,6 +50,34 @@ impl PreparedConstructorOperands {
     }
 }
 
+fn lookup_transported_claim(
+    transported: &[(semantic_vocabulary::ClaimId, Vec<StructuralPathSegment>)],
+    claim: semantic_vocabulary::ClaimId,
+) -> Option<usize> {
+    let first = transported.first()?;
+    if claim < first.0 {
+        return None;
+    }
+    if claim == first.0 {
+        return Some(0);
+    }
+    let last_index = transported.len() - 1;
+    let last = &transported[last_index];
+    if claim > last.0 {
+        return None;
+    }
+    if claim == last.0 {
+        return Some(last_index);
+    }
+    if let Ok(offset) = usize::try_from(claim.get() - first.0.get())
+        && let Some(candidate) = transported.get(offset)
+        && candidate.0 == claim
+    {
+        return Some(offset);
+    }
+    transported.binary_search_by_key(&claim, |(id, _)| *id).ok()
+}
+
 fn bind_constructor_claims(
     origin: ResultClaimOrigin,
     result: &StructuralOperationResult,
@@ -62,7 +90,7 @@ fn bind_constructor_claims(
     if origin == ResultClaimOrigin::Transfer && nominal_root.is_some() {
         return Err(invalid());
     }
-    if transported.len() > 1 {
+    if transported.len() > 1 && !transported.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         if !transported.is_sorted_by_key(|(id, _)| *id) {
             transported.sort_unstable_by_key(|(id, _)| *id);
         }
@@ -74,9 +102,7 @@ fn bind_constructor_claims(
     let mut remaining_transported = transported.len();
     let mut bound = Vec::with_capacity(result.claims.len());
     for binding in &result.claims {
-        let transported_position = transported
-            .binary_search_by_key(&binding.claim, |(id, _)| *id)
-            .ok()
+        let transported_position = lookup_transported_claim(&transported, binding.claim)
             .filter(|&position| !consumed_transported[position]);
         if !active(&binding.path)? {
             if transported_position.is_some() || is_live(binding.claim) {
@@ -104,7 +130,7 @@ fn bind_constructor_claims(
     if remaining_transported != 0 {
         return Err(invalid());
     }
-    if bound.len() > 1 {
+    if bound.len() > 1 && !bound.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         if !bound.is_sorted_by_key(|(id, _)| *id) {
             bound.sort_unstable_by_key(|(id, _)| *id);
         }

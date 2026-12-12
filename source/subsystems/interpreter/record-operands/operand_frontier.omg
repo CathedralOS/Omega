@@ -78,7 +78,8 @@ machine lower_bound_op_place(
 }
 
 // Mirrors range-scoped `stage_constructor_operand`:
-// 1. Binary-searches `frontier` for `arg_place` and scans only that place's slice.
+// 1. Guards empty/out-of-range/first-place in O(1), otherwise binary-searches
+//    `frontier` for `arg_place` and scans only that place's slice.
 // 2. Rejects duplicate claimed-operand consumption when not affine.
 // 3. Rejects non-empty path operands that carry neither affine nor claimed custody.
 public machine stage_constructor_operand_check(
@@ -90,9 +91,32 @@ public machine stage_constructor_operand_check(
     overlaps_prior_consumed: bool
 ) -> OperandStageResult {
     let clamped: u64 = min_u64(frontier_len, MAX_OP_FRONTIER);
-    let raw_start: u64 = lower_bound_op_place(frontier, clamped, 0u64, clamped, arg_place);
-    let start: u64 = min_u64(raw_start, MAX_OP_FRONTIER);
-    let scan: OperandStageResult = scan_op_affine(frontier, start, clamped, arg_place, 0u64);
+    let scan: OperandStageResult = match clamped == 0u64 {
+        true -> OperandStageResult {
+                status: OP_STAGE_OK,
+                transfers_custody: false,
+                rows_inspected: 0u64
+            },
+        false -> {
+            let first_place: u64 = frontier[0u64].place_id;
+            let last_place: u64 = frontier[clamped - 1u64].place_id;
+            match arg_place < first_place || arg_place > last_place {
+                true -> OperandStageResult {
+                        status: OP_STAGE_OK,
+                        transfers_custody: false,
+                        rows_inspected: 0u64
+                    },
+                false -> {
+                    let raw_start: u64 = match arg_place == first_place {
+                        true -> 0u64,
+                        false -> lower_bound_op_place(frontier, clamped, 0u64, clamped, arg_place)
+                    };
+                    let start: u64 = min_u64(raw_start, MAX_OP_FRONTIER);
+                    scan_op_affine(frontier, start, clamped, arg_place, 0u64)
+                }
+            }
+        }
+    };
     let is_affine: bool = scan.transfers_custody;
     transition (is_claimed && overlaps_prior_consumed && !is_affine) {
         true -> OperandStageResult {

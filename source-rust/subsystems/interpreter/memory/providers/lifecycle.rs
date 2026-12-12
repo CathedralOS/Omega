@@ -361,9 +361,22 @@ impl TerminalExecution<'_> {
             for (identity, claim) in &source_claims {
                 let mut path = destination_path.clone();
                 path.extend_from_slice(&claim.path);
-                match transported.binary_search_by(|(existing, _)| existing.cmp(&path)) {
-                    Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
-                    Err(pos) => transported.insert(pos, (path, *identity)),
+                if let Some((last_path, _)) = transported.last() {
+                    match path.cmp(last_path) {
+                        std::cmp::Ordering::Greater => transported.push((path, *identity)),
+                        std::cmp::Ordering::Equal => {
+                            return Err(TerminalInterpretError::ClaimTransferMismatch);
+                        }
+                        std::cmp::Ordering::Less => {
+                            match transported.binary_search_by(|(existing, _)| existing.cmp(&path))
+                            {
+                                Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
+                                Err(pos) => transported.insert(pos, (path, *identity)),
+                            }
+                        }
+                    }
+                } else {
+                    transported.push((path, *identity));
                 }
             }
             let (whole, projected) = child.memberships();
@@ -405,10 +418,17 @@ impl TerminalExecution<'_> {
             value.opaque_identity,
             rejected.id,
         )?;
-        if !value.projected_qualifications.is_sorted() {
-            value.projected_qualifications.sort();
+        if value.projected_qualifications.len() > 1
+            && !value
+                .projected_qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !value.projected_qualifications.is_sorted() {
+                value.projected_qualifications.sort();
+            }
+            value.projected_qualifications.dedup();
         }
-        value.projected_qualifications.dedup();
         storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
         let selected = |region: &StructuralAffineDiscard| {
             storage.case_at_projection(self, &value, &region.path)
@@ -423,13 +443,35 @@ impl TerminalExecution<'_> {
             if !self.constructor_claim_is_active(result, &binding.path, &selected)? {
                 continue;
             }
-            let pos = transported
-                .binary_search_by(|(existing, _)| existing.cmp(&binding.path))
-                .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?;
+            let pos = if transported
+                .first()
+                .is_some_and(|(first, _)| *first == binding.path)
+            {
+                0
+            } else if transported
+                .last()
+                .is_some_and(|(last, _)| *last == binding.path)
+            {
+                transported.len() - 1
+            } else {
+                transported
+                    .binary_search_by(|(existing, _)| existing.cmp(&binding.path))
+                    .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?
+            };
             let original_identity = transported.remove(pos).1;
-            match received.binary_search(&original_identity) {
-                Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
-                Err(insert_at) => received.insert(insert_at, original_identity),
+            if let Some(&last_identity) = received.last() {
+                match original_identity.cmp(&last_identity) {
+                    std::cmp::Ordering::Greater => received.push(original_identity),
+                    std::cmp::Ordering::Equal => {
+                        return Err(TerminalInterpretError::ClaimTransferMismatch);
+                    }
+                    std::cmp::Ordering::Less => match received.binary_search(&original_identity) {
+                        Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
+                        Err(insert_at) => received.insert(insert_at, original_identity),
+                    },
+                }
+            } else {
+                received.push(original_identity);
             }
             bind_result_claim(&mut claims, binding, result)?;
         }

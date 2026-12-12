@@ -191,7 +191,12 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
         }
         let (bytes, expected_size) = checked_aggregate_bytes(field_name, schema, value)?;
 
-        if entries.len() > 1 {
+        if entries.len() > 1
+            && !entries.is_sorted_by_key(|entry| match entry.placement {
+                LayoutPlacementReport::At { offset } => offset,
+                _ => unreachable!("non-At aggregate entries rejected above"),
+            })
+        {
             entries.sort_unstable_by_key(|entry| match entry.placement {
                 LayoutPlacementReport::At { offset } => offset,
                 _ => unreachable!("non-At aggregate entries rejected above"),
@@ -364,13 +369,21 @@ pub fn decode_scalar_layout(
         .fields_by_key()
         .map(|(key, field)| (key.clone(), (field, 0_u64, 0_u64)))
         .collect::<Vec<_>>();
-    decoded.sort_by(|left, right| left.0.cmp(&right.0));
+    if !decoded.is_sorted_by(|left, right| left.0 <= right.0) {
+        decoded.sort_by(|left, right| left.0.cmp(&right.0));
+    }
 
     for entry in &layout.entries {
         let key = materialization_field_key(&entry.field, entry.member_identity);
-        let pos = decoded
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-            .expect("complete field set validated above");
+        let pos = if decoded.first().is_some_and(|(first, _)| *first == key) {
+            0
+        } else if decoded.last().is_some_and(|(last, _)| *last == key) {
+            decoded.len() - 1
+        } else {
+            decoded
+                .binary_search_by(|(existing, _)| existing.cmp(&key))
+                .expect("complete field set validated above")
+        };
         let (field, value, covered) = &mut decoded[pos].1;
         let width_bits = field.width_bits;
         let fragment = scalar_fragment(entry, width_bits)?;
