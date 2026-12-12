@@ -45,6 +45,9 @@ impl InterpretedProviderSelections {
         &self,
         loaded: &crate::representations::source_inputs::SourceMap,
     ) -> Result<Vec<std::path::PathBuf>, Vec<Diagnostic>> {
+        if self.is_empty() {
+            return Ok(Vec::new());
+        }
         use source_admission::SourceResolutionStratum;
         let mut build_files = loaded
             .selected_files()
@@ -207,4 +210,22 @@ pub fn package_handoff_declarations_with_timings(
             })
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InterpretedProviderSelections;
+
+    #[test]
+    fn empty_interpreted_provider_selections_require_no_source_paths() {
+        let selections = InterpretedProviderSelections::default();
+        assert!(selections.is_empty());
+        let loaded = crate::representations::source_inputs::SourceMap::default();
+        assert!(
+            selections
+                .required_source_paths(&loaded)
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

@@ -1,0 +1,242 @@
+/*
+source-to-psi/driver/registered_tests_and_package_handoff/registered_tests.omg:
+1:1 Omega port of registered test selection validation, include/exclude tag
+filtering, and deferred subject-machine classification from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/registered_tests.rs`
+
+Zero `terminates?`: every binary search and traversal uses a proved `terminates by` bound.
+*/
+
+public const TEST_SELECT_OK: u8 = 0u8;
+public const TEST_SELECT_UNKNOWN_GROUP: u8 = 1u8;
+public const TEST_SELECT_UNKNOWN_TAG: u8 = 2u8;
+public const TEST_SELECT_UNKNOWN_EXCLUDED_TAG: u8 = 3u8;
+
+public const MAX_FILTER_ITEMS: u64 = 8u64;
+
+public data TestSelectionFilter [copy] {
+    group_count: u64;
+    group_ids: [u64; 8];
+    include_tag_count: u64;
+    include_tag_ids: [u64; 8];
+    exclude_tag_count: u64;
+    exclude_tag_ids: [u64; 8];
+}
+
+public machine test_selection_is_empty(
+    selection: @TestSelectionFilter
+) -> bool
+    reaches none
+{
+    selection.group_count == 0u64 && selection.include_tag_count == 0u64 && selection.exclude_tag_count == 0u64
+}
+
+machine sorted_u64_contains(
+    sorted_items: @[u64],
+    target_value: u64
+) -> bool
+    reaches none
+{
+    search(sorted_items, 0u64, sorted_items.length, target_value)
+
+    machine search(
+        sorted_items: @[u64],
+        low_index: u64,
+        high_index: u64,
+        target_value: u64
+    ) -> bool
+        reaches none
+        requires high_index <= sorted_items.length
+        requires low_index <= high_index
+        terminates by high_index - low_index
+    {
+        match low_index == high_index {
+            true -> false,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
+                        && midpoint - low_index < high_index - low_index {
+                    false -> false,
+                    true -> {
+                        let candidate: u64 = sorted_items[midpoint];
+                        match candidate == target_value {
+                            true -> true,
+                            false ->
+                                match candidate < target_value {
+                                    true -> search(sorted_items, next_low, high_index, target_value),
+                                    false -> search(sorted_items, low_index, midpoint, target_value)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_test_selection(
+    selection: @TestSelectionFilter,
+    sorted_available_groups: @[u64],
+    sorted_available_tags: @[u64]
+) -> u8
+    reaches none
+{
+    match test_selection_is_empty(selection) {
+        true -> TEST_SELECT_OK,
+        false -> {
+            let bounded_groups: u64 = match selection.group_count <= MAX_FILTER_ITEMS {
+                true -> selection.group_count,
+                false -> MAX_FILTER_ITEMS
+            };
+            match all_in_sorted(@selection.group_ids, bounded_groups, sorted_available_groups) {
+                false -> TEST_SELECT_UNKNOWN_GROUP,
+                true -> {
+                    let bounded_includes: u64 = match selection.include_tag_count <= MAX_FILTER_ITEMS {
+                        true -> selection.include_tag_count,
+                        false -> MAX_FILTER_ITEMS
+                    };
+                    match all_in_sorted(@selection.include_tag_ids, bounded_includes, sorted_available_tags) {
+                        false -> TEST_SELECT_UNKNOWN_TAG,
+                        true -> {
+                            let bounded_excludes: u64 = match selection.exclude_tag_count <= MAX_FILTER_ITEMS {
+                                true -> selection.exclude_tag_count,
+                                false -> MAX_FILTER_ITEMS
+                            };
+                            match all_in_sorted(@selection.exclude_tag_ids, bounded_excludes, sorted_available_tags) {
+                                false -> TEST_SELECT_UNKNOWN_EXCLUDED_TAG,
+                                true -> TEST_SELECT_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_in_sorted(
+        requested: @[u64; 8],
+        remaining: u64,
+        sorted_available: @[u64]
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_FILTER_ITEMS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match sorted_u64_contains(sorted_available, requested[item_index]) {
+                    false -> false,
+                    true -> all_in_sorted(requested, item_index, sorted_available)
+                }
+            }
+        }
+    }
+}
+
+public machine test_selection_includes(
+    selection: @TestSelectionFilter,
+    group_id: u64,
+    group_tags: @[u64]
+) -> bool
+    reaches none
+{
+    let bounded_groups: u64 = match selection.group_count <= MAX_FILTER_ITEMS {
+        true -> selection.group_count,
+        false -> MAX_FILTER_ITEMS
+    };
+    let group_matches: bool = bounded_groups == 0u64 || fixed_contains(@selection.group_ids, bounded_groups, group_id);
+    match !group_matches {
+        true -> false,
+        false -> {
+            let bounded_includes: u64 = match selection.include_tag_count <= MAX_FILTER_ITEMS {
+                true -> selection.include_tag_count,
+                false -> MAX_FILTER_ITEMS
+            };
+            let include_matches: bool = bounded_includes == 0u64 || any_fixed_in_slice(@selection.include_tag_ids, bounded_includes, group_tags);
+            match !include_matches {
+                true -> false,
+                false -> {
+                    let bounded_excludes: u64 = match selection.exclude_tag_count <= MAX_FILTER_ITEMS {
+                        true -> selection.exclude_tag_count,
+                        false -> MAX_FILTER_ITEMS
+                    };
+                    !any_fixed_in_slice(@selection.exclude_tag_ids, bounded_excludes, group_tags)
+                }
+            }
+        }
+    }
+
+    machine fixed_contains(
+        items: @[u64; 8],
+        remaining: u64,
+        target_value: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_FILTER_ITEMS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match items[item_index] == target_value {
+                    true -> true,
+                    false -> fixed_contains(items, item_index, target_value)
+                }
+            }
+        }
+    }
+
+    machine slice_contains(
+        haystack: @[u64],
+        target_value: u64,
+        scan_index: u64
+    ) -> bool
+        reaches none
+        requires scan_index <= haystack.length
+        terminates by haystack.length - scan_index
+    {
+        match scan_index == haystack.length {
+            true -> false,
+            false ->
+                match haystack[scan_index] == target_value {
+                    true -> true,
+                    false -> slice_contains(haystack, target_value, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine any_fixed_in_slice(
+        needles: @[u64; 8],
+        remaining: u64,
+        haystack: @[u64]
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_FILTER_ITEMS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match slice_contains(haystack, needles[item_index], 0u64) {
+                    true -> true,
+                    false -> any_fixed_in_slice(needles, item_index, haystack)
+                }
+            }
+        }
+    }
+}
+
+public machine machine_is_deferred_test_subject(
+    is_public: bool,
+    is_direct_test_root: bool,
+    in_test_computation_closure: bool
+) -> bool
+    reaches none
+{
+    (!is_public || is_direct_test_root) && in_test_computation_closure
+}
