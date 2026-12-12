@@ -361,7 +361,7 @@ pub(super) fn unproved(
                 }
             }
             _ => {
-                for target in block.terminator.successor_targets() {
+                for target in block.terminator.successor_target_iter() {
                     pending.push((machine_id, target, 0, shared_places.clone()));
                 }
             }

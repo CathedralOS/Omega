@@ -109,9 +109,8 @@ impl FlowAdapter<'_> {
         // expose the whole value, as can a terminal invocation or cleanup.
         for argument in block
             .terminator
-            .successor_block_arguments()
-            .into_iter()
-            .flatten()
+            .successor_storage_transfers()
+            .flat_map(|(_, arguments)| arguments)
             .chain(
                 block
                     .terminator
@@ -657,13 +656,16 @@ impl FlowAdapter<'_> {
         // Selected-edge disposal is a real carrier disposition.
         // Keep its definitions apart from the destination roster:
         // every binding reads the old frontier before both are killed.
-        let selected = block.terminator.successor_edges();
-        if selected.len() != step.successors.len() {
+        if block.terminator.successor_edge_iter().count() != step.successors.len() {
             *self.failure_detail =
                 Some("descriptor terminator successor count differs from reconstructed arrivals");
             return None;
         }
-        for ((identity, target), edge) in selected.into_iter().zip(&mut step.successors) {
+        for ((identity, target), edge) in block
+            .terminator
+            .successor_edge_iter()
+            .zip(&mut step.successors)
+        {
             *self.failure_successor = Some((identity, target));
             if edge.target != (target, 0) {
                 *self.failure_detail = Some(

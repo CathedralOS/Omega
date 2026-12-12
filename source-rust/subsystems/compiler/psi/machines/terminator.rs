@@ -432,6 +432,57 @@ impl Terminator {
             .chain(cases.iter().map(|case| case.edge))
     }
 
+    pub fn visit_scalar_uses(&self, visit: &mut impl FnMut(ValueId)) {
+        match self {
+            Self::Jump { arguments, .. }
+            | Self::ExternalCompletion { arguments, .. }
+            | Self::InvokeNoNormal { arguments, .. } => {
+                for argument in arguments {
+                    visit(*argument);
+                }
+            }
+            Self::PrivilegeExit {
+                operands,
+                restored_registers,
+                ..
+            } => {
+                for argument in operands {
+                    visit(*argument);
+                }
+                if let Some(argument) = restored_registers {
+                    for segment in &argument.path {
+                        if let crate::StructuralPathSegment::RuntimeIndex { index, .. } = segment {
+                            visit(*index);
+                        }
+                    }
+                }
+            }
+            Self::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                visit(*condition);
+                for edge in [when_true, when_false] {
+                    for argument in &edge.arguments {
+                        visit(*argument);
+                    }
+                }
+            }
+            Self::Return { value, .. } => {
+                visit(*value);
+            }
+            Self::StructuralCase { path, .. } | Self::EliminateEmpty { path, .. } => {
+                for segment in path {
+                    if let crate::StructuralPathSegment::RuntimeIndex { index, .. } = segment {
+                        visit(*index);
+                    }
+                }
+            }
+            Self::ReturnUnit { .. } | Self::ReturnStructural { .. } | Self::Crash { .. } => {}
+        }
+    }
+
     pub fn map_scalar_uses(&mut self, map: &mut impl FnMut(ValueId) -> ValueId) {
         match self {
             Self::Jump { arguments, .. }
@@ -597,10 +648,12 @@ impl Terminator {
         self.successor_edge_iter().collect()
     }
 
+    pub fn successor_target_iter(&self) -> impl Iterator<Item = BlockId> + '_ {
+        self.successors().map(|successor| successor.target)
+    }
+
     pub fn successor_targets(&self) -> Vec<BlockId> {
-        self.successors()
-            .map(|successor| successor.target)
-            .collect()
+        self.successor_target_iter().collect()
     }
 }
 
@@ -717,5 +770,42 @@ mod tests {
             terminator.successor_edge_transfers().collect::<Vec<_>>(),
             expected_transfers
         );
+        assert_eq!(
+            terminator.successor_target_iter().collect::<Vec<_>>(),
+            terminator.successor_targets()
+        );
+
+        let value = |raw| ValueId::new(raw).unwrap();
+        let conditional = Terminator::Conditional {
+            condition: value(1),
+            when_true: SuccessorEdge {
+                edge: edge(10),
+                target: block(2),
+                arguments: vec![value(2), value(3)],
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+            when_false: SuccessorEdge {
+                edge: edge(11),
+                target: block(3),
+                arguments: vec![value(4)],
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        };
+        let mut visited_values = Vec::new();
+        conditional.visit_scalar_uses(&mut |val| visited_values.push(val));
+        let mut mapped_values = Vec::new();
+        let mut cloned = conditional.clone();
+        cloned.map_scalar_uses(&mut |val| {
+            mapped_values.push(val);
+            val
+        });
+        assert_eq!(visited_values, mapped_values);
+        assert_eq!(visited_values, vec![value(1), value(2), value(3), value(4)]);
     }
 }

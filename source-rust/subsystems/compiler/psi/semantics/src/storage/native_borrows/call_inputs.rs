@@ -63,9 +63,8 @@ fn necessary_block(machine: &TerminalMachine, block: BlockId) -> bool {
     let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut remaining = vec![0usize; n];
     for (idx, body) in machine.blocks.iter().enumerate() {
-        let successors = body.terminator.successor_targets();
-        remaining[idx] = successors.len();
-        for target in successors {
+        for target in body.terminator.successor_target_iter() {
+            remaining[idx] += 1;
             if let Some(target_slot) = lookup.get(target) {
                 predecessors[target_slot].push(idx);
             }

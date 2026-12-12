@@ -1055,7 +1055,7 @@ fn compute_must_execute_completion_effect(
         .collect();
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (idx, block) in machine.blocks.iter().enumerate() {
-        for target in block.terminator.successor_targets() {
+        for target in block.terminator.successor_target_iter() {
             let target_idx = index(target.get())?;
             if target_idx >= count {
                 return Err(Error::malformed("successor block is outside the machine"));

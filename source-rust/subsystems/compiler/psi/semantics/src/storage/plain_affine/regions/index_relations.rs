@@ -785,7 +785,7 @@ impl IndexRelations {
         };
         let mut incoming_count = vec![0usize; block_count];
         for block in &machine.blocks {
-            for target in block.terminator.successor_targets() {
+            for target in block.terminator.successor_target_iter() {
                 if let Some(slot) = slot_of(target) {
                     incoming_count[slot] += 1;
                 }

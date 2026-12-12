@@ -1169,15 +1169,12 @@ pub(crate) fn validate_flow(
             .map_err(|_| "activation co-live bound leaves closed stack demand open")?;
             maximum = maximum.max(demand);
         }
-        let edges = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if edges.is_empty() && !state.live.is_empty() {
+        if block.terminator.successor_edge_iter().next().is_none() && !state.live.is_empty() {
             return Err(
                 "activation claims cannot escape or remain live when their activation unwinds",
             );
         }
-        for (index, (edge, target)) in edges.into_iter().enumerate() {
-            let arguments = arguments.get(index).copied().unwrap_or(&[]);
+        for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
             let mut next = state.clone();
             match &block.terminator {
                 Terminator::StructuralCase {

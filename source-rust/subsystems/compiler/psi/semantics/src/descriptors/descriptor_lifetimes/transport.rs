@@ -1440,7 +1440,7 @@ mod slice_transport_tests {
         let before_vec = vec![p1.clone(), p2.clone()];
         let before_set: FlatIdSet<_> = before_vec.iter().cloned().collect();
         let definitions = vec![p1.clone()];
-        let derivations = vec![
+        let derivations = [
             (p1.clone(), p3.clone()),
             (p2.clone(), p3.clone()),
             (p2.clone(), p4.clone()),

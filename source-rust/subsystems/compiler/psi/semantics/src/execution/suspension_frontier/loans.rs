@@ -434,12 +434,7 @@ impl LoanGraph {
 
                 // 3. Edge-formed borrows into borrowed block parameters.
                 let edge_at = (block.id, block.operations.len() as u32);
-                for ((_, target_id), args) in block
-                    .terminator
-                    .successor_edges()
-                    .into_iter()
-                    .zip(block.terminator.successor_block_arguments())
-                {
+                for (_, target_id, args) in block.terminator.successor_edge_transfers() {
                     let Some(target_block) = machine.block(&target_id) else {
                         continue;
                     };

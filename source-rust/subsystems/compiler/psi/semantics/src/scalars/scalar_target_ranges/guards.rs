@@ -47,7 +47,7 @@ pub(super) fn branches(machine: &TerminalMachine) -> Vec<Branch> {
     let mut targets = machine
         .blocks
         .iter()
-        .flat_map(|block| block.terminator.successor_targets())
+        .flat_map(|block| block.terminator.successor_target_iter())
         .collect::<Vec<_>>();
     if targets.len() > 1 {
         targets.sort_unstable();
