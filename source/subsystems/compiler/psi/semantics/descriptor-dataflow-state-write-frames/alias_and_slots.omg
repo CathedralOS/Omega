@@ -170,57 +170,54 @@ public machine has_unknown_ancestor(
     }
 }
 
-// Mirrors `merge_slots` value lattice join for one slot:
-// state: 0 = Absent, 1 = Unknown(None), 2 = Known(origin_mask; bit 0 = Empty sentinel).
-public data SlotMergeInput [copy] {
-    prev_state: u64;
-    prev_mask: u64;
-    prev_excluded_by_case: bool;
-    arr_state: u64;
-    arr_mask: u64;
-    arr_excluded_by_case: bool;
+// A known value has a packed set of origins. Bit zero represents the
+// empty case payload, distinct from a known set with no origins.
+public data SlotValue [copy] {
+    case Absent;
+    case Unknown;
+    case Known(origins: u64);
 }
 
 public data SlotMergeResult [copy] {
     changed: bool;
-    next_state: u64;
-    next_mask: u64;
+    value: SlotValue;
 }
 
 public machine merge_slot_entry(
-    input: SlotMergeInput
-) -> SlotMergeResult {
-    // Unknown is absorbing on existing slots.
-    transition (input.prev_state == 1u64) {
-        true -> SlotMergeResult { changed: false, next_state: 1u64, next_mask: 0u64 },
-        false -> {
-            transition (input.arr_state == 1u64) {
-                true -> SlotMergeResult { changed: true, next_state: 1u64, next_mask: 0u64 },
-                false -> {
-                    transition (input.prev_state == 2u64 && input.arr_state == 2u64) {
-                        false -> SlotMergeResult { changed: true, next_state: 1u64, next_mask: 0u64 },
-                        true -> {
-                            // Empty sentinel is bit 0 alone (mask == 1).
-                            transition (input.prev_mask == 1u64 && input.prev_excluded_by_case) {
-                                true -> SlotMergeResult { changed: true, next_state: 2u64, next_mask: input.arr_mask },
-                                false -> {
-                                    let arr_ignored_empty: bool = input.arr_mask == 1u64 && input.arr_excluded_by_case;
-                                    let arr_is_subset: bool = (input.arr_mask & input.prev_mask) == input.arr_mask;
-                                    transition (arr_ignored_empty || arr_is_subset) {
-                                        true -> SlotMergeResult { changed: false, next_state: 2u64, next_mask: input.prev_mask },
-                                        false -> SlotMergeResult {
-                                                changed: true,
-                                                next_state: 2u64,
-                                                next_mask: input.prev_mask | input.arr_mask
-                                            }
-                                    }
-                                }
+    previous: SlotValue,
+    arriving: SlotValue,
+    previous_excluded_by_case: bool,
+    arriving_excluded_by_case: bool
+) -> SlotMergeResult
+    reaches none
+{
+    let unchanged: SlotMergeResult = SlotMergeResult { changed: false, value: previous };
+    let unknown: SlotMergeResult = SlotMergeResult { changed: true, value: SlotValue::Unknown };
+    match previous {
+        SlotValue::Unknown -> unchanged,
+        SlotValue::Absent ->
+            match arriving {
+                SlotValue::Absent -> unchanged,
+                _ -> unknown
+            },
+        SlotValue::Known { origins as left } ->
+            match arriving {
+                SlotValue::Known { origins as right } -> {
+                    let origins: u64 = match left == 1u64 && previous_excluded_by_case {
+                        true -> right,
+                        false ->
+                            match right == 1u64 && arriving_excluded_by_case {
+                                true -> left,
+                                false -> left | right
                             }
-                        }
+                    };
+                    SlotMergeResult {
+                        changed: origins != left,
+                        value: SlotValue::Known { origins: origins }
                     }
-                }
+                },
+                _ -> unknown
             }
-        }
     }
 }
 

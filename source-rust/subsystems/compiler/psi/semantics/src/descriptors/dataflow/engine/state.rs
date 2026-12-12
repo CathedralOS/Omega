@@ -1339,6 +1339,7 @@ pub(super) fn merge_state<'a>(
     );
     changed
 }
+
 pub(super) fn is_empty_case_slot(origins: &OriginSet) -> bool {
     origins.len() == 1
         && matches!(
@@ -1359,48 +1360,59 @@ pub(super) fn merge_slots<'a>(
     if Arc::ptr_eq(existing, incoming) {
         return false;
     }
-    let mut updates = Vec::new();
+    // Delay writes until the comparison releases both snapshots. A join
+    // that changes just one slot needs no heap storage for the update list.
+    let mut first_update = None;
+    let mut additional_updates = Vec::new();
     existing
         .values
         .for_each_difference_shared(&incoming.values, |location, previous, arriving| {
-            // Unknown is absorbing, but an absent key must acquire an explicit unknown.
-            if previous.is_some_and(|value| value.is_none()) {
-                return;
-            }
             let joined = match (
-                previous.and_then(|value| value.as_ref().as_ref()),
+                previous.map(Arc::as_ref),
                 arriving.map(|value| (value, value.as_ref())),
             ) {
+                // An existing unknown absorbs every incoming value.
+                (Some(None), _) => return,
                 (_, Some((value, None))) => Arc::clone(value),
-                (Some(left), Some((value, Some(right)))) => {
+                (Some(Some(left)), Some((value, Some(right)))) => {
                     if is_empty_case_slot(left)
                         && cases.is_some_and(|(before, _)| {
                             before.excludes_payload(types.clone(), location)
                         })
                     {
                         Arc::clone(value)
-                    } else if (is_empty_case_slot(right)
+                    } else if is_empty_case_slot(right)
                         && cases.is_some_and(|(_, incoming)| {
                             incoming.excludes_payload(types.clone(), location)
-                        }))
-                        || right.is_subset(left)
+                        })
                     {
                         return;
-                    } else if left.is_subset(right) {
-                        Arc::clone(value)
                     } else {
-                        Arc::new(Some(left.union_with(right)))
+                        // Equal sets were skipped by the difference walk. Only
+                        // the smaller set can still be a subset.
+                        match left.len().cmp(&right.len()) {
+                            std::cmp::Ordering::Less if left.is_subset(right) => Arc::clone(value),
+                            std::cmp::Ordering::Greater if right.is_subset(left) => return,
+                            _ => Arc::new(Some(left.union_with(right))),
+                        }
                     }
                 }
+                // A key present on just one side becomes explicitly unknown.
                 _ => shared_none_value(),
             };
-            updates.push((location.clone(), joined));
+            let update = (location.clone(), joined);
+            if first_update.is_none() {
+                first_update = Some(update);
+            } else {
+                additional_updates.push(update);
+            }
         });
-    if updates.is_empty() {
+    let Some((location, value)) = first_update else {
         return false;
-    }
+    };
     let slots = Arc::make_mut(existing);
-    for (location, value) in updates {
+    slots.insert_shared(location, value);
+    for (location, value) in additional_updates {
         slots.insert_shared(location, value);
     }
     true
