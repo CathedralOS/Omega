@@ -1019,3 +1019,117 @@ machine test_boundary_values_classification_and_validation(
     // Keep `bufs` live via a trivial read so there is no unused-parameter warning if checked.
     assert_true(bufs.clobbers.length == 48u64);
 }
+
+machine test_direct_only_system_v_and_aapcs64_plans(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. Private System V direct-only call copies a 1 MiB owned record through an
+    //    indirect slot instead of fragmenting it into 131,072 eightbyte stack slots.
+    let one_mib: |voc|::ValueShape = |voc|::shape_integer(1048576u32, 16u16);
+    let large_borrow: |voc|::ValueShape = |voc|::shape_borrowed_reference(1048576u32, 16u16);
+    let zst_shape: |voc|::ValueShape = |voc|::shape_integer(0u32, 1u16);
+    let pair16: |voc|::ValueShape = |voc|::shape_integer(16u32, 8u16);
+    let direct_params: [|voc|::ValueShape; 4] = [zst_shape, one_mib, large_borrow, pair16];
+    let direct_plan: |cpe|::CallPlanSummary = |cpe|::evaluate_direct_only_call_plan(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @direct_params[..],
+        true,
+        one_mib,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(direct_plan.error == |cpe|::PLAN_OK && direct_plan.param_count == 4u64 && direct_plan.loc_count == 5u64);
+    assert_true(|cpe|::plan_uses_direct_only_inputs(direct_plan.policy, @bufs.params_out[0u64..4u64], @bufs.locs_out[0u64..5u64]));
+    // Param 0 (ZST) has no locations.
+    assert_true(bufs.params_out[0u64].locations.start == 0u64 && bufs.params_out[0u64].locations.end == 0u64);
+    // Hidden result occupies RDI; owned copy gets RSI with copy_stack_byte_offset = 0.
+    assert_true(bufs.params_out[1u64].locations.start == 0u64 && bufs.params_out[1u64].locations.end == 1u64);
+    assert_true(|voc|::loc_eq(bufs.locs_out[0u64], |voc|::loc_indirect_register(|na|::reg_x86_gpr(6u8), true, 0u32, 1048576u32, 16u16)));
+    // Borrowed parameter gets RDX with NO copy stack reservation.
+    assert_true(bufs.params_out[2u64].locations.start == 1u64 && bufs.params_out[2u64].locations.end == 2u64);
+    assert_true(|voc|::loc_eq(bufs.locs_out[1u64], |voc|::loc_indirect_register(|na|::reg_x86_gpr(2u8), false, 0u32, 1048576u32, 16u16)));
+    // 16B integer gets 2 registers (RCX, R8).
+    assert_true(bufs.params_out[3u64].locations.start == 2u64 && bufs.params_out[3u64].locations.end == 4u64);
+    // External System V plan fragments a 64B owned record into 8 stack eightbytes and does not use direct-only inputs.
+    let rec64: |voc|::ValueShape = |voc|::shape_integer(64u32, 16u16);
+    let ext_params: [|voc|::ValueShape; 2] = [zst_shape, rec64];
+    let ext_plan: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @ext_params[..],
+        false,
+        zst_shape,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(ext_plan.error == |cpe|::PLAN_OK && ext_plan.loc_count == 8u64);
+    assert_true(!|cpe|::plan_uses_direct_only_inputs(ext_plan.policy, @bufs.params_out[0u64..2u64], @bufs.locs_out[0u64..8u64]));
+    assert_true(bufs.locs_out[0u64].kind == |voc|::LOC_STACK && bufs.locs_out[0u64].byte_size == 8u32);
+
+    // 2. Private System V stack pointers precede aligned caller-owned copies.
+    let i64_shape: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
+    let rec17: |voc|::ValueShape = |voc|::shape_integer(17u32, 1u16);
+    let rec32: |voc|::ValueShape = |voc|::shape_integer(32u32, 16u16);
+    let spill_params: [|voc|::ValueShape; 8] = [
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        rec17,
+        rec32
+    ];
+    let spill_plan: |cpe|::CallPlanSummary = |cpe|::evaluate_direct_only_call_plan(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @spill_params[..],
+        false,
+        i64_shape,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(spill_plan.error == |cpe|::PLAN_OK && spill_plan.param_count == 8u64 && spill_plan.loc_count == 8u64);
+    assert_true(|voc|::loc_eq(bufs.locs_out[6u64], |voc|::loc_indirect_stack(0u32, 8u16, true, 16u32, 17u32, 1u16)));
+    assert_true(|voc|::loc_eq(bufs.locs_out[7u64], |voc|::loc_indirect_stack(8u32, 8u16, true, 48u32, 32u32, 16u16)));
+
+    // 3. Direct-only AAPCS64 call with 10 scalar i64 arguments uses X0..X7, X9, X10 (skipping X8).
+    let arm10_params: [|voc|::ValueShape; 10] = [
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape,
+        i64_shape
+    ];
+    let arm_direct: |cpe|::CallPlanSummary = |cpe|::evaluate_direct_only_call_plan(
+        |voc|::POLICY_AAPCS64,
+        @arm10_params[..],
+        true,
+        i64_shape,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(arm_direct.error == |cpe|::PLAN_OK && arm_direct.param_count == 10u64 && arm_direct.loc_count == 11u64);
+    assert_true(|voc|::reg_eq(bufs.locs_out[8u64].register, |na|::reg_aarch64_x(9u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[9u64].register, |na|::reg_aarch64_x(10u8)));
+    assert_true(|cpe|::plan_uses_extended_aarch64_inputs(arm_direct.policy, @bufs.params_out[0u64..10u64], @bufs.locs_out[0u64..11u64]));
+    assert_true(|cpe|::plan_uses_direct_only_inputs(arm_direct.policy, @bufs.params_out[0u64..10u64], @bufs.locs_out[0u64..11u64]));
+}

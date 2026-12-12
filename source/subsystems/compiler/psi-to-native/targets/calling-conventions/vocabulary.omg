@@ -656,6 +656,19 @@ public machine loc_direct_register(
     }
 }
 
+public machine loc_is_extended_aarch64_input(
+    loc: ValueLocation
+) -> bool {
+    let direct: OptMachineRegister = loc_direct_register(loc);
+    direct.some && direct.reg.wire_class == |na|::REG_CLASS_AARCH64_X && direct.reg.index >= 9u8 && direct.reg.index <= 15u8
+}
+
+public machine loc_has_indirect_copy(
+    loc: ValueLocation
+) -> bool {
+    loc.kind == LOC_INDIRECT && loc.has_copy_stack_offset
+}
+
 public machine byte_size_at_offset_zero(
     locations: @[ValueLocation]
 ) -> OptU32 {
