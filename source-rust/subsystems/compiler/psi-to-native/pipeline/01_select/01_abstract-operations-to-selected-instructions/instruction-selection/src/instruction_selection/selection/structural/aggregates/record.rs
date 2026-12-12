@@ -129,39 +129,47 @@ pub(crate) fn establish(
             builder.transport.pointers.push((result.place, pointer));
             return Ok(());
         }
-        let forwarded: Vec<_> = builder
+        if builder
             .transport
-            .fragments
-            .iter()
-            .filter(|fragment| fragment.place == arg.place)
-            .copied()
-            .collect();
-        let result_is_vector128 = source
-            .geometry()
-            .internal_owned_value_shape(result.structural_type, source.call_plan.policy, *shape)
-            .class
-            == calling_conventions::ValueClass::Vector128;
-        let forwarded_is_vector128 = forwarded
-            .iter()
-            .any(|fragment| builder.registers[fragment.register.0 as usize].class != builder.class);
-        if !forwarded.is_empty()
-            && !forwarded_is_vector128
-            && !result_is_vector128
-            && builder
-                .transport
-                .place_aliasing
-                .is_fragment_eligible(result.place)
+            .place_aliasing
+            .is_fragment_eligible(result.place)
+            && source
+                .geometry()
+                .internal_owned_value_shape(
+                    result.structural_type,
+                    source.call_plan.policy,
+                    *shape,
+                )
+                .class
+                != calling_conventions::ValueClass::Vector128
         {
-            builder.pending_provenance.operations.push(row.operation);
-            builder
-                .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
-            for mut fragment in forwarded {
-                fragment.place = result.place;
-                builder.transport.fragments.push(fragment);
+            let existing_len = builder.transport.fragments.len();
+            let mut has_any = false;
+            let mut has_non_gpr = false;
+            for fragment in &builder.transport.fragments {
+                if fragment.place == arg.place {
+                    has_any = true;
+                    if builder.registers[fragment.register.0 as usize].class != builder.class {
+                        has_non_gpr = true;
+                        break;
+                    }
+                }
             }
-            return Ok(());
+            if has_any && !has_non_gpr {
+                builder.pending_provenance.operations.push(row.operation);
+                builder
+                    .pending_provenance
+                    .work
+                    .extend(row.work.iter().cloned());
+                for fragment_index in 0..existing_len {
+                    let mut fragment = builder.transport.fragments[fragment_index];
+                    if fragment.place == arg.place {
+                        fragment.place = result.place;
+                        builder.transport.fragments.push(fragment);
+                    }
+                }
+                return Ok(());
+            }
         }
     }
     if establish_in_fragments(source, row, builder, result, initializers, &fields, *shape)? {
@@ -271,10 +279,21 @@ fn zero_uncovered_storage(
     if shape.byte_size == 0 {
         return Ok(());
     }
-    let merged = merge_covered_ranges(covered_ranges, shape.byte_size);
-    if is_fully_covered(&merged, 0, shape.byte_size) {
+    if let &[(start, end)] = covered_ranges
+        && start == 0
+        && end >= shape.byte_size
+    {
         return Ok(());
     }
+    let merged = if covered_ranges.is_empty() {
+        Vec::new()
+    } else {
+        let merged = merge_covered_ranges(covered_ranges, shape.byte_size);
+        if is_fully_covered(&merged, 0, shape.byte_size) {
+            return Ok(());
+        }
+        merged
+    };
     let max_width = super::super::zero_fill::vector_zero_max_width(builder);
     let chunks = super::zeroed::coalesce_leaf_stores_with_max(
         uncovered_zero_chunks(shape.byte_size, &merged),
@@ -335,24 +354,45 @@ pub(crate) fn structural_operand_writes_whole_shape(
     if !argument.path.is_empty() {
         return false;
     }
-    let mut ranges: Vec<(u32, u32)> = builder
-        .transport
-        .fragments
-        .iter()
-        .filter(|fragment| fragment.place == argument.place && fragment.byte_size > 0)
-        .filter_map(|fragment| {
-            fragment
-                .byte_offset
-                .checked_add(fragment.byte_size)
-                .map(|end| (fragment.byte_offset, end))
-        })
-        .collect();
-    if ranges.is_empty() {
-        return false;
+    let mut stack = [(0u32, 0u32); 8];
+    let mut stack_len = 0usize;
+    let mut spill: Vec<(u32, u32)> = Vec::new();
+    let mut previous = (0u32, 0u32);
+    let mut needs_sort = false;
+    for fragment in &builder.transport.fragments {
+        if fragment.place != argument.place || fragment.byte_size == 0 {
+            continue;
+        }
+        let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
+            continue;
+        };
+        let range = (fragment.byte_offset, end);
+        if (stack_len > 0 || !spill.is_empty()) && range < previous {
+            needs_sort = true;
+        }
+        previous = range;
+        if spill.is_empty() && stack_len < stack.len() {
+            stack[stack_len] = range;
+            stack_len += 1;
+        } else {
+            if spill.is_empty() {
+                spill.extend_from_slice(&stack[..stack_len]);
+            }
+            spill.push(range);
+        }
     }
-    ranges.sort_unstable();
+    let ranges: &mut [(u32, u32)] = if !spill.is_empty() {
+        spill.as_mut_slice()
+    } else if stack_len > 0 {
+        &mut stack[..stack_len]
+    } else {
+        return false;
+    };
+    if needs_sort {
+        ranges.sort_unstable();
+    }
     let mut cursor = 0u32;
-    for (start, end) in ranges {
+    for &(start, end) in ranges.iter() {
         if start != cursor {
             return false;
         }
@@ -395,6 +435,9 @@ fn establish_in_fragments(
         || initializers.len() != fields.len()
         || fields.is_empty()
         || source.structural.is_none()
+        || initializers
+            .iter()
+            .any(|init| matches!(init.value, terminal_psi::RecordFieldValue::Structural(_)))
     {
         return Ok(false);
     }
@@ -665,7 +708,9 @@ fn merge_covered_ranges(ranges: &[(u32, u32)], byte_size: u32) -> Vec<(u32, u32)
     if merged.len() <= 1 {
         return merged;
     }
-    merged.sort_unstable();
+    if !merged.is_sorted() {
+        merged.sort_unstable();
+    }
     let mut write = 0usize;
     for read in 1..merged.len() {
         let (start, end) = merged[read];
