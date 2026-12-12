@@ -1,0 +1,323 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
+
+// A completed fixed-width expression is indistinguishable from a literal.
+// Deferred expressions retain their source for the full constant evaluator.
+// A missing name suspends the operator and operand stacks at that token so
+// the streamed reader can supply a declaration from an earlier file batch.
+public data Evaluation {
+    values: [u64; 32];
+    operators: [u8; 32];
+    type_start: u64;
+    type_length: u64;
+    carrier: u16;
+    limit: u64;
+    exact: bool;
+    missing: u64;
+    value_count: u64;
+    operator_count: u64;
+}
+
+public machine begin(
+    src: @[u8],
+    start: u64,
+    length: u64
+) -> Evaluation {
+    let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, start, length);
+    let limit: u64 = match ty {
+        |psi|::TY_U8 -> 255,
+        |psi|::TY_U16 -> 65535,
+        |psi|::TY_U32 -> 4294967295,
+        |psi|::TY_U64 -> 18446744073709551615,
+        _ -> 0
+    };
+    Evaluation {
+        type_start: start,
+        type_length: length,
+        carrier: ty,
+        limit: limit,
+        exact: limit > 0,
+        ..
+    }
+}
+
+data ConstStackStep [copy] {
+    ok: bool;
+    vn: u64;
+    on: u64;
+}
+
+machine op_code(
+    k: u16
+) -> u8 {
+    match k {
+        |lex|::TOK_PIPE -> 2,
+        |lex|::TOK_CARET -> 3,
+        |lex|::TOK_AMP -> 4,
+        |lex|::TOK_SHL -> 5,
+        |lex|::TOK_SHR -> 6,
+        |lex|::TOK_PLUS -> 7,
+        |lex|::TOK_MINUS -> 8,
+        |lex|::TOK_STAR -> 9,
+        |lex|::TOK_SLASH -> 10,
+        _ -> 0
+    }
+}
+machine op_prec(
+    op: u8
+) -> u8 {
+    match op {
+        2 -> 1,
+        3 -> 2,
+        4 -> 3,
+        5 -> 4,
+        6 -> 4,
+        7 -> 5,
+        8 -> 5,
+        9 -> 6,
+        10 -> 6,
+        _ -> 0
+    }
+}
+machine apply_top(
+    state: @mutable Evaluation,
+    vn: u64,
+    op: u8
+) -> bool
+    requires vn >= 2, vn <= 32
+{
+    let a: u64 = state.values[vn - 2];
+    let b: u64 = state.values[vn - 1];
+    let limit: u64 = state.limit;
+    let fits: bool = match {
+        a > limit || b > limit -> false,
+        op == 5 -> b < 64 && a <= (limit >> b),
+        op == 7 -> a <= limit - b,
+        op == 8 -> a >= b,
+        op == 9 -> b == 0 || a <= limit / b,
+        _ -> true
+    };
+    state.exact = state.exact && fits;
+    transition {
+        op == 2 -> {
+            state.values[vn - 2] = a | b;
+            true
+        },
+        op == 3 -> {
+            state.values[vn - 2] = a ^ b;
+            true
+        },
+        op == 4 -> {
+            state.values[vn - 2] = a & b;
+            true
+        },
+        op == 5 && b < 64 -> {
+            state.values[vn - 2] = a <<% b;
+            true
+        },
+        op == 6 && b < 64 -> {
+            state.values[vn - 2] = a >> b;
+            true
+        },
+        op == 7 -> {
+            state.values[vn - 2] = a +% b;
+            true
+        },
+        op == 8 -> {
+            state.values[vn - 2] = a -% b;
+            true
+        },
+        op == 9 -> {
+            state.values[vn - 2] = a *% b;
+            true
+        },
+        op == 10 && b > 0 -> {
+            state.values[vn - 2] = a / b;
+            true
+        },
+        _ -> false
+    }
+}
+machine find_prior_const(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ns: u64,
+    nl: u64,
+    k: u64
+) -> u64
+    terminates by k
+{
+    transition k > 0 && k < |arena|::MAX_DECLS {
+        true -> {
+            let d: |ptab|::Decl = prog.decls[k];
+            transition d.kind == |arena|::DECL_CONST && |icor|::spans_eq(src, d.name_start, d.name_len, ns, nl) {
+                true -> k,
+                _ -> find_prior_const(src, prog, ns, nl, k - 1)
+            }
+        },
+        _ -> 0
+    }
+}
+machine pop_rparen_loop(
+    state: @mutable Evaluation,
+    vn: u64,
+    on: u64
+) -> ConstStackStep
+    requires vn <= 32, on <= 32
+    terminates by on
+{
+    transition on > 0 {
+        true -> {
+            let top: u8 = state.operators[on - 1];
+            transition {
+                top == 1 -> ConstStackStep { ok: true, vn: vn, on: on - 1 },
+                vn >= 2 && apply_top(state, vn, top) -> pop_rparen_loop(state, vn - 1, on - 1),
+                _ -> ConstStackStep { ok: false, vn: vn, on: on }
+            }
+        },
+        _ -> ConstStackStep { ok: false, vn: vn, on: on }
+    }
+}
+machine push_op_loop(
+    oc: u8,
+    state: @mutable Evaluation,
+    vn: u64,
+    on: u64
+) -> ConstStackStep
+    requires vn <= 32, on <= 32
+    terminates by on
+{
+    let top: u8 = match on > 0 {
+        true -> state.operators[on - 1],
+        _ -> 0
+    };
+    let can_pop: bool = on > 0 && top != 1 && op_prec(top) >= op_prec(oc);
+    transition {
+        can_pop && vn >= 2 && on > 0 && apply_top(state, vn, top) -> push_op_loop(oc, state, vn - 1, on - 1),
+        !can_pop && on < 32 -> {
+            state.operators[on] = oc;
+            ConstStackStep { ok: true, vn: vn, on: on + 1 }
+        },
+        _ -> ConstStackStep { ok: false, vn: vn, on: on }
+    }
+}
+public machine evaluate(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    prog: @|pops|::ProgramArena,
+    prior: u64,
+    i: u64,
+    end_i: u64,
+    want_val: bool,
+    state: @mutable Evaluation,
+    vn: u64,
+    on: u64
+) -> |icor|::ConstTokRes
+    requires i <= end_i, end_i <= |lex|::TOK_LAST, vn <= 32, on <= 32
+    terminates by end_i - i
+{
+    transition i < end_i && i < |lex|::TOK_LAST {
+        true -> {
+            let k: u16 = |icor|::tok_kind(ts, i);
+            let oc: u8 = op_code(k);
+            transition {
+                want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
+                    state.operators[on] = 1;
+                    evaluate(src, ts, prog, prior, i + 1, end_i, true, state, vn, on + 1)
+                },
+                want_val && k == |lex|::TOK_MINUS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_INT && vn < 32 -> {
+                    let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len);
+                    transition pi.ok {
+                        true -> {
+                            state.exact = false;
+                            state.values[vn] = 0u64 -% pi.val;
+                            evaluate(src, ts, prog, prior, i + 2, end_i, false, state, vn + 1, on)
+                        },
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i + 1 }
+                    }
+                },
+                want_val && k == |lex|::TOK_INT && vn < 32 -> {
+                    let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len);
+                    transition pi.ok {
+                        true -> {
+                            state.exact = state.exact && pi.val <= state.limit && |icor|::const_suffix_ok(src, state.type_start, state.type_length, pi.suf_kind);
+                            state.values[vn] = pi.val;
+                            evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
+                        },
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                    }
+                },
+                want_val && k == |lex|::TOK_IDENT && vn < 32 -> {
+                    let ns: u64 = |icor|::tok_start(ts, i);
+                    let nl: u64 = ts.tokens[i].len;
+                    let cid: u64 = find_prior_const(src, prog, ns, nl, prior);
+                    transition cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) {
+                        true -> {
+                            let d: |ptab|::Decl = prog.decls[cid];
+                            state.exact = state.exact && d.alias_type_len == 0 && d.const_val <= state.limit && |ptab|::resolve_stream_scalar_ty(
+                                src,
+                                d.ret_type_start,
+                                d.ret_type_len
+                            ) == state.carrier;
+                            state.values[vn] = d.const_val;
+                            evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
+                        },
+                        _ -> {
+                            state.missing = match cid == 0 {
+                                true -> i,
+                                _ -> 0
+                            };
+                            state.value_count = vn;
+                            state.operator_count = on;
+                            |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                        }
+                    }
+                },
+                !want_val && k == |lex|::TOK_AS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT -> {
+                    state.exact = false;
+                    evaluate(src, ts, prog, prior, i + 2, end_i, false, state, vn, on)
+                },
+                !want_val && k == |lex|::TOK_RPAREN -> {
+                    let r: ConstStackStep = pop_rparen_loop(state, vn, on);
+                    transition r.ok && r.vn <= 32 && r.on <= 32 {
+                        true -> evaluate(src, ts, prog, prior, i + 1, end_i, false, state, r.vn, r.on),
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                    }
+                },
+                !want_val && oc > 0 -> {
+                    let r: ConstStackStep = push_op_loop(oc, state, vn, on);
+                    transition r.ok && r.vn <= 32 && r.on <= 32 {
+                        true -> evaluate(src, ts, prog, prior, i + 1, end_i, true, state, r.vn, r.on),
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                    }
+                },
+                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        },
+        _ -> drain(want_val, state, vn, on)
+    }
+}
+machine drain(
+    want_val: bool,
+    state: @mutable Evaluation,
+    vn: u64,
+    on: u64
+) -> |icor|::ConstTokRes
+    requires vn <= 32, on <= 32
+    terminates by on
+{
+    let top: u8 = match on > 0 {
+        true -> state.operators[on - 1],
+        _ -> 0
+    };
+    transition {
+        want_val -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 },
+        on == 0 && vn == 1 -> |icor|::ConstTokRes { ok: true, val: state.values[0], next_i: 0 },
+        on > 0 && top != 1 && vn >= 2 && apply_top(state, vn, top) -> drain(false, state, vn - 1, on - 1),
+        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 }
+    }
+}
