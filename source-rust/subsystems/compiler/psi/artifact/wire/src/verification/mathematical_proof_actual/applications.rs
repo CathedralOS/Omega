@@ -25,6 +25,8 @@ pub(crate) fn prepare(
         return Err(Error::OpenContext);
     }
     let signature = Signature::from_declarations(decoded.proof_evidence.signature.clone());
+    let context = Context::empty().with_signature(signature.clone());
+    let mut probe = decoded.proof_evidence.clone();
     let mut result = decoded.proof_evidence.expected;
     for argument in arguments {
         let carrier = match argument {
@@ -108,43 +110,19 @@ pub(crate) fn prepare(
         let Term::Pi { domain, codomain } = decoded.arena.get(function) else {
             return Err(Error::KernelCarrierMismatch);
         };
-        infer_sort(
-            &mut decoded.arena,
-            &Context::empty().with_signature(signature.clone()),
-            domain,
-            budget,
-        )
-        .map_err(Error::Kernel)?;
-        let key = mathematical_carrier_key(
-            &decoded.arena,
-            &mathematical_kernel::MathematicalProofEvidence {
-                term: domain,
-                expected: domain,
-                ..decoded.proof_evidence.clone()
-            },
-        )
-        .map_err(Error::Wire)?;
+        infer_sort(&mut decoded.arena, &context, domain, budget).map_err(Error::Kernel)?;
+        probe.term = domain;
+        probe.expected = domain;
+        let key = mathematical_carrier_key(&decoded.arena, &probe).map_err(Error::Wire)?;
         if key != carrier.carrier_key {
             return Err(Error::KernelCarrierMismatch);
         }
         result = codomain;
     }
-    infer_sort(
-        &mut decoded.arena,
-        &Context::empty().with_signature(signature.clone()),
-        result,
-        budget,
-    )
-    .map_err(Error::Kernel)?;
-    let key = mathematical_carrier_key(
-        &decoded.arena,
-        &mathematical_kernel::MathematicalProofEvidence {
-            term: result,
-            expected: result,
-            ..decoded.proof_evidence.clone()
-        },
-    )
-    .map_err(Error::Wire)?;
+    infer_sort(&mut decoded.arena, &context, result, budget).map_err(Error::Kernel)?;
+    probe.term = result;
+    probe.expected = result;
+    let key = mathematical_carrier_key(&decoded.arena, &probe).map_err(Error::Wire)?;
     if key != expected_result_key {
         return Err(Error::KernelCarrierMismatch);
     }

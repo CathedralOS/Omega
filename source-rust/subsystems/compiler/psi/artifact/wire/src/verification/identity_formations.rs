@@ -165,6 +165,13 @@ pub fn verify_identity_formations(
             "Id formation signature differs from the receiver's checked source",
         ));
     }
+    let mut row_evidence = mathematical_kernel::MathematicalProofEvidence {
+        signature: Vec::new(),
+        level_arity: 0,
+        context: Vec::new(),
+        term: decoded.proof_evidence.term,
+        expected: decoded.proof_evidence.expected,
+    };
     for (position, (row, trusted)) in rows.iter().zip(&expected.rows).enumerate() {
         if row.declaration as usize != prefix + position
             || module.identities.text(row.source_owner) != Some(trusted.source_owner.as_str())
@@ -188,7 +195,7 @@ pub fn verify_identity_formations(
             .body
             .ok_or_else(|| fail("Id formation has no checked body"))?;
         let mut ty = declaration.ty;
-        let mut context = Vec::with_capacity(row.subject_carriers.len());
+        row_evidence.context.clear();
         for _ in &row.subject_carriers {
             let (
                 Term::Lambda { domain, body },
@@ -203,20 +210,14 @@ pub fn verify_identity_formations(
             if !decoded.arena.structurally_equal(domain, expected) {
                 return Err(fail("Id formation changed an exact source subject domain"));
             }
-            context.push(domain);
+            row_evidence.context.push(domain);
             term = body;
             ty = codomain;
         }
-        let actual = crate::encode_mathematical_proof_evidence(
-            &decoded.arena,
-            &mathematical_kernel::MathematicalProofEvidence {
-                signature: Vec::new(),
-                level_arity: declaration.level_arity,
-                context,
-                term,
-                expected: ty,
-            },
-        )?;
+        row_evidence.level_arity = declaration.level_arity;
+        row_evidence.term = term;
+        row_evidence.expected = ty;
+        let actual = crate::encode_mathematical_proof_evidence(&decoded.arena, &row_evidence)?;
         if actual != trusted.judgment {
             return Err(fail(
                 "Id value differs from the receiver's checked source formation",
