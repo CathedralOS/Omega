@@ -1,0 +1,85 @@
+use lower_ops.omg as ops_mod;
+
+public trait BackendWasmLowerOpsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_opcodes_support_matrix_and_compact_bswap()
+    satisfies BackendWasmLowerOpsTests::run
+    crashes? Trap
+{
+    require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::ARITH_OP_DIVIDE, true) == |ops_mod|::OPCODE_I32_DIV_S);
+    require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::ARITH_OP_REMAINDER, false) == |ops_mod|::OPCODE_I64_REM_U);
+    require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::SHIFT_DIR_RIGHT, true) == |ops_mod|::OPCODE_I32_SHR_S);
+    require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::SHIFT_DIR_LEFT, false) == |ops_mod|::OPCODE_I64_SHL);
+    require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::CMP_OP_LESS_THAN, false) == |ops_mod|::OPCODE_I32_LT_U);
+    require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::CMP_OP_LESS_OR_EQUAL, true) == |ops_mod|::OPCODE_I64_LE_S);
+    require_true(|ops_mod|::select_float_comparison_opcode(|ops_mod|::WASM_VALUE_F32, |ops_mod|::FLOAT_CMP_GREATER_OR_EQUAL) == |ops_mod|::OPCODE_F32_GE);
+    require_true(|ops_mod|::select_float_comparison_opcode(|ops_mod|::WASM_VALUE_F64, |ops_mod|::FLOAT_CMP_NOT_EQUAL) == |ops_mod|::OPCODE_F64_NE);
+    require_true(|ops_mod|::select_scalar_reinterpret_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::WASM_VALUE_F32) == |ops_mod|::OPCODE_F32_REINTERPRET_I32);
+    require_true(|ops_mod|::select_scalar_reinterpret_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::WASM_VALUE_I32) == |ops_mod|::OPCODE_I32_WRAP_I64);
+    require_true(|ops_mod|::select_scalar_reinterpret_opcode(|ops_mod|::WASM_VALUE_F32, |ops_mod|::WASM_VALUE_F32) == |ops_mod|::OPCODE_NONE);
+
+    require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_AFFINE_NOOP) == |ops_mod|::OP_SUPPORT_NOOP);
+    require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_HARDWARE_PRIVILEGE) == |ops_mod|::OP_SUPPORT_REJECT_HARDWARE_PRIVILEGE);
+    require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_CFG_TERMINATOR) == |ops_mod|::OP_SUPPORT_REJECT_UNEXPECTED_TERMINATOR);
+    require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_PACKED_BINARY16_CONVERT) == |ops_mod|::OP_SUPPORT_REJECT_BINARY16_SIMD);
+
+    require_true(|ops_mod|::eval_compact_bswap32(0x12345678u32) == 0x78563412u32);
+    require_true(|ops_mod|::eval_compact_bswap32(0xDEADBEEFu32) == 0xEFBEADDEu32);
+    require_true(|ops_mod|::eval_compact_bswap64(0x0123456789ABCDEFu64) == 0xEFCDAB8967452301u64);
+    require_true(|ops_mod|::eval_compact_bswap64(0xFF00000000000000u64) == 0x00000000000000FFu64);
+}
+
+public machine test_atomics_float_classify_and_element_view_range()
+    satisfies BackendWasmLowerOpsTests::run
+    crashes? Trap
+{
+    require_true(|ops_mod|::select_atomic_load_subopcode(2u64) == |ops_mod|::ATOMIC_SUBOP_I32_LOAD16_U);
+    require_true(|ops_mod|::select_atomic_store_subopcode(1u64) == |ops_mod|::ATOMIC_SUBOP_I32_STORE8);
+    require_true(|ops_mod|::select_atomic_rmw_subopcode(|ops_mod|::ATOMIC_RMW_ADD, 1u64) == |ops_mod|::ATOMIC_SUBOP_I32_RMW8_ADD_U);
+    require_true(|ops_mod|::select_atomic_rmw_subopcode(|ops_mod|::ATOMIC_RMW_XOR, 8u64) == |ops_mod|::ATOMIC_SUBOP_I64_RMW_XOR);
+    require_true(|ops_mod|::select_atomic_xchg_subopcode(8u64) == |ops_mod|::ATOMIC_SUBOP_I64_RMW_XCHG);
+    require_true(|ops_mod|::select_atomic_cmpxchg_subopcode(8u64) == |ops_mod|::ATOMIC_SUBOP_I64_RMW_CMPXCHG);
+
+    let nan32: |ops_mod|::FloatClassificationResult = |ops_mod|::classify_ieee_binary32_bits(0xFFC00001u32);
+    require_true(nan32.class_tag == |ops_mod|::FLOAT_CLASS_NAN && !nan32.is_negative);
+
+    let neg_inf32: |ops_mod|::FloatClassificationResult = |ops_mod|::classify_ieee_binary32_bits(0xFF800000u32);
+    require_true(neg_inf32.class_tag == |ops_mod|::FLOAT_CLASS_INFINITY && neg_inf32.is_negative);
+
+    let neg_zero64: |ops_mod|::FloatClassificationResult = |ops_mod|::classify_ieee_binary64_bits(0x8000000000000000u64);
+    require_true(neg_zero64.class_tag == |ops_mod|::FLOAT_CLASS_ZERO && neg_zero64.is_negative);
+
+    let subnormal64: |ops_mod|::FloatClassificationResult = |ops_mod|::classify_ieee_binary64_bits(0x0000000000000001u64);
+    require_true(subnormal64.class_tag == |ops_mod|::FLOAT_CLASS_SUBNORMAL && !subnormal64.is_negative);
+
+    let normal64: |ops_mod|::FloatClassificationResult = |ops_mod|::classify_ieee_binary64_bits(0x3FF0000000000000u64);
+    require_true(normal64.class_tag == |ops_mod|::FLOAT_CLASS_NORMAL && !normal64.is_negative);
+
+    let reversed_range: |ops_mod|::ElementViewFixedRangePlan = |ops_mod|::plan_element_view_fixed_range(5u64, 2u64, true, 10u64, false, 8u64);
+    require_true(reversed_range.emits_unconditional_trap && !reversed_range.needs_runtime_end_check && reversed_range.result_length == 0u64);
+
+    let static_oob: |ops_mod|::ElementViewFixedRangePlan = |ops_mod|::plan_element_view_fixed_range(2u64, 12u64, true, 10u64, false, 8u64);
+    require_true(static_oob.emits_unconditional_trap && !static_oob.needs_runtime_end_check);
+
+    let dynamic_view: |ops_mod|::ElementViewFixedRangePlan = |ops_mod|::plan_element_view_fixed_range(3u64, 7u64, false, 0u64, true, 16u64);
+    require_true(!dynamic_view.emits_unconditional_trap && dynamic_view.needs_runtime_end_check && dynamic_view.element_offset_bytes == 48u64
+        && dynamic_view.result_length == 4u64);
+}

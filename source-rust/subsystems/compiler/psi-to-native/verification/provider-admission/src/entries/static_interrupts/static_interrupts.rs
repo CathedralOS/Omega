@@ -84,12 +84,32 @@ fn require_helper_associations(
             },
         )?
     };
+    let has_helper_boundary = !reached.is_empty()
+        && input
+            .module()
+            .interfaces
+            .boundary_machines
+            .iter()
+            .any(|boundary| {
+                boundary
+                    .declaration
+                    .as_ref()
+                    .and_then(|declaration| declaration.execution.static_interrupt_operation())
+                    .is_some_and(|kind| kind != StaticInterruptOperation::Install)
+            });
+    if !has_helper_boundary {
+        return Ok(uses);
+    }
     let mut covered: Vec<_> = uses
         .iter()
         .map(|row| (row.machine(), row.operation()))
         .collect();
-    covered.sort_unstable();
-    covered.dedup();
+    if covered.len() > 1 {
+        if !covered.is_sorted() {
+            covered.sort_unstable();
+        }
+        covered.dedup();
+    }
     for (machine, operation) in input
         .module()
         .machines
@@ -176,13 +196,23 @@ pub(crate) fn admit(
                 .map(move |operation| ((machine.id, operation.id), operation))
         })
         .collect::<Vec<_>>();
-    operations.sort_unstable_by_key(|(id, _)| *id);
-    if operations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(fail("Terminal operation identity is duplicated".into()));
+    if operations.len() > 1 {
+        if !operations.is_sorted_by_key(|(id, _)| *id) {
+            operations.sort_unstable_by_key(|(id, _)| *id);
+        }
+        if operations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fail("Terminal operation identity is duplicated".into()));
+        }
     }
     let mut registrations =
         Vec::with_capacity(module.interfaces.installed_interrupt_registrations.len());
-    let mut callbacks = Vec::new();
+    let callback_count: usize = module
+        .interfaces
+        .installed_interrupt_registrations
+        .iter()
+        .map(|registration| registration.callbacks.len())
+        .sum();
+    let mut callbacks = Vec::with_capacity(callback_count);
     for registration in &module.interfaces.installed_interrupt_registrations {
         registrations.push(((registration.machine, registration.operation), registration));
         for callback in &registration.callbacks {
@@ -195,13 +225,21 @@ pub(crate) fn admit(
             ));
         }
     }
-    registrations.sort_unstable_by_key(|(key, _)| *key);
-    if registrations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(fail("checked installation occurrence is duplicated".into()));
+    if registrations.len() > 1 {
+        if !registrations.is_sorted_by_key(|(key, _)| *key) {
+            registrations.sort_unstable_by_key(|(key, _)| *key);
+        }
+        if registrations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fail("checked installation occurrence is duplicated".into()));
+        }
     }
-    callbacks.sort_unstable_by_key(|(key, _)| *key);
-    if callbacks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(fail("checked installation callback is duplicated".into()));
+    if callbacks.len() > 1 {
+        if !callbacks.is_sorted_by_key(|(key, _)| *key) {
+            callbacks.sort_unstable_by_key(|(key, _)| *key);
+        }
+        if callbacks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fail("checked installation callback is duplicated".into()));
+        }
     }
     let mut admitted = Vec::with_capacity(request.installed_interrupts.len());
     let mut applications = Vec::with_capacity(request.installed_interrupts.len());
@@ -397,32 +435,58 @@ pub(crate) fn settle<'execution>(
         .iter()
         .map(|scope| ((scope.machine(), scope.operation()), scope))
         .collect::<Vec<_>>();
-    scopes.sort_unstable_by_key(|(operation, _)| *operation);
-    if scopes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(fail("installation operation has duplicate scopes"));
+    if scopes.len() > 1 {
+        if !scopes.is_sorted_by_key(|(operation, _)| *operation) {
+            scopes.sort_unstable_by_key(|(operation, _)| *operation);
+        }
+        if scopes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fail("installation operation has duplicate scopes"));
+        }
     }
     let mut helpers = cohort
         .helpers()
         .iter()
         .map(|helper| ((helper.machine(), helper.operation()), helper.kind()))
         .collect::<Vec<_>>();
-    helpers.sort_unstable();
-    if helpers
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
-    {
-        return Err(fail("arrival helper has conflicting operation kinds"));
+    if helpers.len() > 1 {
+        if !helpers.is_sorted() {
+            helpers.sort_unstable();
+        }
+        if helpers
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
+        {
+            return Err(fail("arrival helper has conflicting operation kinds"));
+        }
+        helpers.dedup();
     }
-    helpers.dedup();
+    let mut has_static_interrupt_boundary = false;
     let mut boundaries = input
         .plan()
         .boundary_machines
         .iter()
-        .map(|boundary| (boundary.id, boundary))
+        .map(|boundary| {
+            if boundary
+                .declaration
+                .as_ref()
+                .and_then(|declaration| declaration.execution.static_interrupt_operation())
+                .is_some()
+            {
+                has_static_interrupt_boundary = true;
+            }
+            (boundary.id, boundary)
+        })
         .collect::<Vec<_>>();
-    boundaries.sort_unstable_by_key(|(boundary, _)| *boundary);
-    if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(fail("boundary declaration is duplicated"));
+    if boundaries.len() > 1 {
+        if !boundaries.is_sorted_by_key(|(boundary, _)| *boundary) {
+            boundaries.sort_unstable_by_key(|(boundary, _)| *boundary);
+        }
+        if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fail("boundary declaration is duplicated"));
+        }
+    }
+    if !has_static_interrupt_boundary {
+        return Ok((Vec::new(), Vec::new()));
     }
     let mut executions: Vec<(BoundaryMachineId, StaticInterruptOperation)> = Vec::new();
     for (machine, row) in input.plan().functions.iter().flat_map(|function| {
@@ -469,14 +533,21 @@ pub(crate) fn settle<'execution>(
         }
         executions.push((*boundary, kind));
     }
-    executions.sort_unstable();
-    if executions
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
-    {
-        return Err(fail("boundary has conflicting installed operation kinds"));
+    if executions.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
     }
-    executions.dedup();
+    if executions.len() > 1 {
+        if !executions.is_sorted() {
+            executions.sort_unstable();
+        }
+        if executions
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
+        {
+            return Err(fail("boundary has conflicting installed operation kinds"));
+        }
+        executions.dedup();
+    }
     let mut settlements = Vec::with_capacity(executions.len());
     let mut mechanisms = Vec::with_capacity(executions.len());
     for (boundary, operation) in executions {

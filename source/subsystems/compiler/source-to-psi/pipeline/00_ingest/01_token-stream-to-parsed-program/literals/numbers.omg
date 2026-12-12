@@ -1,0 +1,485 @@
+/*
+Stage 00_ingest/01_token-stream-to-parsed-program:
+Integer and float literal prefix/suffix decoding, carrier landing resolution,
+and float suffix validation.
+
+1:1 Omega port of
+`source-rust/.../01_tokens-to-syntax-trees/src/literals/numbers.rs`.
+*/
+
+public const BASE_BINARY: u8 = 2u8;
+public const BASE_OCTAL: u8 = 8u8;
+public const BASE_DECIMAL: u8 = 10u8;
+public const BASE_HEXADECIMAL: u8 = 16u8;
+
+public const LANDING_NONE: u8 = 0u8;
+public const LANDING_FIXED_UNSIGNED: u8 = 1u8;
+public const LANDING_FIXED_SIGNED: u8 = 2u8;
+public const LANDING_UNBOUNDED_UNSIGNED: u8 = 3u8;
+public const LANDING_UNBOUNDED_SIGNED: u8 = 4u8;
+
+public const INT_STATUS_OK: u8 = 0u8;
+public const INT_STATUS_INVALID_LITERAL: u8 = 1u8;
+public const INT_STATUS_UNKNOWN_SUFFIX: u8 = 2u8;
+
+public const FLOAT_STATUS_OK: u8 = 0u8;
+public const FLOAT_STATUS_INVALID_LITERAL: u8 = 1u8;
+public const FLOAT_STATUS_RETIRED_REAL_SUFFIX: u8 = 2u8;
+public const FLOAT_STATUS_UNKNOWN_SUFFIX: u8 = 3u8;
+
+const BYTE_ZERO: u8 = 48u8;
+const BYTE_ONE: u8 = 49u8;
+const BYTE_TWO: u8 = 50u8;
+const BYTE_THREE: u8 = 51u8;
+const BYTE_FOUR: u8 = 52u8;
+const BYTE_SIX: u8 = 54u8;
+const BYTE_SEVEN: u8 = 55u8;
+const BYTE_NINE: u8 = 57u8;
+const BYTE_UPPER_A: u8 = 65u8;
+const BYTE_UPPER_B: u8 = 66u8;
+const BYTE_UPPER_F: u8 = 70u8;
+const BYTE_UPPER_O: u8 = 79u8;
+const BYTE_UPPER_R: u8 = 82u8;
+const BYTE_UPPER_X: u8 = 88u8;
+const BYTE_UNDERSCORE: u8 = 95u8;
+const BYTE_LOWER_A: u8 = 97u8;
+const BYTE_LOWER_B: u8 = 98u8;
+const BYTE_LOWER_E: u8 = 101u8;
+const BYTE_LOWER_F: u8 = 102u8;
+const BYTE_LOWER_I: u8 = 105u8;
+const BYTE_LOWER_L: u8 = 108u8;
+const BYTE_LOWER_O: u8 = 111u8;
+const BYTE_LOWER_R: u8 = 114u8;
+const BYTE_LOWER_U: u8 = 117u8;
+const BYTE_LOWER_X: u8 = 120u8;
+
+public data IntegerLiteralKindSpec [copy] {
+    base: u8;
+    empty_digits: bool;
+    has_suffix: bool;
+}
+
+public data FloatLiteralKindSpec [copy] {
+    has_exponent: bool;
+    empty_exponent: bool;
+    has_suffix: bool;
+}
+
+public data ParsedIntegerLiteral [copy] {
+    status: u8;
+    radix: u8;
+    digit_start: u64;
+    digit_end: u64;
+    landing_kind: u8;
+    bit_width: u64;
+    fits_u64: bool;
+    value_u64: u64;
+}
+
+data PrefixStripResult [copy] {
+    valid: bool;
+    start_offset: u64;
+}
+
+data SuffixCarrierResult [copy] {
+    valid: bool;
+    digit_end: u64;
+    landing_kind: u8;
+    bit_width: u64;
+}
+
+data DigitAccumulation [copy] {
+    valid: bool;
+    has_any_digit: bool;
+    fits_u64: bool;
+    value_u64: u64;
+}
+
+machine strip_radix_prefix(
+    text: @[u8],
+    base: u8
+) -> PrefixStripResult {
+    match {
+        base == BASE_DECIMAL -> PrefixStripResult { valid: true, start_offset: 0u64 },
+        text.length < 2u64 -> PrefixStripResult { valid: false, start_offset: 0u64 },
+        text[0u64] != BYTE_ZERO -> PrefixStripResult { valid: false, start_offset: 0u64 },
+        base == BASE_BINARY && (text[1u64] == BYTE_LOWER_B || text[1u64] == BYTE_UPPER_B) -> PrefixStripResult { valid: true, start_offset: 2u64 },
+        base == BASE_OCTAL && (text[1u64] == BYTE_LOWER_O || text[1u64] == BYTE_UPPER_O) -> PrefixStripResult { valid: true, start_offset: 2u64 },
+        base == BASE_HEXADECIMAL && (text[1u64] == BYTE_LOWER_X || text[1u64] == BYTE_UPPER_X) -> PrefixStripResult { valid: true, start_offset: 2u64 },
+        _ -> PrefixStripResult { valid: false, start_offset: 0u64 }
+    }
+}
+
+machine find_last_sign_letter_loop(
+    text: @[u8],
+    start_offset: u64,
+    cursor_end: u64
+) -> u64
+    requires start_offset <= cursor_end, cursor_end <= text.length
+    ensures result <= text.length
+    terminates by cursor_end - start_offset
+{
+    transition cursor_end > start_offset {
+        false -> text.length,
+        true -> {
+            let check_index: u64 = cursor_end - 1u64;
+            let current_byte: u8 = text[check_index];
+            match current_byte == BYTE_LOWER_I || current_byte == BYTE_LOWER_U {
+                true -> check_index,
+                false -> find_last_sign_letter_loop(text, start_offset, check_index)
+            }
+        }
+    }
+}
+
+machine parse_positive_width_loop(
+    text: @[u8],
+    digit_index: u64,
+    end_offset: u64,
+    accumulated: u64
+) -> SuffixCarrierResult
+    requires digit_index <= end_offset, end_offset <= text.length
+    terminates by end_offset - digit_index
+{
+    transition digit_index < end_offset {
+        false -> SuffixCarrierResult {
+                valid: true,
+                digit_end: 0u64,
+                landing_kind: LANDING_NONE,
+                bit_width: accumulated
+            },
+        true -> {
+            let current_byte: u8 = text[digit_index];
+            match current_byte >= BYTE_ZERO && current_byte <= BYTE_NINE {
+                false -> SuffixCarrierResult {
+                        valid: false,
+                        digit_end: 0u64,
+                        landing_kind: LANDING_NONE,
+                        bit_width: 0u64
+                    },
+                true -> {
+                    let digit: u64 = (current_byte - BYTE_ZERO) as u64;
+                    match accumulated < 1844674407370955161u64 || (accumulated == 1844674407370955161u64 && digit <= 5u64) {
+                        false -> SuffixCarrierResult {
+                                valid: false,
+                                digit_end: 0u64,
+                                landing_kind: LANDING_NONE,
+                                bit_width: 0u64
+                            },
+                        true -> parse_positive_width_loop(text, digit_index + 1u64, end_offset, accumulated * 10u64 + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parse a carrier suffix (`u`, `i`, `u<positive>`, `i<positive>` without leading zero)
+// mirroring `strip_integer_suffix` + `LandedIntegerType::from_name`.
+machine strip_integer_suffix(
+    text: @[u8],
+    start_offset: u64
+) -> SuffixCarrierResult
+    requires start_offset <= text.length
+{
+    let suffix_offset: u64 = find_last_sign_letter_loop(text, start_offset, text.length);
+    match suffix_offset < text.length {
+        false -> SuffixCarrierResult {
+                valid: false,
+                digit_end: start_offset,
+                landing_kind: LANDING_NONE,
+                bit_width: 0u64
+            },
+        true -> {
+            let sign_byte: u8 = text[suffix_offset];
+            let is_unsigned: bool = sign_byte == BYTE_LOWER_U;
+            let width_start: u64 = suffix_offset + 1u64;
+            match width_start == text.length {
+                true ->
+                    SuffixCarrierResult {
+                        valid: true,
+                        digit_end: suffix_offset,
+                        landing_kind: match is_unsigned {
+                            true -> LANDING_UNBOUNDED_UNSIGNED,
+                            false -> LANDING_UNBOUNDED_SIGNED
+                        },
+                        bit_width: 0u64
+                    },
+                false ->
+                    // Reject leading zeros (`u0`, `i0`, `u08`) and non-decimal tails (`usize`, `isize`).
+                    match text[width_start] >= BYTE_ONE && text[width_start] <= BYTE_NINE {
+                        false -> SuffixCarrierResult {
+                                valid: false,
+                                digit_end: start_offset,
+                                landing_kind: LANDING_NONE,
+                                bit_width: 0u64
+                            },
+                        true -> {
+                            let width_res: SuffixCarrierResult = parse_positive_width_loop(text, width_start, text.length, 0u64);
+                            match width_res.valid {
+                                false -> SuffixCarrierResult {
+                                        valid: false,
+                                        digit_end: start_offset,
+                                        landing_kind: LANDING_NONE,
+                                        bit_width: 0u64
+                                    },
+                                true ->
+                                    SuffixCarrierResult {
+                                        valid: true,
+                                        digit_end: suffix_offset,
+                                        landing_kind: match is_unsigned {
+                                            true -> LANDING_FIXED_UNSIGNED,
+                                            false -> LANDING_FIXED_SIGNED
+                                        },
+                                        bit_width: width_res.bit_width
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine decode_radix_digit(
+    current_byte: u8,
+    radix: u8
+) -> u64 {
+    match {
+        radix == BASE_BINARY ->
+            match current_byte == BYTE_ZERO || current_byte == BYTE_ONE {
+                true -> (current_byte - BYTE_ZERO) as u64,
+                false -> 255u64
+            },
+        radix == BASE_OCTAL ->
+            match current_byte >= BYTE_ZERO && current_byte <= BYTE_SEVEN {
+                true -> (current_byte - BYTE_ZERO) as u64,
+                false -> 255u64
+            },
+        radix == BASE_DECIMAL ->
+            match current_byte >= BYTE_ZERO && current_byte <= BYTE_NINE {
+                true -> (current_byte - BYTE_ZERO) as u64,
+                false -> 255u64
+            },
+        radix == BASE_HEXADECIMAL ->
+            match {
+                current_byte >= BYTE_ZERO && current_byte <= BYTE_NINE -> (current_byte - BYTE_ZERO) as u64,
+                current_byte >= BYTE_LOWER_A && current_byte <= BYTE_LOWER_F -> ((current_byte - BYTE_LOWER_A) as u64) + 10u64,
+                current_byte >= BYTE_UPPER_A && current_byte <= BYTE_UPPER_F -> ((current_byte - BYTE_UPPER_A) as u64) + 10u64,
+                _ -> 255u64
+            },
+        _ -> 255u64
+    }
+}
+
+machine validate_and_accumulate_digits_loop(
+    text: @[u8],
+    digit_index: u64,
+    digit_end: u64,
+    radix: u8,
+    has_any_digit: bool,
+    fits_u64: bool,
+    value_u64: u64
+) -> DigitAccumulation
+    requires digit_index <= digit_end, digit_end <= text.length
+    terminates by digit_end - digit_index
+{
+    transition digit_index < digit_end {
+        false -> DigitAccumulation {
+                valid: has_any_digit,
+                has_any_digit: has_any_digit,
+                fits_u64: fits_u64,
+                value_u64: value_u64
+            },
+        true -> {
+            let current_byte: u8 = text[digit_index];
+            match current_byte == BYTE_UNDERSCORE {
+                true -> validate_and_accumulate_digits_loop(text, digit_index + 1u64, digit_end, radix, has_any_digit, fits_u64, value_u64),
+                false -> {
+                    let digit: u64 = decode_radix_digit(current_byte, radix);
+                    match digit < (radix as u64) {
+                        false -> DigitAccumulation {
+                                valid: false,
+                                has_any_digit: has_any_digit,
+                                fits_u64: false,
+                                value_u64: 0u64
+                            },
+                        true -> {
+                            let radix_u64: u64 = radix as u64;
+                            let next_fits: bool = fits_u64 && radix_u64 > 0u64 && value_u64 <= (18446744073709551615u64 - digit) / radix_u64;
+                            let next_value: u64 = match next_fits {
+                                true -> value_u64 *% radix_u64 +% digit,
+                                false -> 0u64
+                            };
+                            validate_and_accumulate_digits_loop(text, digit_index + 1u64, digit_end, radix, true, next_fits, next_value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parse an integer literal token into its radix, digit span, exact carrier landing,
+// and u64 value (when representable). Mirrors `numbers::parse_integer_literal`.
+public machine parse_integer_literal(
+    text: @[u8],
+    kind: IntegerLiteralKindSpec
+) -> ParsedIntegerLiteral {
+    match kind.empty_digits {
+        true ->
+            ParsedIntegerLiteral {
+                status: INT_STATUS_INVALID_LITERAL,
+                radix: kind.base,
+                digit_start: 0u64,
+                digit_end: 0u64,
+                landing_kind: LANDING_NONE,
+                bit_width: 0u64,
+                fits_u64: false,
+                value_u64: 0u64
+            },
+        false -> {
+            let prefix: PrefixStripResult = strip_radix_prefix(text, kind.base);
+            match prefix.valid && prefix.start_offset <= text.length {
+                false ->
+                    ParsedIntegerLiteral {
+                        status: INT_STATUS_INVALID_LITERAL,
+                        radix: kind.base,
+                        digit_start: 0u64,
+                        digit_end: 0u64,
+                        landing_kind: LANDING_NONE,
+                        bit_width: 0u64,
+                        fits_u64: false,
+                        value_u64: 0u64
+                    },
+                true -> {
+                    let suffix: SuffixCarrierResult = match kind.has_suffix {
+                        true -> strip_integer_suffix(text, prefix.start_offset),
+                        false -> SuffixCarrierResult {
+                                valid: true,
+                                digit_end: text.length,
+                                landing_kind: LANDING_NONE,
+                                bit_width: 0u64
+                            }
+                    };
+                    match suffix.valid {
+                        false ->
+                            ParsedIntegerLiteral {
+                                status: INT_STATUS_UNKNOWN_SUFFIX,
+                                radix: kind.base,
+                                digit_start: prefix.start_offset,
+                                digit_end: prefix.start_offset,
+                                landing_kind: LANDING_NONE,
+                                bit_width: 0u64,
+                                fits_u64: false,
+                                value_u64: 0u64
+                            },
+                        true ->
+                            match prefix.start_offset <= suffix.digit_end && suffix.digit_end <= text.length {
+                                false ->
+                                    ParsedIntegerLiteral {
+                                        status: INT_STATUS_INVALID_LITERAL,
+                                        radix: kind.base,
+                                        digit_start: 0u64,
+                                        digit_end: 0u64,
+                                        landing_kind: LANDING_NONE,
+                                        bit_width: 0u64,
+                                        fits_u64: false,
+                                        value_u64: 0u64
+                                    },
+                                true -> {
+                                    let digits: DigitAccumulation = validate_and_accumulate_digits_loop(
+                                        text,
+                                        prefix.start_offset,
+                                        suffix.digit_end,
+                                        kind.base,
+                                        false,
+                                        true,
+                                        0u64
+                                    );
+                                    match digits.valid {
+                                        false ->
+                                            ParsedIntegerLiteral {
+                                                status: INT_STATUS_INVALID_LITERAL,
+                                                radix: kind.base,
+                                                digit_start: prefix.start_offset,
+                                                digit_end: suffix.digit_end,
+                                                landing_kind: LANDING_NONE,
+                                                bit_width: 0u64,
+                                                fits_u64: false,
+                                                value_u64: 0u64
+                                            },
+                                        true ->
+                                            ParsedIntegerLiteral {
+                                                status: INT_STATUS_OK,
+                                                radix: kind.base,
+                                                digit_start: prefix.start_offset,
+                                                digit_end: suffix.digit_end,
+                                                landing_kind: suffix.landing_kind,
+                                                bit_width: suffix.bit_width,
+                                                fits_u64: digits.fits_u64,
+                                                value_u64: digits.value_u64
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ends_with_3(
+    text: @[u8],
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> bool {
+    match text.length >= 3u64 {
+        false -> false,
+        true -> {
+            let base: u64 = text.length - 3u64;
+            text[base] == b0 && text[base + 1u64] == b1 && text[base + 2u64] == b2
+        }
+    }
+}
+
+machine ends_with_4(
+    text: @[u8],
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> bool {
+    match text.length >= 4u64 {
+        false -> false,
+        true -> {
+            let base: u64 = text.length - 4u64;
+            text[base] == b0 && text[base + 1u64] == b1 && text[base + 2u64] == b2 && text[base + 3u64] == b3
+        }
+    }
+}
+
+// Validate a float literal token, checking valid `f32`/`f64` suffixes on the hot path
+// before diagnosing retired `real`/`Real` or unknown suffixes.
+// Mirrors `numbers::validate_float_literal`.
+public machine validate_float_literal(
+    text: @[u8],
+    kind: FloatLiteralKindSpec
+) -> u8 {
+    match kind.empty_exponent {
+        true -> FLOAT_STATUS_INVALID_LITERAL,
+        false ->
+            match kind.has_suffix {
+                false -> FLOAT_STATUS_OK,
+                true ->
+                    match {
+                        ends_with_3(text, BYTE_LOWER_F, BYTE_THREE, BYTE_TWO) || ends_with_3(text, BYTE_LOWER_F, BYTE_SIX, BYTE_FOUR) -> FLOAT_STATUS_OK,
+                        ends_with_4(text, BYTE_LOWER_R, BYTE_LOWER_E, BYTE_LOWER_A, BYTE_LOWER_L) || ends_with_4(text, BYTE_UPPER_R, BYTE_LOWER_E, BYTE_LOWER_A, BYTE_LOWER_L) ->
+                            FLOAT_STATUS_RETIRED_REAL_SUFFIX,
+                        _ -> FLOAT_STATUS_UNKNOWN_SUFFIX
+                    }
+            }
+    }
+}

@@ -173,10 +173,22 @@ public machine count_resident_referents(
     transition (key_count == 0u64) {
         true -> 0u64,
         false -> {
-            let start: u64 = lower_bound_referent_loop(sorted_keys, key_count, 0u64, key_count, carrier_prefix);
-            transition (start > key_count) {
+            let first: ReferentKey = sorted_keys[0u64];
+            let last: ReferentKey = sorted_keys[key_count - 1u64];
+            transition (carrier_prefix.opaque_identity < first.opaque_identity || carrier_prefix.opaque_identity > last.opaque_identity) {
                 true -> 0u64,
-                false -> count_prefix_from_loop(sorted_keys, key_count, start, carrier_prefix, 0u64)
+                false -> {
+                    transition (key_starts_with_prefix(first, carrier_prefix)) {
+                        true -> count_prefix_from_loop(sorted_keys, key_count, 0u64, carrier_prefix, 0u64),
+                        false -> {
+                            let start: u64 = lower_bound_referent_loop(sorted_keys, key_count, 0u64, key_count, carrier_prefix);
+                            transition (start > key_count) {
+                                true -> 0u64,
+                                false -> count_prefix_from_loop(sorted_keys, key_count, start, carrier_prefix, 0u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

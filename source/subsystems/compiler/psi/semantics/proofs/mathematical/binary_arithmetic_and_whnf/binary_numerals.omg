@@ -112,35 +112,29 @@ machine eval_bin_pos_step(
     nodes: @[BinPosNode],
     cur: u32,
     bit_pos: u64,
-    acc: u64,
-    fuel: u64
+    acc: u64
 ) -> u64
     requires bit_pos <= 63u64
-    terminates by fuel
+    terminates by 63u64 - bit_pos
 {
-    match fuel == 0u64 {
+    let cur64: u64 = cur as u64;
+    match cur64 >= nodes.length {
         true -> 0u64,
         false -> {
-            let cur64: u64 = cur as u64;
-            match cur64 >= nodes.length {
-                true -> 0u64,
-                false -> {
-                    let node: BinPosNode = nodes[cur64];
-                    match node.tag {
-                        0u8 -> acc | (1u64 << bit_pos),
-                        1u8 ->
-                            match bit_pos >= 63u64 {
-                                true -> 0u64,
-                                false -> eval_bin_pos_step(nodes, node.inner, bit_pos + 1u64, acc, fuel - 1u64)
-                            },
-                        2u8 ->
-                            match bit_pos >= 63u64 {
-                                true -> 0u64,
-                                false -> eval_bin_pos_step(nodes, node.inner, bit_pos + 1u64, acc | (1u64 << bit_pos), fuel - 1u64)
-                            },
-                        _ -> 0u64
-                    }
-                }
+            let node: BinPosNode = nodes[cur64];
+            match node.tag {
+                0u8 -> acc | (1u64 << bit_pos),
+                1u8 ->
+                    match bit_pos >= 63u64 {
+                        true -> 0u64,
+                        false -> eval_bin_pos_step(nodes, node.inner, bit_pos + 1u64, acc)
+                    },
+                2u8 ->
+                    match bit_pos >= 63u64 {
+                        true -> 0u64,
+                        false -> eval_bin_pos_step(nodes, node.inner, bit_pos + 1u64, acc | (1u64 << bit_pos))
+                    },
+                _ -> 0u64
             }
         }
     }
@@ -150,51 +144,48 @@ public machine eval_bin_pos(
     nodes: @[BinPosNode],
     root: u32
 ) -> u64 {
-    eval_bin_pos_step(nodes, root, 0u64, 0u64, 64u64)
+    eval_bin_pos_step(nodes, root, 0u64, 0u64)
 }
 
 machine pos_cmp_acc_step(
     nodes: @[BinPosNode],
     a: u32,
     b: u32,
-    acc: u8,
-    fuel: u64
+    acc: u8
 ) -> u8
-    terminates by fuel
+    terminates by a
 {
-    match fuel == 0u64 {
+    let a64: u64 = a as u64;
+    let b64: u64 = b as u64;
+    match a64 >= nodes.length || b64 >= nodes.length {
         true -> 1u8,
         false -> {
-            let a64: u64 = a as u64;
-            let b64: u64 = b as u64;
-            match a64 >= nodes.length || b64 >= nodes.length {
-                true -> 1u8,
-                false -> {
-                    let na: BinPosNode = nodes[a64];
-                    let nb: BinPosNode = nodes[b64];
-                    match na.tag == 0u8 {
-                        true ->
-                            match nb.tag == 0u8 {
+            let na: BinPosNode = nodes[a64];
+            let nb: BinPosNode = nodes[b64];
+            match na.tag == 0u8 {
+                true ->
+                    match nb.tag == 0u8 {
+                        true -> acc,
+                        false -> 0u8
+                    },
+                false ->
+                    match nb.tag == 0u8 {
+                        true -> 2u8,
+                        false -> {
+                            let next_acc: u8 = match na.tag == nb.tag {
                                 true -> acc,
-                                false -> 0u8
-                            },
-                        false ->
-                            match nb.tag == 0u8 {
-                                true -> 2u8,
-                                false -> {
-                                    let next_acc: u8 = match na.tag == nb.tag {
-                                        true -> acc,
-                                        false ->
-                                            match na.tag == 1u8 {
-                                                true -> 0u8,
-                                                false -> 2u8
-                                            }
-                                    };
-                                    pos_cmp_acc_step(nodes, na.inner, nb.inner, next_acc, fuel - 1u64)
-                                }
+                                false ->
+                                    match na.tag == 1u8 {
+                                        true -> 0u8,
+                                        false -> 2u8
+                                    }
+                            };
+                            match na.inner < a {
+                                true -> pos_cmp_acc_step(nodes, na.inner, nb.inner, next_acc),
+                                false -> 1u8
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -205,7 +196,7 @@ public machine pos_cmp(
     a: u32,
     b: u32
 ) -> u8 {
-    pos_cmp_acc_step(nodes, a, b, 1u8, 64u64)
+    pos_cmp_acc_step(nodes, a, b, 1u8)
 }
 
 public machine bin_int_cmp(

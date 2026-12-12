@@ -14,6 +14,36 @@ use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 use terminal_semantics::resource_bounds::ActivationClaimBranch;
 
+fn contains_sorted_place(
+    places: &[semantic_vocabulary::PlaceId],
+    target: semantic_vocabulary::PlaceId,
+) -> bool {
+    let Some(&first) = places.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let Some(&last) = places.last() else {
+        return false;
+    };
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    if let Ok(offset) = usize::try_from(target.get() - first.get())
+        && places.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    places.binary_search(&target).is_ok()
+}
+
 pub(crate) mod ledger {
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::extents::{ActivationClaimId, ActivationClaimLedger, ActivationClaimRequest};
@@ -414,8 +444,12 @@ impl TerminalExecution<'_> {
             .map(|entry| entry.place)
             .chain(self.live_claims.values().filter_map(|claim| claim.place))
             .collect::<Vec<_>>();
-        owned_places.sort_unstable();
-        owned_places.dedup();
+        if owned_places.len() > 1 && !owned_places.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !owned_places.is_sorted() {
+                owned_places.sort_unstable();
+            }
+            owned_places.dedup();
+        }
         let frame_has_loan =
             |bindings: &RuntimeRows<semantic_vocabulary::PlaceId, ByteSequenceBinding>,
              values: &RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
@@ -433,7 +467,7 @@ impl TerminalExecution<'_> {
                             "activation release current descriptor mismatch",
                         ));
                     }
-                    if honor_retired && owned_places.binary_search(place).is_err() {
+                    if honor_retired && !contains_sorted_place(&owned_places, *place) {
                         continue;
                     }
                     if current != &selected {

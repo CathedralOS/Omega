@@ -94,7 +94,9 @@ pub(crate) fn lower_machine(
                 } else {
                     None
                 };
-            if let Some(view) = lower_token_binding_view(lowerer, machine, &declaration)? {
+            if !derived
+                && let Some(view) = lower_token_binding_view(lowerer, machine, &declaration)?
+            {
                 lowerer.typed_trees.push_machine_token_binding(view);
             }
             if let Some(position) = completed_header {
@@ -107,7 +109,7 @@ pub(crate) fn lower_machine(
     })
 }
 
-pub(crate) fn lower_token_binding_view(
+fn lower_token_binding_view(
     lowerer: &mut Lowerer,
     machine: &resolved::machine::Machine,
     typed_machine: &typed::machine::Machine,
@@ -115,9 +117,6 @@ pub(crate) fn lower_token_binding_view(
     let Some(spelling) = typed_machine.spelling else {
         return Ok(None);
     };
-    if generic_data::is_derived(lowerer.source_trees, machine)? {
-        return Ok(None);
-    }
     let entry = lowerer
         .typed_trees
         .machine_states(typed_machine)
@@ -152,8 +151,7 @@ pub(crate) fn lower_token_binding_view(
         .as_str()
         .rsplit("::")
         .next()
-        .unwrap_or_default()
-        .to_owned();
+        .unwrap_or_default();
     if let Some(attached_data) = &typed_machine.attached_data {
         lowerer
             .typed_trees
@@ -161,7 +159,7 @@ pub(crate) fn lower_token_binding_view(
     }
     lowerer
         .typed_trees
-        .push_operator_path_member(&mut view, typed::name::Identifier::generated(&leaf));
+        .push_operator_path_member(&mut view, typed::name::Identifier::generated(leaf));
     Ok(Some(view))
 }
 
@@ -292,23 +290,25 @@ fn lower_machine_contents(
             .data_type_parameters
             .insert_many(parameters);
     }
-    let mut equations = Vec::with_capacity(machine.declared_type_equations.len());
-    for equation in lowerer
-        .source_trees
-        .tables
-        .declarations
-        .declared_type_equations
-        .span_or_empty(machine.declared_type_equations)
-    {
-        equations.push(typed::machine::DeclaredTypeEquation {
-            parameter: lower_type_reference_into_table(lowerer, &equation.parameter)?,
-            definition: lower_type_reference_into_table(lowerer, &equation.definition)?,
-        });
+    if !machine.declared_type_equations.is_empty() {
+        let mut equations = Vec::with_capacity(machine.declared_type_equations.len());
+        for equation in lowerer
+            .source_trees
+            .tables
+            .declarations
+            .declared_type_equations
+            .span_or_empty(machine.declared_type_equations)
+        {
+            equations.push(typed::machine::DeclaredTypeEquation {
+                parameter: lower_type_reference_into_table(lowerer, &equation.parameter)?,
+                definition: lower_type_reference_into_table(lowerer, &equation.definition)?,
+            });
+        }
+        typed_machine.declared_type_equations = lowerer
+            .typed_trees
+            .declared_type_equations
+            .insert_many(equations);
     }
-    typed_machine.declared_type_equations = lowerer
-        .typed_trees
-        .declared_type_equations
-        .insert_many(equations);
 
     if let Some(application) = &machine.attached_data_application {
         typed_machine.attached_data_application =
@@ -377,34 +377,38 @@ fn lower_machine_contents(
             .typed_trees
             .type_reference_table
             .insert_type_reference_handles(operands);
-        let trait_lifetime_arguments = conformance
-        .lifetime_arguments
-        .iter()
-        .map(|argument| {
-            machine
-                .lifetime_parameters
+        let trait_lifetime_arguments = if conformance.lifetime_arguments.is_empty() {
+            Vec::new()
+        } else {
+            conformance
+                .lifetime_arguments
                 .iter()
-                .position(|parameter| parameter.as_str() == argument.as_str())
-                .ok_or_else(|| {
-                    Diagnostic::error(format!(
-                        "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
-                        machine.name, conformance.name, argument,
-                    ))
-                    .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                    .with_source_span(argument.source_span())
+                .map(|argument| {
+                    machine
+                        .lifetime_parameters
+                        .iter()
+                        .position(|parameter| parameter.as_str() == argument.as_str())
+                        .ok_or_else(|| {
+                            Diagnostic::error(format!(
+                                "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
+                                machine.name, conformance.name, argument,
+                            ))
+                            .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                            .with_source_span(argument.source_span())
+                        })
+                        .and_then(|ordinal| {
+                            u32::try_from(ordinal).map_err(|_| {
+                                Diagnostic::error(format!(
+                                    "machine `{}` lifetime telescope exceeds the supported ordinal range",
+                                    machine.name,
+                                ))
+                                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                                .with_source_span(argument.source_span())
+                            })
+                        })
                 })
-                .and_then(|ordinal| {
-                    u32::try_from(ordinal).map_err(|_| {
-                        Diagnostic::error(format!(
-                            "machine `{}` lifetime telescope exceeds the supported ordinal range",
-                            machine.name,
-                        ))
-                        .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                        .with_source_span(argument.source_span())
-                    })
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?
+        };
         let via_expression = typed::expression::ExpressionHandle::invalid();
         lowerer.typed_trees.push_machine_trait_conformance(
             &mut typed_machine,
@@ -435,26 +439,29 @@ fn lower_machine_contents(
             .chain(&machine.conformance_bounds),
     )?;
 
-    let invocation_parameters = lowerer
-        .source_trees
-        .machine_state_handles(machine.states)
-        .first()
-        .map(|state| {
+    let machine_invokes = lowerer.source_trees.machine_invokes(machine);
+    if !machine_invokes.is_empty() {
+        let invocation_parameters = lowerer
+            .source_trees
+            .machine_state_handles(machine.states)
+            .first()
+            .map(|state| {
+                lowerer
+                    .source_trees
+                    .state_parameters(lowerer.source_trees.machine_state(*state).parameters)
+            })
+            .unwrap_or_default();
+        let invocations = lower_authored_invocations(
+            lowerer.source_trees,
+            machine_invokes,
+            invocation_parameters,
+            machine.name.as_str(),
+        )?;
+        for invocation in invocations {
             lowerer
-                .source_trees
-                .state_parameters(lowerer.source_trees.machine_state(*state).parameters)
-        })
-        .unwrap_or_default();
-    let invocations = lower_authored_invocations(
-        lowerer.source_trees,
-        lowerer.source_trees.machine_invokes(machine),
-        invocation_parameters,
-        machine.name.as_str(),
-    )?;
-    for invocation in invocations {
-        lowerer
-            .typed_trees
-            .push_machine_invoke(&mut typed_machine, invocation);
+                .typed_trees
+                .push_machine_invoke(&mut typed_machine, invocation);
+        }
     }
 
     for contract in lowerer.source_trees.machine_contracts(machine) {
@@ -512,12 +519,17 @@ fn lower_machine_contents(
             .push_machine_state(&mut typed_machine, state);
     }
 
-    let ranking_exposure = lowerer
-        .type_reference_exposure
-        .map(|_| AuthoredDeclarationSelectionExposure::PrivateImplementation);
-    lowerer.with_type_reference_exposure(ranking_exposure, |lowerer| {
-        retain_machine_ranking_expressions(lowerer, machine)
-    })?;
+    if !machine.ranking_subjects.is_empty()
+        || !machine.ranking_view_arguments.is_empty()
+        || machine.ranking_range.is_valid()
+    {
+        let ranking_exposure = lowerer
+            .type_reference_exposure
+            .map(|_| AuthoredDeclarationSelectionExposure::PrivateImplementation);
+        lowerer.with_type_reference_exposure(ranking_exposure, |lowerer| {
+            retain_machine_ranking_expressions(lowerer, machine)
+        })?;
+    }
 
     Ok(typed_machine)
 }
@@ -680,34 +692,35 @@ fn lower_machine_implementation(
         machine.termination_plan.implementation_witness.clone();
     // Explicit views retain normal name resolution. Only a selected
     // closed builtin or authenticated catalog declaration gets a view tag.
-    let explicit =
-        match machine.selected_ranking_view {
+    if let Some(witness) = &mut typed_machine.termination_plan.implementation_witness {
+        let explicit = match machine.selected_ranking_view {
             source_declarations::RankingViewSelection::Builtin(view) => Some(view),
-            source_declarations::RankingViewSelection::Declaration(symbol) => {
-                lowerer
-                    .source_trees
-                    .machines
-                    .iter()
-                    .find(|candidate| candidate.symbol == symbol)
-                    .filter(|candidate| {
-                        lowerer.source_trees.symbols.sealed_declaration(
-                    symbol, candidate.name.as_str(),
-                ) == Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
-                    language_core::sealed_intrinsics::CompilerPrimitive::NaturalRanking,
-                ))
-                    })
-                    .and_then(|candidate| {
-                        semantic_vocabulary::RankingViewId::canonical(candidate.name.as_str())
-                            .and_then(semantic_vocabulary::RankingViewId::catalog_declaration)
-                            .map(|declaration| declaration.view)
-                    })
-            }
+            source_declarations::RankingViewSelection::Declaration(symbol) => lowerer
+                .source_trees
+                .machines
+                .iter()
+                .find(|candidate| candidate.symbol == symbol)
+                .filter(|candidate| {
+                    lowerer
+                        .source_trees
+                        .symbols
+                        .sealed_declaration(symbol, candidate.name.as_str())
+                        == Some(
+                            language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                                language_core::sealed_intrinsics::CompilerPrimitive::NaturalRanking,
+                            ),
+                        )
+                })
+                .and_then(|candidate| {
+                    semantic_vocabulary::RankingViewId::canonical(candidate.name.as_str())
+                        .and_then(semantic_vocabulary::RankingViewId::catalog_declaration)
+                        .map(|declaration| declaration.view)
+                }),
             _ => None,
         };
-    if let Some(view) = explicit
-        && let Some(witness) = &mut typed_machine.termination_plan.implementation_witness
-    {
-        witness.ranking_view = view;
+        if let Some(view) = explicit {
+            witness.ranking_view = view;
+        }
     }
     typed_machine.body_status = typed::machine::MachineBodyStatus::Complete;
     Ok(())

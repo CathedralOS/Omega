@@ -65,6 +65,7 @@ fn project<'a, 'f>(
                 .collect(),
             ..Default::default()
         };
+        body.scalar_parameters.reserve(function.parameters.len());
         for (position, parameter) in function.parameters.iter().enumerate() {
             body.scalar_parameters
                 .push((parameter.value, parameter.scalar_type));
@@ -261,7 +262,7 @@ fn project<'a, 'f>(
                                 successor,
                                 u32::try_from(ordinal)
                                     .map_err(|_| "callable cleanup ordinal overflow")?,
-                                cleanup.clone(),
+                                cleanup,
                             ));
                         }
                     }
@@ -301,7 +302,7 @@ fn project<'a, 'f>(
                 edge,
                 successor,
                 ordinal,
-                &cleanup,
+                cleanup,
             );
             match call {
                 Ok(call) => {

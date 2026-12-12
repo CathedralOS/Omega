@@ -8,6 +8,31 @@ use terminal_psi::{
     TargetLayoutSchemaFieldKind, TerminalIdentityIndex, TerminalModule,
 };
 
+fn has_realization_field(
+    fields: &[terminal_psi::TargetLayoutFieldStorage],
+    target: semantic_vocabulary::StructuralFieldId,
+) -> bool {
+    let Some(first) = fields.first() else {
+        return false;
+    };
+    if target < first.field {
+        return false;
+    }
+    if target == first.field {
+        return true;
+    }
+    let last = &fields[fields.len() - 1];
+    if target > last.field {
+        return false;
+    }
+    if target == last.field {
+        return true;
+    }
+    fields
+        .binary_search_by_key(&target, |field| field.field)
+        .is_ok()
+}
+
 fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
     if let Some(&last) = values.last() {
         match last.cmp(&value) {
@@ -261,12 +286,10 @@ pub(crate) fn validate(
                                 .iter()
                                 .map(|member| member.field),
                         )
-                        || realization.overlay_members.iter().any(|member| {
-                            realization
-                                .fields
-                                .binary_search_by_key(&member.field, |field| field.field)
-                                .is_err()
-                        })
+                        || realization
+                            .overlay_members
+                            .iter()
+                            .any(|member| !has_realization_field(&realization.fields, member.field))
                     {
                         return malformed(
                             "overlay membership must name distinct live fields in field order",

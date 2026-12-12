@@ -175,9 +175,12 @@ pub(super) fn lower_boundary_call_inner(
         }
     }
 
-    if let Some(fixed_call) = ctx.fixed_activations.get(&boundary).cloned() {
+    let fixed_activations = ctx.fixed_activations;
+    let import_plan = ctx.import_plan;
+    let fn_metas = ctx.fn_metas;
+    if let Some(fixed_call) = fixed_activations.get(&boundary) {
         super::coroutine::lower_fixed_activation_boundary_call(
-            &fixed_call,
+            fixed_call,
             boundary,
             arguments,
             structural_arguments,
@@ -185,7 +188,7 @@ pub(super) fn lower_boundary_call_inner(
             ctx,
             out,
         )?;
-    } else if let Some(imp) = ctx.import_plan.get_by_boundary(boundary).cloned() {
+    } else if let Some(imp) = import_plan.get_by_boundary(boundary) {
         for (i, &arg_v) in arguments.iter().enumerate() {
             let vt = imp.sig.params.get(i).copied().unwrap_or(ValType::I32);
             ctx.push_arg_as_type(arg_v, vt, out);
@@ -211,7 +214,7 @@ pub(super) fn lower_boundary_call_inner(
     } else if let Some(site) = invocation_site
         && let Some(callee_mid) =
             lookup_installed_call(ctx.installed_calls, ctx.meta.machine_id, site, boundary)
-        && let Some(callee_meta) = ctx.fn_metas.get(&callee_mid).cloned()
+        && let Some(callee_meta) = fn_metas.get(&callee_mid)
     {
         for (i, &arg_v) in arguments.iter().enumerate() {
             let vt = callee_meta
@@ -1373,7 +1376,9 @@ pub(super) fn collect_sorted_worker_machines(
                 }
             }
         }
-        set.sort_unstable();
+        if set.len() > 1 && !set.is_sorted() {
+            set.sort_unstable();
+        }
         deps.insert(mid, set);
     }
 

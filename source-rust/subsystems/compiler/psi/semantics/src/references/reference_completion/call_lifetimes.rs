@@ -735,13 +735,20 @@ fn reference_call_lifetimes_with_index(
             {
                 return Err(refuse("stored borrow dependency has no input position"));
             }
-            retained.sort_by(|left, right| {
-                (left.position, left.path.len(), &left.path).cmp(&(
-                    right.position,
-                    right.path.len(),
-                    &right.path,
-                ))
-            });
+            if retained.len() > 1
+                && !retained.windows(2).all(|pair| {
+                    (pair[0].position, pair[0].path.len(), &pair[0].path)
+                        <= (pair[1].position, pair[1].path.len(), &pair[1].path)
+                })
+            {
+                retained.sort_by(|left, right| {
+                    (left.position, left.path.len(), &left.path).cmp(&(
+                        right.position,
+                        right.path.len(),
+                        &right.path,
+                    ))
+                });
+            }
         }
         return Ok(retained);
     };
@@ -1346,12 +1353,19 @@ fn reference_call_lifetimes_with_index(
     }
     // Consumers walk the call's arguments in order: each input's own
     // region first, then its narrower ones in path order.
-    retained.sort_by(|left, right| {
-        (left.position, left.path.len(), &left.path).cmp(&(
-            right.position,
-            right.path.len(),
-            &right.path,
-        ))
-    });
+    if retained.len() > 1
+        && !retained.windows(2).all(|pair| {
+            (pair[0].position, pair[0].path.len(), &pair[0].path)
+                <= (pair[1].position, pair[1].path.len(), &pair[1].path)
+        })
+    {
+        retained.sort_by(|left, right| {
+            (left.position, left.path.len(), &left.path).cmp(&(
+                right.position,
+                right.path.len(),
+                &right.path,
+            ))
+        });
+    }
     Ok(retained)
 }

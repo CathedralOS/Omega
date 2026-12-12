@@ -6,82 +6,69 @@ use semantic_vocabulary::{PlaceId, StructuralTypeId};
 
 use terminal_psi::StructuralAccess;
 
-use terminal_psi::StructuralOperationResult;
-
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct StructuralSourceContract<'a> {
+pub(crate) struct StructuralSourceContract {
     pub(crate) structural_type: StructuralTypeId,
     pub(crate) multiplicity: terminal_psi::StructuralMultiplicity,
     pub(crate) access: StructuralAccess,
-    operation_result: Option<&'a StructuralOperationResult>,
 }
 
 pub(crate) fn structural_source_contract(
     caller: &PsiOptimizationFunction,
     place: PlaceId,
-) -> Option<StructuralSourceContract<'_>> {
-    caller
-        .arrival_parameter(place)
-        .map(|parameter| StructuralSourceContract {
+) -> Option<StructuralSourceContract> {
+    if let Some(parameter) = caller.arrival_parameter(place) {
+        return Some(StructuralSourceContract {
             structural_type: parameter.structural_type,
             multiplicity: parameter.multiplicity,
             access: parameter.access,
-            operation_result: None,
-        })
-        .or_else(|| {
-            caller
-                .block_nodes()
-                .filter_map(|node| structural_operation_result_contract(caller, &node.operation))
-                .find(|source| {
-                    source
-                        .operation_result
-                        .is_some_and(|result| result.place == place)
-                })
-        })
-        .or_else(|| trivial_affine_local_contract(caller, place))
-        .or_else(|| {
-            caller.block_nodes().find_map(|node| {
-                let O::EstablishByteSequenceLiteral {
-                    place: declaration,
-                    structural_type,
-                    ..
-                } = &node.operation
-                else {
-                    return None;
-                };
-                (declaration.id == place).then_some(StructuralSourceContract {
-                    structural_type: structural_type.id,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: StructuralAccess::SharedBorrow,
-                    operation_result: None,
-                })
-            })
-        })
-}
-
-fn trivial_affine_local_contract(
-    caller: &PsiOptimizationFunction,
-    place: PlaceId,
-) -> Option<StructuralSourceContract<'_>> {
-    caller.block_nodes().find_map(|node| match &node.operation {
-        O::EstablishTrivialAffineLocal {
-            place: declaration,
+        });
+    }
+    let mut trivial_affine_type = None;
+    let mut byte_literal_type = None;
+    for node in caller.block_nodes() {
+        if let Some(metadata) = node.operation.structural_result_metadata()
+            && metadata.result.place == place
+            && let Some(contract) = structural_operation_result_contract(caller, &node.operation)
+        {
+            return Some(contract);
+        }
+        match &node.operation {
+            O::EstablishTrivialAffineLocal {
+                place: declaration,
+                structural_type,
+                ..
+            } if declaration.id == place && trivial_affine_type.is_none() => {
+                trivial_affine_type = Some(structural_type.id);
+            }
+            O::EstablishByteSequenceLiteral {
+                place: declaration,
+                structural_type,
+                ..
+            } if declaration.id == place && byte_literal_type.is_none() => {
+                byte_literal_type = Some(structural_type.id);
+            }
+            _ => {}
+        }
+    }
+    if let Some(structural_type) = trivial_affine_type {
+        return Some(StructuralSourceContract {
             structural_type,
-            ..
-        } if declaration.id == place => Some(StructuralSourceContract {
-            structural_type: structural_type.id,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            operation_result: None,
-        }),
-        _ => None,
+        });
+    }
+    byte_literal_type.map(|structural_type| StructuralSourceContract {
+        structural_type,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::SharedBorrow,
     })
 }
 
-pub(crate) fn structural_operation_result_contract<'a>(
-    caller: &'a PsiOptimizationFunction,
-    operation: &'a O,
-) -> Option<StructuralSourceContract<'a>> {
+pub(crate) fn structural_operation_result_contract(
+    caller: &PsiOptimizationFunction,
+    operation: &O,
+) -> Option<StructuralSourceContract> {
     let metadata = operation.structural_result_metadata()?;
     let access = match metadata.role {
         abstract_operations::StructuralResultRole::OwnedValue => StructuralAccess::Owned,
@@ -95,7 +82,6 @@ pub(crate) fn structural_operation_result_contract<'a>(
         structural_type: result.structural_type,
         multiplicity: result.multiplicity,
         access,
-        operation_result: Some(result),
     })
 }
 

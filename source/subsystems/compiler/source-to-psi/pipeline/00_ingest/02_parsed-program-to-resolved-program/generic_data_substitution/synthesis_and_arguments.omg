@@ -310,3 +310,56 @@ public machine plan_closed_instance_rewrite(
         }
     }
 }
+
+public data InstanceMaterializationTables [copy] {
+    build_const_expressions: bool;
+    build_const_eval_maps: bool;
+    build_type_identities_and_variants: bool;
+}
+
+public data RoundStorageDemand [copy] {
+    case BreakEmptyRound;
+    case ReuseOnlySkipStorageSet;
+    case MaterializeStorageSet;
+}
+
+/*
+    Plans lazy table construction inside `synthesize_instance`:
+    - `const_expressions` is needed whenever const/value parameters exist.
+    - `const_parameter_values`/`types`/`scalars` are only needed when both
+      const/value parameters and `requires_facts` exist.
+    - `type_identities` and `template_variant_names` are only materialized
+      when at least one non-equation, non-folded `ProofFact::Expression`
+      survives.
+*/
+public machine plan_instance_const_and_fact_tables(
+    has_const_params: bool,
+    requires_fact_count: u64,
+    surviving_expr_fact_count: u64
+) -> InstanceMaterializationTables {
+    let has_facts: bool = requires_fact_count > 0u64;
+    InstanceMaterializationTables {
+        build_const_expressions: has_const_params,
+        build_const_eval_maps: has_const_params && has_facts,
+        build_type_identities_and_variants: has_facts && (surviving_expr_fact_count > 0u64)
+    }
+}
+
+/*
+    Plans whether a synthesis round can break immediately, skip collecting the
+    materialization `storage_positions` set (all closed applications hit prior
+    instances), or must build `storage_positions` lazily.
+*/
+public machine classify_round_storage_demand(
+    identity_positions_count: u64,
+    has_unseen_application: bool
+) -> RoundStorageDemand {
+    match identity_positions_count == 0u64 {
+        true -> RoundStorageDemand::BreakEmptyRound,
+        false ->
+            match has_unseen_application {
+                false -> RoundStorageDemand::ReuseOnlySkipStorageSet,
+                true -> RoundStorageDemand::MaterializeStorageSet
+            }
+    }
+}

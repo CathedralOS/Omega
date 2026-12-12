@@ -418,9 +418,23 @@ pub(crate) fn requires_materialized_host_custody(
     }
     let mut visited = vec![root];
     while let Some(current) = pending.pop() {
-        match visited.binary_search(&current) {
-            Ok(_) => continue,
-            Err(insert_index) => visited.insert(insert_index, current),
+        let last = visited[visited.len() - 1];
+        if current > last {
+            visited.push(current);
+        } else if current == last {
+            continue;
+        } else {
+            let first = visited[0];
+            if current < first {
+                visited.insert(0, current);
+            } else if current == first {
+                continue;
+            } else {
+                match visited.binary_search(&current) {
+                    Ok(_) => continue,
+                    Err(insert_index) => visited.insert(insert_index, current),
+                }
+            }
         }
         if inspect_custody_declaration(types, current, &mut pending) {
             return true;

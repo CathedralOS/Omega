@@ -496,10 +496,27 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.account.as_ref(),
                 )?;
                 validate_boundary_requirements(boundary_declaration, |index| {
-                    opaque_positions
-                        .binary_search(&index)
-                        .ok()
-                        .and_then(|position| args.values.get(position))
+                    let first = *opaque_positions.first()?;
+                    let position = if index < first {
+                        return None;
+                    } else if index == first {
+                        0
+                    } else {
+                        let last_index = opaque_positions.len() - 1;
+                        let last = opaque_positions[last_index];
+                        if index > last {
+                            return None;
+                        } else if index == last {
+                            last_index
+                        } else if let Some(&candidate) = opaque_positions.get(index - first)
+                            && candidate == index
+                        {
+                            index - first
+                        } else {
+                            opaque_positions.binary_search(&index).ok()?
+                        }
+                    };
+                    args.values.get(position)
                 })?;
                 args
             };

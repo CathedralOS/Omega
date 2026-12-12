@@ -215,16 +215,12 @@ impl Site {
         }
         match self {
             Self::Expression(handle) => {
-                let existing = match program.expression_table.expression(handle) {
-                    ExpressionNode::Call(call) => program
-                        .expression_table
-                        .expression_handles(call.arguments)
-                        .to_vec(),
-                    _ => return,
+                let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
+                    return;
                 };
-                let arguments = program
-                    .expression_table
-                    .insert_expression_handles(prefix.into_iter().chain(existing));
+                prefix
+                    .extend_from_slice(program.expression_table.expression_handles(call.arguments));
+                let arguments = program.expression_table.insert_expression_handles(prefix);
                 if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
                 {
                     call.target_symbol = target;
@@ -233,16 +229,12 @@ impl Site {
                 }
             }
             Self::Statement(handle) => {
-                let existing = match program.statement_table.statement(handle) {
-                    StatementNode::Call(call) => program
-                        .statement_table
-                        .expression_handles(call.arguments)
-                        .to_vec(),
-                    _ => return,
+                let StatementNode::Call(call) = program.statement_table.statement(handle) else {
+                    return;
                 };
-                let arguments = program
-                    .statement_table
-                    .insert_expression_handles(prefix.into_iter().chain(existing));
+                prefix
+                    .extend_from_slice(program.statement_table.expression_handles(call.arguments));
+                let arguments = program.statement_table.insert_expression_handles(prefix);
                 if let Some(call) = program.statement_table.call_mut(handle) {
                     call.target_symbol = target;
                     call.machine_arguments = Box::new([]);
@@ -287,10 +279,18 @@ pub(super) fn const_finite_family_sites(program: &TypedTrees) -> Vec<(SymbolHand
     sites
 }
 
-/// Every call written in the bodies of the machine at `position`.
+#[cfg(test)]
 pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
-    let machine = &program.machines()[position];
     let mut sites = Vec::new();
+    collect_call_sites(program, position, &mut sites);
+    sites
+}
+
+/// Append every call written in the bodies and contracts of the machine at
+/// `position` into `sites`, allowing callers to reuse one scratch buffer across
+/// machines.
+pub(super) fn collect_call_sites(program: &TypedTrees, position: usize, sites: &mut Vec<Site>) {
+    let machine = &program.machines()[position];
     let visit_root = |root: ExpressionHandle, sites: &mut Vec<Site>| {
         if !root.is_valid() {
             return;
@@ -327,7 +327,7 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
         for handle in state.statement_nodes.handles() {
             let statement = program.statement_table.statement(handle);
             for (_, root) in program.tables.expression_roots(statement) {
-                visit_root(root, &mut sites);
+                visit_root(root, sites);
             }
             // A scalar value pattern (`transition count { 1 -> ... }`) owns
             // its own equality test, separate from the combined guard. Over
@@ -339,7 +339,7 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
                     .statement_table
                     .transition_patterns(transition.patterns)
                 {
-                    visit_root(pattern.pattern.condition, &mut sites);
+                    visit_root(pattern.pattern.condition, sites);
                 }
             }
         }
@@ -357,7 +357,7 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
                 continue;
             };
             if root.is_valid() {
-                clause_sites(program, *root, &mut sites);
+                clause_sites(program, *root, sites);
             }
         }
     }
@@ -370,10 +370,9 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
             continue;
         };
         if root.is_valid() {
-            clause_sites(program, *root, &mut sites);
+            clause_sites(program, *root, sites);
         }
     }
-    sites
 }
 
 /// Prepare computational type and scalar arguments. An abstract operation
@@ -478,5 +477,72 @@ pub(super) fn entered_machine(
         SymbolKind::Machine => Some((target, false)),
         SymbolKind::State => Some((symbol.parent, true)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::types::TypeReferenceNode;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::SymbolNameRef;
+
+    #[test]
+    fn entered_machine_distinguishes_machines_states_and_invalid_symbols() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let machine = builder
+            .insert_children(
+                root,
+                [(SymbolKind::Machine, SymbolNameRef::Static("worker"))],
+            )
+            .handle_at(0);
+        let state = builder
+            .insert_children(
+                machine,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .handle_at(0);
+        let program = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+
+        assert_eq!(entered_machine(&program, SymbolHandle::invalid()), None);
+        assert_eq!(entered_machine(&program, root), None);
+        assert_eq!(entered_machine(&program, machine), Some((machine, false)));
+        assert_eq!(entered_machine(&program, state), Some((machine, true)));
+    }
+
+    #[test]
+    fn is_finite_family_machine_value_stops_on_constrained_type_cycles() {
+        let mut program = TypedTrees::default();
+        let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
+        let cycle_a = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: unit,
+                constraints: Default::default(),
+            });
+        let cycle_b = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: cycle_a,
+                constraints: Default::default(),
+            });
+        program.type_reference_table.replace_type_reference(
+            cycle_a,
+            TypeReferenceNode::Constrained {
+                base_type: cycle_b,
+                constraints: Default::default(),
+            },
+        );
+
+        assert!(!is_finite_family_machine_value(
+            &program,
+            TypeReferenceHandle::invalid()
+        ));
+        assert!(!is_finite_family_machine_value(&program, unit));
+        assert!(!is_finite_family_machine_value(&program, cycle_a));
     }
 }

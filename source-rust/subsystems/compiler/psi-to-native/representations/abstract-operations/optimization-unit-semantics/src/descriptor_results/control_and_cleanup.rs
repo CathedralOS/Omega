@@ -53,110 +53,122 @@ where
         operation: &O,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        let cleanup_rosters: Vec<_> = if node.successors.is_empty() {
+        if node.successors.is_empty() {
             if self.graph.normal_exits.contains(&position) {
-                operation.cleanup_rosters().collect()
-            } else {
-                Vec::new()
+                for (edge, actions) in operation.cleanup_rosters() {
+                    self.adapt_cleanup_roster(position, edge, actions, step)?;
+                }
             }
         } else {
-            node.successors
-                .iter()
-                .map(|edge| (edge.psi_edge, edge.cleanup_actions.as_slice()))
-                .collect()
-        };
-        for (edge, actions) in cleanup_rosters {
-            for (action_ordinal, action) in actions.iter().enumerate() {
-                let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
-                    continue;
-                };
-                let declaration = self
-                    .types
-                    .iter()
-                    .find(|row| row.id == cleanup.structural_type)?;
-                let selection = declaration.nominal_cleanup.as_ref()?;
-                if selection.declaration.identity() != declaration.identity
-                    || selection.cleanup_machine != cleanup.cleanup_machine
-                    || cleanup.subject.access != StructuralAccess::Owned
-                    || cleanup
-                        .subject
-                        .path
-                        .contains(&StructuralPathSegment::Referent)
-                    || cleanup
-                        .claim_transfers
-                        .iter()
-                        .any(|transfer| transfer.argument_index != 0)
-                {
-                    return None;
-                }
-                if runtime_structural_path_tip(
-                    self.types.iter(),
-                    *self.graph.place_types.get(&cleanup.subject.place)?,
-                    &cleanup.subject.path,
-                )?
-                .id != cleanup.structural_type
-                {
-                    return None;
-                }
-                let mut candidates = self
-                    .functions
-                    .iter()
-                    .copied()
-                    .filter(|candidate| candidate.machine == cleanup.cleanup_machine);
-                let callee = candidates.next()?;
-                if candidates.next().is_some()
-                    || !matches!(
-                        callee.result,
-                        abstract_operations::AbstractFunctionResult::Unit
-                    )
-                    || !callee.parameters.is_empty()
-                {
-                    return None;
-                }
-                let [formal] = callee.structural_parameters.as_slice() else {
-                    return None;
-                };
-                if formal.position != 0
-                    || formal.structural_type != cleanup.structural_type
-                    || formal.access != StructuralAccess::Owned
-                    || formal.multiplicity
-                        != terminal_semantics::plain_affine::declared_multiplicity(
-                            declaration,
-                            formal.access,
-                        )
-                {
-                    return None;
-                }
-                let call = machine_invocation_for_signature(
-                    DescriptorInvocationOwner::Cleanup {
-                        edge,
-                        action_ordinal: u32::try_from(action_ordinal).ok()?,
-                    },
-                    self.types,
-                    self.slot_kind,
-                    DescriptorMachineSignature {
-                        machine: callee.machine,
-                        structural_parameters: &callee.structural_parameters,
-                        result: callee.result.structural(),
-                    },
-                    std::slice::from_ref(&cleanup.subject),
-                    None,
-                    std::iter::once(self.graph.place_types.get(&cleanup.subject.place).copied()),
+            for edge in &node.successors {
+                self.adapt_cleanup_roster(
+                    position,
+                    edge.psi_edge,
+                    edge.cleanup_actions.as_slice(),
+                    step,
                 )?;
-                if call.arguments.iter().any(Option::is_none)
-                    || call.argument_contents.iter().any(Option::is_none)
-                {
-                    return None;
-                }
-                step.inputs.extend(
-                    call.arguments
-                        .iter()
-                        .flatten()
-                        .cloned()
-                        .map(|input| (Some(input), None)),
-                );
-                kernel::insert_invocation(&mut self.graph.calls, position, call)?;
             }
+        }
+        Some(())
+    }
+
+    fn adapt_cleanup_roster(
+        &mut self,
+        position: (BlockId, u32),
+        edge: semantic_vocabulary::EdgeId,
+        actions: &[terminal_psi::TerminalAffineCleanupAction],
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        if actions.is_empty() {
+            return Some(());
+        }
+        for (action_ordinal, action) in actions.iter().enumerate() {
+            let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
+                continue;
+            };
+            let declaration = self.type_index.find(cleanup.structural_type)?;
+            let selection = declaration.nominal_cleanup.as_ref()?;
+            if selection.declaration.identity() != declaration.identity
+                || selection.cleanup_machine != cleanup.cleanup_machine
+                || cleanup.subject.access != StructuralAccess::Owned
+                || cleanup
+                    .subject
+                    .path
+                    .contains(&StructuralPathSegment::Referent)
+                || cleanup
+                    .claim_transfers
+                    .iter()
+                    .any(|transfer| transfer.argument_index != 0)
+            {
+                return None;
+            }
+            if runtime_structural_path_tip(
+                self.types.iter(),
+                *self.graph.place_types.get(&cleanup.subject.place)?,
+                &cleanup.subject.path,
+            )?
+            .id != cleanup.structural_type
+            {
+                return None;
+            }
+            let mut candidates = self
+                .functions
+                .iter()
+                .copied()
+                .filter(|candidate| candidate.machine == cleanup.cleanup_machine);
+            let callee = candidates.next()?;
+            if candidates.next().is_some()
+                || !matches!(
+                    callee.result,
+                    abstract_operations::AbstractFunctionResult::Unit
+                )
+                || !callee.parameters.is_empty()
+            {
+                return None;
+            }
+            let [formal] = callee.structural_parameters.as_slice() else {
+                return None;
+            };
+            if formal.position != 0
+                || formal.structural_type != cleanup.structural_type
+                || formal.access != StructuralAccess::Owned
+                || formal.multiplicity
+                    != terminal_semantics::plain_affine::declared_multiplicity(
+                        declaration,
+                        formal.access,
+                    )
+            {
+                return None;
+            }
+            let call = machine_invocation_for_signature(
+                DescriptorInvocationOwner::Cleanup {
+                    edge,
+                    action_ordinal: u32::try_from(action_ordinal).ok()?,
+                },
+                self.types,
+                self.slot_kind,
+                DescriptorMachineSignature {
+                    machine: callee.machine,
+                    structural_parameters: &callee.structural_parameters,
+                    result: callee.result.structural(),
+                },
+                std::slice::from_ref(&cleanup.subject),
+                None,
+                std::iter::once(self.graph.place_types.get(&cleanup.subject.place).copied()),
+            )?;
+            if call.arguments.iter().any(Option::is_none)
+                || call.argument_contents.iter().any(Option::is_none)
+            {
+                return None;
+            }
+            step.inputs.extend(
+                call.arguments
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .map(|input| (Some(input), None)),
+            );
+            kernel::insert_invocation(&mut self.graph.calls, position, call)?;
         }
         Some(())
     }
@@ -230,33 +242,36 @@ where
                 {
                     return None;
                 }
-                let fields = target
-                    .parameters
-                    .iter()
-                    .map(|parameter| {
-                        let mut matching = case
-                            .payloads
-                            .iter()
-                            .filter(|payload| payload.parameter == parameter.value);
-                        let payload = matching.next()?;
-                        (matching.next().is_none() && payload.scalar_type == parameter.scalar_type)
-                            .then_some(payload.field)
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                let captured = kernel::case_payload_scalar_types(
-                    self.types,
-                    *self.graph.place_types.get(source)?,
-                    path,
-                    case.case,
-                    &fields,
-                )
-                .ok()?;
-                if captured
-                    .iter()
-                    .zip(&target.parameters)
-                    .any(|(actual, parameter)| *actual != parameter.scalar_type)
-                {
-                    return None;
+                if !target.parameters.is_empty() {
+                    let fields = target
+                        .parameters
+                        .iter()
+                        .map(|parameter| {
+                            let mut matching = case
+                                .payloads
+                                .iter()
+                                .filter(|payload| payload.parameter == parameter.value);
+                            let payload = matching.next()?;
+                            (matching.next().is_none()
+                                && payload.scalar_type == parameter.scalar_type)
+                                .then_some(payload.field)
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    let captured = kernel::case_payload_scalar_types(
+                        self.types,
+                        *self.graph.place_types.get(source)?,
+                        path,
+                        case.case,
+                        &fields,
+                    )
+                    .ok()?;
+                    if captured
+                        .iter()
+                        .zip(&target.parameters)
+                        .any(|(actual, parameter)| *actual != parameter.scalar_type)
+                    {
+                        return None;
+                    }
                 }
                 Vec::new()
             } else {
@@ -280,8 +295,8 @@ where
                 .iter()
                 .map(|parameter| DescriptorLocation::whole(parameter.place))
                 .collect::<Vec<_>>();
-            let mut bindings = Vec::new();
-            let mut definitions = Vec::new();
+            let mut bindings = Vec::with_capacity(target.structural_parameters.len());
+            let mut definitions = Vec::with_capacity(edge.cleanup_actions.len());
             for parameter in &target.structural_parameters {
                 let mut matching = edge
                     .structural_bindings

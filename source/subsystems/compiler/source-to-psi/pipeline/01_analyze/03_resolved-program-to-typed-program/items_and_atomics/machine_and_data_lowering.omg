@@ -1,0 +1,176 @@
+// 1:1 port of Stage 03 `declarations/items/machine.rs` and `declarations/items/data.rs`:
+// - `generic_data::is_derived`: template/closed-owner derivation validation
+// - `lower_machine_implementation`: body completion invariant checks and
+//   witness-gated ranking-view resolution
+// - `lower_data_definition_contents`: public vs `SomeType` hidden parameter
+//   partitioning and cleanup subject selection
+
+public const DERIVATION_NONE: u8 = 0u8;
+public const DERIVATION_VALID: u8 = 1u8;
+public const DERIVATION_INVALID: u8 = 2u8;
+
+public const COMPLETE_OK: u8 = 0u8;
+public const COMPLETE_ERR_STATUS_OR_SYMBOL: u8 = 1u8;
+public const COMPLETE_ERR_OWNED_MISMATCH: u8 = 2u8;
+public const COMPLETE_ERR_CONFORMANCE_COUNT: u8 = 3u8;
+public const COMPLETE_ERR_STATE_REMOVED: u8 = 4u8;
+
+public const CLEANUP_SUBJ_GENERIC_INSTANCE: u8 = 0u8;
+public const CLEANUP_SUBJ_NAMED_NULLARY: u8 = 1u8;
+public const CLEANUP_SUBJ_GENERIC_PARAMS: u8 = 2u8;
+
+public data GenericDataOriginCheck [copy] {
+    template_source_backed: bool;
+    template_symbol: u32;
+    closed_owner_symbol: u32;
+    machine_symbol: u32;
+    machine_attached_data: u32;
+    template_found: bool;
+    owner_found: bool;
+    template_has_nested_origin: bool;
+    spans_match: bool;
+    visibility_and_mode_match: bool;
+    machine_has_type_params: bool;
+    owner_generic_base_matches_template_data: bool;
+}
+
+public data BodyCompletionCheck [copy] {
+    source_is_complete: bool;
+    typed_is_deferred: bool;
+    symbols_match: bool;
+    source_owned_count: u32;
+    typed_owned_count: u32;
+    all_owned_match_and_uninit: bool;
+    source_conformance_count: u32;
+    typed_conformance_count: u32;
+    source_state_count: u32;
+    retained_state_count: u32;
+    has_implementation_witness: bool;
+}
+
+public data BodyCompletionOutcome [copy] {
+    status: u8;
+    needs_ranking_view_scan: bool;
+    new_states_to_lower: u32;
+}
+
+public data DataParamPartition [copy] {
+    public_count: u64;
+    hidden_package_count: u64;
+    cleanup_subject_strategy: u8;
+}
+
+// Mirrors `generic_data::is_derived`: returns `DERIVATION_NONE` if no origin
+// fields are set, `DERIVATION_VALID` if all derivation invariants hold, and
+// `DERIVATION_INVALID` otherwise.
+public machine validate_generic_data_derivation(
+    check: GenericDataOriginCheck
+) -> u8 {
+    let any_origin: bool = check.template_source_backed || check.template_symbol != 0u32 || check.closed_owner_symbol != 0u32;
+    transition !any_origin {
+        true -> DERIVATION_NONE,
+        false -> {
+            let valid: bool = check.template_source_backed && check.template_symbol != 0u32 && check.closed_owner_symbol != 0u32 && check.machine_attached_data == check.closed_owner_symbol
+                && check.template_found && check.owner_found && check.template_symbol != check.machine_symbol && !check.template_has_nested_origin
+                && check.spans_match && check.visibility_and_mode_match && !check.machine_has_type_params && check.owner_generic_base_matches_template_data;
+            match valid {
+                true -> DERIVATION_VALID,
+                false -> DERIVATION_INVALID
+            }
+        }
+    }
+}
+
+// Mirrors `lower_machine_implementation`: checks Deferred->Complete transition,
+// owned/conformance/state counts, and gates ranking-view scan on witness presence.
+public machine validate_machine_body_completion(
+    check: BodyCompletionCheck
+) -> BodyCompletionOutcome {
+    transition !check.source_is_complete || !check.typed_is_deferred || !check.symbols_match {
+        true -> BodyCompletionOutcome {
+                status: COMPLETE_ERR_STATUS_OR_SYMBOL,
+                needs_ranking_view_scan: false,
+                new_states_to_lower: 0u32
+            },
+        false -> {
+            transition check.source_owned_count != check.typed_owned_count || !check.all_owned_match_and_uninit {
+                true -> BodyCompletionOutcome {
+                        status: COMPLETE_ERR_OWNED_MISMATCH,
+                        needs_ranking_view_scan: false,
+                        new_states_to_lower: 0u32
+                    },
+                false -> {
+                    transition check.source_conformance_count != check.typed_conformance_count {
+                        true -> BodyCompletionOutcome {
+                                status: COMPLETE_ERR_CONFORMANCE_COUNT,
+                                needs_ranking_view_scan: false,
+                                new_states_to_lower: 0u32
+                            },
+                        false -> {
+                            transition check.source_state_count < check.retained_state_count {
+                                true -> BodyCompletionOutcome {
+                                        status: COMPLETE_ERR_STATE_REMOVED,
+                                        needs_ranking_view_scan: false,
+                                        new_states_to_lower: 0u32
+                                    },
+                                false ->
+                                    BodyCompletionOutcome {
+                                        status: COMPLETE_OK,
+                                        needs_ranking_view_scan: check.has_implementation_witness,
+                                        new_states_to_lower: check.source_state_count - check.retained_state_count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_params_loop(
+    is_some_type: @[bool],
+    cursor: u64,
+    pub_count: u64,
+    hid_count: u64,
+    has_generic_instance: bool
+) -> DataParamPartition
+    requires is_some_type.length <= 4096u64
+    requires cursor <= is_some_type.length
+    requires pub_count <= cursor
+    requires hid_count <= cursor
+    terminates by is_some_type.length - cursor
+{
+    transition cursor == is_some_type.length {
+        true ->
+            DataParamPartition {
+                public_count: pub_count,
+                hidden_package_count: hid_count,
+                cleanup_subject_strategy: match has_generic_instance {
+                    true -> CLEANUP_SUBJ_GENERIC_INSTANCE,
+                    false ->
+                        match pub_count == 0u64 {
+                            true -> CLEANUP_SUBJ_NAMED_NULLARY,
+                            false -> CLEANUP_SUBJ_GENERIC_PARAMS
+                        }
+                }
+            },
+        false -> {
+            match is_some_type[cursor] {
+                true -> partition_params_loop(is_some_type, cursor + 1u64, pub_count, hid_count + 1u64, has_generic_instance),
+                false -> partition_params_loop(is_some_type, cursor + 1u64, pub_count + 1u64, hid_count, has_generic_instance)
+            }
+        }
+    }
+}
+
+// Mirrors `lower_data_definition_contents`: partitions `SomeType` hidden package
+// parameters from public type parameters and selects cleanup subject strategy.
+public machine partition_data_type_parameters(
+    is_some_type: @[bool],
+    has_generic_instance: bool
+) -> DataParamPartition
+    requires is_some_type.length <= 4096u64
+{
+    partition_params_loop(is_some_type, 0u64, 0u64, 0u64, has_generic_instance)
+}

@@ -56,7 +56,7 @@ pub fn verify_indexed_theorem_roots(
     }
     let mut matched = vec![false; expected.proofs.indexed_theorems.len()];
     let mut pending = Vec::with_capacity(module.proofs.indexed_theorems.len());
-    for actual in &module.proofs.indexed_theorems {
+    for (actual_idx, actual) in module.proofs.indexed_theorems.iter().enumerate() {
         if actual.evidence_source_position as usize >= actual.source_contract.parameter_types.len()
         {
             return Err(Error::SourceCarrierMismatch);
@@ -64,7 +64,23 @@ pub fn verify_indexed_theorem_roots(
         let Some(key) = theorem_lookup_key(module, actual) else {
             return Err(Error::SourceCarrierMismatch);
         };
-        let start = expected_index.partition_point(|(candidate_key, _, _)| *candidate_key < key);
+        let start = if expected_index
+            .get(actual_idx)
+            .is_some_and(|(candidate_key, _, _)| *candidate_key == key)
+            && (actual_idx == 0 || expected_index[actual_idx - 1].0 != key)
+        {
+            actual_idx
+        } else if expected_index
+            .first()
+            .is_none_or(|(first_key, _, _)| key < *first_key)
+            || expected_index
+                .last()
+                .is_some_and(|(last_key, _, _)| key > *last_key)
+        {
+            return Err(Error::SourceCarrierMismatch);
+        } else {
+            expected_index.partition_point(|(candidate_key, _, _)| *candidate_key < key)
+        };
         let mut unique_match: Option<(usize, &TerminalIndexedTheorem)> = None;
         for &(candidate_key, position, row) in &expected_index[start..] {
             if candidate_key != key {

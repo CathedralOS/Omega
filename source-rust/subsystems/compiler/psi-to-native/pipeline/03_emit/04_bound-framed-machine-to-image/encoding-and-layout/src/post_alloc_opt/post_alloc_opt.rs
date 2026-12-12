@@ -48,12 +48,22 @@ pub(crate) fn optimize_function_fragment(
     } else {
         Vec::new()
     };
+    let mut foreign_sites = Vec::new();
+    let mut live_after_row = Vec::new();
+    let mut aarch64_words = Vec::new();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         let block_live_out = live_out
             .get(block_idx)
             .copied()
             .unwrap_or(0xffff | LIVE_FLAGS_BIT);
-        changed |= optimize_block(&mut block.instructions, architecture, block_live_out);
+        changed |= optimize_block(
+            &mut block.instructions,
+            architecture,
+            block_live_out,
+            &mut foreign_sites,
+            &mut live_after_row,
+            &mut aarch64_words,
+        );
     }
     if architecture == Architecture::X86_64 {
         changed |= elide_x86_64_fallthrough_jumps(fragment);
@@ -97,6 +107,59 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
     let n = fragment.blocks.len();
     if n == 0 {
         return Vec::new();
+    }
+    if n == 1 {
+        let block = &fragment.blocks[0];
+        let mut self_loop = false;
+        let mut exit_mask = 0u32;
+        let mut terminated = false;
+        for row in &block.instructions {
+            if let Some(branch) = row.branch.as_deref() {
+                match branch {
+                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                        if jump.target_block == block.block {
+                            self_loop = true;
+                            break;
+                        }
+                        exit_mask = LIVE_ALL_MASK;
+                        terminated = true;
+                    }
+                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                        if cond.when_taken_block == block.block
+                            || cond.when_fallthrough_block == block.block
+                        {
+                            self_loop = true;
+                            break;
+                        }
+                        exit_mask = LIVE_ALL_MASK;
+                        terminated = true;
+                    }
+                }
+            }
+            if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::Return { .. }
+                    | FunctionFragmentControlProvenance::TailCall { .. }
+                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                    | FunctionFragmentControlProvenance::OperationTrap { .. }
+                    | FunctionFragmentControlProvenance::Crash { .. }
+                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                    | FunctionFragmentControlProvenance::InternalCall {
+                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                        ..
+                    }
+            ) {
+                exit_mask |= 0xffff;
+                terminated = true;
+            }
+        }
+        if !self_loop {
+            if !terminated {
+                exit_mask = LIVE_ALL_MASK;
+            }
+            return vec![exit_mask];
+        }
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
     let id_to_idx: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
@@ -393,8 +456,14 @@ fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
     block_live_out: u32,
+    foreign_sites: &mut Vec<semantic_vocabulary::InvocationSite>,
+    live_after_row: &mut Vec<u32>,
+    aarch64_words: &mut Vec<Option<u32>>,
 ) -> bool {
-    let mut foreign_sites = Vec::new();
+    if rows.is_empty() {
+        return false;
+    }
+    foreign_sites.clear();
     for row in rows.iter() {
         if let FunctionFragmentControlProvenance::NormalizedForeignCall {
             invocation_site, ..
@@ -403,8 +472,14 @@ fn optimize_block(
             foreign_sites.push(invocation_site);
         }
     }
-    let mut live_after_row = Vec::new();
-    if architecture == Architecture::X86_64 && !rows.is_empty() {
+    let Some(first_eligible) = rows
+        .iter()
+        .position(|row| is_region_eligible(row, architecture, foreign_sites))
+    else {
+        return false;
+    };
+    live_after_row.clear();
+    if architecture == Architecture::X86_64 {
         live_after_row.resize(rows.len(), LIVE_ALL_MASK);
         let mut live = block_live_out;
         for idx in (0..rows.len()).rev() {
@@ -414,15 +489,15 @@ fn optimize_block(
     }
     let mut changed = false;
     let len = rows.len();
-    let mut start = 0;
+    let mut start = first_eligible;
 
     while start < len {
-        if !is_region_eligible(&rows[start], architecture, &foreign_sites) {
+        if !is_region_eligible(&rows[start], architecture, foreign_sites) {
             start += 1;
             continue;
         }
         let mut end = start + 1;
-        while end < len && is_region_eligible(&rows[end], architecture, &foreign_sites) {
+        while end < len && is_region_eligible(&rows[end], architecture, foreign_sites) {
             end += 1;
         }
         let live_at_end = live_after_row
@@ -436,6 +511,7 @@ fn optimize_block(
             architecture,
             flags_dead_at_end,
             live_gpr_at_end,
+            aarch64_words,
         );
         start = end;
     }
@@ -448,16 +524,17 @@ fn optimize_region(
     architecture: Architecture,
     flags_dead_at_end: bool,
     live_gpr_at_end: u16,
+    aarch64_words: &mut Vec<Option<u32>>,
 ) -> bool {
     let mut changed = false;
 
     // Pass 1 (AArch64): `ldp`/`stp` pairing + post-index addressing.
     if architecture == Architecture::Aarch64 && region.len() >= 2 {
-        let mut words: Vec<Option<u32>> =
-            region.iter().map(|row| read_u32_le(&row.bytes)).collect();
-        if optimize_aarch64_region(&mut words) {
+        aarch64_words.clear();
+        aarch64_words.extend(region.iter().map(|row| read_u32_le(&row.bytes)));
+        if optimize_aarch64_region(aarch64_words) {
             changed = true;
-            for (row, maybe_word) in region.iter_mut().zip(words) {
+            for (row, &maybe_word) in region.iter_mut().zip(aarch64_words.iter()) {
                 match maybe_word {
                     Some(word) => {
                         let encoded = word.to_le_bytes();

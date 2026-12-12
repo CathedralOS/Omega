@@ -1,0 +1,918 @@
+/*
+1:1 structurally total Omega port of
+`source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_review/context.rs`.
+
+Covers:
+- `build_review_context` (`ReviewContext::new`):
+  - rejects empty/absent boundary identities and duplicate boundary identities
+    or boundary IDs (skipping identity sort when `<= 1` boundary, guarded sorts)
+  - indexes admitted terminal mechanisms by boundary with duplicate refusal
+  - attaches `NativeBinding` executions and `NormalizedForeignCall` bindings to
+    indexed mechanism rows (refusing missing mechanisms or competing executions)
+  - verifies `NormalizedForeignCallMechanism::Component` settlements have a
+    matching emitted `NativeBoundaryRealization::Component` execution
+- Lookup & validation queries:
+  - `lookup_boundary`, `lookup_mechanism`, `lookup_native_binding` (binary search)
+  - `component_authority` (unique component settlement per receiving boundary)
+  - `checked_adapter` (selected provider target check, custody validation,
+    specialization realization identity override, unique candidate installation)
+  - `exact_mechanism` (role agreement across CompilerIntrinsic, Import ->
+    NormalizedForeign, and Syscall number + target profile)
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_BOUNDARIES: u64 = 16;
+public const MAX_MECHANISMS: u64 = 16;
+public const MAX_SETTLEMENTS: u64 = 16;
+public const MAX_COMPONENTS: u64 = 16;
+public const MAX_ADAPTERS: u64 = 16;
+
+// Settlement execution kinds.
+public const EXEC_OTHER: u64 = 0;
+public const EXEC_NATIVE_BINDING: u64 = 1;
+
+// Settlement realization kinds.
+public const REAL_OTHER: u64 = 0;
+public const REAL_FOREIGN: u64 = 1;
+public const REAL_COMPONENT: u64 = 2;
+
+// Provider binding role tags.
+public const BIND_OTHER: u64 = 0;
+public const BIND_COMPILER_INTRINSIC: u64 = 1;
+public const BIND_IMPORT: u64 = 2;
+public const BIND_SYSCALL: u64 = 3;
+public const BIND_CHECKED_ADAPTER: u64 = 4;
+
+// Terminal mechanism role tags.
+public const MECH_OTHER: u64 = 0;
+public const MECH_COMPILER_INTRINSIC: u64 = 1;
+public const MECH_NORMALIZED_FOREIGN: u64 = 2;
+public const MECH_SYSCALL: u64 = 3;
+
+// Status codes.
+public const RC_OK: u64 = 0;
+public const RC_ERR_BOUNDARY_ID_OR_IDENTITY: u64 = 1;
+public const RC_ERR_DUPLICATE_MECHANISM: u64 = 2;
+public const RC_ERR_NATIVE_BINDING_NO_MECH: u64 = 3;
+public const RC_ERR_NATIVE_BINDING_COMPETING: u64 = 4;
+public const RC_ERR_COMPONENT_NO_EXECUTION: u64 = 5;
+public const RC_ERR_FOREIGN_NO_MECH: u64 = 6;
+public const RC_ERR_FOREIGN_COMPETING: u64 = 7;
+public const RC_ERR_COMPONENT_AUTH_COMPETING: u64 = 8;
+public const RC_ERR_TARGET_MISMATCH: u64 = 9;
+public const RC_ERR_ADAPTER_CUSTODY_INVALID: u64 = 10;
+public const RC_ERR_ADAPTER_NOT_INSTALLED: u64 = 11;
+public const RC_ERR_ADAPTER_DUPLICATE: u64 = 12;
+public const RC_ERR_NO_ADMITTED_MECHANISM: u64 = 13;
+public const RC_ERR_BINDING_ROLE_SUBSTITUTED: u64 = 14;
+
+public data BoundaryRow [copy] {
+    boundary_id: u64;
+    identity: u64; // 0 == ABSENT
+    param_arity: u64;
+}
+
+public data MechanismInputRow [copy] {
+    boundary_id: u64;
+    mech_kind: u64;
+    syscall_number: u64;
+    syscall_target: u64;
+    mechanism_id: u64;
+}
+
+public data SettlementInputRow [copy] {
+    boundary_id: u64;
+    exec_kind: u64;
+    native_exec_id: u64;
+    native_schema_digest: u64;
+    realization_kind: u64;
+    foreign_binding_id: u64;
+}
+
+public data ComponentSettlementRow [copy] {
+    is_component: bool;
+    receiving_boundary: u64;
+    authority_id: u64;
+}
+
+public data MechanismIndexRow [copy] {
+    boundary_id: u64;
+    mech_kind: u64;
+    syscall_number: u64;
+    syscall_target: u64;
+    mechanism_id: u64;
+    has_foreign: bool;
+    foreign_binding_id: u64;
+    has_native_binding: bool;
+    native_exec_id: u64;
+    native_schema_digest: u64;
+}
+
+public data InstalledCandidateRow [copy] {
+    requirement_id: u64;
+    provider_id: u64;
+    candidate_identity: u64;
+    machine_id: u64;
+}
+
+public data SelectedAdapterSpec [copy] {
+    plan_target: u64;
+    binding_kind: u64;
+    provider_id: u64; // 0 == empty
+    machine_identity: u64; // 0 == invalid
+    machine_package_id: u64;
+    origin_package_id: u64;
+    has_specialization: bool;
+    specialized_machine_identity: u64;
+}
+
+public data ReviewContextInput [copy] {
+    target_profile: u64;
+    boundary_count: u64;
+    boundaries: [BoundaryRow; 16];
+    mechanism_count: u64;
+    mechanisms: [MechanismInputRow; 16];
+    settlement_count: u64;
+    settlements: [SettlementInputRow; 16];
+    component_count: u64;
+    components: [ComponentSettlementRow; 16];
+    candidate_count: u64;
+    candidates: [InstalledCandidateRow; 16];
+}
+
+public data ReviewContext [copy] {
+    status: u64;
+    target_profile: u64;
+    boundary_count: u64;
+    boundaries: [BoundaryRow; 16];
+    mechanism_count: u64;
+    mechanisms: [MechanismIndexRow; 16];
+    component_count: u64;
+    components: [ComponentSettlementRow; 16];
+    candidate_count: u64;
+    candidates: [InstalledCandidateRow; 16];
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    value: u64;
+    extra: u64;
+}
+
+public data StatusValueResult [copy] {
+    status: u64;
+    found: bool;
+    value: u64;
+}
+
+// =========================================================================
+// Pure helpers & guarded sorts
+// =========================================================================
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine u64_16_is_sorted(
+    arr: @[u64; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i] < arr[i - 1] {
+                true -> false,
+                _ -> u64_16_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_u64_16_step(
+    arr: @mutable [u64; 16],
+    j: u64,
+    key: u64
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key < arr[j - 1] {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_u64_16_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_u64_16_loop(
+    arr: @mutable [u64; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: u64 = arr[i];
+            insert_u64_16_step(arr, i, key);
+            sort_u64_16_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine u64_16_has_dup(
+    arr: @[u64; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i] == arr[i - 1] {
+                true -> true,
+                _ -> u64_16_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bounds_is_sorted(
+    arr: @[BoundaryRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+                true -> false,
+                _ -> bounds_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_bound_step(
+    arr: @mutable [BoundaryRow; 16],
+    j: u64,
+    key: BoundaryRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_bound_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_bounds_loop(
+    arr: @mutable [BoundaryRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: BoundaryRow = arr[i];
+            insert_bound_step(arr, i, key);
+            sort_bounds_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bounds_has_dup(
+    arr: @[BoundaryRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+                true -> true,
+                _ -> bounds_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_bound(
+    arr: @[BoundaryRow; 16],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].boundary_id < bid {
+                                true -> bsearch_bound(arr, mid + 1, hi, bid),
+                                _ -> bsearch_bound(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+machine mechs_is_sorted(
+    arr: @[MechanismIndexRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+                true -> false,
+                _ -> mechs_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_mech_step(
+    arr: @mutable [MechanismIndexRow; 16],
+    j: u64,
+    key: MechanismIndexRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_mech_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_mechs_loop(
+    arr: @mutable [MechanismIndexRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: MechanismIndexRow = arr[i];
+            insert_mech_step(arr, i, key);
+            sort_mechs_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mechs_has_dup(
+    arr: @[MechanismIndexRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+                true -> true,
+                _ -> mechs_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_mech(
+    arr: @[MechanismIndexRow; 16],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].boundary_id < bid {
+                                true -> bsearch_mech(arr, mid + 1, hi, bid),
+                                _ -> bsearch_mech(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+// =========================================================================
+// ReviewContext construction helpers
+// =========================================================================
+
+machine collect_boundary_identities(
+    bounds: @[BoundaryRow; 16],
+    i: u64,
+    n: u64,
+    ids: @mutable [u64; 16]
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match bounds[i].identity == 0 {
+                true -> false,
+                _ -> {
+                    ids[i] = bounds[i].identity;
+                    collect_boundary_identities(bounds, i + 1, n, ids)
+                }
+            },
+        _ -> true
+    }
+}
+
+machine fill_mechanism_map(
+    src: @[MechanismInputRow; 16],
+    i: u64,
+    n: u64,
+    dst: @mutable [MechanismIndexRow; 16]
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let row: MechanismInputRow = src[i];
+            dst[i] = MechanismIndexRow {
+                boundary_id: row.boundary_id,
+                mech_kind: row.mech_kind,
+                syscall_number: row.syscall_number,
+                syscall_target: row.syscall_target,
+                mechanism_id: row.mechanism_id,
+                has_foreign: false,
+                foreign_binding_id: 0,
+                has_native_binding: false,
+                native_exec_id: 0,
+                native_schema_digest: 0
+            };
+            fill_mechanism_map(src, i + 1, n, dst)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine has_component_for_boundary(
+    comps: @[ComponentSettlementRow; 16],
+    i: u64,
+    n: u64,
+    bid: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match comps[i].is_component && comps[i].receiving_boundary == bid {
+                true -> true,
+                _ -> has_component_for_boundary(comps, i + 1, n, bid)
+            },
+        _ -> false
+    }
+}
+
+machine attach_settlements_loop(
+    settlements: @[SettlementInputRow; 16],
+    i: u64,
+    set_n: u64,
+    comps: @[ComponentSettlementRow; 16],
+    comp_n: u64,
+    mechs: @mutable [MechanismIndexRow; 16],
+    mechs_n: u64
+) -> u64
+    requires i <= set_n && set_n <= 16 && comp_n <= 16 && mechs_n <= 16
+    terminates by set_n - i
+{
+    transition i < set_n {
+        true -> {
+            let s: SettlementInputRow = settlements[i];
+            let nb_status: u64 = match s.exec_kind == EXEC_NATIVE_BINDING {
+                true -> {
+                    let m_idx: u64 = bsearch_mech(mechs, 0, mechs_n, s.boundary_id);
+                    match m_idx >= mechs_n {
+                        true -> RC_ERR_NATIVE_BINDING_NO_MECH,
+                        _ ->
+                            match mechs[m_idx].has_native_binding {
+                                true -> RC_ERR_NATIVE_BINDING_COMPETING,
+                                _ -> {
+                                    mechs[m_idx].has_native_binding = true;
+                                    mechs[m_idx].native_exec_id = s.native_exec_id;
+                                    mechs[m_idx].native_schema_digest = s.native_schema_digest;
+                                    RC_OK
+                                }
+                            }
+                    }
+                },
+                _ -> RC_OK
+            };
+            match nb_status != RC_OK {
+                true -> nb_status,
+                _ ->
+                    match s.realization_kind == REAL_COMPONENT {
+                        true ->
+                            match !has_component_for_boundary(comps, 0, comp_n, s.boundary_id) {
+                                true -> RC_ERR_COMPONENT_NO_EXECUTION,
+                                _ -> attach_settlements_loop(settlements, i + 1, set_n, comps, comp_n, mechs, mechs_n)
+                            },
+                        _ ->
+                            match s.realization_kind == REAL_FOREIGN {
+                                true -> {
+                                    let m_idx: u64 = bsearch_mech(mechs, 0, mechs_n, s.boundary_id);
+                                    match m_idx >= mechs_n {
+                                        true -> RC_ERR_FOREIGN_NO_MECH,
+                                        _ ->
+                                            match mechs[m_idx].has_foreign {
+                                                true -> RC_ERR_FOREIGN_COMPETING,
+                                                _ -> {
+                                                    mechs[m_idx].has_foreign = true;
+                                                    mechs[m_idx].foreign_binding_id = s.foreign_binding_id;
+                                                    attach_settlements_loop(settlements, i + 1, set_n, comps, comp_n, mechs, mechs_n)
+                                                }
+                                            }
+                                    }
+                                },
+                                _ -> attach_settlements_loop(settlements, i + 1, set_n, comps, comp_n, mechs, mechs_n)
+                            }
+                    }
+            }
+        },
+        _ -> RC_OK
+    }
+}
+
+public machine build_review_context(
+    input: @ReviewContextInput
+) -> ReviewContext {
+    mutable ctx: ReviewContext;
+    ctx.target_profile = input.target_profile;
+    let b_n: u64 = clamp_u64(input.boundary_count, MAX_BOUNDARIES);
+    mutable ids: [u64; 16];
+    let ids_ok: bool = collect_boundary_identities(@input.boundaries, 0, b_n, @mutable ids);
+    transition !ids_ok {
+        true -> {
+            ctx.status = RC_ERR_BOUNDARY_ID_OR_IDENTITY;
+            ctx
+        },
+        _ -> {
+            mutable ids_dup: bool = false;
+            match b_n > 1 {
+                true -> {
+                    match u64_16_is_sorted(@ids, 1, b_n) {
+                        true -> {
+                        },
+                        _ -> sort_u64_16_loop(@mutable ids, 1, b_n)
+                    };
+                    ids_dup = u64_16_has_dup(@ids, 1, b_n);
+                },
+                _ -> {
+                }
+            };
+            match ids_dup {
+                true -> {
+                    ctx.status = RC_ERR_BOUNDARY_ID_OR_IDENTITY;
+                    ctx
+                },
+                _ -> {
+                    mutable bounds: [BoundaryRow; 16] = input.boundaries;
+                    mutable b_dup: bool = false;
+                    match b_n > 1 {
+                        true -> {
+                            match bounds_is_sorted(@bounds, 1, b_n) {
+                                true -> {
+                                },
+                                _ -> sort_bounds_loop(@mutable bounds, 1, b_n)
+                            };
+                            b_dup = bounds_has_dup(@bounds, 1, b_n);
+                        },
+                        _ -> {
+                        }
+                    };
+                    match b_dup {
+                        true -> {
+                            ctx.status = RC_ERR_BOUNDARY_ID_OR_IDENTITY;
+                            ctx
+                        },
+                        _ -> {
+                            let m_n: u64 = clamp_u64(input.mechanism_count, MAX_MECHANISMS);
+                            mutable mechs: [MechanismIndexRow; 16];
+                            fill_mechanism_map(@input.mechanisms, 0, m_n, @mutable mechs);
+                            mutable m_dup: bool = false;
+                            match m_n > 1 {
+                                true -> {
+                                    match mechs_is_sorted(@mechs, 1, m_n) {
+                                        true -> {
+                                        },
+                                        _ -> sort_mechs_loop(@mutable mechs, 1, m_n)
+                                    };
+                                    m_dup = mechs_has_dup(@mechs, 1, m_n);
+                                },
+                                _ -> {
+                                }
+                            };
+                            match m_dup {
+                                true -> {
+                                    ctx.status = RC_ERR_DUPLICATE_MECHANISM;
+                                    ctx
+                                },
+                                _ -> {
+                                    let s_n: u64 = clamp_u64(input.settlement_count, MAX_SETTLEMENTS);
+                                    let c_n: u64 = clamp_u64(input.component_count, MAX_COMPONENTS);
+                                    let st: u64 = attach_settlements_loop(@input.settlements, 0, s_n, @input.components, c_n, @mutable mechs, m_n);
+                                    ctx.status = st;
+                                    ctx.boundary_count = b_n;
+                                    ctx.boundaries = bounds;
+                                    ctx.mechanism_count = m_n;
+                                    ctx.mechanisms = mechs;
+                                    ctx.component_count = c_n;
+                                    ctx.components = input.components;
+                                    ctx.candidate_count = clamp_u64(input.candidate_count, MAX_ADAPTERS);
+                                    ctx.candidates = input.candidates;
+                                    ctx
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// ReviewContext queries
+// =========================================================================
+
+public machine lookup_boundary(
+    ctx: @ReviewContext,
+    bid: u64
+) -> LookupResult {
+    let n: u64 = clamp_u64(ctx.boundary_count, MAX_BOUNDARIES);
+    let idx: u64 = bsearch_bound(@ctx.boundaries, 0, n, bid);
+    transition idx < n {
+        true -> LookupResult {
+                found: true,
+                value: ctx.boundaries[idx].identity,
+                extra: ctx.boundaries[idx].param_arity
+            },
+        _ -> LookupResult { found: false, value: 0, extra: 0 }
+    }
+}
+
+public machine lookup_mechanism(
+    ctx: @ReviewContext,
+    bid: u64
+) -> LookupResult {
+    let n: u64 = clamp_u64(ctx.mechanism_count, MAX_MECHANISMS);
+    let idx: u64 = bsearch_mech(@ctx.mechanisms, 0, n, bid);
+    transition idx < n {
+        true -> LookupResult {
+                found: true,
+                value: ctx.mechanisms[idx].mechanism_id,
+                extra: ctx.mechanisms[idx].mech_kind
+            },
+        _ -> LookupResult { found: false, value: 0, extra: 0 }
+    }
+}
+
+public machine lookup_native_binding(
+    ctx: @ReviewContext,
+    bid: u64
+) -> LookupResult {
+    let n: u64 = clamp_u64(ctx.mechanism_count, MAX_MECHANISMS);
+    let idx: u64 = bsearch_mech(@ctx.mechanisms, 0, n, bid);
+    transition idx < n && ctx.mechanisms[idx].has_native_binding {
+        true -> LookupResult {
+                found: true,
+                value: ctx.mechanisms[idx].native_exec_id,
+                extra: ctx.mechanisms[idx].native_schema_digest
+            },
+        _ -> LookupResult { found: false, value: 0, extra: 0 }
+    }
+}
+
+data MatchAcc [copy] {
+    count: u64;
+    value: u64;
+}
+
+machine scan_component_auth(
+    comps: @[ComponentSettlementRow; 16],
+    i: u64,
+    n: u64,
+    bid: u64,
+    acc: MatchAcc
+) -> MatchAcc
+    requires i <= n && n <= 16 && acc.count <= i
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match comps[i].is_component && comps[i].receiving_boundary == bid {
+                true -> {
+                    let v: u64 = match acc.count == 0 {
+                        true -> comps[i].authority_id,
+                        _ -> acc.value
+                    };
+                    scan_component_auth(comps, i + 1, n, bid, MatchAcc { count: acc.count + 1, value: v })
+                },
+                _ -> scan_component_auth(comps, i + 1, n, bid, acc)
+            },
+        _ -> acc
+    }
+}
+
+public machine component_authority(
+    ctx: @ReviewContext,
+    bid: u64
+) -> StatusValueResult {
+    let n: u64 = clamp_u64(ctx.component_count, MAX_COMPONENTS);
+    let acc: MatchAcc = scan_component_auth(@ctx.components, 0, n, bid, MatchAcc { count: 0, value: 0 });
+    transition acc.count > 1 {
+        true -> StatusValueResult {
+                status: RC_ERR_COMPONENT_AUTH_COMPETING,
+                found: false,
+                value: 0
+            },
+        _ ->
+            match acc.count == 1 {
+                true -> StatusValueResult { status: RC_OK, found: true, value: acc.value },
+                _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
+            }
+    }
+}
+
+machine scan_adapter_candidates(
+    cands: @[InstalledCandidateRow; 16],
+    i: u64,
+    n: u64,
+    req_id: u64,
+    prov_id: u64,
+    real_id: u64,
+    acc: MatchAcc
+) -> MatchAcc
+    requires i <= n && n <= 16 && acc.count <= i
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match cands[i].requirement_id == req_id && cands[i].provider_id == prov_id && cands[i].candidate_identity == real_id {
+                true -> {
+                    let v: u64 = match acc.count == 0 {
+                        true -> cands[i].machine_id,
+                        _ -> acc.value
+                    };
+                    scan_adapter_candidates(cands, i + 1, n, req_id, prov_id, real_id, MatchAcc { count: acc.count + 1, value: v })
+                },
+                _ -> scan_adapter_candidates(cands, i + 1, n, req_id, prov_id, real_id, acc)
+            },
+        _ -> acc
+    }
+}
+
+public machine checked_adapter(
+    ctx: @ReviewContext,
+    requirement_id: u64,
+    spec: @SelectedAdapterSpec
+) -> StatusValueResult {
+    transition spec.plan_target != ctx.target_profile {
+        true -> StatusValueResult { status: RC_ERR_TARGET_MISMATCH, found: false, value: 0 },
+        _ ->
+            match spec.binding_kind != BIND_CHECKED_ADAPTER {
+                true -> StatusValueResult { status: RC_OK, found: false, value: 0 },
+                _ ->
+                    match spec.provider_id == 0 || spec.machine_identity == 0 || spec.machine_package_id != spec.origin_package_id {
+                        true -> StatusValueResult {
+                                status: RC_ERR_ADAPTER_CUSTODY_INVALID,
+                                found: false,
+                                value: 0
+                            },
+                        _ -> {
+                            let real_id: u64 = match spec.has_specialization {
+                                true -> spec.specialized_machine_identity,
+                                _ -> spec.machine_identity
+                            };
+                            let n: u64 = clamp_u64(ctx.candidate_count, MAX_ADAPTERS);
+                            let acc: MatchAcc = scan_adapter_candidates(
+                                @ctx.candidates,
+                                0,
+                                n,
+                                requirement_id,
+                                spec.provider_id,
+                                real_id,
+                                MatchAcc { count: 0, value: 0 }
+                            );
+                            match acc.count == 0 {
+                                true -> StatusValueResult { status: RC_ERR_ADAPTER_NOT_INSTALLED, found: false, value: 0 },
+                                _ ->
+                                    match acc.count > 1 {
+                                        true -> StatusValueResult { status: RC_ERR_ADAPTER_DUPLICATE, found: false, value: 0 },
+                                        _ -> StatusValueResult { status: RC_OK, found: true, value: acc.value }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine exact_mechanism(
+    ctx: @ReviewContext,
+    bid: u64,
+    binding_kind: u64,
+    syscall_number: u64
+) -> StatusValueResult {
+    let n: u64 = clamp_u64(ctx.mechanism_count, MAX_MECHANISMS);
+    let idx: u64 = bsearch_mech(@ctx.mechanisms, 0, n, bid);
+    transition idx >= n {
+        true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
+        _ -> {
+            let m: MechanismIndexRow = ctx.mechanisms[idx];
+            let role_ok: bool = match binding_kind == BIND_COMPILER_INTRINSIC && m.mech_kind == MECH_COMPILER_INTRINSIC {
+                true -> true,
+                _ ->
+                    match binding_kind == BIND_IMPORT && m.mech_kind == MECH_NORMALIZED_FOREIGN {
+                        true -> true,
+                        _ ->
+                            (binding_kind == BIND_SYSCALL && m.mech_kind == MECH_SYSCALL && m.syscall_number == syscall_number && m.syscall_target == ctx.target_profile)
+                    }
+            };
+            match !role_ok {
+                true -> StatusValueResult {
+                        status: RC_ERR_BINDING_ROLE_SUBSTITUTED,
+                        found: false,
+                        value: 0
+                    },
+                _ -> StatusValueResult { status: RC_OK, found: true, value: m.mechanism_id }
+            }
+        }
+    }
+}

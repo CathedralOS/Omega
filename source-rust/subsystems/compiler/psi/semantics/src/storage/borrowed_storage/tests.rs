@@ -784,6 +784,83 @@ fn window_presentation_input_path_requires_plain_owned_array_elements() {
 }
 
 #[test]
+fn access_through_a_window_keeps_the_field_of_the_selected_element() {
+    use crate::descriptors::descriptor_lifetimes::{
+        DescriptorContentsQuery, DescriptorContentsStep, StructuralTypeIndex,
+    };
+    use semantic_vocabulary::{BlockId, ObligationId, ScalarType, StructuralFieldId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralRecordStorage, StructuralTypeShape,
+    };
+
+    let flag = structural_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let row = structural_decl(
+        2,
+        StructuralTypeShape::Record {
+            fields: vec![StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: StructuralFieldId::new(1).unwrap(),
+                identity: TerminalIdentityIndex(7),
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(flag.id),
+                storage: None,
+            }],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let rows = structural_decl(
+        3,
+        StructuralTypeShape::FixedArray {
+            element: row.id,
+            length: ArrayExtent::Literal(4),
+        },
+    );
+    let (member, element, root) = (flag.id, row.id, rows.id);
+    let declarations = [flag, row, rows];
+    let types = StructuralTypeIndex::new(&declarations);
+    let query = DescriptorContentsQuery {
+        root: PlaceId::new(1).unwrap(),
+        steps: Vec::new(),
+    };
+    let at = (BlockId::new(1).unwrap(), 0);
+    let window = Projection::window(ValueId::new(1).unwrap(), ValueId::new(2).unwrap(), at);
+    let index = Projection::new(&[StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(3).unwrap(),
+        obligation: ObligationId::new(1).unwrap(),
+    }]);
+    let captured = index.clone().at(at);
+    let field = Projection::new(&[StructuralPathSegment::Field(TerminalIdentityIndex(7))]);
+    let select = |projection: &Projection| {
+        query.access_bound(&types, root, projection, false, |position| position == at)
+    };
+    for selector in [
+        captured.clone(),
+        captured.without_runtime_coordinates_with(|_| None, |position| position == at),
+    ] {
+        let access = window.then(&selector).then(&field);
+        let bound = select(&access).unwrap();
+        assert_eq!(bound.steps.len(), 2);
+        assert_eq!(bound.steps[0], DescriptorContentsStep::any_element(element));
+        assert_eq!(
+            bound.selected_type_indexed(&types, root),
+            Some(Some(member))
+        );
+        assert!(
+            query
+                .access_bound(&types, root, &access, false, |_| false)
+                .is_none()
+        );
+    }
+    assert!(select(&window.then(&field)).is_none());
+    let uncaptured = window
+        .then(&index.without_runtime_coordinates())
+        .then(&field);
+    assert!(select(&uncaptured).is_none());
+}
+
+#[test]
 fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trailing_windows() {
     use terminal_psi::ReferenceOriginProjection::{Element, Exact};
 

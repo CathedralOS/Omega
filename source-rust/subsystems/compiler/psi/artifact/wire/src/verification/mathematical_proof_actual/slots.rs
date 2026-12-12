@@ -59,7 +59,7 @@ impl CarrierIndex {
                 sparse.push(row.type_identity.0);
             }
         }
-        if sparse.len() > 1 {
+        if sparse.len() > 1 && !sparse.windows(2).all(|pair| pair[0] < pair[1]) {
             if !sparse.is_sorted() {
                 sparse.sort_unstable();
             }
@@ -79,17 +79,24 @@ impl CarrierIndex {
             }
             self.dense[index] = true;
             true
-        } else if self.sparse.last().is_some_and(|&last| last < id.0) {
-            self.sparse.push(id.0);
-            true
-        } else {
-            match self.sparse.binary_search(&id.0) {
-                Ok(_) => false,
-                Err(slot) => {
-                    self.sparse.insert(slot, id.0);
-                    true
+        } else if let Some(&last) = self.sparse.last() {
+            if id.0 > last {
+                self.sparse.push(id.0);
+                true
+            } else if id.0 == last {
+                false
+            } else {
+                match self.sparse.binary_search(&id.0) {
+                    Ok(_) => false,
+                    Err(slot) => {
+                        self.sparse.insert(slot, id.0);
+                        true
+                    }
                 }
             }
+        } else {
+            self.sparse.push(id.0);
+            true
         }
     }
 
@@ -102,12 +109,36 @@ impl CarrierIndex {
         if index < DENSE_CARRIER_LIMIT {
             self.dense.get(index).copied().unwrap_or(false)
         } else {
+            let Some(&first) = self.sparse.first() else {
+                return false;
+            };
+            if id.0 < first {
+                return false;
+            }
+            if id.0 == first {
+                return true;
+            }
+            let last = self.sparse[self.sparse.len() - 1];
+            if id.0 > last {
+                return false;
+            }
+            if id.0 == last {
+                return true;
+            }
             self.sparse.binary_search(&id.0).is_ok()
         }
     }
 }
 
 fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Option<&Block> {
+    let first = blocks.first()?;
+    if first.id == id {
+        return Some(first);
+    }
+    let last = &blocks[blocks.len() - 1];
+    if last.id == id {
+        return Some(last);
+    }
     if let Some(slot) = id
         .get()
         .checked_sub(1)

@@ -1,0 +1,8 @@
+use fixed_activations_test.omg as fatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_fixed_activations" };
+    _ = builder.tests.group::<|fatest|::FixedActivationsTests::run>();
+}

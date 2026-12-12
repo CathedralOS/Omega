@@ -42,18 +42,16 @@ fn expected_at(input: Input<'_, '_>, token: Option<TokenView>, expected: &[&str]
     }
 }
 
-pub(crate) fn unexpected_eof(input: Input<'_, '_>, expected: impl Into<String>) -> ParseError {
-    let expected = expected.into();
-    expected_at(input, None, &[expected.as_str()])
+pub(crate) fn unexpected_eof(input: Input<'_, '_>, expected: impl AsRef<str>) -> ParseError {
+    expected_at(input, None, &[expected.as_ref()])
 }
 
 pub(crate) fn expected(
     input: Input<'_, '_>,
     token: TokenView,
-    expected: impl Into<String>,
+    expected: impl AsRef<str>,
 ) -> ParseError {
-    let expected = expected.into();
-    expected_at(input, Some(token), &[expected.as_str()])
+    expected_at(input, Some(token), &[expected.as_ref()])
 }
 
 pub(crate) fn expected_one_of_here(input: Input<'_, '_>, expected: &[&str]) -> ParseError {

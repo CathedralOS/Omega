@@ -8,6 +8,9 @@ use text_placement.omg as tplace;
 use post_alloc_scheduler.omg as pas;
 use spill_reload.omg as sr;
 use aarch64_ldpstp.omg as ldp;
+use post_alloc_decode_and_liveness.omg as pdl;
+use publication_and_control_encoding.omg as pce;
+use {wire}/digest_encoder.omg as de;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -1013,4 +1016,267 @@ public machine test_function_alignment_padding_and_x86_nops()
     // AArch64 appends zero padding bytes.
     let arm_res: |rb|::AlignmentPaddingResult = |rb|::append_function_alignment_padding(|tp|::ARCH_AARCH64, 12u64, @mutable buf[..], 2u64);
     require_true(arm_res.status == |tplace|::TP_OK && arm_res.placed_length == 12u64 && arm_res.end_offset == 2u64);
+}
+
+public machine test_post_alloc_decoders_and_x86_liveness()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. AArch64 single-register unsigned-offset ldr/str decoding.
+    // `ldr x1, [sp, #16]` => 0xf9400be1 (imm12 = 2, rn = 31, rt = 1).
+    let ldr_x1: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xf9400be1u32);
+    require_true(ldr_x1.matched && ldr_x1.is_load && ldr_x1.reg_class == |pdl|::REG_CLASS_X && ldr_x1.target_register == 1u32 && ldr_x1.base_register == 31u32
+        && ldr_x1.byte_offset == 16i64);
+    // `str w2, [x0, #12]` => 0xb9000c02 (imm12 = 3, rn = 0, rt = 2).
+    let str_w2: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xb9000c02u32);
+    require_true(str_w2.matched && !str_w2.is_load && str_w2.reg_class == |pdl|::REG_CLASS_W && str_w2.target_register == 2u32 && str_w2.base_register == 0u32
+        && str_w2.byte_offset == 12i64);
+    require_true(|pdl|::aarch64_gpr_or_zr_mask(31u32) == 0u64);
+    require_true(|pdl|::aarch64_gpr_or_sp_mask(31u32) == (1u64 << 31u64));
+
+    // 2. x86-64 instruction decoding: zero-idiom `xor eax, eax` (`31 c0`), `mov rax, [rsp+8]` (`48 8b 44 24 08`), `cmp rax, rbx` (`48 39 d8`).
+    let xor_zero: [u8; 2] = [0x31u8, 0xc0u8];
+    let d_xor: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_zero[..]);
+    require_true(!d_xor.is_barrier && d_xor.reads_gpr == 0u16 && d_xor.writes_gpr == 1u16 && d_xor.writes_flags);
+
+    let mov_load: [u8; 5] = [0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x08u8];
+    let d_load: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@mov_load[..]);
+    require_true(!d_load.is_barrier && d_load.mem_access == |pdl|::MEM_ACCESS_LOAD && d_load.mem_base_known && d_load.mem_base_register == 4u8
+        && d_load.mem_displacement == 8i64 && d_load.writes_gpr == 1u16 && d_load.latency == 4u16);
+
+    let cmp_ab: [u8; 3] = [0x48u8, 0x39u8, 0xd8u8];
+    let d_cmp: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmp_ab[..]);
+    require_true(!d_cmp.is_barrier && d_cmp.reads_gpr == 9u16 && d_cmp.writes_gpr == 0u16 && d_cmp.writes_flags);
+
+    // 3. Affine liveness transfer + 2-block CSR fixpoint (B0 -> B1 -> exit).
+    let tf_xor: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_decoded_liveness_transfer(d_xor, false);
+    require_true((tf_xor.keep_mask & 1u32) == 0u32 && (tf_xor.keep_mask & |pdl|::LIVE_FLAGS_BIT) == 0u32 && tf_xor.use_mask == 0u32);
+
+    let blocks: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 2u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 0u64,
+            exit_live: |pdl|::LIVE_GPRS_MASK,
+            pass_mask: tf_xor.keep_mask,
+            gen_mask: 4u32
+        }
+    ];
+    let succs: [u64; 1] = [1u64];
+    mutable live_in: [u32; 2] = [0u32, 0u32];
+    mutable live_out: [u32; 2] = [0u32, 0u32];
+    let iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@blocks[..], @succs[..], @mutable live_in[..], @mutable live_out[..], 8u64);
+    require_true(iters == 2u64);
+    // B1 kills bit 0 (rax) and flags, keeps other GPRs from exit_live (0xffff), and generates bit 2.
+    require_true(live_out[1u64] == |pdl|::LIVE_GPRS_MASK);
+    require_true(live_in[1u64] == (|pdl|::LIVE_GPRS_MASK ^ 1u32));
+    require_true(live_out[0u64] == live_in[1u64]);
+    require_true(live_in[0u64] == (live_in[1u64] | 2u32));
+}
+
+public machine test_publication_and_control_encoding()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Bridge call relocation + foreign adapter export BLAKE3 commitment & Mach-O/ELF prefixing.
+    let x86_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(|pce|::ADAPTER_CALL_X86_REL32, 12u64);
+    require_true(x86_reloc.offset == 12u64 && x86_reloc.relocation_kind == |pce|::RELOC_X86_64_RELATIVE32);
+    let arm_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(|pce|::ADAPTER_CALL_AARCH64_BRANCH26, 8u64);
+    require_true(arm_reloc.offset == 8u64 && arm_reloc.relocation_kind == |pce|::RELOC_AARCH64_BRANCH26);
+
+    mutable encoder: |de|::DomainDigestEncoder;
+    mutable app_digest: [u8; 32];
+    mutable locator_digest: [u8; 32];
+    app_digest[0u64] = 0x11u8;
+    locator_digest[0u64] = 0x22u8;
+    let bridge_bytes: [u8; 5] = [0xe8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8];
+    mutable commitment: [u8; 32];
+    mutable export_name: [u8; 86];
+    mutable macho_symbol: [u8; 87];
+    let macho_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[..],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        |tp|::FMT_MACHO,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable macho_symbol[..]
+    );
+    require_true(macho_res.ok && macho_res.export_length == 86u64 && macho_res.symbol_length == 87u64);
+    // Mach-O symbol starts with `_` followed by `__omega_foreign_frame_`.
+    require_true(macho_symbol[0u64] == 95u8 && macho_symbol[1u64] == 95u8 && macho_symbol[2u64] == 95u8 && macho_symbol[3u64] == 111u8);
+    // ELF symbol omits leading `_`.
+    mutable elf_symbol: [u8; 86];
+    let elf_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[..],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        |tp|::FMT_ELF,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable elf_symbol[..]
+    );
+    require_true(elf_res.ok && elf_res.symbol_length == 86u64 && elf_symbol[0u64] == 95u8 && elf_symbol[1u64] == 95u8 && elf_symbol[2u64] == 111u8);
+
+    // 2. Fragment container custody & error mapping.
+    let valid_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {
+        imports_target_arch: |tp|::ARCH_X86_64,
+        imports_target_os: |tp|::FAMILY_WINDOWS,
+        text_section_target_arch: |tp|::ARCH_X86_64,
+        text_section_target_os: |tp|::FAMILY_WINDOWS,
+        has_windows_internet: true,
+        retains_stage_inputs: true,
+        has_frame_application: true,
+        has_original_encoding: true
+    };
+    require_true(|pce|::validate_function_object_publication(valid_pub) == |pce|::CONTAINER_OK);
+    let bad_win_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {
+        imports_target_arch: |tp|::ARCH_AARCH64,
+        imports_target_os: |tp|::FAMILY_MACOS,
+        text_section_target_arch: |tp|::ARCH_AARCH64,
+        text_section_target_os: |tp|::FAMILY_MACOS,
+        has_windows_internet: true,
+        retains_stage_inputs: false,
+        has_frame_application: false,
+        has_original_encoding: false
+    };
+    require_true(|pce|::validate_function_object_publication(bad_win_pub) == |pce|::CONTAINER_ERR_ARTIFACT_MISMATCH);
+    let bad_retain_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {
+        imports_target_arch: |tp|::ARCH_X86_64,
+        imports_target_os: |tp|::FAMILY_LINUX,
+        text_section_target_arch: |tp|::ARCH_X86_64,
+        text_section_target_os: |tp|::FAMILY_LINUX,
+        has_windows_internet: false,
+        retains_stage_inputs: true,
+        has_frame_application: false,
+        has_original_encoding: true
+    };
+    require_true(|pce|::validate_function_object_publication(bad_retain_pub) == |pce|::CONTAINER_ERR_PUBLICATION_MISMATCH);
+    require_true(|pce|::map_object_from_text_error(|pce|::TEXT_OBJ_ERR_SOURCE_MISMATCH) == |pce|::CONTAINER_ERR_ARTIFACT_MISMATCH);
+    require_true(|pce|::map_object_from_text_error(|pce|::TEXT_OBJ_ERR_MISSING_SEMANTIC_ENTRY) == |pce|::CONTAINER_ERR_MISSING_SEMANTIC_ENTRY);
+
+    // 3. Function realization custody & settlement pass planning.
+    let geom_ok: |pce|::FrameGeometryCustody = |pce|::FrameGeometryCustody {
+        frame_policy: |pce|::FRAME_POLICY_CANONICAL_ORDINARY_V1,
+        frame_matches_plan: true,
+        protocol_frame_layout_id: 7u64,
+        program_frame_layout_id: 7u64,
+        protocol_target_id: 2u64,
+        environment_target_id: 2u64,
+        protocol_register_env_id: 9u64,
+        environment_identity_id: 9u64,
+        protocol_physical_model_id: 11u64,
+        environment_physical_model_id: 11u64
+    };
+    require_true(|pce|::validate_frame_geometry_contract(geom_ok) == |pce|::REALIZATION_OK);
+    let exits_ok: |pce|::CheckedExitsCustody = |pce|::CheckedExitsCustody {
+        receipts_valid: true,
+        run_complete_selection_id: 1u64,
+        selections_identity_id: 1u64,
+        run_phase_selections_id: 2u64,
+        post_allocation_selections_id: 2u64,
+        post_selected_id: 3u64,
+        machine_selected_id: 3u64,
+        machine_manifest_id: 4u64,
+        post_record_id: 4u64,
+        encoding_machine_id: 5u64,
+        machine_plan_id: 5u64,
+        baseline_machine_id: 5u64,
+        baseline_pre_layout_id: 6u64,
+        encoding_pre_layout_id: 6u64,
+        layout_machine_id: 5u64,
+        layout_pre_layout_id: 6u64,
+        frame_machine_id: 5u64,
+        protocol_frame_id: 7u64,
+        frame_id: 7u64,
+        exit_machine_id: 5u64,
+        exit_pre_layout_id: 6u64,
+        exit_resolved_layout_matches: true,
+        exit_layout_custody_id: 8u64,
+        expected_layout_custody_id: 8u64,
+        exit_frame_disposition: |pce|::FRAME_DISPOSITION_CANONICAL_FIXED_V1,
+        exit_frame_layout_id: 7u64,
+        exit_frame_protocol_id: 9u64,
+        program_protocol_id: 9u64
+    };
+    require_true(|pce|::validate_checked_exits_custody(exits_ok) == |pce|::REALIZATION_OK);
+
+    let prod_plan: |pce|::SettlementPlan = |pce|::plan_function_relative_settlement(true, true, true, false);
+    require_true(prod_plan.run_jump_threading && !prod_plan.retain_threaded_for_replay && prod_plan.run_branch_relaxation && prod_plan.relaxation_disposition == |pce|::RELAXATION_DISPOSITION_CONSUMED_BY_ELISION
+        && prod_plan.run_fallthrough_elision && !prod_plan.run_audit_validation);
+    let audit_plan: |pce|::SettlementPlan = |pce|::plan_function_relative_settlement(true, true, true, true);
+    require_true(audit_plan.retain_threaded_for_replay && audit_plan.relaxation_disposition == |pce|::RELAXATION_DISPOSITION_RETAINED && audit_plan.run_audit_validation);
+
+    // 4. Control-flow alternative geometry.
+    let x86_jcc: |pce|::ControlAlternativeGeometry = |pce|::plan_control_alternatives(
+        |tp|::ARCH_X86_64,
+        |pce|::CTRL_KIND_COND_U64_LT,
+        |pce|::CTRL_KIND_COND_U64_LT,
+        3u8,
+        0u64
+    );
+    require_true(x86_jcc.ok && x86_jcc.baseline_field == |pce|::DISP_FIELD_REL32 && x86_jcc.baseline_field_offset == 2u64 && x86_jcc.baseline_reference_offset == 6u64
+        && x86_jcc.has_shortened && x86_jcc.shortened_field == |pce|::DISP_FIELD_REL8 && x86_jcc.shortened_variant == 1u8 && !x86_jcc.has_widened);
+    let x86_cbz: |pce|::ControlAlternativeGeometry = |pce|::plan_control_alternatives(
+        |tp|::ARCH_X86_64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        0u8,
+        1u64
+    );
+    require_true(!x86_cbz.ok);
+    let arm_cbz: |pce|::ControlAlternativeGeometry = |pce|::plan_control_alternatives(
+        |tp|::ARCH_AARCH64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        0u8,
+        1u64
+    );
+    require_true(arm_cbz.ok && arm_cbz.baseline_field == |pce|::DISP_FIELD_AARCH64_COND19 && arm_cbz.has_widened && arm_cbz.widened_field == |pce|::DISP_FIELD_AARCH64_BRANCH26
+        && arm_cbz.widened_field_offset == 4u64);
+
+    // 5. Windows internet helper short-branch assembly (forward JNE +2, backward JMP -4).
+    let payload: [u8; 3] = [0x90u8, 0x90u8, 0xc3u8];
+    let steps: [|pce|::WindowsExportStep; 5] = [
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_BRANCH_JNE,
+            payload_start_or_label: 0u64,
+            payload_length: 0u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_EMIT_BYTES,
+            payload_start_or_label: 0u64,
+            payload_length: 2u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_LABEL,
+            payload_start_or_label: 0u64,
+            payload_length: 0u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_BRANCH_JMP,
+            payload_start_or_label: 0u64,
+            payload_length: 0u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_EMIT_BYTES,
+            payload_start_or_label: 2u64,
+            payload_length: 1u64
+        }
+    ];
+    mutable out_bytes: [u8; 16];
+    mutable fixups: [|pce|::WindowsBranchFixup; 4];
+    let enc_res: |pce|::WindowsExportEncodeResult = |pce|::encode_windows_internet_steps(@steps[..], @payload[..], @mutable out_bytes[..], @mutable fixups[..]);
+    require_true(enc_res.status == |pce|::WIN_ENC_OK && enc_res.byte_length == 7u64);
+    // Bytes: 75 02 (jne +2 -> offset 4), 90 90, eb fe (jmp -2 -> offset 4), c3.
+    require_true(out_bytes[0u64] == 0x75u8 && out_bytes[1u64] == 0x02u8 && out_bytes[2u64] == 0x90u8 && out_bytes[3u64] == 0x90u8 && out_bytes[4u64] == 0xebu8
+        && out_bytes[5u64] == 0xfeu8 && out_bytes[6u64] == 0xc3u8);
 }

@@ -11,19 +11,38 @@ use language_core::sealed_intrinsics::SealedIntrinsic;
 use language_core::static_interrupts::StaticInterruptOperation;
 use typed_trees::static_operand_binding::{self, Served, unserved};
 
+fn call_installed_interrupt(
+    program: &TypedTrees,
+    site: Site,
+) -> Option<&crate::source_state::expression::InstalledInterruptOperationRequest> {
+    match site.call(program) {
+        Some(StaticArgumentCall::Expression(_, call)) => {
+            call.installed_interrupt_operation.as_deref()
+        }
+        Some(StaticArgumentCall::Statement(call)) => call.installed_interrupt_operation.as_deref(),
+        None => None,
+    }
+}
+
+fn caller_is_open(program: &TypedTrees, caller: symbols::SymbolHandle) -> bool {
+    program
+        .machine_by_own_or_state_symbol(caller)
+        .is_some_and(|machine| {
+            let parent = program.symbols.get(machine.symbol).parent;
+            !machine.type_parameters.is_empty()
+                || (parent.is_valid()
+                    && program
+                        .conformance_by_symbol(parent)
+                        .is_some_and(|conformance| !conformance.type_parameters.is_empty()))
+        })
+}
+
 pub(super) fn prepare_registrar(
     program: &mut TypedTrees,
     site: Site,
     installer: &Applied,
 ) -> Served<()> {
-    let has_request = match site.call(program) {
-        Some(StaticArgumentCall::Expression(_, call)) => {
-            call.installed_interrupt_operation.is_some()
-        }
-        Some(StaticArgumentCall::Statement(call)) => call.installed_interrupt_operation.is_some(),
-        None => false,
-    };
-    if !has_request {
+    if call_installed_interrupt(program, site).is_none() {
         return Ok(());
     }
     let declaration = program
@@ -40,15 +59,9 @@ pub(super) fn prepare_registrar(
             "interrupt registration does not belong to the sealed installer",
         ));
     }
-    let request = match site.call(program) {
-        Some(StaticArgumentCall::Expression(_, call)) => {
-            call.installed_interrupt_operation.as_ref()
-        }
-        Some(StaticArgumentCall::Statement(call)) => call.installed_interrupt_operation.as_ref(),
-        None => None,
-    }
-    .cloned()
-    .expect("checked installed_interrupt_operation above");
+    let request = call_installed_interrupt(program, site)
+        .cloned()
+        .expect("checked installed_interrupt_operation above");
     let caller = program
         .expression_table
         .static_machine_application(installer.application)
@@ -98,12 +111,20 @@ pub(super) fn prepare_registrar(
     let method_owner = method_owner.symbol;
     let header_has_binders =
         !header.type_parameters.is_empty() || !header.lifetime_parameters.is_empty();
-    let trait_arguments = receiver
-        .into_iter()
-        .flat_map(|receiver| receiver.arguments.iter())
-        .map(|argument| program.static_operand_type_reference_in_scope(argument, caller))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(unserved)?;
+    let method_name = request.prepared.is_none().then(|| header.name.clone());
+    let trait_arguments = if let Some(receiver) = receiver {
+        let mut resolved = Vec::with_capacity(receiver.arguments.len());
+        for argument in &receiver.arguments {
+            resolved.push(
+                program
+                    .static_operand_type_reference_in_scope(argument, caller)
+                    .map_err(unserved)?,
+            );
+        }
+        resolved
+    } else {
+        Vec::new()
+    };
     program
         .require_owned_application_operands(&trait_arguments, caller)
         .map_err(unserved)?;
@@ -168,12 +189,7 @@ pub(super) fn prepare_registrar(
         }
         prepared.application
     } else {
-        let name = program
-            .trait_machine_signature(target)
-            .ok_or(unserved("interrupt registrar has no original requirement"))?
-            .1
-            .name
-            .clone();
+        let name = method_name.expect("captured header name for unprepared registration");
         let application = program.expression_table.retain_static_machine_application(
             target,
             name,
@@ -193,20 +209,10 @@ pub(super) fn prepare_registrar(
         application,
         &method_arguments,
     )?;
-    let caller_is_open = program
-        .machine_by_own_or_state_symbol(caller)
-        .is_some_and(|machine| {
-            let parent = program.symbols.get(machine.symbol).parent;
-            !machine.type_parameters.is_empty()
-                || (parent.is_valid()
-                    && program
-                        .conformance_by_symbol(parent)
-                        .is_some_and(|conformance| !conformance.type_parameters.is_empty()))
-        });
     let selected = match closed {
         Some(closed) => closed,
         None if !needs_closed && method_arguments.is_empty() => target,
-        None if request.prepared.is_none() && caller_is_open => return Ok(()),
+        None if request.prepared.is_none() && caller_is_open(program, caller) => return Ok(()),
         None => {
             return Err(unserved(
                 "interrupt registrar still has an open requirement operand",
@@ -223,11 +229,15 @@ pub(super) fn prepare_registrar(
         };
     }
     let receiving = receiving.retain(program).map_err(unserved)?;
+    let mut late_selections = Vec::new();
     if let Some(occurrence) = request.registrar_selection {
-        finalize_late_static_selection(program, occurrence, target);
+        late_selections.push((occurrence, target));
     }
-    finalize_late_static_argument(program, &request.registrar);
-    finalize_late_static_argument(program, &request.timer_slot);
+    collect_late_static_argument_selections(program, &request.registrar, &mut late_selections);
+    collect_late_static_argument_selections(program, &request.timer_slot, &mut late_selections);
+    for (occurrence, symbol) in late_selections {
+        finalize_late_static_selection(program, occurrence, symbol);
+    }
     let request = match site {
         Site::Expression(id) => match program.expression_table.expression_mut(id) {
             ExpressionNode::Call(call) => call.installed_interrupt_operation.as_mut(),
@@ -274,24 +284,25 @@ fn finalize_late_static_selection(
     }
 }
 
-fn finalize_late_static_argument(
-    program: &mut TypedTrees,
+fn collect_late_static_argument_selections(
+    program: &TypedTrees,
     argument: &crate::source_state::expression::StaticMachineArgument,
+    out: &mut Vec<(
+        source_declarations::source_selections::AuthoredDeclarationSelectionOccurrenceId,
+        symbols::SymbolHandle,
+    )>,
 ) {
     if let Some(occurrence) = argument.authored_selection {
-        finalize_late_static_selection(program, occurrence, argument.symbol);
+        out.push((occurrence, argument.symbol));
     }
     if let Some(application) = argument.application.as_deref() {
         for nested in application.arguments.iter() {
-            finalize_late_static_argument(program, nested);
+            collect_late_static_argument_selections(program, nested, out);
         }
         if application.member.is_valid()
-            && let Some(member) = program
-                .expression_table
-                .static_member(application.member)
-                .cloned()
+            && let Some(member) = program.expression_table.static_member(application.member)
         {
-            finalize_late_static_argument(program, &member);
+            collect_late_static_argument_selections(program, member, out);
         }
     }
 }

@@ -1,3 +1,4 @@
+use cohort_dispatch_and_const_lookup.omg as cdcl;
 use progress_and_ranking.omg as pr;
 use traits_providers_and_escapes.omg as tpe;
 use seeded_continuation.omg as sc;
@@ -317,4 +318,63 @@ public machine test_seeded_continuation_prefix_retention_and_join_plan()
     require_true(|sc|::classify_semantic_join_plan(10u64, 8u64, 10u64, true, true) == |sc|::JOIN_PLAN_SKIP_EQUAL);
     require_true(|sc|::classify_semantic_join_plan(12u64, 8u64, 10u64, true, true) == |sc|::JOIN_PLAN_COPY_EXTENDED);
     require_true(|sc|::classify_semantic_join_plan(12u64, 8u64, 10u64, true, false) == |sc|::JOIN_PLAN_ERR_PREFIX_CHANGED);
+}
+
+public machine test_lockstep_const_lookup_and_cohort_machine_dispatch()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    let const_syms: [u32; 3] = [10u32, 20u32, 30u32];
+
+    // Lockstep hit at ordinal 1 -> O(1) fast path.
+    let fast: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_const_by_ordinal(@const_syms[..], 1u64, 20u32);
+    require_true(fast.found && fast.handle_index == 1u64 && fast.used_ordinal_fast_path);
+
+    // Reordered slot (ordinal 0 looking for 30) -> linear fallback finds index 2.
+    let fallback: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_const_by_ordinal(@const_syms[..], 0u64, 30u32);
+    require_true(fallback.found && fallback.handle_index == 2u64 && !fallback.used_ordinal_fast_path);
+
+    // Missing symbol -> not found.
+    let miss: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_const_by_ordinal(@const_syms[..], 2u64, 99u32);
+    require_true(!miss.found);
+
+    // Cohort machine dispatch: 0 completed skips retained scan; non-zero completed scans retained.
+    let skip_scan: |cdcl|::CohortMachineDispatchPlan = |cdcl|::plan_cohort_machine_dispatch(10u64, 6u64, 0u64);
+    require_true(skip_scan.skipped_retained_scan && skip_scan.retained_to_complete == 0u64 && skip_scan.new_machines_to_lower == 4u64);
+
+    let full_scan: |cdcl|::CohortMachineDispatchPlan = |cdcl|::plan_cohort_machine_dispatch(10u64, 6u64, 2u64);
+    require_true(!full_scan.skipped_retained_scan && full_scan.retained_to_complete == 2u64 && full_scan.new_machines_to_lower == 4u64);
+}
+
+public machine test_evidence_forwarding_index_and_static_shadowing()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    let proof_calls: [|cdcl|::ProofOutputCallRow; 3] = [
+        |cdcl|::ProofOutputCallRow {
+            machine_symbol: 1u32,
+            state_symbol: 2u32,
+            source_statement_index: 1u64
+        },
+        |cdcl|::ProofOutputCallRow {
+            machine_symbol: 1u32,
+            state_symbol: 2u32,
+            source_statement_index: 3u64
+        },
+        |cdcl|::ProofOutputCallRow {
+            machine_symbol: 1u32,
+            state_symbol: 9u32,
+            source_statement_index: 2u64
+        }
+    ];
+    // Statement 5 in (1, 2) has 2 erased proof calls before it -> index 3.
+    require_true(|cdcl|::compute_evidence_forwarding_index(@proof_calls[..], 1u32, 2u32, 5u64) == 3u64);
+    // Statement 2 in (1, 2) has 1 erased proof call before it -> index 1.
+    require_true(|cdcl|::compute_evidence_forwarding_index(@proof_calls[..], 1u32, 2u32, 2u64) == 1u64);
+
+    // Static value shadowing: missing decl refused, sort bound allowed, concrete const/value refused.
+    require_true(|cdcl|::check_static_value_shadowing_overlap(false, true, false) == |cdcl|::SHADOW_ERR_MISSING_DECL);
+    require_true(|cdcl|::check_static_value_shadowing_overlap(true, false, false) == |cdcl|::SHADOW_ALLOW);
+    require_true(|cdcl|::check_static_value_shadowing_overlap(true, true, true) == |cdcl|::SHADOW_ALLOW);
+    require_true(|cdcl|::check_static_value_shadowing_overlap(true, true, false) == |cdcl|::SHADOW_ERR_CONFLICT);
 }

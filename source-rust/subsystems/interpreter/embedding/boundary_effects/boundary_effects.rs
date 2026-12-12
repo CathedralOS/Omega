@@ -496,19 +496,49 @@ impl TerminalDescriptorTableState {
     }
 }
 
-fn sorted_get<K: Ord, V: Copy>(rows: &[(K, V)], key: &K) -> Option<V> {
+fn sorted_position<K: Ord, V>(rows: &[(K, V)], key: &K) -> Option<usize> {
+    let first = rows.first()?;
+    match key.cmp(&first.0) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = rows.len() - 1;
+    match key.cmp(&rows[last_index].0) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => {}
+    }
     rows.binary_search_by(|(existing, _)| existing.cmp(key))
         .ok()
-        .map(|index| rows[index].1)
+}
+
+fn sorted_get<K: Ord, V: Copy>(rows: &[(K, V)], key: &K) -> Option<V> {
+    sorted_position(rows, key).map(|index| rows[index].1)
 }
 
 fn sorted_get_mut<'a, K: Ord, V>(rows: &'a mut [(K, V)], key: &K) -> Option<&'a mut V> {
-    rows.binary_search_by(|(existing, _)| existing.cmp(key))
-        .ok()
-        .map(|index| &mut rows[index].1)
+    let index = sorted_position(rows, key)?;
+    Some(&mut rows[index].1)
 }
 
 fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
+    if let Some((last_key, last_value)) = rows.last_mut() {
+        match key.cmp(last_key) {
+            std::cmp::Ordering::Greater => {
+                rows.push((key, value));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                *last_value = value;
+                return;
+            }
+            std::cmp::Ordering::Less => {}
+        }
+    } else {
+        rows.push((key, value));
+        return;
+    }
     match rows.binary_search_by(|(existing, _)| existing.cmp(&key)) {
         Ok(index) => rows[index].1 = value,
         Err(index) => rows.insert(index, (key, value)),

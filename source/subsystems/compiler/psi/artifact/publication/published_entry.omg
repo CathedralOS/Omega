@@ -613,23 +613,59 @@ machine find_owner_row(
 ) -> CustodyLookup
     requires count <= PUB_MAX_OWNERS
 {
-    let slot_index: u64 = lb(rows, declaration, 0u64, count);
-    match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
-        true -> {
-            let row: DeclarationOwnerRow = rows[slot_index];
-            CustodyLookup {
-                found: true,
-                is_ok: row.is_ok,
-                custody: row.custody,
-                err_msg: row.err_msg
+    let missing: CustodyLookup = CustodyLookup {
+        found: false,
+        is_ok: false,
+        custody: custody_simple(CUSTODY_MISSING),
+        err_msg: |mp|::text_span_empty()
+    };
+    match count == 0u64 {
+        true -> missing,
+        _ -> {
+            let first: DeclarationOwnerRow = rows[0u64];
+            match declaration < first.declaration {
+                true -> missing,
+                _ ->
+                    match declaration == first.declaration {
+                        true -> CustodyLookup {
+                                found: true,
+                                is_ok: first.is_ok,
+                                custody: first.custody,
+                                err_msg: first.err_msg
+                            },
+                        _ -> {
+                            let last: DeclarationOwnerRow = rows[count - 1u64];
+                            match declaration > last.declaration {
+                                true -> missing,
+                                _ ->
+                                    match declaration == last.declaration {
+                                        true -> CustodyLookup {
+                                                found: true,
+                                                is_ok: last.is_ok,
+                                                custody: last.custody,
+                                                err_msg: last.err_msg
+                                            },
+                                        _ -> {
+                                            let slot_index: u64 = lb(rows, declaration, 0u64, count);
+                                            match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
+                                                true -> {
+                                                    let row: DeclarationOwnerRow = rows[slot_index];
+                                                    CustodyLookup {
+                                                        found: true,
+                                                        is_ok: row.is_ok,
+                                                        custody: row.custody,
+                                                        err_msg: row.err_msg
+                                                    }
+                                                },
+                                                _ -> missing
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        _ -> CustodyLookup {
-                found: false,
-                is_ok: false,
-                custody: custody_simple(CUSTODY_MISSING),
-                err_msg: |mp|::text_span_empty()
-            }
+        }
     }
 
     machine lb(
@@ -702,25 +738,43 @@ public machine pub_calling_relationship_location(
     m: @PublishedEntryMetadata,
     declaration: u32
 ) -> LocationLookup {
+    let missing: LocationLookup = LocationLookup {
+        found: false,
+        location: CallingRelationshipLocation { path: |mp|::text_span_empty(), line: 0u32, column: 0u32 }
+    };
     let lc: u64 = m.calling_location_count;
-    match lc <= PUB_MAX_LOCATIONS {
-        true -> {
-            let slot_index: u64 = lb(m, declaration, 0u64, lc);
-            match slot_index < lc && slot_index < PUB_MAX_LOCATIONS && m.calling_locations[slot_index].declaration == declaration {
-                true -> LocationLookup {
-                        found: true,
-                        location: m.calling_locations[slot_index].location
-                    },
-                _ -> LocationLookup {
-                        found: false,
-                        location: CallingRelationshipLocation { path: |mp|::text_span_empty(), line: 0u32, column: 0u32 }
+    match lc == 0u64 || lc > PUB_MAX_LOCATIONS {
+        true -> missing,
+        _ -> {
+            let first: CallingLocationRow = m.calling_locations[0u64];
+            match declaration < first.declaration {
+                true -> missing,
+                _ ->
+                    match declaration == first.declaration {
+                        true -> LocationLookup { found: true, location: first.location },
+                        _ -> {
+                            let last: CallingLocationRow = m.calling_locations[lc - 1u64];
+                            match declaration > last.declaration {
+                                true -> missing,
+                                _ ->
+                                    match declaration == last.declaration {
+                                        true -> LocationLookup { found: true, location: last.location },
+                                        _ -> {
+                                            let slot_index: u64 = lb(m, declaration, 0u64, lc);
+                                            match slot_index < lc && slot_index < PUB_MAX_LOCATIONS && m.calling_locations[slot_index].declaration == declaration {
+                                                true -> LocationLookup {
+                                                        found: true,
+                                                        location: m.calling_locations[slot_index].location
+                                                    },
+                                                _ -> missing
+                                            }
+                                        }
+                                    }
+                            }
+                        }
                     }
             }
-        },
-        _ -> LocationLookup {
-                found: false,
-                location: CallingRelationshipLocation { path: |mp|::text_span_empty(), line: 0u32, column: 0u32 }
-            }
+        }
     }
 
     machine lb(

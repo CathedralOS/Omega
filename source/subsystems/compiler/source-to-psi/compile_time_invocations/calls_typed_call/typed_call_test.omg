@@ -1,0 +1,248 @@
+use typed_call.omg as tc;
+
+public trait CompileTimeCallsTypedCallTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_typed_call_preconditions_and_lazy_substitutions()
+    satisfies CompileTimeCallsTypedCallTests::run
+    crashes? Trap
+{
+    let empty_sub: |tc|::SubstitutionPair = |tc|::SubstitutionPair { param_symbol: 0u32, type_ref: 0u32 };
+    mutable out_subs: [|tc|::SubstitutionPair; 4] = [empty_sub, empty_sub, empty_sub, empty_sub];
+    let tparams: [|tc|::TypeParamDesc; 2] = [
+        |tc|::TypeParamDesc { symbol: 10u32, is_type_kind: true },
+        |tc|::TypeParamDesc { symbol: 20u32, is_type_kind: true }
+    ];
+    let retained_args: [|tc|::StaticArgDesc; 2] = [
+        |tc|::StaticArgDesc {
+            has_type_ref: true,
+            type_ref_in_program: true,
+            type_ref: 100u32,
+            materialized_ref: 0u32
+        },
+        |tc|::StaticArgDesc {
+            has_type_ref: true,
+            type_ref_in_program: true,
+            type_ref: 200u32,
+            materialized_ref: 0u32
+        }
+    ];
+    let base_req: |tc|::CallRequestDesc = |tc|::CallRequestDesc {
+        has_authored_app: true,
+        authored_app_valid: true,
+        has_request_expr: true,
+        request_expr_valid: true,
+        request_expr_matches_call: true,
+        has_receiver: false,
+        has_selected: false,
+        selected_owner_valid: true,
+        is_signature_decl: false,
+        is_fixed_layout_plan: false,
+        is_declaration_query: false,
+        request_arg_count: 1u64,
+        machine_arg_count: 2u64,
+        machine_args_match_supplied: true
+    };
+
+    // 1. All retained type refs -> materialized == false (zero-clone fast path).
+    let r0: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(
+        base_req,
+        1u64,
+        1u64,
+        @tparams[..],
+        @retained_args[..],
+        true,
+        @mutable out_subs[..]
+    );
+    assert_eq_u8(r0.status, |tc|::PREP_OK);
+    assert_eq_u64(r0.count, 2u64);
+    assert_true(!r0.materialized);
+    assert_eq_u32(out_subs[0u64].param_symbol, 10u32);
+    assert_eq_u32(out_subs[0u64].type_ref, 100u32);
+    assert_eq_u32(out_subs[1u64].type_ref, 200u32);
+
+    // 2. One bare type arg needing materialization -> materialized == true.
+    let mixed_args: [|tc|::StaticArgDesc; 2] = [
+        |tc|::StaticArgDesc {
+            has_type_ref: true,
+            type_ref_in_program: true,
+            type_ref: 100u32,
+            materialized_ref: 0u32
+        },
+        |tc|::StaticArgDesc {
+            has_type_ref: false,
+            type_ref_in_program: false,
+            type_ref: 0u32,
+            materialized_ref: 305u32
+        }
+    ];
+    let r1: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(base_req, 1u64, 1u64, @tparams[..], @mixed_args[..], true, @mutable out_subs[..]);
+    assert_eq_u8(r1.status, |tc|::PREP_OK);
+    assert_true(r1.materialized);
+    assert_eq_u32(out_subs[1u64].type_ref, 305u32);
+
+    // 3. Stale type ref fails closed.
+    let stale_args: [|tc|::StaticArgDesc; 2] = [
+        |tc|::StaticArgDesc {
+            has_type_ref: true,
+            type_ref_in_program: false,
+            type_ref: 777u32,
+            materialized_ref: 0u32
+        },
+        |tc|::StaticArgDesc {
+            has_type_ref: true,
+            type_ref_in_program: true,
+            type_ref: 200u32,
+            materialized_ref: 0u32
+        }
+    ];
+    let r2: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(base_req, 1u64, 1u64, @tparams[..], @stale_args[..], true, @mutable out_subs[..]);
+    assert_eq_u8(r2.status, |tc|::PREP_ERR_STALE_TYPE_ARG_REF);
+
+    // 4. Non-type static param refused, but runtime arity error takes precedence.
+    let non_type_params: [|tc|::TypeParamDesc; 2] = [
+        |tc|::TypeParamDesc { symbol: 10u32, is_type_kind: true },
+        |tc|::TypeParamDesc { symbol: 20u32, is_type_kind: false }
+    ];
+    let r3: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(
+        base_req,
+        2u64,
+        1u64,
+        @non_type_params[..],
+        @retained_args[..],
+        true,
+        @mutable out_subs[..]
+    );
+    assert_eq_u8(r3.status, |tc|::PREP_ERR_RUNTIME_ARITY_MISMATCH);
+    let r4: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(
+        base_req,
+        1u64,
+        1u64,
+        @non_type_params[..],
+        @retained_args[..],
+        true,
+        @mutable out_subs[..]
+    );
+    assert_eq_u8(r4.status, |tc|::PREP_ERR_NON_TYPE_STATIC_PARAM);
+
+    // 5. Declaration query forbids runtime arguments.
+    let decl_q_req: |tc|::CallRequestDesc = |tc|::CallRequestDesc {
+        has_authored_app: false,
+        authored_app_valid: false,
+        has_request_expr: false,
+        request_expr_valid: false,
+        request_expr_matches_call: false,
+        has_receiver: false,
+        has_selected: false,
+        selected_owner_valid: true,
+        is_signature_decl: false,
+        is_fixed_layout_plan: false,
+        is_declaration_query: true,
+        request_arg_count: 1u64,
+        machine_arg_count: 0u64,
+        machine_args_match_supplied: true
+    };
+    let r5: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(
+        decl_q_req,
+        1u64,
+        1u64,
+        @tparams[..],
+        @retained_args[..],
+        true,
+        @mutable out_subs[..]
+    );
+    assert_eq_u8(r5.status, |tc|::PREP_ERR_DECL_QUERY_BAD_ARGS);
+    let r6: |tc|::SubstitutionOutcome = |tc|::prepare_typed_call_substitutions(
+        decl_q_req,
+        1u64,
+        0u64,
+        @tparams[..],
+        @retained_args[..],
+        true,
+        @mutable out_subs[..]
+    );
+    assert_eq_u8(r6.status, |tc|::PREP_OK);
+}
+
+public machine test_caller_span_layout_schema_and_uniqueness()
+    satisfies CompileTimeCallsTypedCallTests::run
+    crashes? Trap
+{
+    assert_true(|tc|::is_layout_schema_invocation(true, true, true));
+    assert_true(!|tc|::is_layout_schema_invocation(false, true, true));
+    assert_true(!|tc|::is_layout_schema_invocation(true, false, true));
+
+    assert_eq_u8(|tc|::validate_unique_caller_position(1u64), |tc|::RETURN_OK);
+    assert_eq_u8(|tc|::validate_unique_caller_position(0u64), |tc|::RETURN_ERR_NON_UNIQUE_CALLER);
+    assert_eq_u8(|tc|::validate_unique_caller_position(2u64), |tc|::RETURN_ERR_NON_UNIQUE_CALLER);
+
+    let s0: |tc|::CallerSpanOutcome = |tc|::select_caller_span(true, 55u32, true, 77u32);
+    assert_true(s0.ok);
+    assert_eq_u32(s0.span_id, 55u32);
+    let s1: |tc|::CallerSpanOutcome = |tc|::select_caller_span(false, 0u32, true, 77u32);
+    assert_true(s1.ok);
+    assert_eq_u32(s1.span_id, 77u32);
+    let s2: |tc|::CallerSpanOutcome = |tc|::select_caller_span(false, 0u32, false, 0u32);
+    assert_true(!s2.ok);
+}

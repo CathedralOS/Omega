@@ -595,6 +595,8 @@ public machine test_program_execution_supplies_preparation_and_readiness()
     require_true(shape_empty.found && shape_empty.scalar_type_id == 8u32 && shape_empty.total_leaf_count == 0u64);
 
     require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 1u64).found);
+    require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 0u64).found);
+    require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 99u64).found);
 
     // 6. O(N + R) lockstep declaration overlay sweep (`ProgramDeclarations::values`).
     let overlay_base: [|dai|::DeclarationEntry; 4] = [

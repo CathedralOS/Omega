@@ -1,0 +1,314 @@
+/*
+cleanup_and_callable_contracts.omg:
+1:1 Omega port of:
+- Owned-cleanup contract validation (`descriptor_results/control_and_cleanup.rs`)
+- Single-pass `structural_source_contract` resolution (`unit_validation/operation_contracts/structural_access.rs`)
+- Callable definition and invocation-site classification (`callable_values.rs`)
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use storage_and_access.omg as sa;
+
+public const CLEANUP_CONTRACT_OK: u64 = 0u64;
+public const CLEANUP_ERR_NO_NOMINAL_CLEANUP: u64 = 1u64;
+public const CLEANUP_ERR_DECLARATION_OR_MACHINE_MISMATCH: u64 = 2u64;
+public const CLEANUP_ERR_SUBJECT_NOT_OWNED: u64 = 3u64;
+public const CLEANUP_ERR_REFERENT_PATH: u64 = 4u64;
+public const CLEANUP_ERR_CLAIM_TRANSFER_INDEX: u64 = 5u64;
+public const CLEANUP_ERR_TIP_TYPE_MISMATCH: u64 = 6u64;
+public const CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE: u64 = 7u64;
+public const CLEANUP_ERR_FORMAL_CONTRACT_MISMATCH: u64 = 8u64;
+
+public const SOURCE_NODE_OTHER: u8 = 0u8;
+public const SOURCE_NODE_STRUCTURAL_RESULT: u8 = 1u8;
+public const SOURCE_NODE_TRIVIAL_AFFINE_LOCAL: u8 = 2u8;
+public const SOURCE_NODE_BYTE_SEQUENCE_LITERAL: u8 = 3u8;
+
+public const CALLABLE_DEF_CONSTRUCTED: u64 = 0u64;
+public const CALLABLE_DEF_OPENED_STORED: u64 = 1u64;
+public const CALLABLE_DEF_PRIMARY_INVOCATION: u64 = 2u64;
+public const CALLABLE_DEF_STORED: u64 = 3u64;
+public const CALLABLE_DEF_UNSUPPORTED: u64 = 4u64;
+
+public const INVOCATION_SITE_INVOKE_NO_NORMAL: u64 = 0u64;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u64 = 1u64;
+public const INVOCATION_SITE_OPERATION: u64 = 2u64;
+
+public data OwnedCleanupActionSummary [copy] {
+    structural_type_id: u64;
+    declaration_identity: u64;
+    has_nominal_cleanup: bool;
+    nominal_declaration_identity: u64;
+    nominal_cleanup_machine_id: u64;
+    cleanup_machine_id: u64;
+    subject_access: u8;
+    path_contains_referent: bool;
+    has_nonzero_claim_transfer_index: bool;
+    tip_structural_type_id: u64;
+    declared_owned_multiplicity: u8;
+}
+
+public data CleanupCalleeSummary [copy] {
+    machine_id: u64;
+    returns_unit: bool;
+    scalar_parameter_count: u64;
+    structural_parameter_count: u64;
+    first_formal_position: u64;
+    first_formal_type_id: u64;
+    first_formal_access: u8;
+    first_formal_multiplicity: u8;
+}
+
+public data ArrivalParameterRow [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+    multiplicity: u8;
+    access: u8;
+}
+
+public data BlockNodeSourceRow [copy] {
+    node_kind: u8;
+    place_id: u64;
+    structural_type_id: u64;
+    multiplicity: u8;
+    access: u8;
+    contract_valid: bool;
+}
+
+public data ResolvedSourceContract [copy] {
+    found: bool;
+    structural_type_id: u64;
+    multiplicity: u8;
+    access: u8;
+}
+
+// 1:1 mirror of `adapt_cleanup_roster` validation in `control_and_cleanup.rs`.
+public machine validate_owned_cleanup_contract(
+    cleanup: OwnedCleanupActionSummary,
+    callees: @[CleanupCalleeSummary]
+) -> u64
+    reaches none
+{
+    match !cleanup.has_nominal_cleanup {
+        true -> CLEANUP_ERR_NO_NOMINAL_CLEANUP,
+        false ->
+            match cleanup.nominal_declaration_identity != cleanup.declaration_identity || cleanup.nominal_cleanup_machine_id != cleanup.cleanup_machine_id {
+                true -> CLEANUP_ERR_DECLARATION_OR_MACHINE_MISMATCH,
+                false ->
+                    match cleanup.subject_access != |sa|::ACCESS_OWNED {
+                        true -> CLEANUP_ERR_SUBJECT_NOT_OWNED,
+                        false ->
+                            match cleanup.path_contains_referent {
+                                true -> CLEANUP_ERR_REFERENT_PATH,
+                                false ->
+                                    match cleanup.has_nonzero_claim_transfer_index {
+                                        true -> CLEANUP_ERR_CLAIM_TRANSFER_INDEX,
+                                        false ->
+                                            match cleanup.tip_structural_type_id != cleanup.structural_type_id {
+                                                true -> CLEANUP_ERR_TIP_TYPE_MISMATCH,
+                                                false -> find_unique_callee(cleanup, callees, 0u64, false, 0u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine find_unique_callee(
+        action: OwnedCleanupActionSummary,
+        candidates: @[CleanupCalleeSummary],
+        candidate_index: u64,
+        has_match: bool,
+        matched_index: u64
+    ) -> u64
+        requires candidate_index <= candidates.length
+        requires !has_match || matched_index < candidates.length
+        reaches none
+        terminates by candidates.length - candidate_index
+    {
+        transition candidate_index < candidates.length {
+            true ->
+                match candidates[candidate_index].machine_id == action.cleanup_machine_id {
+                    false -> find_unique_callee(action, candidates, candidate_index + 1u64, has_match, matched_index),
+                    true ->
+                        match has_match {
+                            true -> CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE,
+                            false -> find_unique_callee(action, candidates, candidate_index + 1u64, true, candidate_index)
+                        }
+                },
+            false ->
+                match !has_match {
+                    true -> CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE,
+                    false -> {
+                        let callee: CleanupCalleeSummary = candidates[matched_index];
+                        match !callee.returns_unit || callee.scalar_parameter_count != 0u64 || callee.structural_parameter_count != 1u64 {
+                            true -> CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE,
+                            false ->
+                                match callee.first_formal_position != 0u64 || callee.first_formal_type_id != action.structural_type_id || callee.first_formal_access != |sa|::ACCESS_OWNED
+                                        || callee.first_formal_multiplicity != action.declared_owned_multiplicity {
+                                    true -> CLEANUP_ERR_FORMAL_CONTRACT_MISMATCH,
+                                    false -> CLEANUP_CONTRACT_OK
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 mirror of the single-pass `structural_source_contract` resolver in `structural_access.rs`.
+public machine resolve_structural_source_contract(
+    arrival_parameters: @[ArrivalParameterRow],
+    block_nodes: @[BlockNodeSourceRow],
+    target_place_id: u64
+) -> ResolvedSourceContract
+    reaches none
+{
+    let param_result: ResolvedSourceContract = scan_arrival_parameters(arrival_parameters, target_place_id, 0u64);
+    match param_result.found {
+        true -> param_result,
+        false -> scan_block_nodes(block_nodes, target_place_id, 0u64, false, 0u64, false, 0u64)
+    }
+
+    machine scan_arrival_parameters(
+        parameters: @[ArrivalParameterRow],
+        place_id: u64,
+        parameter_index: u64
+    ) -> ResolvedSourceContract
+        requires parameter_index <= parameters.length
+        reaches none
+        terminates by parameters.length - parameter_index
+    {
+        transition parameter_index < parameters.length {
+            false -> ResolvedSourceContract {
+                    found: false,
+                    structural_type_id: 0u64,
+                    multiplicity: 0u8,
+                    access: 0u8
+                },
+            true ->
+                match parameters[parameter_index].place_id == place_id {
+                    true ->
+                        ResolvedSourceContract {
+                            found: true,
+                            structural_type_id: parameters[parameter_index].structural_type_id,
+                            multiplicity: parameters[parameter_index].multiplicity,
+                            access: parameters[parameter_index].access
+                        },
+                    false -> scan_arrival_parameters(parameters, place_id, parameter_index + 1u64)
+                }
+        }
+    }
+
+    machine scan_block_nodes(
+        nodes: @[BlockNodeSourceRow],
+        place_id: u64,
+        node_index: u64,
+        has_trivial_affine: bool,
+        trivial_affine_type: u64,
+        has_byte_literal: bool,
+        byte_literal_type: u64
+    ) -> ResolvedSourceContract
+        requires node_index <= nodes.length
+        reaches none
+        terminates by nodes.length - node_index
+    {
+        transition node_index < nodes.length {
+            false ->
+                match has_trivial_affine {
+                    true ->
+                        ResolvedSourceContract {
+                            found: true,
+                            structural_type_id: trivial_affine_type,
+                            multiplicity: |sa|::MULT_AFFINE,
+                            access: |sa|::ACCESS_OWNED
+                        },
+                    false ->
+                        match has_byte_literal {
+                            true ->
+                                ResolvedSourceContract {
+                                    found: true,
+                                    structural_type_id: byte_literal_type,
+                                    multiplicity: |sa|::MULT_UNRESTRICTED,
+                                    access: |sa|::ACCESS_SHARED_BORROW
+                                },
+                            false -> ResolvedSourceContract {
+                                    found: false,
+                                    structural_type_id: 0u64,
+                                    multiplicity: 0u8,
+                                    access: 0u8
+                                }
+                        }
+                },
+            true -> {
+                let row: BlockNodeSourceRow = nodes[node_index];
+                match row.place_id == place_id && row.node_kind == SOURCE_NODE_STRUCTURAL_RESULT && row.contract_valid {
+                    true ->
+                        ResolvedSourceContract {
+                            found: true,
+                            structural_type_id: row.structural_type_id,
+                            multiplicity: row.multiplicity,
+                            access: row.access
+                        },
+                    false -> {
+                        let next_has_affine: bool = has_trivial_affine || (row.place_id == place_id && row.node_kind == SOURCE_NODE_TRIVIAL_AFFINE_LOCAL);
+                        let next_affine_type: u64 = match !has_trivial_affine && row.place_id == place_id && row.node_kind == SOURCE_NODE_TRIVIAL_AFFINE_LOCAL {
+                            true -> row.structural_type_id,
+                            false -> trivial_affine_type
+                        };
+                        let next_has_literal: bool = has_byte_literal || (row.place_id == place_id && row.node_kind == SOURCE_NODE_BYTE_SEQUENCE_LITERAL);
+                        let next_literal_type: u64 = match !has_byte_literal && row.place_id == place_id && row.node_kind == SOURCE_NODE_BYTE_SEQUENCE_LITERAL {
+                            true -> row.structural_type_id,
+                            false -> byte_literal_type
+                        };
+                        scan_block_nodes(nodes, place_id, node_index + 1u64, next_has_affine, next_affine_type, next_has_literal, next_literal_type)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 mirror of callable definition & invocation-site classification in `callable_values.rs`.
+public machine classify_callable_definition_kind(
+    is_select_machine: bool,
+    is_opened_primitive_read: bool,
+    has_primary_invocation: bool,
+    has_stored_definition: bool
+) -> u64
+    reaches none
+{
+    match is_select_machine {
+        true -> CALLABLE_DEF_CONSTRUCTED,
+        false ->
+            match is_opened_primitive_read {
+                true -> CALLABLE_DEF_OPENED_STORED,
+                false ->
+                    match has_primary_invocation {
+                        true -> CALLABLE_DEF_PRIMARY_INVOCATION,
+                        false ->
+                            match has_stored_definition {
+                                true -> CALLABLE_DEF_STORED,
+                                false -> CALLABLE_DEF_UNSUPPORTED
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_callable_invocation_site(
+    is_invoke_no_normal: bool,
+    is_external_completion: bool
+) -> u64
+    reaches none
+{
+    match is_invoke_no_normal {
+        true -> INVOCATION_SITE_INVOKE_NO_NORMAL,
+        false ->
+            match is_external_completion {
+                true -> INVOCATION_SITE_EXTERNAL_COMPLETION,
+                false -> INVOCATION_SITE_OPERATION
+            }
+    }
+}

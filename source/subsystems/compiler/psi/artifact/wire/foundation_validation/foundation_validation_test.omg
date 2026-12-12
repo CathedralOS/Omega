@@ -36,11 +36,14 @@ public machine test_identities_demands_and_registrars()
 
     // Boundary application operations
     mutable flags: [bool; 4];
-    let demands: [u64; 2] = [10u64, 20u64];
-    let ops_ok: [|fv|::OpEntry; 3] = [
+    let demands: [u64; 3] = [10u64, 20u64, 30u64];
+    let ops_ok: [|fv|::OpEntry; 6] = [
+        |fv|::OpEntry { machine_id: 1u64, op_id: 5u64, is_boundary_call: false },
         |fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
         |fv|::OpEntry { machine_id: 1u64, op_id: 15u64, is_boundary_call: false },
-        |fv|::OpEntry { machine_id: 2u64, op_id: 20u64, is_boundary_call: true }
+        |fv|::OpEntry { machine_id: 2u64, op_id: 20u64, is_boundary_call: true },
+        |fv|::OpEntry { machine_id: 2u64, op_id: 30u64, is_boundary_call: true },
+        |fv|::OpEntry { machine_id: 3u64, op_id: 40u64, is_boundary_call: true }
     ];
     let ops_rep: [|fv|::OpEntry; 2] = [
         |fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },

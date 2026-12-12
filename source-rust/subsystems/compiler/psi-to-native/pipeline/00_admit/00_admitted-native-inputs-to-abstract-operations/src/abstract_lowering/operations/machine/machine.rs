@@ -61,6 +61,7 @@ pub(super) fn lower_machine(
         }
     }
     let mut lowered_unit_affine_locals = Vec::new();
+    let storage_types = abstract_operations::atomic::AtomicStorageTypes::new(structural_types);
 
     for block in &machine.blocks {
         let mut operations = Vec::with_capacity(block.operations.len() + 1);
@@ -71,7 +72,7 @@ pub(super) fn lower_machine(
                 machine,
                 module,
                 packages,
-                structural_types,
+                &storage_types,
                 scalar_applications,
                 &module.access.access_view_plans,
                 &value_types,

@@ -9,6 +9,7 @@
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
+    TerminalStructuralValue,
 };
 use crate::embedding::program::AdmittedTerminalProgram;
 use crate::engine::execution::{OperationFlow, SuspendedCallResult, TerminalExecution};
@@ -1462,6 +1463,28 @@ fn compile_terminator(
 }
 
 impl TerminalExecution<'_> {
+    /// Fast calls and edges copy only a structural value. A fixed array may
+    /// have packed backing or carry an element view from an earlier borrow.
+    /// Let ordinary binding capture that storage and its loan coordinates.
+    #[inline]
+    fn fast_borrowed_value(
+        &self,
+        place: PlaceId,
+        expected_type: StructuralTypeId,
+    ) -> Option<&TerminalStructuralValue> {
+        let value = self.structural_values.get(&place)?;
+        if value.structural_type != expected_type
+            || !value.qualifications.is_empty()
+            || !value.projected_qualifications.is_empty()
+            || self.aggregate_argument_backings.contains_key(&place)
+            || self.scalar_array_values.backing(&place).is_some()
+            || self.element_view_values.contains_key(&place)
+        {
+            return None;
+        }
+        Some(value)
+    }
+
     /// Execute a pre-compiled fast-path operation. Returns `Ok(Some(flow))` if
     /// handled by the fast path, or `Ok(None)` to fall back to the general
     /// dispatcher (e.g. for `WideInteger`, `HostAddress`, zeroed overlays, etc.).
@@ -1795,16 +1818,9 @@ impl TerminalExecution<'_> {
                 }
                 let mut staged_structural = Vec::with_capacity(structural_args.len());
                 for &(arg_place, expected_ty) in structural_args.iter() {
-                    let Some(value) = self.structural_values.get(&arg_place) else {
+                    let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
                         return Ok(None);
                     };
-                    if value.structural_type != expected_ty
-                        || !value.qualifications.is_empty()
-                        || !value.projected_qualifications.is_empty()
-                        || self.scalar_array_values.retains_retired(&arg_place)
-                    {
-                        return Ok(None);
-                    }
                     staged_structural.push(value.clone());
                 }
                 let mut staged_scalars: [Option<TerminalScalarValue>; 8] = Default::default();
@@ -2209,34 +2225,18 @@ impl TerminalExecution<'_> {
         let mut multi_rebind = Vec::new();
         if edge.rebind_places.len() == 1 {
             let (arg_place, param_place, expected_ty) = edge.rebind_places[0];
-            let Some(value) = self.structural_values.get(&arg_place) else {
+            let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
                 return Ok(None);
             };
-            if value.structural_type != expected_ty
-                || !value.qualifications.is_empty()
-                || !value.projected_qualifications.is_empty()
-                || self.aggregate_argument_backings.contains_key(&arg_place)
-                || self.scalar_array_values.retains_retired(&arg_place)
-            {
-                return Ok(None);
-            }
             if arg_place != param_place || !edge.retire_places.is_empty() {
                 single_rebind = Some((param_place, value.clone()));
             }
         } else if !edge.rebind_places.is_empty() {
             multi_rebind.reserve(edge.rebind_places.len());
             for &(arg_place, param_place, expected_ty) in edge.rebind_places.iter() {
-                let Some(value) = self.structural_values.get(&arg_place) else {
+                let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
                     return Ok(None);
                 };
-                if value.structural_type != expected_ty
-                    || !value.qualifications.is_empty()
-                    || !value.projected_qualifications.is_empty()
-                    || self.aggregate_argument_backings.contains_key(&arg_place)
-                    || self.scalar_array_values.retains_retired(&arg_place)
-                {
-                    return Ok(None);
-                }
                 multi_rebind.push((param_place, value.clone()));
             }
         }

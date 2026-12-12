@@ -158,7 +158,18 @@ pub(super) fn prepare_into(
     let shape = declaration.shape(probe)?;
     let parameters = shape.parameters.to_vec();
     let declared_result = shape.return_type;
-    let type_parameters = declaration.static_parameters(probe)?.to_vec();
+    let (type_param_symbols, has_non_type_static_param) = {
+        let static_params = declaration.static_parameters(probe)?;
+        let mut symbols = Vec::with_capacity(static_params.len());
+        let mut non_type = false;
+        for parameter in static_params {
+            if !matches!(parameter.kind, TypeParameterKind::Type) {
+                non_type = true;
+            }
+            symbols.push(parameter.symbol);
+        }
+        (symbols, non_type)
+    };
     // These are fresh caller binders, not the callee's region identities.
     // Ordinary call checking relates them through the actual formal inputs.
     let lifetime_parameters = declaration.lifetime_parameters(probe)?.to_vec();
@@ -186,60 +197,73 @@ pub(super) fn prepare_into(
         return Err("constant invocation arguments differ from its checked entry arity".into());
     }
     let static_call = StaticArgumentCall::Expression(request_expression, request);
-    let mut supplied = static_call.arguments(program).to_vec();
+    let original_supplied = static_call.arguments(program);
     if !request.machine_arguments.is_empty()
-        && request.machine_arguments.as_ref() != supplied.as_slice()
+        && request.machine_arguments.as_ref() != original_supplied
     {
         return Err(
             "internal compiler error: invocation static arguments do not match their saved application".into(),
         );
     }
-    if type_parameters
-        .iter()
-        .any(|parameter| !matches!(parameter.kind, TypeParameterKind::Type))
-    {
+    if has_non_type_static_param {
         return Err("internal compiler error: non-type static arguments are not evaluated".into());
     }
-    if type_parameters.len() != supplied.len() {
+    if type_param_symbols.len() != original_supplied.len() {
         return Err("source invocation lost its complete static argument list".into());
     }
     let owner = static_call.lexical_owner(program);
-    if !supplied.is_empty() && !program.symbols.symbols().nodes().is_valid(owner) {
+    if !original_supplied.is_empty() && !program.symbols.symbols().nodes().is_valid(owner) {
         return Err("source invocation static arguments lost their supplying declaration".into());
     }
-    let mut substitutions = Vec::with_capacity(type_parameters.len());
-    let mut materialized = false;
-    for (parameter, argument) in type_parameters.iter().zip(&mut supplied) {
-        if argument.type_reference.is_valid() {
+    let mut substitutions = Vec::with_capacity(type_param_symbols.len());
+    let mut materialized_supplied: Option<Vec<StaticMachineArgument>> = None;
+    for (index, (&param_symbol, original_arg)) in
+        type_param_symbols.iter().zip(original_supplied).enumerate()
+    {
+        let resolved_ref = if original_arg.type_reference.is_valid() {
             // A stale supplied reference is malformed, not a missing operand
             // that can be rebuilt from its remaining symbol or spelling.
             if !program
                 .type_reference_table
-                .contains_type_reference(argument.type_reference)
+                .contains_type_reference(original_arg.type_reference)
             {
                 return Err("source invocation type argument has no retained reference".into());
             }
+            original_arg.type_reference
         } else {
             // A bare type retains its declaration and full static application.
             // Form its reference through that same owner before substitution;
             // applied type expressions already have their retained reference.
-            argument.type_reference = probe
+            let supplied = materialized_supplied.get_or_insert_with(|| original_supplied.to_vec());
+            let argument = &mut supplied[index];
+            let materialized_ref = probe
                 .static_operand_type_reference_in_scope(argument, owner)
                 .map_err(|reason| format!("source invocation type argument: {reason}"))?;
-            materialized = true;
-        }
-        substitutions.push((parameter.symbol, argument.type_reference));
+            argument.type_reference = materialized_ref;
+            materialized_ref
+        };
+        substitutions.push((param_symbol, resolved_ref));
     }
     if !substitutions.is_empty() {
-        let references = substitutions
-            .iter()
-            .map(|(_, reference)| *reference)
-            .collect::<Vec<_>>();
-        probe
-            .require_owned_application_operands(&references, owner)
-            .map_err(|reason| format!("source invocation type argument ownership: {reason}"))?;
+        if substitutions.len() <= 8 {
+            let mut refs = [TypeReferenceHandle::invalid(); 8];
+            for (slot, (_, reference)) in refs.iter_mut().zip(&substitutions) {
+                *slot = *reference;
+            }
+            probe
+                .require_owned_application_operands(&refs[..substitutions.len()], owner)
+                .map_err(|reason| format!("source invocation type argument ownership: {reason}"))?;
+        } else {
+            let references = substitutions
+                .iter()
+                .map(|(_, reference)| *reference)
+                .collect::<Vec<_>>();
+            probe
+                .require_owned_application_operands(&references, owner)
+                .map_err(|reason| format!("source invocation type argument ownership: {reason}"))?;
+        }
     }
-    if materialized {
+    if let Some(supplied) = materialized_supplied.as_ref() {
         let application = call.authored_machine_application;
         if application.is_valid() {
             let retained = probe
@@ -248,7 +272,7 @@ pub(super) fn prepare_into(
             if retained.len() != supplied.len() {
                 return Err("source invocation static application lost its argument span".into());
             }
-            retained.clone_from_slice(&supplied);
+            retained.clone_from_slice(supplied);
         }
         if request_expression.is_valid()
             && !request.machine_arguments.is_empty()
@@ -265,16 +289,31 @@ pub(super) fn prepare_into(
         }
     }
     let first_type = probe.type_reference_table.type_reference_count();
-    let (input_types, result_type) = probe.instantiate_invocation_signature(
-        &parameters
+    let (input_types, result_type) = if parameters.len() <= 8 {
+        let mut param_refs = [TypeReferenceHandle::invalid(); 8];
+        for (slot, parameter) in param_refs.iter_mut().zip(&parameters) {
+            *slot = parameter.type_reference;
+        }
+        probe.instantiate_invocation_signature(
+            &param_refs[..parameters.len()],
+            declared_result,
+            &substitutions,
+            declaration,
+            &mut body.machine,
+        )?
+    } else {
+        let param_refs = parameters
             .iter()
             .map(|parameter| parameter.type_reference)
-            .collect::<Vec<_>>(),
-        declared_result,
-        &substitutions,
-        declaration,
-        &mut body.machine,
-    )?;
+            .collect::<Vec<_>>();
+        probe.instantiate_invocation_signature(
+            &param_refs,
+            declared_result,
+            &substitutions,
+            declaration,
+            &mut body.machine,
+        )?
+    };
     typed_trees::data_applications::prepare_from(probe, first_type)?;
     // The caller returns the request's instantiated result. An applied
     // generic data result is read through its application row even when
@@ -294,7 +333,9 @@ pub(super) fn prepare_into(
         shared_schema,
     )?;
     typed_trees::data_applications::prepare_from(probe, materialize_types)?;
-    if materialized && !call.machine_arguments.is_empty() {
+    if let Some(supplied) = materialized_supplied
+        && !call.machine_arguments.is_empty()
+    {
         call.machine_arguments = supplied.into_boxed_slice();
     }
     if !declaration_argument {

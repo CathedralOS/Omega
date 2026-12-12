@@ -515,6 +515,76 @@ machine find_structural_array_type_lower_bound(
     }
 }
 
+machine probe_structural_array_type_at(
+    entries: @[StructuralArrayTypeEntry],
+    count: u64,
+    probe_index: u64,
+    target_type_id: u64,
+    empty_entry: StructuralArrayTypeEntry
+) -> StructuralArrayTypeLookup
+    requires count <= entries.length
+    requires probe_index < count
+{
+    let entry: StructuralArrayTypeEntry = entries[probe_index];
+    match entry.type_id == target_type_id {
+        true -> StructuralArrayTypeLookup { found: true, entry: entry },
+        false -> {
+            let pos: u64 = find_structural_array_type_lower_bound(entries, 0u64, count, target_type_id);
+            match pos < count && pos < entries.length && entries[pos].type_id == target_type_id {
+                true -> StructuralArrayTypeLookup { found: true, entry: entries[pos] },
+                false -> StructuralArrayTypeLookup { found: false, entry: empty_entry }
+            }
+        }
+    }
+}
+
+machine lookup_sorted_structural_array_type(
+    entries: @[StructuralArrayTypeEntry],
+    count: u64,
+    target_type_id: u64,
+    empty_entry: StructuralArrayTypeEntry
+) -> StructuralArrayTypeLookup
+    requires count <= entries.length
+{
+    let missing: StructuralArrayTypeLookup = StructuralArrayTypeLookup { found: false, entry: empty_entry };
+    match count == 0u64 {
+        true -> missing,
+        false -> {
+            let first: StructuralArrayTypeEntry = entries[0u64];
+            match target_type_id < first.type_id {
+                true -> missing,
+                false ->
+                    match target_type_id == first.type_id {
+                        true -> StructuralArrayTypeLookup { found: true, entry: first },
+                        false -> {
+                            let last: StructuralArrayTypeEntry = entries[count - 1u64];
+                            match target_type_id > last.type_id {
+                                true -> missing,
+                                false ->
+                                    match target_type_id == last.type_id {
+                                        true -> StructuralArrayTypeLookup { found: true, entry: last },
+                                        false -> {
+                                            let dense_index: u64 = target_type_id - 1u64;
+                                            match dense_index < count {
+                                                true -> probe_structural_array_type_at(entries, count, dense_index, target_type_id, empty_entry),
+                                                false -> {
+                                                    let pos: u64 = find_structural_array_type_lower_bound(entries, 0u64, count, target_type_id);
+                                                    match pos < count && pos < entries.length && entries[pos].type_id == target_type_id {
+                                                        true -> StructuralArrayTypeLookup { found: true, entry: entries[pos] },
+                                                        false -> missing
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine lookup_structural_array_type(
     base_entries: @[StructuralArrayTypeEntry],
     base_count: u64,
@@ -529,22 +599,16 @@ machine lookup_structural_array_type(
         literal_length: 0u64,
         scalar_type_id: 0u32
     };
-    let repl_pos: u64 = match replacement_count > 0u64 && replacement_count <= replacement_entries.length {
-        true -> find_structural_array_type_lower_bound(replacement_entries, 0u64, replacement_count, target_type_id),
-        false -> replacement_count
+    let repl_lookup: StructuralArrayTypeLookup = match replacement_count > 0u64 && replacement_count <= replacement_entries.length {
+        true -> lookup_sorted_structural_array_type(replacement_entries, replacement_count, target_type_id, empty_entry),
+        false -> StructuralArrayTypeLookup { found: false, entry: empty_entry }
     };
-    match repl_pos < replacement_count && repl_pos < replacement_entries.length && replacement_entries[repl_pos].type_id == target_type_id {
-        true -> StructuralArrayTypeLookup { found: true, entry: replacement_entries[repl_pos] },
+    match repl_lookup.found {
+        true -> repl_lookup,
         false ->
             match base_count <= base_entries.length {
                 false -> StructuralArrayTypeLookup { found: false, entry: empty_entry },
-                true -> {
-                    let base_pos: u64 = find_structural_array_type_lower_bound(base_entries, 0u64, base_count, target_type_id);
-                    match base_pos < base_count && base_pos < base_entries.length && base_entries[base_pos].type_id == target_type_id {
-                        true -> StructuralArrayTypeLookup { found: true, entry: base_entries[base_pos] },
-                        false -> StructuralArrayTypeLookup { found: false, entry: empty_entry }
-                    }
-                }
+                true -> lookup_sorted_structural_array_type(base_entries, base_count, target_type_id, empty_entry)
             }
     }
 }

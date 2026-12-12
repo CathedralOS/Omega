@@ -239,7 +239,7 @@ machine shift_callers_right(
     }
 }
 
-// O(1) dense 1-based probe with binary-search fallback for machine table lookup.
+// O(1) empty/range/endpoint + dense 1-based probe with binary-search fallback for machine table lookup.
 machine find_machine_slot(
     p: @TerminalMachineProvenance,
     machine: u64,
@@ -248,20 +248,47 @@ machine find_machine_slot(
     requires machine_count <= PROV_MAX_MACHINES
     ensures result <= PROV_MAX_MACHINES
 {
-    match machine > 0u64 && machine -1u64 < machine_count {
-        true -> {
-            let slot: u64 =
-            machine -1u64;
-            match p.machines[slot].machine == machine {
-                true -> slot,
-                _ -> find_machine_lb(p, machine, 0u64, machine_count)
+    match machine_count == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first_id: u64 = p.machines[0u64].
+            machine;
+            match machine < first_id {
+                true -> machine_count,
+                _ ->
+                    match machine == first_id {
+                        true -> 0u64,
+                        _ -> {
+                            let last_idx: u64 = machine_count - 1u64;
+                            let last_id: u64 = p.machines[last_idx].
+                            machine;
+                            match machine > last_id {
+                                true -> machine_count,
+                                _ ->
+                                    match machine == last_id {
+                                        true -> last_idx,
+                                        _ ->
+                                            match machine > 0u64 && machine -1u64 < machine_count {
+                                                true -> {
+                                                    let slot: u64 =
+                                                    machine -1u64;
+                                                    match p.machines[slot].machine == machine {
+                                                        true -> slot,
+                                                        _ -> find_machine_lb(p, machine, 0u64, machine_count)
+                                                    }
+                                                },
+                                                _ -> find_machine_lb(p, machine, 0u64, machine_count)
+                                            }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        _ -> find_machine_lb(p, machine, 0u64, machine_count)
+        }
     }
 }
 
-// O(1) dense 1-based probe with binary-search fallback for caller table lookup.
+// O(1) empty/range/endpoint + dense 1-based probe with binary-search fallback for caller table lookup.
 machine find_caller_slot(
     p: @TerminalMachineProvenance,
     machine: u64,
@@ -270,16 +297,43 @@ machine find_caller_slot(
     requires caller_count <= PROV_MAX_CALLERS
     ensures result <= PROV_MAX_CALLERS
 {
-    match machine > 0u64 && machine -1u64 < caller_count {
-        true -> {
-            let slot: u64 =
-            machine -1u64;
-            match p.callers[slot].machine == machine {
-                true -> slot,
-                _ -> find_caller_lb(p, machine, 0u64, caller_count)
+    match caller_count == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first_id: u64 = p.callers[0u64].
+            machine;
+            match machine < first_id {
+                true -> caller_count,
+                _ ->
+                    match machine == first_id {
+                        true -> 0u64,
+                        _ -> {
+                            let last_idx: u64 = caller_count - 1u64;
+                            let last_id: u64 = p.callers[last_idx].
+                            machine;
+                            match machine > last_id {
+                                true -> caller_count,
+                                _ ->
+                                    match machine == last_id {
+                                        true -> last_idx,
+                                        _ ->
+                                            match machine > 0u64 && machine -1u64 < caller_count {
+                                                true -> {
+                                                    let slot: u64 =
+                                                    machine -1u64;
+                                                    match p.callers[slot].machine == machine {
+                                                        true -> slot,
+                                                        _ -> find_caller_lb(p, machine, 0u64, caller_count)
+                                                    }
+                                                },
+                                                _ -> find_caller_lb(p, machine, 0u64, caller_count)
+                                            }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        _ -> find_caller_lb(p, machine, 0u64, caller_count)
+        }
     }
 }
 

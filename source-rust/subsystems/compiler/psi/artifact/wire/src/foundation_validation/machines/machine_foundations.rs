@@ -402,7 +402,25 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
         else {
             continue;
         };
-        let index = operations.partition_point(|(id, _)| *id < producer);
+        let index = if let Some(&(first_id, _)) = operations.first() {
+            if producer < first_id || producer > operations[operations.len() - 1].0 {
+                operations.len()
+            } else if producer == first_id {
+                0
+            } else if let Some(slot) = producer
+                .get()
+                .checked_sub(1)
+                .and_then(|slot| usize::try_from(slot).ok())
+                && operations.get(slot).is_some_and(|&(id, _)| id == producer)
+                && (slot == 0 || operations[slot - 1].0 != producer)
+            {
+                slot
+            } else {
+                operations.partition_point(|(id, _)| *id < producer)
+            }
+        } else {
+            0
+        };
         let Some((found_id, operation)) = operations.get(index) else {
             return malformed("structural operation-result place has no producer");
         };

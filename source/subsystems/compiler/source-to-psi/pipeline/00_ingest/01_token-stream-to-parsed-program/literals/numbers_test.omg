@@ -1,0 +1,124 @@
+use numbers.omg as num;
+
+public data Trap {}
+
+public trait Stage01LiteralsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_integer_suffix_landings_across_radices()
+    satisfies Stage01LiteralsTests::run
+    crashes? Trap
+{
+    // "7u8"
+    let dec_u8: [u8; 3] = [55u8, 117u8, 56u8];
+    let res_u8: |num|::ParsedIntegerLiteral = |num|::parse_integer_literal(
+        @dec_u8[..],
+        |num|::IntegerLiteralKindSpec {
+            base: |num|::BASE_DECIMAL,
+            empty_digits: false,
+            has_suffix: true
+        }
+    );
+    assert_true(res_u8.status == |num|::INT_STATUS_OK && res_u8.landing_kind == |num|::LANDING_FIXED_UNSIGNED);
+    assert_true(res_u8.bit_width == 8u64 && res_u8.fits_u64 && res_u8.value_u64 == 7u64);
+
+    // "0xffu32"
+    let hex_u32: [u8; 7] = [48u8, 120u8, 102u8, 102u8, 117u8, 51u8, 50u8];
+    let res_hex: |num|::ParsedIntegerLiteral = |num|::parse_integer_literal(
+        @hex_u32[..],
+        |num|::IntegerLiteralKindSpec {
+            base: |num|::BASE_HEXADECIMAL,
+            empty_digits: false,
+            has_suffix: true
+        }
+    );
+    assert_true(res_hex.status == |num|::INT_STATUS_OK && res_hex.landing_kind == |num|::LANDING_FIXED_UNSIGNED);
+    assert_true(res_hex.bit_width == 32u64 && res_hex.fits_u64 && res_hex.value_u64 == 255u64);
+
+    // "0b101i64"
+    let bin_i64: [u8; 8] = [48u8, 98u8, 49u8, 48u8, 49u8, 105u8, 54u8, 52u8];
+    let res_bin: |num|::ParsedIntegerLiteral = |num|::parse_integer_literal(
+        @bin_i64[..],
+        |num|::IntegerLiteralKindSpec {
+            base: |num|::BASE_BINARY,
+            empty_digits: false,
+            has_suffix: true
+        }
+    );
+    assert_true(res_bin.status == |num|::INT_STATUS_OK && res_bin.landing_kind == |num|::LANDING_FIXED_SIGNED);
+    assert_true(res_bin.bit_width == 64u64 && res_bin.fits_u64 && res_bin.value_u64 == 5u64);
+
+    // "7u" and "7i" unbounded carriers
+    let unbounded_u: [u8; 2] = [55u8, 117u8];
+    let res_uu: |num|::ParsedIntegerLiteral = |num|::parse_integer_literal(
+        @unbounded_u[..],
+        |num|::IntegerLiteralKindSpec {
+            base: |num|::BASE_DECIMAL,
+            empty_digits: false,
+            has_suffix: true
+        }
+    );
+    assert_true(res_uu.status == |num|::INT_STATUS_OK && res_uu.landing_kind == |num|::LANDING_UNBOUNDED_UNSIGNED && res_uu.value_u64 == 7u64);
+
+    let unbounded_i: [u8; 2] = [55u8, 105u8];
+    let res_ui: |num|::ParsedIntegerLiteral = |num|::parse_integer_literal(
+        @unbounded_i[..],
+        |num|::IntegerLiteralKindSpec {
+            base: |num|::BASE_DECIMAL,
+            empty_digits: false,
+            has_suffix: true
+        }
+    );
+    assert_true(res_ui.status == |num|::INT_STATUS_OK && res_ui.landing_kind == |num|::LANDING_UNBOUNDED_SIGNED && res_ui.value_u64 == 7u64);
+}
+
+public machine test_invalid_integer_suffixes_and_float_validation()
+    satisfies Stage01LiteralsTests::run
+    crashes? Trap
+{
+    let kind_suffixed: |num|::IntegerLiteralKindSpec = |num|::IntegerLiteralKindSpec {
+        base: |num|::BASE_DECIMAL,
+        empty_digits: false,
+        has_suffix: true
+    };
+    // "7u0", "7u08", "7usize", "7q8" -> unknown suffix
+    let bad_u0: [u8; 3] = [55u8, 117u8, 48u8];
+    assert_true(|num|::parse_integer_literal(@bad_u0[..], kind_suffixed).status == |num|::INT_STATUS_UNKNOWN_SUFFIX);
+    let bad_u08: [u8; 4] = [55u8, 117u8, 48u8, 56u8];
+    assert_true(|num|::parse_integer_literal(@bad_u08[..], kind_suffixed).status == |num|::INT_STATUS_UNKNOWN_SUFFIX);
+    let bad_usize: [u8; 6] = [55u8, 117u8, 115u8, 105u8, 122u8, 101u8];
+    assert_true(|num|::parse_integer_literal(@bad_usize[..], kind_suffixed).status == |num|::INT_STATUS_UNKNOWN_SUFFIX);
+    let bad_q8: [u8; 3] = [55u8, 113u8, 56u8];
+    assert_true(|num|::parse_integer_literal(@bad_q8[..], kind_suffixed).status == |num|::INT_STATUS_UNKNOWN_SUFFIX);
+
+    // Float suffix validation: f32/f64 ok, real/Real retired, f16 unknown, empty_exponent invalid.
+    let f_suffixed: |num|::FloatLiteralKindSpec = |num|::FloatLiteralKindSpec { has_exponent: false, empty_exponent: false, has_suffix: true };
+    let lit_f32: [u8; 6] = [51u8, 46u8, 48u8, 102u8, 51u8, 50u8];
+    let lit_f64: [u8; 6] = [51u8, 46u8, 48u8, 102u8, 54u8, 52u8];
+    let lit_real: [u8; 7] = [51u8, 46u8, 48u8, 114u8, 101u8, 97u8, 108u8];
+    let lit_real_cap: [u8; 7] = [51u8, 46u8, 48u8, 82u8, 101u8, 97u8, 108u8];
+    let lit_f16: [u8; 6] = [51u8, 46u8, 48u8, 102u8, 49u8, 54u8];
+
+    assert_true(|num|::validate_float_literal(@lit_f32[..], f_suffixed) == |num|::FLOAT_STATUS_OK);
+    assert_true(|num|::validate_float_literal(@lit_f64[..], f_suffixed) == |num|::FLOAT_STATUS_OK);
+    assert_true(|num|::validate_float_literal(@lit_real[..], f_suffixed) == |num|::FLOAT_STATUS_RETIRED_REAL_SUFFIX);
+    assert_true(|num|::validate_float_literal(@lit_real_cap[..], f_suffixed) == |num|::FLOAT_STATUS_RETIRED_REAL_SUFFIX);
+    assert_true(|num|::validate_float_literal(@lit_f16[..], f_suffixed) == |num|::FLOAT_STATUS_UNKNOWN_SUFFIX);
+    assert_true(|num|::validate_float_literal(@lit_f32[..], |num|::FloatLiteralKindSpec { has_exponent: true, empty_exponent: true, has_suffix: true }) == |num|::FLOAT_STATUS_INVALID_LITERAL);
+}

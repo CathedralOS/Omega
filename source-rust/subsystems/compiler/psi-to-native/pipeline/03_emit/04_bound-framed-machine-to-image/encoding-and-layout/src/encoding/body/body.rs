@@ -134,7 +134,12 @@ fn compute(
         return Err(OptimizedSelectedFormEncodingError::PhysicalModelMismatch);
     }
     let target = machine.target;
-    let row_count = machine.instructions().count();
+    let row_count: usize = machine
+        .functions
+        .iter()
+        .flat_map(|machine_function| &machine_function.blocks)
+        .map(|machine_block| machine_block.instructions.len())
+        .sum();
     if input.functions.len() != machine.functions.len() {
         return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
     }
@@ -191,74 +196,73 @@ fn compute(
             }
             Ok(())
         };
-    let (mut rows, mut encoded) =
-        if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            let mut jobs: Vec<(usize, usize)> = machine
-                .functions
-                .iter()
-                .enumerate()
-                .map(|(idx, mf)| {
-                    let count: usize = mf.blocks.iter().map(|b| b.instructions.len()).sum();
-                    (idx, count)
-                })
-                .collect();
-            jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
-                (b_len, a_idx).cmp(&(a_len, b_idx))
-            });
-            let mut encoded_functions: Vec<(
-                usize,
-                Result<
-                    (
-                        Vec<machine_code::SelectedFormEncodingRow>,
-                        SelectedFormEncodedRowStore,
-                    ),
-                    OptimizedSelectedFormEncodingError,
-                >,
-            )> = jobs
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|(idx, count)| {
-                    let mut local_rows = Vec::with_capacity(count);
-                    let mut local_encoded = SelectedFormEncodedRowStore::with_row_capacity(count);
-                    let res = encode_function(
-                        &input.functions[idx],
-                        &machine.functions[idx],
-                        frame.and_then(|plan| plan.functions.get(idx)),
-                        &mut local_rows,
-                        &mut local_encoded,
-                    );
-                    local_encoded.seal();
-                    (idx, res.map(|()| (local_rows, local_encoded)))
-                })
-                .collect();
-            encoded_functions.sort_unstable_by_key(|(idx, _)| *idx);
-            let mut rows = Vec::with_capacity(row_count);
-            let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
-            for (_, item) in encoded_functions {
-                let (mut local_rows, local_encoded) = item?;
-                encoded.append_from(&local_encoded, &mut local_rows);
-                rows.extend(local_rows);
-            }
-            (rows, encoded)
-        } else {
-            let mut rows = Vec::with_capacity(row_count);
-            let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
-            for (idx, (function, machine_function)) in
-                input.functions.iter().zip(&machine.functions).enumerate()
-            {
-                encode_function(
-                    function,
-                    machine_function,
+    let (rows, mut encoded) = if worker_budget::current_workers() > 1 && input.functions.len() >= 2
+    {
+        use worker_budget::prelude::*;
+        let mut jobs: Vec<(usize, usize)> = machine
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(idx, mf)| {
+                let count: usize = mf.blocks.iter().map(|b| b.instructions.len()).sum();
+                (idx, count)
+            })
+            .collect();
+        jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
+            (b_len, a_idx).cmp(&(a_len, b_idx))
+        });
+        let mut encoded_functions: Vec<(
+            usize,
+            Result<
+                (
+                    Vec<machine_code::SelectedFormEncodingRow>,
+                    SelectedFormEncodedRowStore,
+                ),
+                OptimizedSelectedFormEncodingError,
+            >,
+        )> = jobs
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|(idx, count)| {
+                let mut local_rows = Vec::with_capacity(count);
+                let mut local_encoded = SelectedFormEncodedRowStore::with_row_capacity(count);
+                let res = encode_function(
+                    &input.functions[idx],
+                    &machine.functions[idx],
                     frame.and_then(|plan| plan.functions.get(idx)),
-                    &mut rows,
-                    &mut encoded,
-                )?;
-            }
-            (rows, encoded)
-        };
+                    &mut local_rows,
+                    &mut local_encoded,
+                );
+                local_encoded.seal();
+                (idx, res.map(|()| (local_rows, local_encoded)))
+            })
+            .collect();
+        encoded_functions.sort_unstable_by_key(|(idx, _)| *idx);
+        let mut rows = Vec::with_capacity(row_count);
+        let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
+        for (_, item) in encoded_functions {
+            let (mut local_rows, local_encoded) = item?;
+            encoded.append_from(&local_encoded, &mut local_rows);
+            rows.extend(local_rows);
+        }
+        (rows, encoded)
+    } else {
+        let mut rows = Vec::with_capacity(row_count);
+        let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
+        for (idx, (function, machine_function)) in
+            input.functions.iter().zip(&machine.functions).enumerate()
+        {
+            encode_function(
+                function,
+                machine_function,
+                frame.and_then(|plan| plan.functions.get(idx)),
+                &mut rows,
+                &mut encoded,
+            )?;
+        }
+        (rows, encoded)
+    };
     encoded.seal();
-    rows.shrink_to_fit();
     let counts = counts_of(&rows)?;
     Ok(SelectedFormEncoding {
         machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),

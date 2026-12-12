@@ -1,0 +1,269 @@
+use execution.omg as exec;
+
+public trait CompileTimeCallsExecutionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_admission_gates_and_target_validation()
+    satisfies CompileTimeCallsExecutionTests::run
+    crashes? Trap
+{
+    let empty_inputs: [|exec|::InputLayoutValue; 0] = [];
+    let empty_ops: [|exec|::OperationSummary; 0] = [];
+    let ok_req: |exec|::ExecutionRequirements = |exec|::ExecutionRequirements {
+        import_count: 0u32,
+        missing_provider_count: 0u32,
+        external_completion_count: 0u32,
+        scalar_app_count: 0u32,
+        scalar_entry_cond_count: 0u32
+    };
+    let headers: [|exec|::CallableHeader; 2] = [
+        |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true },
+        |exec|::CallableHeader { declaration: 20u32, supplies_checked_body: false }
+    ];
+
+    // 1. Target-independent evaluation cannot carry target observations.
+    let bad_obs_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
+        has_name: false,
+        name_id: 0u32,
+        has_layout_target: false,
+        layout_target_id: 0u32,
+        has_carrier_layout: true,
+        has_address_model: false
+    };
+    assert_eq_u8(
+        |exec|::admit_invocation_checks(bad_obs_target, @empty_inputs[..], @empty_ops[..], ok_req, @headers[..], 10u32),
+        |exec|::ADMIT_ERR_TARGET_OBSERVATIONS_WITHOUT_NAME
+    );
+
+    // 2. Issued layout context must match actual invocation target.
+    let target_a: |exec|::InvocationTarget = |exec|::InvocationTarget {
+        has_name: true,
+        name_id: 7u32,
+        has_layout_target: true,
+        layout_target_id: 101u32,
+        has_carrier_layout: false,
+        has_address_model: false
+    };
+    let mismatch_inputs: [|exec|::InputLayoutValue; 1] = [|exec|::InputLayoutValue { is_layout_target: true, profile_id: 7u32, layout_target_id: 202u32 }];
+    assert_eq_u8(
+        |exec|::admit_invocation_checks(target_a, @mismatch_inputs[..], @empty_ops[..], ok_req, @headers[..], 10u32),
+        |exec|::ADMIT_ERR_LAYOUT_CONTEXT_MISMATCH
+    );
+
+    // 3. Matching layout context + address exposure -> ADMIT_ERR_ADDRESS_EXPOSURE.
+    let match_inputs: [|exec|::InputLayoutValue; 1] = [|exec|::InputLayoutValue { is_layout_target: true, profile_id: 7u32, layout_target_id: 101u32 }];
+    let addr_ops: [|exec|::OperationSummary; 2] = [
+        |exec|::OperationSummary { is_address_exposure: false },
+        |exec|::OperationSummary { is_address_exposure: true }
+    ];
+    assert_eq_u8(|exec|::admit_invocation_checks(target_a, @match_inputs[..], @addr_ops[..], ok_req, @headers[..], 10u32), |exec|::ADMIT_ERR_ADDRESS_EXPOSURE);
+
+    // 4. Unsupplied scalar authority when target lacks layout facts.
+    let no_layout_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
+        has_name: true,
+        name_id: 7u32,
+        has_layout_target: false,
+        layout_target_id: 0u32,
+        has_carrier_layout: false,
+        has_address_model: false
+    };
+    let scalar_req: |exec|::ExecutionRequirements = |exec|::ExecutionRequirements {
+        import_count: 0u32,
+        missing_provider_count: 0u32,
+        external_completion_count: 0u32,
+        scalar_app_count: 1u32,
+        scalar_entry_cond_count: 0u32
+    };
+    assert_eq_u8(
+        |exec|::admit_invocation_checks(no_layout_target, @empty_inputs[..], @empty_ops[..], scalar_req, @headers[..], 10u32),
+        |exec|::ADMIT_ERR_UNSUPPLIED_AUTHORITY
+    );
+
+    // 5. Missing root header, unchecked root header, duplicate root header, and full OK.
+    assert_eq_u8(
+        |exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @headers[..], 99u32),
+        |exec|::ADMIT_ERR_MISSING_ROOT_HEADER
+    );
+    assert_eq_u8(
+        |exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @headers[..], 20u32),
+        |exec|::ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER
+    );
+    let dup_headers: [|exec|::CallableHeader; 2] = [
+        |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true },
+        |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true }
+    ];
+    assert_eq_u8(
+        |exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @dup_headers[..], 10u32),
+        |exec|::ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER
+    );
+    assert_eq_u8(|exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @headers[..], 10u32), |exec|::ADMIT_OK);
+
+    // 6. Scalar completion target checks + interpret error classification.
+    assert_eq_u8(|exec|::validate_scalar_completion_target(no_layout_target), |exec|::TARGET_SCALAR_ERR_NO_LAYOUT_CATALOGUE);
+    let nameless_layout_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
+        has_name: false,
+        name_id: 0u32,
+        has_layout_target: true,
+        layout_target_id: 101u32,
+        has_carrier_layout: false,
+        has_address_model: false
+    };
+    assert_eq_u8(|exec|::validate_scalar_completion_target(nameless_layout_target), |exec|::TARGET_SCALAR_ERR_NO_SELECTED_TARGET);
+    assert_eq_u8(|exec|::validate_scalar_completion_target(target_a), |exec|::TARGET_SCALAR_OK);
+    assert_eq_u8(|exec|::classify_terminal_interpret_error(true), |exec|::INTERPRET_ERR_LATE_NATIVE_CODE_LAYOUT);
+    assert_eq_u8(|exec|::classify_terminal_interpret_error(false), |exec|::INTERPRET_ERR_GENERIC);
+}
+
+public machine test_target_dispatch_and_scalar_dedup()
+    satisfies CompileTimeCallsExecutionTests::run
+    crashes? Trap
+{
+    let empty_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
+        has_name: false,
+        name_id: 0u32,
+        has_layout_target: false,
+        layout_target_id: 0u32,
+        has_carrier_layout: false,
+        has_address_model: false
+    };
+    mutable out_targets: [|exec|::InvocationTarget; 4] = [empty_target, empty_target, empty_target, empty_target];
+    let no_deploys: [|exec|::TargetDispatchEntry; 0] = [];
+
+    // Layout-independent dispatch emits 1 entry carrying provider target name.
+    let p0: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(false, true, 42u32, @no_deploys[..], @mutable out_targets[..]);
+    assert_eq_u8(p0.status, |exec|::DISPATCH_OK);
+    assert_eq_u64(p0.count, 1u64);
+    assert_true(out_targets[0u64].has_name && !out_targets[0u64].has_layout_target);
+    assert_eq_u32(out_targets[0u64].name_id, 42u32);
+
+    // Layout-dependent with empty deployments fails closed.
+    let p1: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(true, false, 0u32, @no_deploys[..], @mutable out_targets[..]);
+    assert_eq_u8(p1.status, |exec|::DISPATCH_ERR_NO_DEPLOYMENT_FOR_LAYOUT);
+
+    // Layout-dependent with missing target facts reports failing target.
+    let missing_deploys: [|exec|::TargetDispatchEntry; 2] = [
+        |exec|::TargetDispatchEntry {
+            name_id: 1u32,
+            has_layout_facts: true,
+            layout_target_id: 10u32
+        },
+        |exec|::TargetDispatchEntry {
+            name_id: 2u32,
+            has_layout_facts: false,
+            layout_target_id: 0u32
+        }
+    ];
+    let p2: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(true, false, 0u32, @missing_deploys[..], @mutable out_targets[..]);
+    assert_eq_u8(p2.status, |exec|::DISPATCH_ERR_MISSING_TARGET_FACTS);
+    assert_eq_u32(p2.failing_target_name_id, 2u32);
+
+    // Layout-dependent with complete facts plans all deployments.
+    let ok_deploys: [|exec|::TargetDispatchEntry; 2] = [
+        |exec|::TargetDispatchEntry {
+            name_id: 1u32,
+            has_layout_facts: true,
+            layout_target_id: 10u32
+        },
+        |exec|::TargetDispatchEntry {
+            name_id: 2u32,
+            has_layout_facts: true,
+            layout_target_id: 20u32
+        }
+    ];
+    let p3: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(true, false, 0u32, @ok_deploys[..], @mutable out_targets[..]);
+    assert_eq_u8(p3.status, |exec|::DISPATCH_OK);
+    assert_eq_u64(p3.count, 2u64);
+    assert_eq_u32(out_targets[1u64].layout_target_id, 20u32);
+
+    // Scalar request merge: unsorted with duplicates.
+    let apps: [u32; 3] = [9u32, 3u32, 9u32];
+    let conds: [u32; 3] = [5u32, 3u32, 1u32];
+    mutable merged: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let m0: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(@apps[..], @conds[..], @mutable merged[..]);
+    assert_true(m0.ok);
+    assert_eq_u64(m0.count, 4u64);
+    assert_eq_u32(merged[0u64], 1u32);
+    assert_eq_u32(merged[1u64], 3u32);
+    assert_eq_u32(merged[2u64], 5u32);
+    assert_eq_u32(merged[3u64], 9u32);
+
+    // Scalar request merge: already strictly sorted fast path.
+    let sorted_apps: [u32; 2] = [2u32, 4u32];
+    let sorted_conds: [u32; 2] = [6u32, 8u32];
+    let m1: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(@sorted_apps[..], @sorted_conds[..], @mutable merged[..]);
+    assert_true(m1.ok);
+    assert_eq_u64(m1.count, 4u64);
+    assert_eq_u32(merged[0u64], 2u32);
+    assert_eq_u32(merged[3u64], 8u32);
+
+    // Scalar request merge: non-decreasing with duplicates fast path.
+    let nd_apps: [u32; 2] = [2u32, 4u32];
+    let nd_conds: [u32; 2] = [4u32, 8u32];
+    let m2: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(@nd_apps[..], @nd_conds[..], @mutable merged[..]);
+    assert_true(m2.ok);
+    assert_eq_u64(m2.count, 3u64);
+    assert_eq_u32(merged[0u64], 2u32);
+    assert_eq_u32(merged[1u64], 4u32);
+    assert_eq_u32(merged[2u64], 8u32);
+}

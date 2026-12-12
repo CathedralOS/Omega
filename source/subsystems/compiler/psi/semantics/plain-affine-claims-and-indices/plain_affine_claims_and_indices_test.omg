@@ -253,3 +253,52 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     // Negative twin: absent site misses cleanly.
     assert_true(!|cpt|::site_rows_at(@transfers, s_missing).found);
 }
+
+public machine test_fast_binding_validation_and_sorted_vacancy_windows()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    // Single-binding fast path and sorted binary-search binding validation.
+    let expected_sorted: [u64; 3] = [10u64, 20u64, 30u64];
+    let single_ok: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 20u64 }];
+    let single_miss: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 25u64 }];
+    assert_true(|csb|::validate_binding_paths(@expected_sorted[..], @single_ok[..], false));
+    assert_true(!|csb|::validate_binding_paths(@expected_sorted[..], @single_ok[..], true));
+    assert_true(!|csb|::validate_binding_paths(@expected_sorted[..], @single_miss[..], false));
+
+    let supplied_full: [|csb|::BindingRow; 3] = [
+        |csb|::BindingRow { claim: 1u64, path_tag: 10u64 },
+        |csb|::BindingRow { claim: 2u64, path_tag: 20u64 },
+        |csb|::BindingRow { claim: 3u64, path_tag: 30u64 }
+    ];
+    let supplied_dup: [|csb|::BindingRow; 2] = [
+        |csb|::BindingRow { claim: 1u64, path_tag: 20u64 },
+        |csb|::BindingRow { claim: 2u64, path_tag: 20u64 }
+    ];
+    assert_true(|csb|::validate_binding_paths_sorted(@expected_sorted[..], @supplied_full[..], true));
+    assert_true(!|csb|::validate_binding_paths_sorted(@expected_sorted[..], @supplied_dup[..], false));
+
+    // Sorted vacancy window insertion: ascending tail fast path + out-of-order binary-search insert.
+    let zero_path: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let zero_window: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow { place: 0u64, path: zero_path };
+    mutable windows: [|csb|::VacancyWindowRow; 4] = [zero_window, zero_window, zero_window, zero_window];
+    let w1: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow {
+        place: 20u64,
+        path: |csb|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 }
+    };
+    let w2: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow {
+        place: 30u64,
+        path: |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 }
+    };
+    let w3: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow {
+        place: 20u64,
+        path: |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 }
+    };
+    let count1: u64 = |csb|::insert_vacancy_window_sorted(@mutable windows[..], 0u64, w1);
+    let count2: u64 = |csb|::insert_vacancy_window_sorted(@mutable windows[..], count1, w2);
+    let count3: u64 = |csb|::insert_vacancy_window_sorted(@mutable windows[..], count2, w3);
+    assert_true(count3 == 3u64);
+    assert_true(windows[0u64].place == 20u64 && windows[0u64].path.seg0 == 1u64);
+    assert_true(windows[1u64].place == 20u64 && windows[1u64].path.seg0 == 2u64);
+    assert_true(windows[2u64].place == 30u64 && windows[2u64].path.seg0 == 1u64);
+}

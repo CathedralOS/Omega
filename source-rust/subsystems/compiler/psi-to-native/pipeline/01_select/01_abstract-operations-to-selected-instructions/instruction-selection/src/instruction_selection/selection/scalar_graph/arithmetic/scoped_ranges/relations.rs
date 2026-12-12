@@ -1,10 +1,150 @@
 //! Order facts between two immutable SSA values. Compare the same subjects
 //! after substituting successor arguments. An unknown arrival, a loop header,
 //! or a spent work budget cannot contribute a path-local proof.
-use super::{ConditionDef, EdgeGuard, OutgoingEdge, visit_guard_comparisons};
-use legalized_operations::LegalizedScalarComparison;
-use operation_evidence::value_ranges::{ProvedValueRanges, ValueOrder};
+use super::{ConditionDef, EdgeGuard, OutgoingEdge, ScopedValueRanges, visit_guard_comparisons};
+use legalized_operations::{
+    LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+};
+use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder, ValueOrder};
+use optimization_core::AcceptedObligationFactIdentity;
 use semantic_vocabulary::{MachineId, ValueId};
+
+/// Exactly one most recent checked access can justify a subsequent comparison.
+/// A new block starts empty. An effect, an unknown operation, or a distinct
+/// access ends the window even when its operands have the same types.
+#[derive(Default)]
+pub(super) struct CheckedAccess {
+    active: Option<(ValueId, ValueId, u64, AcceptedObligationFactIdentity)>,
+    maximum: Option<ValueId>,
+}
+
+impl CheckedAccess {
+    pub(super) fn observe(
+        &mut self,
+        machine: MachineId,
+        orders: &[SealedIndexOrder],
+        instruction: &LegalizedScalarInstruction,
+    ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
+        use LegalizedScalarInstructionKind as Kind;
+        let (index, length, obligation, accepted_fact) = match instruction.kind {
+            Kind::ByteSequenceRead {
+                index,
+                length,
+                obligation,
+                accepted_fact,
+                ..
+            }
+            | Kind::ByteSequenceWrite {
+                index,
+                length,
+                obligation,
+                accepted_fact,
+                ..
+            }
+            | Kind::StructuralByteSequenceFieldRead {
+                index,
+                length,
+                obligation,
+                accepted_fact,
+                ..
+            }
+            | Kind::ElementViewRead {
+                index,
+                length,
+                obligation,
+                accepted_fact,
+                ..
+            } => (index, length, obligation, accepted_fact),
+            Kind::Compare { .. }
+            | Kind::Constant(_)
+            | Kind::BooleanNot { .. }
+            | Kind::IntegerWiden { .. } => {
+                let (index, length, effect, identity) = self.active?;
+                // Pure scalar instructions can settle work and advance the
+                // effect token. Only the uninterrupted chain carries the fact.
+                if instruction.effect.input != effect || !instruction.ownership.is_empty() {
+                    self.active = None;
+                    return None;
+                }
+                self.active = Some((index, length, instruction.effect.output, identity));
+                if let Kind::Constant(semantic_vocabulary::IntegerValue::Unsigned(literal)) =
+                    instruction.kind
+                    && literal == u128::from(u64::MAX)
+                {
+                    self.maximum = Some(instruction.result?.value);
+                    return None;
+                }
+                let Kind::Compare {
+                    left,
+                    right,
+                    predicate,
+                    operand_type,
+                    right_operand_type,
+                } = instruction.kind
+                else {
+                    return None;
+                };
+                let word = super::fixed_integer_word(operand_type)?;
+                if operand_type != right_operand_type
+                    || word.sign() != semantic_vocabulary::IntegerSign::Unsigned
+                    || word.bits() != 64
+                    || instruction.result?.scalar_type
+                        != semantic_vocabulary::ClosedScalarType::Boolean
+                {
+                    return None;
+                }
+                // A strict bound by a u64 also proves the index is below
+                // that type's maximum. No other length observation is an alias.
+                let above_index = |value| value == length || Some(value) == self.maximum;
+                let possible = if left == index && above_index(right) {
+                    ValueOrder::LESS
+                } else if right == index && above_index(left) {
+                    ValueOrder::LESS.reversed()
+                } else {
+                    return None;
+                };
+                return Some((
+                    instruction.result?.value,
+                    possible.decides(ordering(predicate))?,
+                    identity,
+                ));
+            }
+            _ => {
+                self.active = None;
+                return None;
+            }
+        };
+        self.maximum = None;
+        self.active = orders
+            .binary_search(&SealedIndexOrder {
+                machine,
+                operation: instruction.operation,
+                obligation,
+                accepted_fact: accepted_fact.bytes(),
+                index,
+                length,
+            })
+            .is_ok()
+            .then_some((index, length, instruction.effect.output, accepted_fact));
+        None
+    }
+}
+
+impl ScopedValueRanges {
+    /// This decision records the exact evidence used, independently of any
+    /// implication the interval or branch analyses could also discover.
+    pub(crate) fn sealed_index_decision(
+        &self,
+        result: ValueId,
+    ) -> Option<(bool, AcceptedObligationFactIdentity)> {
+        let position = self
+            .sealed_comparisons
+            .binary_search_by_key(&result, |entry| entry.0)
+            .ok()?;
+        let (_, answer, identity) = self.sealed_comparisons[position];
+        Some((answer, identity))
+    }
+}
 
 pub(super) struct ComparisonFacts<'a> {
     pub machine: MachineId,
@@ -28,7 +168,7 @@ impl ComparisonFacts<'_> {
     /// Resolve order facts once, independently of the interval fixed point.
     /// Each comparison pays for at most 32 incoming edges and bindings total,
     /// including every arm of a diamond. No quadratic table of pairs is built.
-    pub(super) fn decisions(&self) -> Vec<(ValueId, bool)> {
+    pub(super) fn decisions(&self, ranges: &ScopedValueRanges) -> Vec<(ValueId, bool)> {
         // Condition definitions already exclude non-integers and are sorted
         // by result ID, so filtering preserves binary-search order.
         self.conditions
@@ -43,6 +183,9 @@ impl ComparisonFacts<'_> {
                 else {
                     return None;
                 };
+                if let Some((answer, _)) = ranges.sealed_index_decision(result) {
+                    return Some((result, answer));
+                }
                 let mut remaining = 32;
                 self.possible_order(block, left, right, &mut remaining)
                     .decides(ordering(predicate))

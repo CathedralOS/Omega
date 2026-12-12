@@ -1,0 +1,271 @@
+// Pure Omega port of typed caller construction, precondition validation,
+// and lazy static-argument substitution for compile-time invocations.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/typed_invocation.rs`
+//   - `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/typed_call.rs`
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_MISSING_STATIC_APP: u8 = 1u8;
+public const PREP_ERR_REQUEST_EXPR_MISMATCH: u8 = 2u8;
+public const PREP_ERR_SELECTED_REPLACES_RECEIVER: u8 = 3u8;
+public const PREP_ERR_SELECTED_OWNER_INVALID: u8 = 4u8;
+public const PREP_ERR_DECL_QUERY_BAD_ARGS: u8 = 5u8;
+public const PREP_ERR_RUNTIME_ARITY_MISMATCH: u8 = 6u8;
+public const PREP_ERR_MACHINE_ARGS_MISMATCH: u8 = 7u8;
+public const PREP_ERR_NON_TYPE_STATIC_PARAM: u8 = 8u8;
+public const PREP_ERR_STATIC_ARG_ARITY: u8 = 9u8;
+public const PREP_ERR_STATIC_OWNER_INVALID: u8 = 10u8;
+public const PREP_ERR_STALE_TYPE_ARG_REF: u8 = 11u8;
+public const PREP_ERR_CAPACITY: u8 = 12u8;
+
+public const RETURN_OK: u8 = 0u8;
+public const RETURN_ERR_NON_UNIQUE_CALLER: u8 = 1u8;
+
+public data CallRequestDesc [copy] {
+    has_authored_app: bool;
+    authored_app_valid: bool;
+    has_request_expr: bool;
+    request_expr_valid: bool;
+    request_expr_matches_call: bool;
+    has_receiver: bool;
+    has_selected: bool;
+    selected_owner_valid: bool;
+    is_signature_decl: bool;
+    is_fixed_layout_plan: bool;
+    is_declaration_query: bool;
+    request_arg_count: u64;
+    machine_arg_count: u64;
+    machine_args_match_supplied: bool;
+}
+
+public data TypeParamDesc [copy] {
+    symbol: u32;
+    is_type_kind: bool;
+}
+
+public data StaticArgDesc [copy] {
+    has_type_ref: bool;
+    type_ref_in_program: bool;
+    type_ref: u32;
+    materialized_ref: u32;
+}
+
+public data SubstitutionPair [copy] {
+    param_symbol: u32;
+    type_ref: u32;
+}
+
+public data SubstitutionOutcome [copy] {
+    status: u8;
+    count: u64;
+    materialized: bool;
+}
+
+public data CallerSpanOutcome [copy] {
+    ok: bool;
+    span_id: u32;
+}
+
+// Mirrors `TypedInvocationBody::return_expression` unique generated caller check.
+public machine validate_unique_caller_position(
+    position_count: u64
+) -> u8 {
+    match position_count == 1u64 {
+        true -> RETURN_OK,
+        _ -> RETURN_ERR_NON_UNIQUE_CALLER
+    }
+}
+
+// Mirrors `prepare_into` layout-schema classification.
+public machine is_layout_schema_invocation(
+    has_selected: bool,
+    is_signature_decl: bool,
+    is_fixed_layout_plan: bool
+) -> bool {
+    has_selected && is_signature_decl && is_fixed_layout_plan
+}
+
+// Mirrors `prepare_into` call source-span fallback (`source_span.or_else(|| requester_span)`).
+public machine select_caller_span(
+    has_request_span: bool,
+    request_span: u32,
+    has_requester_span: bool,
+    requester_span: u32
+) -> CallerSpanOutcome {
+    match has_request_span {
+        true -> CallerSpanOutcome { ok: true, span_id: request_span },
+        _ ->
+            match has_requester_span {
+                true -> CallerSpanOutcome { ok: true, span_id: requester_span },
+                _ -> CallerSpanOutcome { ok: false, span_id: 0u32 }
+            }
+    }
+}
+
+// Mirrors `prepare_into` request & static-argument validation plus lazy
+// substitution construction in exact Rust error precedence order.
+public machine prepare_typed_call_substitutions(
+    req: CallRequestDesc,
+    param_count: u64,
+    runtime_arg_count: u64,
+    type_params: @[TypeParamDesc],
+    supplied: @[StaticArgDesc],
+    supplied_owner_valid: bool,
+    out_subs: @mutable [SubstitutionPair]
+) -> SubstitutionOutcome {
+    match req.has_authored_app && !req.authored_app_valid {
+        true -> SubstitutionOutcome {
+                status: PREP_ERR_MISSING_STATIC_APP,
+                count: 0u64,
+                materialized: false
+            },
+        _ ->
+            match req.has_request_expr && (!req.request_expr_valid || !req.request_expr_matches_call) {
+                true -> SubstitutionOutcome {
+                        status: PREP_ERR_REQUEST_EXPR_MISMATCH,
+                        count: 0u64,
+                        materialized: false
+                    },
+                _ ->
+                    match req.has_selected && (req.has_request_expr || req.has_receiver) {
+                        true -> SubstitutionOutcome {
+                                status: PREP_ERR_SELECTED_REPLACES_RECEIVER,
+                                count: 0u64,
+                                materialized: false
+                            },
+                        _ ->
+                            match req.has_selected && !req.selected_owner_valid {
+                                true -> SubstitutionOutcome {
+                                        status: PREP_ERR_SELECTED_OWNER_INVALID,
+                                        count: 0u64,
+                                        materialized: false
+                                    },
+                                _ ->
+                                    match req.is_declaration_query {
+                                        true ->
+                                            match runtime_arg_count != 0u64 || req.request_arg_count != param_count {
+                                                true -> SubstitutionOutcome {
+                                                        status: PREP_ERR_DECL_QUERY_BAD_ARGS,
+                                                        count: 0u64,
+                                                        materialized: false
+                                                    },
+                                                _ -> check_static_args(req, type_params, supplied, supplied_owner_valid, out_subs)
+                                            },
+                                        _ ->
+                                            match param_count != runtime_arg_count {
+                                                true -> SubstitutionOutcome {
+                                                        status: PREP_ERR_RUNTIME_ARITY_MISMATCH,
+                                                        count: 0u64,
+                                                        materialized: false
+                                                    },
+                                                _ -> check_static_args(req, type_params, supplied, supplied_owner_valid, out_subs)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine has_non_type_param(
+        type_params: @[TypeParamDesc],
+        idx: u64
+    ) -> bool
+        requires idx <= type_params.length
+        terminates by type_params.length - idx
+    {
+        match idx >= type_params.length {
+            true -> false,
+            _ ->
+                match !type_params[idx].is_type_kind {
+                    true -> true,
+                    _ -> has_non_type_param(type_params, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_static_args(
+        req: CallRequestDesc,
+        type_params: @[TypeParamDesc],
+        supplied: @[StaticArgDesc],
+        supplied_owner_valid: bool,
+        out_subs: @mutable [SubstitutionPair]
+    ) -> SubstitutionOutcome {
+        match req.machine_arg_count > 0u64 && !req.machine_args_match_supplied {
+            true -> SubstitutionOutcome {
+                    status: PREP_ERR_MACHINE_ARGS_MISMATCH,
+                    count: 0u64,
+                    materialized: false
+                },
+            _ ->
+                match has_non_type_param(type_params, 0u64) {
+                    true -> SubstitutionOutcome {
+                            status: PREP_ERR_NON_TYPE_STATIC_PARAM,
+                            count: 0u64,
+                            materialized: false
+                        },
+                    _ ->
+                        match type_params.length != supplied.length {
+                            true -> SubstitutionOutcome {
+                                    status: PREP_ERR_STATIC_ARG_ARITY,
+                                    count: 0u64,
+                                    materialized: false
+                                },
+                            _ ->
+                                match supplied.length > 0u64 && !supplied_owner_valid {
+                                    true -> SubstitutionOutcome {
+                                            status: PREP_ERR_STATIC_OWNER_INVALID,
+                                            count: 0u64,
+                                            materialized: false
+                                        },
+                                    _ ->
+                                        match type_params.length > out_subs.length {
+                                            true -> SubstitutionOutcome { status: PREP_ERR_CAPACITY, count: 0u64, materialized: false },
+                                            _ -> fill_subs(type_params, supplied, out_subs, 0u64, false)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine fill_subs(
+        type_params: @[TypeParamDesc],
+        supplied: @[StaticArgDesc],
+        out_subs: @mutable [SubstitutionPair],
+        idx: u64,
+        materialized: bool
+    ) -> SubstitutionOutcome
+        requires type_params.length == supplied.length && type_params.length <= out_subs.length && idx <= type_params.length
+        terminates by type_params.length - idx
+    {
+        match idx >= type_params.length {
+            true -> SubstitutionOutcome {
+                    status: PREP_OK,
+                    count: type_params.length,
+                    materialized: materialized
+                },
+            _ -> {
+                let p: TypeParamDesc = type_params[idx];
+                let a: StaticArgDesc = supplied[idx];
+                match a.has_type_ref {
+                    true ->
+                        match !a.type_ref_in_program {
+                            true -> SubstitutionOutcome {
+                                    status: PREP_ERR_STALE_TYPE_ARG_REF,
+                                    count: idx,
+                                    materialized: materialized
+                                },
+                            _ -> {
+                                out_subs[idx] = SubstitutionPair { param_symbol: p.symbol, type_ref: a.type_ref };
+                                fill_subs(type_params, supplied, out_subs, idx + 1u64, materialized)
+                            }
+                        },
+                    _ -> {
+                        out_subs[idx] = SubstitutionPair { param_symbol: p.symbol, type_ref: a.materialized_ref };
+                        fill_subs(type_params, supplied, out_subs, idx + 1u64, true)
+                    }
+                }
+            }
+        }
+    }
+}

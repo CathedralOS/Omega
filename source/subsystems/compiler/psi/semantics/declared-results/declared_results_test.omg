@@ -282,3 +282,55 @@ public machine test_family_path_tip_and_signature_grouping()
     require_true(out_inputs[2u64] == 30u64);
     require_true(out_results[2u64] == 5u64);
 }
+
+public machine test_monotonic_two_pointer_signature_grouping()
+    satisfies DeclaredResultsTests::run
+    crashes? Trap
+{
+    // Inputs contain unused lifetimes (0, 3) interspersed with matched lifetimes (1, 4),
+    // and results also contain lifetime 2 which has zero matching inputs.
+    let sig_inputs: [|dr|::SigInputRow; 6] = [
+        |dr|::SigInputRow { lifetime: 0u64, input_key: 99u64 },
+        |dr|::SigInputRow { lifetime: 1u64, input_key: 11u64 },
+        |dr|::SigInputRow { lifetime: 1u64, input_key: 11u64 },
+        |dr|::SigInputRow { lifetime: 3u64, input_key: 88u64 },
+        |dr|::SigInputRow { lifetime: 4u64, input_key: 41u64 },
+        |dr|::SigInputRow { lifetime: 4u64, input_key: 42u64 }
+    ];
+    let sig_results: [|dr|::SigResultRow; 5] = [
+        |dr|::SigResultRow { lifetime: 1u64, path_key: 100u64 },
+        |dr|::SigResultRow { lifetime: 2u64, path_key: 200u64 },
+        |dr|::SigResultRow { lifetime: 2u64, path_key: 200u64 },
+        |dr|::SigResultRow { lifetime: 4u64, path_key: 400u64 },
+        |dr|::SigResultRow { lifetime: 4u64, path_key: 401u64 }
+    ];
+    mutable out_inputs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_results: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_group: |dr|::GroupedRange = |dr|::GroupedRange {
+        lifetime: 0u64,
+        input_start: 0u64,
+        input_len: 0u64,
+        result_start: 0u64,
+        result_len: 0u64
+    };
+    mutable out_groups: [|dr|::GroupedRange; 4] = [zero_group, zero_group, zero_group, zero_group];
+
+    let group_count: u64 = |dr|::group_signature_lifetimes(
+        @sig_inputs[..],
+        @sig_results[..],
+        @mutable out_inputs[..],
+        @mutable out_results[..],
+        @mutable out_groups[..]
+    );
+    require_true(group_count == 3u64);
+    // Group 0: lifetime 1 -> inputs [11], results [100]
+    require_true(out_groups[0u64].lifetime == 1u64 && out_groups[0u64].input_len == 1u64 && out_groups[0u64].result_len == 1u64);
+    require_true(out_inputs[0u64] == 11u64 && out_results[0u64] == 100u64);
+    // Group 1: lifetime 2 -> inputs [], results [200]
+    require_true(out_groups[1u64].lifetime == 2u64 && out_groups[1u64].input_len == 0u64 && out_groups[1u64].result_len == 1u64);
+    require_true(out_results[1u64] == 200u64);
+    // Group 2: lifetime 4 -> inputs [41, 42], results [400, 401]
+    require_true(out_groups[2u64].lifetime == 4u64 && out_groups[2u64].input_len == 2u64 && out_groups[2u64].result_len == 2u64);
+    require_true(out_inputs[1u64] == 41u64 && out_inputs[2u64] == 42u64);
+    require_true(out_results[2u64] == 400u64 && out_results[3u64] == 401u64);
+}

@@ -89,19 +89,20 @@ public machine test_pending_conditions_ranges_and_operator_demands()
     satisfies ScalarApplicationsTests::run
     crashes? Trap
 {
-    let pending_raw: [u64; 3] = [20u64, 5u64, 20u64];
+    let pending_raw: [u64; 4] = [20u64, 5u64, 12u64, 20u64];
     mutable scratch: [u64; 4];
     let preds: [u64; 2] = [100u64, 200u64];
     let preds_dup: [u64; 2] = [100u64, 100u64];
     let ranges: [u64; 1] = [300u64];
     let lc: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 5u64, predicate_hash: 100u64 }];
-    let ae: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 20u64, predicate_hash: 200u64 }];
+    let ae: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 12u64, predicate_hash: 200u64 }];
     let tr_ok: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 20u64, range_hash: 300u64 }];
     let tr_missing_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 99u64, range_hash: 300u64 }];
+    let tr_below_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 1u64, range_hash: 300u64 }];
     require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_OK);
     // Duplicate predicate fails layout call uniqueness check (count == 2 != 1).
     require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds_dup[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_PENDING_LAYOUT_CALL);
-    // Target range with non-pending owner fails binary search.
+    // Target range with non-pending owner (above & below range) fails lookup.
     require_true(|sa|::validate_pending_conditions_and_ranges(
         @pending_raw[..],
         @mutable scratch[..],
@@ -110,6 +111,15 @@ public machine test_pending_conditions_ranges_and_operator_demands()
         @lc[..],
         @ae[..],
         @tr_missing_owner[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    require_true(|sa|::validate_pending_conditions_and_ranges(
+        @pending_raw[..],
+        @mutable scratch[..],
+        @preds[..],
+        @ranges[..],
+        @lc[..],
+        @ae[..],
+        @tr_below_owner[..]
     ) == |sa|::ERR_PENDING_TARGET_RANGE);
 
     // Operator association: fast path on empty demands & binary search on sorted demands.

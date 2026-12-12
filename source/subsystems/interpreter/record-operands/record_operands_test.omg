@@ -167,6 +167,14 @@ machine test_range_scoped_operand_frontier_staging()
     let hit: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 6u64, false, false, false);
     assert_true(hit.status == |ofr|::OP_STAGE_OK && hit.transfers_custody && hit.rows_inspected == 2u64);
 
+    // First-place hit skips binary search and inspects 1 row; out-of-range places inspect 0 rows.
+    let first_hit: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 1u64, false, false, false);
+    assert_true(first_hit.status == |ofr|::OP_STAGE_OK && first_hit.transfers_custody && first_hit.rows_inspected == 1u64);
+    let below_miss: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 0u64, true, false, false);
+    assert_true(below_miss.status == |ofr|::OP_STAGE_OK && !below_miss.transfers_custody && below_miss.rows_inspected == 0u64);
+    let above_miss: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 99u64, true, false, false);
+    assert_true(above_miss.status == |ofr|::OP_STAGE_OK && !above_miss.transfers_custody && above_miss.rows_inspected == 0u64);
+
     // Non-empty path operand with neither affine nor claim is rejected.
     let bad_path: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 5u64, false, false, false);
     assert_true(bad_path.status == |ofr|::OP_STAGE_AFFINE_MISMATCH);

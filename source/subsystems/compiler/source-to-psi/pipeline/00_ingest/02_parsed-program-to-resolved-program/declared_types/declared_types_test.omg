@@ -1,3 +1,4 @@
+use bound_stack_and_trait_rewrite.omg as bstr;
 use declared_types.omg as dt;
 
 public trait DeclaredTypesTests {
@@ -250,4 +251,80 @@ public machine test_bindings_and_static_operands()
     ];
     let rejected: |dt|::JoinedSpanResult = |dt|::join_static_path_spans(@mixed_path[..]);
     assert_true(!rejected.valid);
+}
+
+public machine test_hoisted_bound_stack_and_constrained_domain_arg_precheck()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let outer_names: [u32; 2] = [10u32, 20u32];
+    let inner_names: [u32; 2] = [30u32, 40u32];
+
+    let outer_len: u64 = |bstr|::push_bound_scope(@mutable stack[..], 0u64, @outer_names[..]);
+    assert_true(outer_len == 2u64);
+    assert_true(|bstr|::bound_stack_contains(@stack[..], outer_len, 20u32));
+    assert_true(!|bstr|::bound_stack_contains(@stack[..], outer_len, 30u32));
+
+    let inner_len: u64 = |bstr|::push_bound_scope(@mutable stack[..], outer_len, @inner_names[..]);
+    assert_true(inner_len == 4u64);
+    assert_true(|bstr|::bound_stack_contains(@stack[..], inner_len, 30u32));
+
+    // Truncating back to outer_len drops inner bindings without reallocating.
+    assert_true(!|bstr|::bound_stack_contains(@stack[..], outer_len, 30u32));
+    assert_true(|bstr|::bound_stack_contains(@stack[..], outer_len, 10u32));
+
+    // Zero-alloc Constrained domain-arg precheck: policy-only and 0-arg domain skip clone.
+    let no_args: [|bstr|::ConstraintArgRow; 2] = [
+        |bstr|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
+        |bstr|::ConstraintArgRow { is_domain: true, arg_count: 0u32 }
+    ];
+    assert_true(!|bstr|::constrained_has_domain_args(@no_args[..]));
+
+    let with_args: [|bstr|::ConstraintArgRow; 2] = [
+        |bstr|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
+        |bstr|::ConstraintArgRow { is_domain: true, arg_count: 1u32 }
+    ];
+    assert_true(|bstr|::constrained_has_domain_args(@with_args[..]));
+}
+
+public machine test_trait_const_param_promotion_plan()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    let bound_stack: [u32; 1] = [100u32];
+
+    // Trait with no Const params short-circuits immediately.
+    let no_const: [|bstr|::TraitParamRewriteRow; 1] = [|bstr|::TraitParamRewriteRow { param_kind: |bstr|::PARAM_KIND_OTHER, type_node_kind: |bstr|::TY_NODE_NAMED, head_name_id: 200u32, target_is_trait: true }];
+    mutable actions0: [u8; 1] = [0u8];
+    let s0: |bstr|::TraitRewriteSummary = |bstr|::plan_trait_const_param_rewrites(@no_const[..], @bound_stack[..], 1u64, @mutable actions0[..]);
+    assert_true(!s0.had_const_param && s0.promoted_named_count == 0u64 && s0.promoted_generic_count == 0u64);
+
+    // Mixed params: shadowed head 100 kept; unshadowed Named 200 promoted; unshadowed Generic 300 promoted.
+    let mixed: [|bstr|::TraitParamRewriteRow; 3] = [
+        |bstr|::TraitParamRewriteRow {
+            param_kind: |bstr|::PARAM_KIND_CONST,
+            type_node_kind: |bstr|::TY_NODE_NAMED,
+            head_name_id: 100u32,
+            target_is_trait: true
+        },
+        |bstr|::TraitParamRewriteRow {
+            param_kind: |bstr|::PARAM_KIND_CONST,
+            type_node_kind: |bstr|::TY_NODE_NAMED,
+            head_name_id: 200u32,
+            target_is_trait: true
+        },
+        |bstr|::TraitParamRewriteRow {
+            param_kind: |bstr|::PARAM_KIND_CONST,
+            type_node_kind: |bstr|::TY_NODE_GENERIC,
+            head_name_id: 300u32,
+            target_is_trait: true
+        }
+    ];
+    mutable actions1: [u8; 3] = [0u8, 0u8, 0u8];
+    let s1: |bstr|::TraitRewriteSummary = |bstr|::plan_trait_const_param_rewrites(@mixed[..], @bound_stack[..], 1u64, @mutable actions1[..]);
+    assert_true(s1.had_const_param && s1.promoted_named_count == 1u64 && s1.promoted_generic_count == 1u64);
+    assert_true(actions1[0u64] == |bstr|::TRAIT_PARAM_ACTION_KEEP);
+    assert_true(actions1[1u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
+    assert_true(actions1[2u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
 }

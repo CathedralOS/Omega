@@ -37,19 +37,25 @@ pub(super) struct ClaimsState {
     windows: Vec<(PlaceId, Vec<Path>)>,
 }
 
+fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() > 1 && !items.windows(2).all(|pair| pair[0] < pair[1]) {
+        items.sort_unstable();
+        items.dedup();
+    }
+}
+
 impl ClaimsState {
     fn new(machine: &TerminalMachine, mut claim_ids: Vec<ClaimId>) -> Result<Self, Error> {
-        if claim_ids.len() > 1 {
-            claim_ids.sort_unstable();
-            claim_ids.dedup();
-        }
+        sort_dedup_if_needed(&mut claim_ids);
         let mut place_ids = machine
             .structural_places
             .iter()
             .map(|place| place.id)
             .collect::<Vec<_>>();
-        if place_ids.len() > 1 {
-            place_ids.sort_unstable();
+        if place_ids.len() > 1 && !place_ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !place_ids.is_sorted() {
+                place_ids.sort_unstable();
+            }
             if place_ids.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(Error::malformed("claim storage repeats a declared place"));
             }
@@ -65,6 +71,13 @@ impl ClaimsState {
     }
     pub(super) fn live(&self) -> impl Iterator<Item = &ClaimLocation> {
         self.claims.iter().flatten()
+    }
+    fn at_slot(&self, position: usize) -> impl Iterator<Item = &ClaimLocation> {
+        self.at_place[position].iter().map(|slot| {
+            self.claims[*slot]
+                .as_ref()
+                .expect("place slots name live claims")
+        })
     }
     fn at(&self, place: PlaceId) -> impl Iterator<Item = &ClaimLocation> {
         self.place_ids
@@ -111,14 +124,14 @@ impl ClaimsState {
             })
     }
 
-    fn take_at(
+    fn take_at_slot(
         &mut self,
-        place: PlaceId,
+        position: usize,
         selected: impl Fn(&ClaimLocation) -> bool,
     ) -> Vec<ClaimLocation> {
-        let Ok(position) = self.place_ids.binary_search(&place) else {
+        if self.at_place[position].is_empty() {
             return Vec::new();
-        };
+        }
         let mut moved = Vec::new();
         let claims = &mut self.claims;
         self.at_place[position].retain(|slot| {
@@ -136,11 +149,30 @@ impl ClaimsState {
         self.live_count -= moved.len();
         moved
     }
+
+    fn take_at(
+        &mut self,
+        place: PlaceId,
+        selected: impl Fn(&ClaimLocation) -> bool,
+    ) -> Vec<ClaimLocation> {
+        if self.live_count == 0 {
+            return Vec::new();
+        }
+        let Ok(position) = self.place_ids.binary_search(&place) else {
+            return Vec::new();
+        };
+        self.take_at_slot(position, selected)
+    }
     fn take(&mut self, argument: &StructuralArgument) -> Result<Vec<ClaimLocation>, Error> {
-        if argument.access != StructuralAccess::Owned {
+        if argument.access != StructuralAccess::Owned
+            || (self.live_count == 0 && self.windows.is_empty())
+        {
             return Ok(Vec::new());
         }
-        if self.at(argument.place).next().is_none()
+        let place_slot = self.place_ids.binary_search(&argument.place).ok();
+        let has_live_at_place =
+            place_slot.is_some_and(|position| !self.at_place[position].is_empty());
+        if !has_live_at_place
             && !self
                 .windows
                 .iter()
@@ -158,8 +190,11 @@ impl ClaimsState {
             ));
         }
         self.outside_windows(argument.place, &argument.path)?;
+        let Some(position) = place_slot else {
+            return Ok(Vec::new());
+        };
         if self
-            .at(argument.place)
+            .at_slot(position)
             .any(|claim| argument.path.starts_with(&claim.path) && argument.path != claim.path)
         {
             return Err(Error::Violation {
@@ -167,9 +202,7 @@ impl ClaimsState {
                 site: None,
             });
         }
-        let mut moved = self.take_at(argument.place, |claim| {
-            claim.path.starts_with(&argument.path)
-        });
+        let mut moved = self.take_at_slot(position, |claim| claim.path.starts_with(&argument.path));
         for claim in &mut moved {
             claim.path.drain(..argument.path.len());
         }
@@ -221,7 +254,7 @@ impl ClaimsState {
             .binary_search(&claim.place)
             .map_err(|_| Error::malformed("claim transport names an undeclared place"))?;
         if self
-            .at(claim.place)
+            .at_slot(place)
             .any(|held| held.path.starts_with(&claim.path) || claim.path.starts_with(&held.path))
         {
             return Err(Error::malformed("claim transport overlaps an owned path"));
@@ -483,14 +516,22 @@ impl<'types> Catalogues<'types> {
                 paths: None,
             })
             .collect::<Vec<_>>();
-        rows.sort_unstable_by_key(|row| row.structural_type);
-        if rows
-            .windows(2)
-            .any(|pair| pair[0].structural_type == pair[1].structural_type)
+        if rows.len() > 1
+            && !rows
+                .windows(2)
+                .all(|pair| pair[0].structural_type < pair[1].structural_type)
         {
-            return Err(Error::malformed(
-                "claim catalogue repeats a structural type",
-            ));
+            if !rows.is_sorted_by_key(|row| row.structural_type) {
+                rows.sort_unstable_by_key(|row| row.structural_type);
+            }
+            if rows
+                .windows(2)
+                .any(|pair| pair[0].structural_type == pair[1].structural_type)
+            {
+                return Err(Error::malformed(
+                    "claim catalogue repeats a structural type",
+                ));
+            }
         }
         Ok(Self {
             rows,
@@ -552,16 +593,34 @@ fn validate_binding_paths(
             Ok(())
         };
     }
+    if supplied.len() == 1 {
+        let valid = (!complete || expected.len() == 1)
+            && expected.iter().any(|path| path == &supplied[0].path);
+        return if valid {
+            Ok(())
+        } else {
+            Err(Error::malformed(
+                "claim bindings do not cover the exact guarded type catalogue",
+            ))
+        };
+    }
+    if (complete && supplied.len() != expected.len())
+        || supplied
+            .windows(2)
+            .any(|rows| rows[0].claim >= rows[1].claim)
+    {
+        return Err(Error::malformed(
+            "claim bindings do not cover the exact guarded type catalogue",
+        ));
+    }
     let mut paths = supplied
         .iter()
         .map(|row| row.path.as_slice())
         .collect::<Vec<_>>();
-    paths.sort_unstable();
-    if supplied
-        .windows(2)
-        .any(|rows| rows[0].claim >= rows[1].claim)
-        || paths.windows(2).any(|pair| pair[0] == pair[1])
-        || (complete && paths.len() != expected.len())
+    if !paths.is_sorted() {
+        paths.sort_unstable();
+    }
+    if paths.windows(2).any(|pair| pair[0] == pair[1])
         || expected
             .iter()
             .filter(|path| paths.binary_search(&path.as_slice()).is_ok())
@@ -694,7 +753,11 @@ fn prepare_loan_completions(
             ));
         }
     }
-    if requests.len() > 1 {
+    if requests.len() > 1
+        && !requests
+            .windows(2)
+            .all(|pair| (pair[0].0, pair[0].1, &pair[0].2) <= (pair[1].0, pair[1].1, &pair[1].2))
+    {
         requests
             .sort_by(|left, right| (left.0, left.1, &left.2).cmp(&(right.0, right.1, &right.2)));
     }
@@ -939,12 +1002,20 @@ impl<'types> Flow<'types> {
                 bindings: rows,
             });
         }
-        fresh_results.sort_unstable_by_key(|row| row.operation);
-        if fresh_results
-            .windows(2)
-            .any(|pair| pair[0].operation == pair[1].operation)
+        if fresh_results.len() > 1
+            && !fresh_results
+                .windows(2)
+                .all(|pair| pair[0].operation < pair[1].operation)
         {
-            return Err(Error::malformed("claim results repeat an operation"));
+            if !fresh_results.is_sorted_by_key(|row| row.operation) {
+                fresh_results.sort_unstable_by_key(|row| row.operation);
+            }
+            if fresh_results
+                .windows(2)
+                .any(|pair| pair[0].operation == pair[1].operation)
+            {
+                return Err(Error::malformed("claim results repeat an operation"));
+            }
         }
         // A runtime-indexed stable write or swap re-issues its whole array
         // field's claims. Publication reserves those names for every such
@@ -1022,8 +1093,7 @@ impl<'types> Flow<'types> {
                     _ => {}
                 }
             }
-            assigned.sort_unstable();
-            assigned.dedup();
+            sort_dedup_if_needed(&mut assigned);
             if loan_completions
                 .iter()
                 .flat_map(|row| &row.claims)
@@ -1081,12 +1151,20 @@ impl<'types> Flow<'types> {
                 }
             })
             .collect::<Vec<_>>();
-        returned_claims.sort_unstable_by_key(|row| row.edge);
-        if returned_claims
-            .windows(2)
-            .any(|pair| pair[0].edge == pair[1].edge)
+        if returned_claims.len() > 1
+            && !returned_claims
+                .windows(2)
+                .all(|pair| pair[0].edge < pair[1].edge)
         {
-            return Err(Error::malformed("claim returns repeat an edge"));
+            if !returned_claims.is_sorted_by_key(|row| row.edge) {
+                returned_claims.sort_unstable_by_key(|row| row.edge);
+            }
+            if returned_claims
+                .windows(2)
+                .any(|pair| pair[0].edge == pair[1].edge)
+            {
+                return Err(Error::malformed("claim returns repeat an edge"));
+            }
         }
         let mut disposable_type_parameter_types = types
             .types()
@@ -1097,36 +1175,36 @@ impl<'types> Flow<'types> {
             })
             .map(|decl| decl.id)
             .collect::<Vec<_>>();
-        disposable_type_parameter_types.sort_unstable();
-        disposable_type_parameter_types.dedup();
-        let is_disposable_param =
-            |ty: StructuralTypeId| disposable_type_parameter_types.binary_search(&ty).is_ok();
+        sort_dedup_if_needed(&mut disposable_type_parameter_types);
         let mut disposable_type_parameters = Vec::new();
-        for formal in &contract.structural_parameters {
-            if formal.access == StructuralAccess::Owned
-                && is_disposable_param(formal.structural_type)
-            {
-                disposable_type_parameters.push(formal.place);
-            }
-        }
-        for block in &machine.blocks {
-            for formal in &block.structural_parameters {
+        if !disposable_type_parameter_types.is_empty() {
+            let is_disposable_param =
+                |ty: StructuralTypeId| disposable_type_parameter_types.binary_search(&ty).is_ok();
+            for formal in &contract.structural_parameters {
                 if formal.access == StructuralAccess::Owned
                     && is_disposable_param(formal.structural_type)
                 {
                     disposable_type_parameters.push(formal.place);
                 }
             }
-        }
-        for operation in machine.operations() {
-            if let Some(result) = operation.result.as_structural()
-                && is_disposable_param(result.structural_type)
-            {
-                disposable_type_parameters.push(result.place);
+            for block in &machine.blocks {
+                for formal in &block.structural_parameters {
+                    if formal.access == StructuralAccess::Owned
+                        && is_disposable_param(formal.structural_type)
+                    {
+                        disposable_type_parameters.push(formal.place);
+                    }
+                }
             }
+            for operation in machine.operations() {
+                if let Some(result) = operation.result.as_structural()
+                    && is_disposable_param(result.structural_type)
+                {
+                    disposable_type_parameters.push(result.place);
+                }
+            }
+            sort_dedup_if_needed(&mut disposable_type_parameters);
         }
-        disposable_type_parameters.sort_unstable();
-        disposable_type_parameters.dedup();
         Ok((
             Self {
                 mode,
@@ -1310,7 +1388,9 @@ impl<'types> Flow<'types> {
                 }
             }
         }
-        receipts.sort_by_key(|row| row.claim);
+        if receipts.len() > 1 && !receipts.is_sorted_by_key(|row| row.claim) {
+            receipts.sort_by_key(|row| row.claim);
+        }
         let Op::BoundaryCall {
             completion_receipts,
             ..
@@ -1364,7 +1444,9 @@ impl<'types> Flow<'types> {
             .iter()
             .map(|relative| [region, relative].concat())
             .collect::<Vec<_>>();
-        expected.sort();
+        if expected.len() > 1 && !expected.is_sorted() {
+            expected.sort();
+        }
         let open = state
             .windows
             .iter()
@@ -1397,7 +1479,9 @@ impl<'types> Flow<'types> {
                         .filter(|claim| claim.path.starts_with(region))
                         .map(|claim| claim.path.clone())
                         .collect::<Vec<_>>();
-                    held.sort();
+                    if held.len() > 1 && !held.is_sorted() {
+                        held.sort();
+                    }
                     if held != expected {
                         return Err(Error::unsupported(
                             "a runtime-indexed transfer needs every element of its array to hold its claims",
@@ -1448,7 +1532,9 @@ impl<'types> Flow<'types> {
                 });
             }
         }
-        receipts.sort_by_key(|row| row.claim);
+        if receipts.len() > 1 && !receipts.is_sorted_by_key(|row| row.claim) {
+            receipts.sort_by_key(|row| row.claim);
+        }
         let Op::BoundaryCall {
             completion_receipts,
             ..
@@ -1464,8 +1550,13 @@ impl<'types> Flow<'types> {
         if !expected.is_empty() {
             let completion = self.indexed_completion(operation.id, kind, place, region, field)?;
             if kind == Kind::Take {
-                state.windows.push((place, region.to_vec()));
-                state.windows.sort();
+                let entry = (place, region.to_vec());
+                if state.windows.last().is_none_or(|last| *last <= entry) {
+                    state.windows.push(entry);
+                } else {
+                    let insert_index = state.windows.partition_point(|existing| *existing < entry);
+                    state.windows.insert(insert_index, entry);
+                }
             }
             for binding in &completion.claims {
                 state.put(ClaimLocation {
@@ -1687,32 +1778,37 @@ impl<'types> Flow<'types> {
         );
         if is_call {
             self.snapshot(site, state, settled);
-            let held = state.live().cloned().collect::<Vec<_>>();
-            let call_arguments = terminal_psi::call_structural_arguments(&operation.kind)
-                .iter()
-                .map(&mut resolve_argument)
-                .collect::<Vec<_>>();
             let mut transfers = Vec::new();
-            for (ordinal, argument) in call_arguments.iter().enumerate() {
-                for claim in state.take(argument)? {
-                    transfers.push(ClaimTransfer {
-                        claim: claim.identity,
-                        argument_index: u32::try_from(ordinal)
-                            .map_err(|_| Error::malformed("claim argument ordinal overflows"))?,
-                        path: claim.path,
-                    });
-                }
-            }
-            transfers.sort_by_key(|row| row.claim);
-            crate::owned_structure::validate_claim_transfers(
-                &call_arguments,
-                held.iter()
-                    .map(|claim| (claim.identity, claim.place, claim.path.as_slice())),
-                transfers
+            if state.live_count != 0 || !state.windows.is_empty() {
+                let held = state.live().cloned().collect::<Vec<_>>();
+                let call_arguments = terminal_psi::call_structural_arguments(&operation.kind)
                     .iter()
-                    .map(|row| (row.claim, row.argument_index, row.path.as_slice())),
-            )
-            .map_err(Error::malformed)?;
+                    .map(&mut resolve_argument)
+                    .collect::<Vec<_>>();
+                for (ordinal, argument) in call_arguments.iter().enumerate() {
+                    for claim in state.take(argument)? {
+                        transfers.push(ClaimTransfer {
+                            claim: claim.identity,
+                            argument_index: u32::try_from(ordinal).map_err(|_| {
+                                Error::malformed("claim argument ordinal overflows")
+                            })?,
+                            path: claim.path,
+                        });
+                    }
+                }
+                if transfers.len() > 1 && !transfers.is_sorted_by_key(|row| row.claim) {
+                    transfers.sort_by_key(|row| row.claim);
+                }
+                crate::owned_structure::validate_claim_transfers(
+                    &call_arguments,
+                    held.iter()
+                        .map(|claim| (claim.identity, claim.place, claim.path.as_slice())),
+                    transfers
+                        .iter()
+                        .map(|row| (row.claim, row.argument_index, row.path.as_slice())),
+                )
+                .map_err(Error::malformed)?;
+            }
             if matches!(operation.kind, Op::BoundaryCall { .. }) {
                 let receipts = transfers
                     .iter()
@@ -2104,7 +2200,9 @@ impl<'types> Flow<'types> {
                     });
                 }
             }
-            rows.sort_by_key(|row| row.claim);
+            if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.claim) {
+                rows.sort_by_key(|row| row.claim);
+            }
             if self.mode == Mode::Verify && &rows != claim_transfers {
                 return Err(Error::malformed(
                     "terminal call claim rows differ from actual custody",
@@ -2202,7 +2300,9 @@ impl<'types> Flow<'types> {
                     path: claim.path,
                 })
                 .collect::<Vec<_>>();
-            transfers.sort_by_key(|row| row.claim);
+            if transfers.len() > 1 && !transfers.is_sorted_by_key(|row| row.claim) {
+                transfers.sort_by_key(|row| row.claim);
+            }
             if self.mode == Mode::Verify && transfers != cleanup.claim_transfers {
                 return Err(Error::malformed(
                     "cleanup transfers differ from exact incoming custody",

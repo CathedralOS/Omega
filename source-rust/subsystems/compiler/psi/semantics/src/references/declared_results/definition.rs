@@ -105,16 +105,26 @@ pub(super) fn signature_result_lifetimes(
             inputs.push((lifetime, input));
         }
     }
-    inputs.sort_unstable();
+    if inputs.len() > 1 && !inputs.is_sorted() {
+        inputs.sort_unstable();
+    }
     let mut results = results;
-    results.sort_unstable();
+    if results.len() > 1 && !results.is_sorted() {
+        results.sort_unstable();
+    }
     let mut groups: Vec<(u32, DeclaredResultLifetime)> = Vec::new();
+    let mut input_cursor = 0;
     for (lifetime, path, _, _) in results {
         if groups.last().is_none_or(|(known, _)| *known != lifetime) {
-            let start = inputs.partition_point(|(known, _)| *known < lifetime);
-            let end = inputs.partition_point(|(known, _)| *known <= lifetime);
-            let mut sources = Vec::with_capacity(end - start);
-            for (_, input) in &inputs[start..end] {
+            while input_cursor < inputs.len() && inputs[input_cursor].0 < lifetime {
+                input_cursor += 1;
+            }
+            let start = input_cursor;
+            while input_cursor < inputs.len() && inputs[input_cursor].0 == lifetime {
+                input_cursor += 1;
+            }
+            let mut sources = Vec::with_capacity(input_cursor - start);
+            for (_, input) in &inputs[start..input_cursor] {
                 if sources.last() != Some(input) {
                     sources.push(input.clone());
                 }
@@ -140,7 +150,9 @@ pub(super) fn signature_result_lifetimes(
         .into_iter()
         .map(|(_, group)| group)
         .collect::<Vec<_>>();
-    groups.sort_unstable();
+    if groups.len() > 1 && !groups.is_sorted() {
+        groups.sort_unstable();
+    }
     Ok(groups)
 }
 
@@ -197,15 +209,22 @@ fn occurrences(
     // Distinct nested references cannot collapse to the same current leaf.
     // A borrowed formal's outer referent and its stored child are separate
     // observations even when both have an empty projected path.
-    visitor
-        .occurrences
-        .sort_unstable_by(|left, right| (left.3, &left.1).cmp(&(right.3, &right.1)));
-    if visitor
-        .occurrences
-        .windows(2)
-        .any(|pair| (pair[0].3, &pair[0].1) == (pair[1].3, &pair[1].1))
+    if visitor.occurrences.len() > 1
+        && !visitor
+            .occurrences
+            .windows(2)
+            .all(|pair| (pair[0].3, &pair[0].1) < (pair[1].3, &pair[1].1))
     {
-        return Err("original public references collapse to the same current storage path");
+        visitor
+            .occurrences
+            .sort_unstable_by(|left, right| (left.3, &left.1).cmp(&(right.3, &right.1)));
+        if visitor
+            .occurrences
+            .windows(2)
+            .any(|pair| (pair[0].3, &pair[0].1) == (pair[1].3, &pair[1].1))
+        {
+            return Err("original public references collapse to the same current storage path");
+        }
     }
     Ok(visitor.occurrences)
 }

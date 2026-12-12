@@ -95,6 +95,33 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         })
     }
 
+    fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachineId) -> bool {
+        let Some(&first) = ids.first() else {
+            return false;
+        };
+        if target < first {
+            return false;
+        }
+        if target == first {
+            return true;
+        }
+        let Some(&last) = ids.last() else {
+            return false;
+        };
+        if target > last {
+            return false;
+        }
+        if target == last {
+            return true;
+        }
+        if let Ok(offset) = usize::try_from(target.get() - first.get())
+            && ids.get(offset) == Some(&target)
+        {
+            return true;
+        }
+        ids.binary_search(&target).is_ok()
+    }
+
     pub fn bind_storage_resolver(
         &mut self,
         resolver: std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>,
@@ -107,7 +134,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
     }
 
     pub fn import(&self, boundary: BoundaryMachineId) -> Option<&BoundaryMachineDeclaration> {
-        if self.required_imports.binary_search(&boundary).is_err() {
+        if !Self::contains_sorted_boundary_id(&self.required_imports, boundary) {
             return None;
         }
         self.program.program.boundary_machines().get(&boundary)
@@ -152,7 +179,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
     ) -> Result<(), String> {
         let boundary = binding.selected.receiving_boundary();
         if self.pending.is_some()
-            || self.required_imports.binary_search(&boundary).is_err()
+            || !Self::contains_sorted_boundary_id(&self.required_imports, boundary)
             || self.bindings.contains_key(&boundary)
             || self.components.contains_key(&boundary)
             || binding.selected.receiver() != self.program.execution_identity()

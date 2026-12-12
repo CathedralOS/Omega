@@ -319,7 +319,47 @@ impl<'completed> TypingCohort<'completed> {
         &self,
         program: &TypedTrees,
     ) -> crate::source_state::references::DeclarationSelection {
-        let mut symbols = Vec::new();
+        let capacity = program
+            .type_aliases()
+            .len()
+            .saturating_sub(self.type_aliases)
+            + program
+                .data_definitions()
+                .len()
+                .saturating_sub(self.data_definitions)
+            + program.traits().len().saturating_sub(self.traits)
+            + program
+                .conformances()
+                .len()
+                .saturating_sub(self.conformances)
+            + program
+                .propositions()
+                .len()
+                .saturating_sub(self.propositions)
+            + program
+                .mathematical_definitions()
+                .len()
+                .saturating_sub(self.mathematical_definitions)
+            + program.measures().len().saturating_sub(self.measures)
+            + program
+                .const_declarations()
+                .len()
+                .saturating_sub(self.const_declarations)
+            + program
+                .machine_token_bindings()
+                .len()
+                .saturating_sub(self.typed_machine_token_bindings)
+            + program
+                .domain_definitions()
+                .len()
+                .saturating_sub(self.domain_definitions)
+            + program
+                .wire_schemas()
+                .len()
+                .saturating_sub(self.wire_schemas)
+            + program.machines().len().saturating_sub(self.typed_machines)
+            + self.completed_machines.len();
+        let mut symbols = Vec::with_capacity(capacity);
         symbols.extend(
             program
                 .type_aliases()
@@ -526,27 +566,34 @@ pub(crate) fn type_resolved_cohort(
         lowerer.typed_trees.begin_declaration_output();
         crate::declarations::items::conformance::lower_conformance(lowerer, conformance)?;
     }
-    let completed_positions = source
-        .machines
-        .iter()
-        .take(cohort.machines)
-        .map(|machine| {
-            cohort.completes(machine.symbol).then(|| {
-                lowerer
-                    .typed_trees
-                    .machine_position_by_symbol(machine.symbol)
-            })
-        })
-        .collect::<Vec<_>>();
-    for (ordinal, machine) in source.machines.iter().enumerate() {
-        if ordinal < cohort.machines {
-            if let Some(position) = completed_positions[ordinal] {
-                complete_retained_machine_body(lowerer, machine.symbol, position)?;
-            }
-            continue;
+    if cohort.completed_machines.is_empty() || cohort.machines == 0 {
+        for machine in source.machines.iter().skip(cohort.machines) {
+            lowerer.typed_trees.begin_declaration_output();
+            lowerer.lower_machine_declaration(machine)?;
         }
-        lowerer.typed_trees.begin_declaration_output();
-        lowerer.lower_machine_declaration(machine)?;
+    } else {
+        let completed_positions = source
+            .machines
+            .iter()
+            .take(cohort.machines)
+            .map(|machine| {
+                cohort.completes(machine.symbol).then(|| {
+                    lowerer
+                        .typed_trees
+                        .machine_position_by_symbol(machine.symbol)
+                })
+            })
+            .collect::<Vec<_>>();
+        for (ordinal, machine) in source.machines.iter().enumerate() {
+            if ordinal < cohort.machines {
+                if let Some(position) = completed_positions[ordinal] {
+                    complete_retained_machine_body(lowerer, machine.symbol, position)?;
+                }
+                continue;
+            }
+            lowerer.typed_trees.begin_declaration_output();
+            lowerer.lower_machine_declaration(machine)?;
+        }
     }
     for measure in source.measures.iter().skip(cohort.measures) {
         lowerer.typed_trees.begin_declaration_output();
@@ -903,17 +950,21 @@ fn lower_service_applications(lowerer: &mut Lowerer<'_>) -> Result<(), Diagnosti
         .service_reaches
         .try_extend_arguments(&mut table, |row, application| {
             let reference = &application.arguments;
-            let arguments = lowerer.with_source_owner(application.lexical_owner, |lowerer| {
-                source
-                    .child_type_references(reference.arguments)
-                    .iter()
-                    .map(|argument| {
-                        crate::types::type_reference::lower_type_reference_into_table(
-                            lowerer, argument,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, Diagnostic>>()
-            })?;
+            let arguments = if reference.arguments.is_empty() {
+                Vec::new()
+            } else {
+                lowerer.with_source_owner(application.lexical_owner, |lowerer| {
+                    source
+                        .child_type_references(reference.arguments)
+                        .iter()
+                        .map(|argument| {
+                            crate::types::type_reference::lower_type_reference_into_table(
+                                lowerer, argument,
+                            )
+                        })
+                        .collect::<Result<Vec<_>, Diagnostic>>()
+                })?
+            };
             let lifetimes = name::lower_names(&reference.lifetime_arguments);
             let typed = &lowerer.typed_trees;
             let declaration = typed
@@ -1219,12 +1270,22 @@ impl Lowerer<'_> {
                 declaration.authored_initializer,
                 declaration.initializer,
             );
-            let handle = self
-                .typed_trees
-                .tables
-                .const_declarations
-                .iter()
-                .find_map(|(handle, declaration)| (declaration.symbol == symbol).then_some(handle))
+            let root_consts = self.typed_trees.roots.const_declarations;
+            let handle = (ordinal < root_consts.len())
+                .then(|| root_consts.handle_at(ordinal as u32))
+                .filter(|handle| {
+                    self.typed_trees
+                        .tables
+                        .const_declarations
+                        .get(*handle)
+                        .symbol
+                        == symbol
+                })
+                .or_else(|| {
+                    self.typed_trees.tables.const_declarations.iter().find_map(
+                        |(handle, declaration)| (declaration.symbol == symbol).then_some(handle),
+                    )
+                })
                 .ok_or_else(|| {
                     Diagnostic::error("constant fold lost its exact typed declaration")
                         .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)

@@ -1,5 +1,6 @@
 use invocations_and_parameter_domains.omg;
 use membership_domain_selections.omg;
+use runtime_callable_inventory.omg;
 use runtime_callables.omg;
 use signatures_and_lifetimes.omg;
 
@@ -464,4 +465,112 @@ public machine test_enclosing_lexical_chain_and_parameter_contracts()
     );
     assert_equal_u32(|signatures_and_lifetimes|::validate_relation_family_result(true, false), |signatures_and_lifetimes|::CONTRACT_CHECK_ERR_RELATION_NOT_TYPE);
     assert_equal_u32(|signatures_and_lifetimes|::validate_relation_family_result(true, true), |signatures_and_lifetimes|::CONTRACT_CHECK_OK);
+}
+
+// 10. Inline ScopeList fills first slot, deduplicates, takes O(1) append fast path, and inserts out-of-order entries sorted.
+public machine test_inline_scope_list_and_call_use_binding()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    mutable extra: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let r1: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        |runtime_callable_inventory|::SCOPE_ABSENT,
+        @mutable extra[..],
+        0u64,
+        10u32
+    );
+    assert_equal_bool(r1.inserted, true);
+    assert_equal_bool(r1.used_inline_slot, true);
+    assert_equal_u32(r1.new_first, 10u32);
+    assert_equal_bool(r1.new_extra_len == 0u64, true);
+
+    // Duplicate against inline slot returns inserted=false.
+    let r_dup: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        r1.new_first,
+        @mutable extra[..],
+        0u64,
+        10u32
+    );
+    assert_equal_bool(r_dup.inserted, false);
+
+    // Overflowing inline slot inserts 20, then O(1) append 30, then sorted insert 15.
+    let r2: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        r1.new_first,
+        @mutable extra[..],
+        0u64,
+        20u32
+    );
+    assert_equal_bool(r2.inserted && r2.new_extra_len == 1u64, true);
+
+    let r3: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        r2.new_first,
+        @mutable extra[..],
+        1u64,
+        30u32
+    );
+    assert_equal_bool(r3.inserted && r3.new_extra_len == 2u64, true);
+
+    let r4: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        r3.new_first,
+        @mutable extra[..],
+        2u64,
+        15u32
+    );
+    assert_equal_bool(r4.inserted && r4.new_extra_len == 3u64, true);
+    assert_equal_u32(extra[0u64], 15u32);
+    assert_equal_u32(extra[1u64], 20u32);
+    assert_equal_u32(extra[2u64], 30u32);
+
+    // Call-use contract binding: skips pre-frontier valid, assigns fresh, rejects mismatch.
+    let skip_u: |runtime_callable_inventory|::BindUseOutcome = |runtime_callable_inventory|::assign_call_use_contract(false, true, true, 7u32, 9u32);
+    assert_equal_u32(skip_u.status as u32, |runtime_callable_inventory|::BIND_USE_SKIP_EXISTING as u32);
+    let ok_u: |runtime_callable_inventory|::BindUseOutcome = |runtime_callable_inventory|::assign_call_use_contract(true, false, false, 0u32, 9u32);
+    assert_equal_u32(ok_u.status as u32, |runtime_callable_inventory|::BIND_USE_ASSIGNED as u32);
+    assert_equal_u32(ok_u.assigned_contract, 9u32);
+    let bad_u: |runtime_callable_inventory|::BindUseOutcome = |runtime_callable_inventory|::assign_call_use_contract(true, true, true, 7u32, 9u32);
+    assert_equal_u32(bad_u.status as u32, |runtime_callable_inventory|::BIND_USE_CONFLICT as u32);
+}
+
+// 11. Named implementation namespace-path authentication verifies reverse parent chains and rejects stray prefixes.
+public machine test_named_implementation_namespace_path()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    // 0: invalid, 1: module root (parent=0), 2: conformance (parent=1), 3: member (parent=2)
+    let nodes: [|runtime_callable_inventory|::NamespaceSymbolNode; 4] = [
+        |runtime_callable_inventory|::NamespaceSymbolNode { valid: false, is_conformance: false, namespace_parent: 0u32 },
+        |runtime_callable_inventory|::NamespaceSymbolNode { valid: true, is_conformance: false, namespace_parent: 0u32 },
+        |runtime_callable_inventory|::NamespaceSymbolNode { valid: true, is_conformance: true, namespace_parent: 1u32 },
+        |runtime_callable_inventory|::NamespaceSymbolNode { valid: true, is_conformance: false, namespace_parent: 2u32 }
+    ];
+
+    // [0 (alias), 1 (mod), 2 (conf), 3 (member)] with head=1, path=3 -> CONFORMANCE(2).
+    let valid_path: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let ok_p: |runtime_callable_inventory|::ImplPathOutcome = |runtime_callable_inventory|::verify_named_implementation_namespace_path(
+        @nodes[..],
+        @valid_path[..],
+        1u32,
+        3u32
+    );
+    assert_equal_u32(ok_p.status as u32, |runtime_callable_inventory|::IMPL_PATH_CONFORMANCE as u32);
+    assert_equal_u32(ok_p.conformance_symbol, 2u32);
+
+    // Valid symbol in prefix before head_symbol -> ERR_NAMESPACE_CHAIN.
+    let bad_prefix: [u32; 4] = [1u32, 1u32, 2u32, 3u32];
+    let err_p: |runtime_callable_inventory|::ImplPathOutcome = |runtime_callable_inventory|::verify_named_implementation_namespace_path(
+        @nodes[..],
+        @bad_prefix[..],
+        1u32,
+        3u32
+    );
+    assert_equal_u32(err_p.status as u32, |runtime_callable_inventory|::IMPL_PATH_ERR_NAMESPACE_CHAIN as u32);
+
+    // Mismatched final symbol -> ERR_STALE_OR_MISMATCH.
+    let err_m: |runtime_callable_inventory|::ImplPathOutcome = |runtime_callable_inventory|::verify_named_implementation_namespace_path(
+        @nodes[..],
+        @valid_path[..],
+        1u32,
+        99u32
+    );
+    assert_equal_u32(err_m.status as u32, |runtime_callable_inventory|::IMPL_PATH_ERR_STALE_OR_MISMATCH as u32);
 }

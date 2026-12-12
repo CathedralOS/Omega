@@ -34,7 +34,10 @@ use syntax_trees::types::TypeReferenceHandle;
 
 // Build from current machine ordinals after any conformance remapping.
 // Preserves the first pending body for each full symbol.
-struct PendingPositions(Vec<((u32, u32), usize)>);
+struct PendingPositions {
+    entries: Vec<((u32, u32), usize)>,
+    has_duplicates: bool,
+}
 
 impl PendingPositions {
     #[inline]
@@ -44,19 +47,33 @@ impl PendingPositions {
 
     fn new(trees: &SymbolResolvedTrees, pending: &[PendingMachineBody]) -> Self {
         let mut by_symbol = Vec::with_capacity(pending.len());
+        let mut is_sorted = true;
+        let mut has_adjacent_dup = false;
+        let mut prev_key: Option<(u32, u32)> = None;
         for (position, body) in pending.iter().enumerate() {
-            by_symbol.push((
-                Self::key(trees.machines[body.machine_ordinal].symbol),
-                position,
-            ));
-        }
-        if by_symbol.len() > 1 && !by_symbol.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            if !by_symbol.is_sorted() {
-                by_symbol.sort_unstable();
+            let key = Self::key(trees.machines[body.machine_ordinal].symbol);
+            if let Some(prev) = prev_key {
+                if key < prev {
+                    is_sorted = false;
+                } else if key == prev {
+                    has_adjacent_dup = true;
+                }
             }
+            prev_key = Some(key);
+            by_symbol.push((key, position));
+        }
+        let original_len = by_symbol.len();
+        if !is_sorted {
+            by_symbol.sort_unstable();
+            by_symbol.dedup_by_key(|(key, _)| *key);
+        } else if has_adjacent_dup {
             by_symbol.dedup_by_key(|(key, _)| *key);
         }
-        Self(by_symbol)
+        let has_duplicates = by_symbol.len() != original_len;
+        Self {
+            entries: by_symbol,
+            has_duplicates,
+        }
     }
 
     fn demanded_position(&self, symbol: SymbolHandle) -> Result<usize, Vec<Diagnostic>> {
@@ -70,10 +87,10 @@ impl PendingPositions {
 
     fn position(&self, symbol: SymbolHandle) -> Option<usize> {
         let key = Self::key(symbol);
-        self.0
+        self.entries
             .binary_search_by_key(&key, |(existing, _)| *existing)
             .ok()
-            .map(|index| self.0[index].1)
+            .map(|index| self.entries[index].1)
     }
 }
 
@@ -86,12 +103,13 @@ pub(super) fn complete_callable_type_dependencies(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
 ) -> Result<(), Vec<Diagnostic>> {
-    if lowerer.pending_callable_types.is_empty() {
+    if lowerer.pending_callable_types.is_empty() || lowerer.pending_machine_bodies.is_empty() {
         return Ok(());
     }
     let program = &lowerer.symbol_resolved_trees;
     let mut demanded = Vec::with_capacity(program.machines.len());
     let mut by_symbol: Vec<Option<(SymbolHandle, bool)>> = Vec::new();
+    let mut any_demanded = false;
     // Lowering stores lexical parents before their nested declarations.
     for machine in program.machines.iter() {
         let inherited = if machine.lexical_parent.is_valid() {
@@ -120,6 +138,9 @@ pub(super) fn complete_callable_type_dependencies(
                 .machine_type_parameters(machine)
                 .iter()
                 .any(crate::selections::callable_inference::pending);
+        if demand {
+            any_demanded = true;
+        }
         demanded.push(demand);
         let slot = machine.symbol.arena_index() as usize;
         if by_symbol.len() <= slot {
@@ -127,12 +148,20 @@ pub(super) fn complete_callable_type_dependencies(
         }
         by_symbol[slot] = Some((machine.symbol, demand));
     }
-    let pending = lowerer
-        .pending_machine_bodies
-        .iter()
-        .filter(|body| demanded[body.machine_ordinal])
-        .cloned()
-        .collect::<Vec<_>>();
+    if !any_demanded {
+        return Ok(());
+    }
+    let original_pending = take(&mut lowerer.pending_machine_bodies);
+    let mut pending = Vec::new();
+    let mut remaining = Vec::with_capacity(original_pending.len());
+    for body in original_pending {
+        if demanded[body.machine_ordinal] {
+            pending.push(body);
+        } else {
+            remaining.push(body);
+        }
+    }
+    lowerer.pending_machine_bodies = remaining;
     if pending.is_empty() {
         return Ok(());
     }
@@ -142,9 +171,6 @@ pub(super) fn complete_callable_type_dependencies(
         completed.push(lowerer.symbol_resolved_trees.machines[body.machine_ordinal].symbol);
     }
     crate::names::assign_body_symbols(lowerer, &completed)?;
-    lowerer
-        .pending_machine_bodies
-        .retain(|body| !demanded.get(body.machine_ordinal).copied().unwrap_or(false));
     Ok(())
 }
 
@@ -183,10 +209,6 @@ impl SymbolSlotSet {
         for symbol in symbols {
             self.insert(symbol);
         }
-    }
-
-    fn iter(&self) -> std::slice::Iter<'_, SymbolHandle> {
-        self.order.iter()
     }
 }
 
@@ -228,6 +250,8 @@ pub(super) fn complete_initializer_receipt_dependencies(
             &lowerer.symbol_resolved_trees,
             &lowerer.pending_machine_bodies,
         );
+        let mut taken_slot_order = vec![None; lowerer.pending_machine_bodies.len()];
+        let mut ordered_count = 0usize;
         for &symbol in &demand.deferred_machines {
             let position = positions.position(symbol).ok_or_else(|| {
                 vec![
@@ -237,15 +261,33 @@ pub(super) fn complete_initializer_receipt_dependencies(
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
                 ]
             })?;
-            let pending = lowerer.pending_machine_bodies[position].clone();
-            complete_machine_body(lowerer, syntax, &pending).map_err(|error| vec![error])?;
+            if taken_slot_order[position].is_none() {
+                taken_slot_order[position] = Some(ordered_count);
+                ordered_count += 1;
+            }
+        }
+        let completed_filter = positions
+            .has_duplicates
+            .then(|| SelectedMachines::new(&demand.deferred_machines));
+        let original_pending = take(&mut lowerer.pending_machine_bodies);
+        let mut pending_slots: Vec<Option<PendingMachineBody>> =
+            (0..ordered_count).map(|_| None).collect();
+        let mut remaining = Vec::with_capacity(original_pending.len() - ordered_count);
+        for (index, body) in original_pending.into_iter().enumerate() {
+            if let Some(order) = taken_slot_order[index] {
+                pending_slots[order] = Some(body);
+            } else if completed_filter.as_ref().is_none_or(|completed| {
+                !completed
+                    .contains(lowerer.symbol_resolved_trees.machines[body.machine_ordinal].symbol)
+            }) {
+                remaining.push(body);
+            }
+        }
+        lowerer.pending_machine_bodies = remaining;
+        for body in pending_slots.into_iter().flatten() {
+            complete_machine_body(lowerer, syntax, &body).map_err(|error| vec![error])?;
         }
         crate::names::assign_body_symbols(lowerer, &demand.deferred_machines)?;
-        let completed = SelectedMachines::new(&demand.deferred_machines);
-        lowerer.pending_machine_bodies.retain(|pending| {
-            !completed
-                .contains(lowerer.symbol_resolved_trees.machines[pending.machine_ordinal].symbol)
-        });
     }
 }
 
@@ -640,10 +682,6 @@ impl DeferredResolvedFrontier {
         subject_sources: &[source_text::SourceId],
         selections: Option<&AuthoredDeclarationSelections>,
     ) -> Result<Vec<SymbolHandle>, Vec<Diagnostic>> {
-        let positions = PendingPositions::new(&self.trees, &self.pending);
-        let symbols = &self.trees.symbols;
-        let mut next = Vec::new();
-        let mut selected = vec![false; self.pending.len()];
         let initial_demand = collect_machine_body_demand(&self.trees, roots, &[], selections)
             .map_err(|message| {
                 vec![
@@ -652,6 +690,13 @@ impl DeferredResolvedFrontier {
                     ),
                 ]
             })?;
+        if self.pending.is_empty() && initial_demand.deferred_machines.is_empty() {
+            return Ok(Vec::new());
+        }
+        let positions = PendingPositions::new(&self.trees, &self.pending);
+        let symbols = &self.trees.symbols;
+        let mut next = Vec::new();
+        let mut selected = vec![false; self.pending.len()];
         for symbol in initial_demand.deferred_machines {
             let position = positions.demanded_position(symbol)?;
             if !std::mem::replace(&mut selected[position], true) {
@@ -740,18 +785,32 @@ impl DeferredResolvedFrontier {
             };
 
         let mut traits_with_selected_provider = Vec::new();
-        if !provider_conformances.is_empty() {
+        let selected_provider_conformances = if provider_conformances.is_empty() {
+            Vec::new()
+        } else {
+            let mut flags = Vec::with_capacity(self.trees.conformances.len());
             for conf in self.trees.conformances.iter() {
-                if is_provider_conformance(conf.symbol)
-                    && !traits_with_selected_provider.contains(&conf.trait_symbol)
+                let selected_provider = is_provider_conformance(conf.symbol);
+                flags.push(selected_provider);
+                if selected_provider && !traits_with_selected_provider.contains(&conf.trait_symbol)
                 {
                     traits_with_selected_provider.push(conf.trait_symbol);
                 }
             }
-        }
+            flags
+        };
 
+        let mut processed_domains = vec![false; self.trees.domain_definitions.len()];
+        let mut processed_conformances = vec![false; self.trees.conformances.len()];
         let mut float_sources: Vec<source_text::SourceId> = Vec::new();
+        let mut float_visited_cursor = 0usize;
         let mut trait_sources: Vec<source_text::SourceId> = Vec::new();
+        let mut trait_sources_cursor = 0usize;
+        let mut prev_demanded_traits_len = 0usize;
+        let mut naturals_cursor = 0usize;
+        let mut naturals_found = false;
+        let mut naturals_scanned = false;
+        let mut first_iteration = true;
         let mut next_roots: Vec<SymbolHandle> = Vec::new();
 
         // Secondary edges (domains, conformances, provider defaults, natural-fuel
@@ -760,17 +819,20 @@ impl DeferredResolvedFrontier {
         // completed machines to a fixed point so their typed operator callees
         // and transitive secondary edges are demanded in the same batch.
         loop {
-            float_sources.clear();
-            for &symbol in visited_machines.iter() {
+            let float_sources_start = float_sources.len();
+            for &symbol in &visited_machines.order[float_visited_cursor..] {
                 if symbols.sealed_intrinsic(symbol)
                     == Some(
                         language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
                     )
                     && let Some(span) = symbols.symbol_provenance_source_span(symbol)
+                    && !float_sources.contains(&span.source_id)
                 {
                     float_sources.push(span.source_id);
                 }
             }
+            float_visited_cursor = visited_machines.order.len();
+            let new_float_sources = &float_sources[float_sources_start..];
             next_roots.clear();
             let mut demand_target = |symbol: SymbolHandle| {
                 if !symbol.is_valid() {
@@ -785,7 +847,10 @@ impl DeferredResolvedFrontier {
                 }
             };
 
-            for domain in self.trees.domain_definitions.iter() {
+            for (domain_index, domain) in self.trees.domain_definitions.iter().enumerate() {
+                if processed_domains[domain_index] {
+                    continue;
+                }
                 let in_subject = !subject_sources.is_empty()
                     && symbols
                         .symbol_provenance_source_span(domain.symbol)
@@ -795,6 +860,7 @@ impl DeferredResolvedFrontier {
                 if !(in_subject || target_demanded || demanded_types.contains(domain.symbol)) {
                     continue;
                 }
+                processed_domains[domain_index] = true;
                 demanded_types.insert(domain.symbol);
                 if let Some(policy) = &domain.access_policy {
                     if symbols.get(policy.symbol).kind == symbols::SymbolKind::Conformance {
@@ -826,7 +892,10 @@ impl DeferredResolvedFrontier {
                 }
             }
 
-            for conf in self.trees.conformances.iter() {
+            for (conf_index, conf) in self.trees.conformances.iter().enumerate() {
+                if processed_conformances[conf_index] {
+                    continue;
+                }
                 // The resolved trait's own name: an authored conformance can name
                 // its trait through a file alias such as `|abi|::CallingPolicy`.
                 let trait_name = if conf.trait_symbol.is_valid() {
@@ -838,7 +907,10 @@ impl DeferredResolvedFrontier {
                     && symbols
                         .symbol_provenance_source_span(conf.symbol)
                         .is_some_and(|span| subject_sources.contains(&span.source_id));
-                let is_selected = is_provider_conformance(conf.symbol);
+                let is_selected = selected_provider_conformances
+                    .get(conf_index)
+                    .copied()
+                    .unwrap_or(false);
                 let is_demanded = demanded_types.contains(conf.symbol);
                 let trait_demanded = demanded_traits.contains(conf.trait_symbol);
                 let policy_for_demanded_type =
@@ -861,6 +933,7 @@ impl DeferredResolvedFrontier {
                 if !include {
                     continue;
                 }
+                processed_conformances[conf_index] = true;
                 for row in &conf.rows {
                     let target = if row.source.owns_realization() {
                         crate::names::owned_conformance_realization(&self.trees, row)
@@ -872,52 +945,75 @@ impl DeferredResolvedFrontier {
                 }
             }
 
-            trait_sources.clear();
-            for &tr in demanded_traits.iter() {
-                if let Some(span) = symbols.symbol_source_span(tr) {
+            for &tr in &demanded_traits.order[trait_sources_cursor..] {
+                if let Some(span) = symbols.symbol_source_span(tr)
+                    && !trait_sources.contains(&span.source_id)
+                {
                     trait_sources.push(span.source_id);
                 }
             }
+            trait_sources_cursor = demanded_traits.order.len();
+            let traits_grew = demanded_traits.order.len() > prev_demanded_traits_len;
+            prev_demanded_traits_len = demanded_traits.order.len();
+
             // The laws the compiler states for a machine recursing at a computed
             // natural, that its fuel suffices and its recursive equation, cite
             // core's natural-order lemmas, which no call names. Their bodies are
             // demanded with the naturals.
             use language_core::core_vocabulary::CoreVocabulary;
-            let naturals = demanded_types.iter().any(|&symbol| {
-                symbols.core_vocabulary(symbol) == Some(CoreVocabulary::ProofNatural)
-            });
-            let has_float_sources = !float_sources.is_empty();
-            for machine in self.trees.machines.iter() {
-                if machine.name.as_str().ends_with("::provider_defaults") {
-                    let same_source = (!subject_sources.is_empty() || !trait_sources.is_empty())
+            if !naturals_found {
+                naturals_found = demanded_types.order[naturals_cursor..]
+                    .iter()
+                    .any(|&symbol| {
+                        symbols.core_vocabulary(symbol) == Some(CoreVocabulary::ProofNatural)
+                    });
+                naturals_cursor = demanded_types.order.len();
+            }
+            let scan_provider_defaults = (first_iteration
+                && (!subject_sources.is_empty() || !demanded_traits.order.is_empty()))
+                || traits_grew;
+            let scan_naturals = naturals_found && !naturals_scanned;
+            let scan_floats = !new_float_sources.is_empty();
+            first_iteration = false;
+            if scan_naturals {
+                naturals_scanned = true;
+            }
+            if scan_provider_defaults || scan_naturals || scan_floats {
+                for machine in self.trees.machines.iter() {
+                    if scan_provider_defaults
+                        && machine.name.as_str().ends_with("::provider_defaults")
+                    {
+                        let same_source = (!subject_sources.is_empty()
+                            || !trait_sources.is_empty())
+                            && symbols
+                                .symbol_provenance_source_span(machine.symbol)
+                                .is_some_and(|span| {
+                                    subject_sources.contains(&span.source_id)
+                                        || trait_sources.contains(&span.source_id)
+                                });
+                        let parent_demanded =
+                            demanded_traits.contains(symbols.get(machine.symbol).parent);
+                        if same_source || parent_demanded {
+                            demand_target(machine.symbol);
+                        }
+                    }
+                    if scan_naturals
                         && symbols
-                            .symbol_provenance_source_span(machine.symbol)
-                            .is_some_and(|span| {
-                                subject_sources.contains(&span.source_id)
-                                    || trait_sources.contains(&span.source_id)
-                            });
-                    let parent_demanded =
-                        demanded_traits.contains(symbols.get(machine.symbol).parent);
-                    if same_source || parent_demanded {
+                            .core_vocabulary(machine.symbol)
+                            .is_some_and(CoreVocabulary::is_natural_fuel_lemma)
+                    {
                         demand_target(machine.symbol);
                     }
-                }
-                if naturals
-                    && symbols
-                        .core_vocabulary(machine.symbol)
-                        .is_some_and(CoreVocabulary::is_natural_fuel_lemma)
-                {
-                    demand_target(machine.symbol);
-                }
-                // Target-realized checked float machines live beside the canonical
-                // float requirements they realize in bundled core and are selected by
-                // target realization rather than named directly by user code.
-                if has_float_sources
-                    && symbols
-                        .symbol_provenance_source_span(machine.symbol)
-                        .is_some_and(|span| float_sources.contains(&span.source_id))
-                {
-                    demand_target(machine.symbol);
+                    // Target-realized checked float machines live beside the canonical
+                    // float requirements they realize in bundled core and are selected by
+                    // target realization rather than named directly by user code.
+                    if scan_floats
+                        && symbols
+                            .symbol_provenance_source_span(machine.symbol)
+                            .is_some_and(|span| new_float_sources.contains(&span.source_id))
+                    {
+                        demand_target(machine.symbol);
+                    }
                 }
             }
 
@@ -991,8 +1087,11 @@ impl DeferredResolvedFrontier {
             taken_slot_order[position] = Some(ordered_count);
             ordered_count += 1;
         }
-        if taken.len() > 1 && !taken.is_sorted() {
+        let has_duplicates = positions.has_duplicates;
+        let mut taken_sorted = false;
+        if has_duplicates && taken.len() > 1 && !taken.is_sorted() {
             taken.sort_unstable();
+            taken_sorted = true;
         }
         let Self {
             mut syntax,
@@ -1016,11 +1115,12 @@ impl DeferredResolvedFrontier {
         for (index, body) in original_pending.into_iter().enumerate() {
             if let Some(order) = taken_slot_order[index] {
                 pending_slots[order] = Some(body);
-            } else if taken
-                .binary_search(&PendingPositions::key(
-                    trees.machines[body.machine_ordinal].symbol,
-                ))
-                .is_err()
+            } else if !has_duplicates
+                || taken
+                    .binary_search(&PendingPositions::key(
+                        trees.machines[body.machine_ordinal].symbol,
+                    ))
+                    .is_err()
             {
                 remaining_pending.push(body);
             }
@@ -1079,13 +1179,18 @@ impl DeferredResolvedFrontier {
             &lowerer.pending_type_inputs,
         )?);
         let trees = Arc::new(lowerer.into_trees());
-        remaining_pending.extend(new_pending.into_iter().filter(|body| {
-            taken
-                .binary_search(&PendingPositions::key(
-                    trees.machines[body.machine_ordinal].symbol,
-                ))
-                .is_err()
-        }));
+        if !new_pending.is_empty() {
+            if !taken_sorted && taken.len() > 1 && !taken.is_sorted() {
+                taken.sort_unstable();
+            }
+            remaining_pending.extend(new_pending.into_iter().filter(|body| {
+                taken
+                    .binary_search(&PendingPositions::key(
+                        trees.machines[body.machine_ordinal].symbol,
+                    ))
+                    .is_err()
+            }));
+        }
         Ok(Self {
             syntax,
             trees,

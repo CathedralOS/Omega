@@ -1410,10 +1410,10 @@ impl Projection {
         &self,
         position_exists: impl FnMut(Position) -> bool,
     ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
-        if self.window.is_some() {
-            return None;
-        }
         self.validate_captured_element_steps(position_exists)?;
+        // A window can be followed by an element and its inline fields.
+        // The origin walk consumes the window at the index and rejects
+        // any trailing window that still needs an array access bound.
         self.origin_path_with(|_, _| None)
     }
 

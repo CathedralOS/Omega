@@ -1,0 +1,695 @@
+/*
+Stage 01_analyze/04_typed-program-to-prepared-program:
+Structural callable binder judgment, single-pass bound-entry partitioning,
+finite per-member multiplicity matching, and type-only `requires` classification.
+
+1:1 Omega port of
+`source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/conformances/callable_binder.rs`.
+*/
+
+public const BOUND_KIND_TYPE: u8 = 0u8;
+public const BOUND_KIND_PARAMETER: u8 = 1u8;
+
+public const PARAM_KIND_TYPE: u8 = 0u8;
+public const PARAM_KIND_CONST: u8 = 1u8;
+public const PARAM_KIND_VALUE: u8 = 2u8;
+public const PARAM_KIND_OTHER: u8 = 3u8;
+
+public const MULTIPLICITY_AFFINE: u8 = 0u8;
+public const MULTIPLICITY_UNRESTRICTED: u8 = 1u8;
+
+public const EXPR_NODE_TYPE_EXPRESSION: u8 = 0u8;
+public const EXPR_NODE_BOOLEAN: u8 = 1u8;
+public const EXPR_NODE_BINARY: u8 = 2u8;
+public const EXPR_NODE_UNARY: u8 = 3u8;
+public const EXPR_NODE_RUNTIME_VALUE: u8 = 4u8;
+
+public const TERMINATION_NONE: u8 = 0u8;
+public const TERMINATION_UNCONDITIONAL: u8 = 1u8;
+public const TERMINATION_PREMISED: u8 = 2u8;
+
+public const VERDICT_OK: u8 = 0u8;
+public const VERDICT_UNSERVED_FULL_INTERFACE: u8 = 1u8;
+public const VERDICT_UNSERVED_NO_ENTRY: u8 = 2u8;
+public const VERDICT_UNSERVED_CARRIER_TYPE: u8 = 3u8;
+public const VERDICT_UNSERVED_BINDER_CONTRACT: u8 = 4u8;
+public const VERDICT_UNSERVED_CRASH_ROUTES: u8 = 5u8;
+public const VERDICT_UNSERVED_TERMINATION_PROOF: u8 = 6u8;
+public const VERDICT_REJECT_STATIC_PARAMETERS: u8 = 7u8;
+public const VERDICT_REJECT_RUNTIME_ARITY: u8 = 8u8;
+public const VERDICT_REJECT_PRECONDITION: u8 = 9u8;
+public const VERDICT_REJECT_CRASHES_NONE: u8 = 10u8;
+public const VERDICT_REJECT_EFFECTS: u8 = 11u8;
+public const VERDICT_REJECT_NON_TERMINATING: u8 = 12u8;
+
+public data BoundEntry [copy] {
+    parameter_symbol: u64;
+    kind: u8;
+    target_id: u64;
+}
+
+public data SymbolPair [copy] {
+    left_symbol: u64;
+    right_symbol: u64;
+}
+
+public data StaticParameterSpec [copy] {
+    symbol: u64;
+    kind: u8;
+    multiplicity_bound: u8;
+    carrier_type_id: u64;
+    carrier_valid: bool;
+}
+
+public data PartitionedBindings [copy] {
+    substitution_count: u64;
+    correspondence_count: u64;
+    overflowed: bool;
+}
+
+public data StaticParameterCheckOutcome [copy] {
+    verdict: u8;
+    carrier_binders_built: bool;
+    checked_count: u64;
+}
+
+public data ExpressionSubtreeRow [copy] {
+    is_valid: bool;
+    node_offset: u64;
+    node_count: u64;
+}
+
+public data CallbackBinderContract [copy] {
+    has_invokes: bool;
+    reaches_closed: bool;
+    has_conformance_bounds: bool;
+    has_native_callback_params: bool;
+    runtime_parameter_count: u64;
+    has_non_crash_contracts: bool;
+    declares_no_crash_route: bool;
+    has_explicit_crash_routes: bool;
+    suspends: bool;
+    blocks: bool;
+    termination_guarantee: u8;
+}
+
+public data CallbackMachineContract [copy] {
+    has_entry: bool;
+    has_conformance_bounds: bool;
+    runtime_parameter_count: u64;
+    has_authored_crashes: bool;
+    suspends: bool;
+    blocks: bool;
+    published_termination: u8;
+}
+
+// Single-pass partition of enclosing `bound` entries into `substitutions` and
+// `corresponding_parameters`, followed by the binder's own `(required, supplied)`
+// parameter pairs. Mirrors the zero-intermediate-map optimization in `binder_shape`.
+public machine partition_bound_entries(
+    bound_entries: @[BoundEntry],
+    bound_count: u64,
+    required_parameters: @[StaticParameterSpec],
+    supplied_parameters: @[StaticParameterSpec],
+    static_parameter_count: u64,
+    substitutions: @mutable [SymbolPair],
+    corresponding_parameters: @mutable [SymbolPair]
+) -> PartitionedBindings
+    requires bound_count <= bound_entries.length
+    requires static_parameter_count <= required_parameters.length
+    requires static_parameter_count <= supplied_parameters.length
+    ensures result.substitution_count <= substitutions.length
+    ensures result.correspondence_count <= corresponding_parameters.length
+{
+    let after_bound: PartitionedBindings = partition_bound_loop(bound_entries, bound_count, 0u64, substitutions, 0u64, corresponding_parameters, 0u64, false);
+    append_parameter_correspondences_loop(
+        required_parameters,
+        supplied_parameters,
+        static_parameter_count,
+        0u64,
+        corresponding_parameters,
+        after_bound.substitution_count,
+        after_bound.correspondence_count,
+        after_bound.overflowed
+    )
+}
+
+machine partition_bound_loop(
+    bound_entries: @[BoundEntry],
+    bound_count: u64,
+    binding_index: u64,
+    substitutions: @mutable [SymbolPair],
+    substitution_count: u64,
+    corresponding_parameters: @mutable [SymbolPair],
+    correspondence_count: u64,
+    overflowed: bool
+) -> PartitionedBindings
+    requires binding_index <= bound_count, bound_count <= bound_entries.length
+    requires substitution_count <= substitutions.length
+    requires correspondence_count <= corresponding_parameters.length
+    ensures result.substitution_count <= substitutions.length
+    ensures result.correspondence_count <= corresponding_parameters.length
+    terminates by bound_count - binding_index
+{
+    transition binding_index < bound_count {
+        false -> PartitionedBindings {
+                substitution_count: substitution_count,
+                correspondence_count: correspondence_count,
+                overflowed: overflowed
+            },
+        true -> {
+            let entry: BoundEntry = bound_entries[binding_index];
+            match entry.kind == BOUND_KIND_TYPE {
+                true ->
+                    match substitution_count < substitutions.length {
+                        true -> {
+                            substitutions[substitution_count] = SymbolPair {
+                                left_symbol: entry.parameter_symbol,
+                                right_symbol: entry.target_id
+                            };
+                            partition_bound_loop(
+                                bound_entries,
+                                bound_count,
+                                binding_index + 1u64,
+                                substitutions,
+                                substitution_count + 1u64,
+                                corresponding_parameters,
+                                correspondence_count,
+                                overflowed
+                            )
+                        },
+                        false ->
+                            partition_bound_loop(
+                                bound_entries,
+                                bound_count,
+                                binding_index + 1u64,
+                                substitutions,
+                                substitution_count,
+                                corresponding_parameters,
+                                correspondence_count,
+                                true
+                            )
+                    },
+                false ->
+                    match correspondence_count < corresponding_parameters.length {
+                        true -> {
+                            corresponding_parameters[correspondence_count] = SymbolPair {
+                                left_symbol: entry.parameter_symbol,
+                                right_symbol: entry.target_id
+                            };
+                            partition_bound_loop(
+                                bound_entries,
+                                bound_count,
+                                binding_index + 1u64,
+                                substitutions,
+                                substitution_count,
+                                corresponding_parameters,
+                                correspondence_count + 1u64,
+                                overflowed
+                            )
+                        },
+                        false ->
+                            partition_bound_loop(
+                                bound_entries,
+                                bound_count,
+                                binding_index + 1u64,
+                                substitutions,
+                                substitution_count,
+                                corresponding_parameters,
+                                correspondence_count,
+                                true
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine append_parameter_correspondences_loop(
+    required_parameters: @[StaticParameterSpec],
+    supplied_parameters: @[StaticParameterSpec],
+    static_parameter_count: u64,
+    parameter_index: u64,
+    corresponding_parameters: @mutable [SymbolPair],
+    substitution_count: u64,
+    correspondence_count: u64,
+    overflowed: bool
+) -> PartitionedBindings
+    requires parameter_index <= static_parameter_count
+    requires static_parameter_count <= required_parameters.length
+    requires static_parameter_count <= supplied_parameters.length
+    requires correspondence_count <= corresponding_parameters.length
+    ensures result.substitution_count == substitution_count
+    ensures result.correspondence_count <= corresponding_parameters.length
+    terminates by static_parameter_count - parameter_index
+{
+    transition parameter_index < static_parameter_count {
+        false -> PartitionedBindings {
+                substitution_count: substitution_count,
+                correspondence_count: correspondence_count,
+                overflowed: overflowed
+            },
+        true ->
+            match correspondence_count < corresponding_parameters.length {
+                true -> {
+                    corresponding_parameters[correspondence_count] = SymbolPair {
+                        left_symbol: required_parameters[parameter_index].symbol,
+                        right_symbol: supplied_parameters[parameter_index].symbol
+                    };
+                    append_parameter_correspondences_loop(
+                        required_parameters,
+                        supplied_parameters,
+                        static_parameter_count,
+                        parameter_index + 1u64,
+                        corresponding_parameters,
+                        substitution_count,
+                        correspondence_count + 1u64,
+                        overflowed
+                    )
+                },
+                false ->
+                    append_parameter_correspondences_loop(
+                        required_parameters,
+                        supplied_parameters,
+                        static_parameter_count,
+                        parameter_index + 1u64,
+                        corresponding_parameters,
+                        substitution_count,
+                        correspondence_count,
+                        true
+                    )
+            }
+    }
+}
+
+// Mirrors `properties_match` in `callable_binder.rs`:
+// An ordinary callback must not demand stronger multiplicity bounds than the binder.
+// A finite per-member expansion (`has_finite_applications == true`) allows stronger
+// multiplicity bounds iff every included application satisfies `supplied_multiplicity`.
+public machine type_parameter_properties_match(
+    required_multiplicity: u8,
+    supplied_multiplicity: u8,
+    has_finite_applications: bool,
+    application_multiplicities: @[u8],
+    application_count: u64
+) -> bool
+    requires application_count <= application_multiplicities.length
+{
+    let demands_stronger: bool = required_multiplicity == MULTIPLICITY_AFFINE && supplied_multiplicity == MULTIPLICITY_UNRESTRICTED;
+    match demands_stronger {
+        false -> true,
+        true ->
+            match has_finite_applications {
+                false -> false,
+                true -> all_applications_match_multiplicity_loop(application_multiplicities, application_count, 0u64, supplied_multiplicity)
+            }
+    }
+}
+
+machine all_applications_match_multiplicity_loop(
+    application_multiplicities: @[u8],
+    application_count: u64,
+    application_index: u64,
+    expected_multiplicity: u8
+) -> bool
+    requires application_index <= application_count, application_count <= application_multiplicities.length
+    terminates by application_count - application_index
+{
+    transition application_index < application_count {
+        false -> true,
+        true ->
+            match application_multiplicities[application_index] == expected_multiplicity {
+                false -> false,
+                true -> all_applications_match_multiplicity_loop(application_multiplicities, application_count, application_index + 1u64, expected_multiplicity)
+            }
+    }
+}
+
+// Mirrors `admits_types_only` in `callable_binder.rs`:
+// A `requires` contract is type-only iff it has at least one fact and every fact
+// is a valid expression subtree composed strictly of TypeExpression, Boolean,
+// Binary, and Unary nodes.
+public machine contract_admits_types_only(
+    facts: @[ExpressionSubtreeRow],
+    fact_count: u64,
+    expression_node_kinds: @[u8]
+) -> bool
+    requires fact_count <= facts.length
+{
+    match fact_count == 0u64 {
+        true -> false,
+        false -> check_facts_types_only_loop(facts, fact_count, 0u64, expression_node_kinds)
+    }
+}
+
+machine check_facts_types_only_loop(
+    facts: @[ExpressionSubtreeRow],
+    fact_count: u64,
+    fact_index: u64,
+    expression_node_kinds: @[u8]
+) -> bool
+    requires fact_index <= fact_count, fact_count <= facts.length
+    terminates by fact_count - fact_index
+{
+    transition fact_index < fact_count {
+        false -> true,
+        true -> {
+            let fact: ExpressionSubtreeRow = facts[fact_index];
+            let fact_ok: bool = match fact.is_valid && fact.node_offset <= expression_node_kinds.length && fact.node_count <= expression_node_kinds.length - fact.node_offset {
+                false -> false,
+                true -> check_nodes_types_only_loop(expression_node_kinds, fact.node_offset, fact.node_count, 0u64)
+            };
+            match fact_ok {
+                false -> false,
+                true -> check_facts_types_only_loop(facts, fact_count, fact_index + 1u64, expression_node_kinds)
+            }
+        }
+    }
+}
+
+machine check_nodes_types_only_loop(
+    expression_node_kinds: @[u8],
+    node_offset: u64,
+    node_count: u64,
+    node_index: u64
+) -> bool
+    requires node_offset <= expression_node_kinds.length
+    requires node_count <= expression_node_kinds.length - node_offset
+    requires node_index <= node_count
+    terminates by node_count - node_index
+{
+    transition node_index < node_count {
+        false -> true,
+        true -> {
+            let kind: u8 = expression_node_kinds[node_offset + node_index];
+            let allowed: bool = kind == EXPR_NODE_TYPE_EXPRESSION || kind == EXPR_NODE_BOOLEAN || kind == EXPR_NODE_BINARY || kind == EXPR_NODE_UNARY;
+            match allowed {
+                false -> false,
+                true -> check_nodes_types_only_loop(expression_node_kinds, node_offset, node_count, node_index + 1u64)
+            }
+        }
+    }
+}
+
+// Resolve a canonical carrier type under `substitutions` or `corresponding_parameters`,
+// assigning positional binder tags (`1000000 + position`) for corresponding parameters.
+machine resolve_carrier_identity(
+    carrier_type_id: u64,
+    is_required_side: bool,
+    substitutions: @[SymbolPair],
+    substitution_count: u64,
+    corresponding_parameters: @[SymbolPair],
+    correspondence_count: u64
+) -> u64
+    requires substitution_count <= substitutions.length
+    requires correspondence_count <= corresponding_parameters.length
+{
+    let substituted: u64 = match is_required_side {
+        true -> lookup_substitution_loop(substitutions, substitution_count, 0u64, carrier_type_id),
+        false -> carrier_type_id
+    };
+    lookup_correspondence_tag_loop(corresponding_parameters, correspondence_count, 0u64, substituted, is_required_side)
+}
+
+machine lookup_substitution_loop(
+    substitutions: @[SymbolPair],
+    substitution_count: u64,
+    substitution_index: u64,
+    target_symbol: u64
+) -> u64
+    requires substitution_index <= substitution_count, substitution_count <= substitutions.length
+    terminates by substitution_count - substitution_index
+{
+    transition substitution_index < substitution_count {
+        false -> target_symbol,
+        true -> {
+            let pair: SymbolPair = substitutions[substitution_index];
+            match pair.left_symbol == target_symbol {
+                true -> pair.right_symbol,
+                false -> lookup_substitution_loop(substitutions, substitution_count, substitution_index + 1u64, target_symbol)
+            }
+        }
+    }
+}
+
+machine lookup_correspondence_tag_loop(
+    corresponding_parameters: @[SymbolPair],
+    correspondence_count: u64,
+    correspondence_index: u64,
+    target_symbol: u64,
+    is_required_side: bool
+) -> u64
+    requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length
+    terminates by correspondence_count - correspondence_index
+{
+    transition correspondence_index < correspondence_count {
+        false -> target_symbol,
+        true -> {
+            let pair: SymbolPair = corresponding_parameters[correspondence_index];
+            let candidate_symbol: u64 = match is_required_side {
+                true -> pair.left_symbol,
+                false -> pair.right_symbol
+            };
+            match candidate_symbol == target_symbol && correspondence_index < 1000000u64 {
+                true -> 1000000u64 + correspondence_index,
+                false ->
+                    lookup_correspondence_tag_loop(corresponding_parameters, correspondence_count, correspondence_index + 1u64, target_symbol, is_required_side)
+            }
+        }
+    }
+}
+
+// Compare static parameter lists between binder (`required_parameters`) and callback
+// (`supplied_parameters`), lazily enabling carrier binder comparison only when a
+// `Const` or `Value` parameter is encountered.
+public machine compare_static_parameters(
+    required_parameters: @[StaticParameterSpec],
+    required_count: u64,
+    supplied_parameters: @[StaticParameterSpec],
+    supplied_count: u64,
+    substitutions: @[SymbolPair],
+    substitution_count: u64,
+    corresponding_parameters: @[SymbolPair],
+    correspondence_count: u64,
+    has_finite_applications: bool,
+    application_multiplicities: @[u8],
+    application_count: u64
+) -> StaticParameterCheckOutcome
+    requires required_count <= required_parameters.length
+    requires supplied_count <= supplied_parameters.length
+    requires substitution_count <= substitutions.length
+    requires correspondence_count <= corresponding_parameters.length
+    requires application_count <= application_multiplicities.length
+{
+    match all_required_parameters_standard_loop(required_parameters, required_count, 0u64) {
+        false -> StaticParameterCheckOutcome {
+                verdict: VERDICT_UNSERVED_FULL_INTERFACE,
+                carrier_binders_built: false,
+                checked_count: 0u64
+            },
+        true ->
+            match supplied_count != required_count {
+                true -> StaticParameterCheckOutcome {
+                        verdict: VERDICT_REJECT_STATIC_PARAMETERS,
+                        carrier_binders_built: false,
+                        checked_count: 0u64
+                    },
+                false ->
+                    compare_static_parameters_loop(
+                        required_parameters,
+                        supplied_parameters,
+                        required_count,
+                        0u64,
+                        substitutions,
+                        substitution_count,
+                        corresponding_parameters,
+                        correspondence_count,
+                        has_finite_applications && required_count == 1u64,
+                        application_multiplicities,
+                        application_count,
+                        false
+                    )
+            }
+    }
+}
+
+machine all_required_parameters_standard_loop(
+    required_parameters: @[StaticParameterSpec],
+    required_count: u64,
+    parameter_index: u64
+) -> bool
+    requires parameter_index <= required_count, required_count <= required_parameters.length
+    terminates by required_count - parameter_index
+{
+    transition parameter_index < required_count {
+        false -> true,
+        true -> {
+            let kind: u8 = required_parameters[parameter_index].kind;
+            let standard: bool = kind == PARAM_KIND_TYPE || kind == PARAM_KIND_CONST || kind == PARAM_KIND_VALUE;
+            match standard {
+                false -> false,
+                true -> all_required_parameters_standard_loop(required_parameters, required_count, parameter_index + 1u64)
+            }
+        }
+    }
+}
+
+machine compare_static_parameters_loop(
+    required_parameters: @[StaticParameterSpec],
+    supplied_parameters: @[StaticParameterSpec],
+    parameter_count: u64,
+    parameter_index: u64,
+    substitutions: @[SymbolPair],
+    substitution_count: u64,
+    corresponding_parameters: @[SymbolPair],
+    correspondence_count: u64,
+    use_finite_applications: bool,
+    application_multiplicities: @[u8],
+    application_count: u64,
+    carrier_binders_built: bool
+) -> StaticParameterCheckOutcome
+    requires parameter_index <= parameter_count
+    requires parameter_count <= required_parameters.length
+    requires parameter_count <= supplied_parameters.length
+    requires substitution_count <= substitutions.length
+    requires correspondence_count <= corresponding_parameters.length
+    requires application_count <= application_multiplicities.length
+    terminates by parameter_count - parameter_index
+{
+    transition parameter_index < parameter_count {
+        false -> StaticParameterCheckOutcome {
+                verdict: VERDICT_OK,
+                carrier_binders_built: carrier_binders_built,
+                checked_count: parameter_count
+            },
+        true -> {
+            let required_param: StaticParameterSpec = required_parameters[parameter_index];
+            let supplied_param: StaticParameterSpec = supplied_parameters[parameter_index];
+            match {
+                supplied_param.kind == PARAM_KIND_TYPE && required_param.kind == PARAM_KIND_TYPE -> {
+                    let ok: bool = type_parameter_properties_match(
+                        required_param.multiplicity_bound,
+                        supplied_param.multiplicity_bound,
+                        use_finite_applications,
+                        application_multiplicities,
+                        application_count
+                    );
+                    match ok {
+                        false ->
+                            StaticParameterCheckOutcome {
+                                verdict: VERDICT_REJECT_STATIC_PARAMETERS,
+                                carrier_binders_built: carrier_binders_built,
+                                checked_count: parameter_index
+                            },
+                        true ->
+                            compare_static_parameters_loop(
+                                required_parameters,
+                                supplied_parameters,
+                                parameter_count,
+                                parameter_index + 1u64,
+                                substitutions,
+                                substitution_count,
+                                corresponding_parameters,
+                                correspondence_count,
+                                use_finite_applications,
+                                application_multiplicities,
+                                application_count,
+                                carrier_binders_built
+                            )
+                    }
+                },
+                (supplied_param.kind == PARAM_KIND_CONST && required_param.kind == PARAM_KIND_CONST) || (supplied_param.kind == PARAM_KIND_VALUE && required_param.kind == PARAM_KIND_VALUE) ->
+                    match supplied_param.multiplicity_bound != required_param.multiplicity_bound {
+                        true ->
+                            StaticParameterCheckOutcome {
+                                verdict: VERDICT_REJECT_STATIC_PARAMETERS,
+                                carrier_binders_built: carrier_binders_built,
+                                checked_count: parameter_index
+                            },
+                        false ->
+                            match !required_param.carrier_valid || !supplied_param.carrier_valid {
+                                true ->
+                                    StaticParameterCheckOutcome {
+                                        verdict: VERDICT_UNSERVED_CARRIER_TYPE,
+                                        carrier_binders_built: carrier_binders_built,
+                                        checked_count: parameter_index
+                                    },
+                                false -> {
+                                    let required_identity: u64 = resolve_carrier_identity(
+                                        required_param.carrier_type_id,
+                                        true,
+                                        substitutions,
+                                        substitution_count,
+                                        corresponding_parameters,
+                                        correspondence_count
+                                    );
+                                    let supplied_identity: u64 = resolve_carrier_identity(
+                                        supplied_param.carrier_type_id,
+                                        false,
+                                        substitutions,
+                                        substitution_count,
+                                        corresponding_parameters,
+                                        correspondence_count
+                                    );
+                                    match required_identity == supplied_identity {
+                                        false ->
+                                            StaticParameterCheckOutcome {
+                                                verdict: VERDICT_REJECT_STATIC_PARAMETERS,
+                                                carrier_binders_built: true,
+                                                checked_count: parameter_index
+                                            },
+                                        true ->
+                                            compare_static_parameters_loop(
+                                                required_parameters,
+                                                supplied_parameters,
+                                                parameter_count,
+                                                parameter_index + 1u64,
+                                                substitutions,
+                                                substitution_count,
+                                                corresponding_parameters,
+                                                correspondence_count,
+                                                use_finite_applications,
+                                                application_multiplicities,
+                                                application_count,
+                                                true
+                                            )
+                                    }
+                                }
+                            }
+                    },
+                _ ->
+                    StaticParameterCheckOutcome {
+                        verdict: VERDICT_REJECT_STATIC_PARAMETERS,
+                        carrier_binders_built: carrier_binders_built,
+                        checked_count: parameter_index
+                    }
+            }
+        }
+    }
+}
+
+// Complete structural callback binder judgment mirroring `satisfies_binder`.
+public machine evaluate_callable_binder(
+    binder: CallbackBinderContract,
+    callback: CallbackMachineContract,
+    static_parameter_verdict: u8,
+    has_unproved_requires: bool
+) -> u8 {
+    match {
+        binder.has_invokes || binder.reaches_closed -> VERDICT_UNSERVED_FULL_INTERFACE,
+        binder.has_conformance_bounds || binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
+        callback.has_conformance_bounds -> VERDICT_REJECT_STATIC_PARAMETERS,
+        !callback.has_entry -> VERDICT_UNSERVED_NO_ENTRY,
+        callback.runtime_parameter_count != binder.runtime_parameter_count -> VERDICT_REJECT_RUNTIME_ARITY,
+        static_parameter_verdict != VERDICT_OK -> static_parameter_verdict,
+        binder.has_non_crash_contracts -> VERDICT_UNSERVED_BINDER_CONTRACT,
+        has_unproved_requires -> VERDICT_REJECT_PRECONDITION,
+        binder.declares_no_crash_route && callback.has_authored_crashes -> VERDICT_REJECT_CRASHES_NONE,
+        binder.has_explicit_crash_routes -> VERDICT_UNSERVED_CRASH_ROUTES,
+        (callback.suspends && !binder.suspends) || (callback.blocks && !binder.blocks) -> VERDICT_REJECT_EFFECTS,
+        binder.termination_guarantee == TERMINATION_NONE -> VERDICT_OK,
+        binder.termination_guarantee == TERMINATION_UNCONDITIONAL && callback.published_termination == TERMINATION_UNCONDITIONAL -> VERDICT_OK,
+        binder.termination_guarantee == TERMINATION_UNCONDITIONAL && callback.published_termination == TERMINATION_NONE -> VERDICT_REJECT_NON_TERMINATING,
+        _ -> VERDICT_UNSERVED_TERMINATION_PROOF
+    }
+}

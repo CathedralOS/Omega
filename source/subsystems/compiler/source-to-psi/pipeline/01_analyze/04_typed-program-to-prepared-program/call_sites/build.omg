@@ -1,0 +1,8 @@
+use call_sites_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_call_sites" };
+    _ = builder.tests.group::<|test|::Stage04CallSitesTests::run>();
+}

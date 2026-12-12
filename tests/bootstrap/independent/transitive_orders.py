@@ -10282,6 +10282,170 @@ machine main() -> u8 {
     )
 
 
+def slice_field_store_result_field_const_transfer_exit_and_scaled_order_cases():
+    pos_src = b"""data Row [copy] {
+    val: u64;
+    live: bool;
+}
+
+data CarryOut [copy] {
+    mask: u64;
+    carry: u64;
+}
+
+data ScanPos [copy] {
+    offset: u64;
+    seen: bool;
+}
+
+machine retire_one(rows: @mutable [Row], idx: u64) {
+    match idx < rows.length {
+        true -> {
+            rows[idx].live = false;
+        },
+        false -> {}
+    }
+}
+
+machine make_carry(flag: bool) -> CarryOut
+    ensures result.carry <= 1u64
+{
+    let c: u64 = match flag { true -> 1u64, _ -> 0u64 };
+    CarryOut { mask: 7u64, carry: c }
+}
+
+machine wrap_carry(flag: bool, use_it: bool) -> CarryOut
+    ensures result.carry <= 1u64
+{
+    let inner: CarryOut = match use_it {
+        true -> make_carry(flag),
+        _ -> CarryOut { mask: 0u64, carry: 0u64 }
+    };
+    CarryOut { mask: inner.mask, carry: inner.carry }
+}
+
+machine clamp_step(pos: u64, steps: u64, limit: u64) -> u64
+    requires pos <= limit
+    ensures result <= limit
+    terminates by steps
+{
+    transition steps > 0u64 && pos < limit {
+        true -> clamp_step(pos + 1u64, steps - 1u64, limit),
+        _ -> pos
+    }
+}
+
+machine scan_zeros(src: @[u8], offset: u64, seen: bool) -> ScanPos
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates by src.length - offset
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 48u8 {
+                true -> scan_zeros(src, offset + 1u64, true),
+                _ -> ScanPos { offset: offset, seen: seen }
+            }
+        },
+        _ -> ScanPos { offset: offset, seen: seen }
+    }
+}
+
+machine sum_words(words: @[u64], idx: u64, total: u64) -> u64
+    requires idx <= words.length && words.length <= 16u64 && total <= idx * 64u64
+    terminates by words.length - idx
+{
+    transition idx < words.length {
+        true -> {
+            let bits: u64 = words[idx];
+            match bits <= 64u64 {
+                true -> sum_words(words, idx + 1u64, total + bits),
+                _ -> total
+            }
+        },
+        _ -> total
+    }
+}
+
+machine main() -> u8 {
+    mutable rows: [Row; 2] = [Row { val: 10u64, live: true }, Row { val: 20u64, live: true }];
+    retire_one(@mutable rows[..], 1u64);
+    let c: CarryOut = wrap_carry(true, true);
+    let cl: u64 = clamp_step(2u64, 5u64, 4u64);
+    let src: [u8; 3] = [48u8, 48u8, 49u8];
+    let sp: ScanPos = scan_zeros(@src[..], 0u64, false);
+    let ws: [u64; 3] = [10u64, 20u64, 12u64];
+    let tot: u64 = sum_words(@ws[..], 0u64, 0u64);
+    transition rows[0u64].live && !rows[1u64].live && (c.carry == 1u64) && (cl == 4u64) && (sp.offset == 2u64) && sp.seen && (tot == 42u64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "slice-field-store-shared-slice-refused",
+            b"data Row [copy] { live: bool; }\nmachine bad(rows: @[Row], idx: u64) {\n    match idx < rows.length { true -> { rows[idx].live = false; }, false -> {} }\n}\nmachine main() -> u8 { let r: [Row; 1] = [Row { live: true }]; bad(@r[..], 0u64); 42 }\n",
+            1,
+            b"rows[idx].live = false",
+        ),
+        neg_case(
+            "slice-field-store-unproved-index-refused",
+            b"data Row [copy] { live: bool; }\nmachine bad(rows: @mutable [Row], idx: u64) {\n    rows[idx].live = false;\n}\nmachine main() -> u8 { mutable r: [Row; 1] = [Row { live: true }]; bad(@mutable r[..], 0u64); 42 }\n",
+            2,
+            b"rows[idx]",
+        ),
+        neg_case(
+            "result-field-const-unproved-return-refused",
+            b"data C [copy] { carry: u64; }\nmachine bad() -> C ensures result.carry <= 1u64 { C { carry: 2u64 } }\nmachine main() -> u8 { let c: C = bad(); transition c.carry == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result.carry <= 1u64",
+        ),
+        neg_case(
+            "result-field-const-looser-callee-refused",
+            b"data C [copy] { carry: u64; }\nmachine loose() -> C ensures result.carry <= 2u64 { C { carry: 2u64 } }\nmachine bad() -> C ensures result.carry <= 1u64 { let x: C = loose(); C { carry: x.carry } }\nmachine main() -> u8 { let c: C = bad(); transition c.carry == 2u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result.carry <= 1u64",
+        ),
+        neg_case(
+            "transfer-exit-param-not-bounded-refused",
+            b"machine bad(pos: u64, steps: u64, lim: u64, other: u64) -> u64 requires pos <= lim && pos <= other ensures result <= lim terminates by steps {\n    transition steps > 0u64 { true -> bad(pos, steps - 1u64, other, other), _ -> pos }\n}\nmachine main() -> u8 { transition bad(1u64, 1u64, 2u64, 5u64) == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result <= lim",
+        ),
+        neg_case(
+            "transfer-exit-field-different-slice-refused",
+            b"data S [copy] { offset: u64; }\nmachine bad(a: @[u8], b: @[u8], off: u64) -> S requires off <= a.length && off <= b.length ensures result.offset <= a.length terminates by a.length - off {\n    transition off < a.length && off < b.length { true -> bad(b, a, off + 1u64), _ -> S { offset: off } }\n}\nmachine main() -> u8 { let x: [u8; 1] = [0u8]; let r: S = bad(@x[..], @x[..], 0u64); transition r.offset == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"ensures result.offset <= a.length",
+        ),
+        neg_case(
+            "scaled-order-step-too-large-refused",
+            b"machine bad(words: @[u64], idx: u64, total: u64) -> u64 requires idx <= words.length && words.length <= 16u64 && total <= idx * 64u64 terminates by words.length - idx {\n    transition idx < words.length {\n        true -> { let bits: u64 = words[idx]; match bits <= 65u64 { true -> bad(words, idx + 1u64, total + bits), _ -> total } },\n        _ -> total\n    }\n}\nmachine main() -> u8 { let w: [u64; 1] = [1u64]; transition bad(@w[..], 0u64, 0u64) == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"bad(words, idx + 1u64, total + bits)",
+        ),
+        neg_case(
+            "scaled-order-unchanged-index-refused",
+            b"machine bad(idx: u64, total: u64, steps: u64) -> u64 requires idx <= 16u64 && total <= idx * 64u64 terminates by steps {\n    transition steps > 0u64 { true -> bad(idx, total + 1u64, steps - 1u64), _ -> total }\n}\nmachine main() -> u8 { transition bad(0u64, 0u64, 1u64) == 1u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"bad(idx, total + 1u64, steps - 1u64)",
+        ),
+    ]
+
+    return (
+        [("slice-field-store-result-field-const-transfer-exit-and-scaled-order", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -10489,6 +10653,9 @@ if __name__ == "__main__":
     we_pr68_pos, we_pr68_neg = word_exit_value_order_field_sum_and_record_rank_cases()
     programs.extend(we_pr68_pos)
     refusals.extend(we_pr68_neg)
+    sf_pr69_pos, sf_pr69_neg = slice_field_store_result_field_const_transfer_exit_and_scaled_order_cases()
+    programs.extend(sf_pr69_pos)
+    refusals.extend(sf_pr69_neg)
     run_cases(__doc__, programs, refusals)
 
 

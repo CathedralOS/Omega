@@ -1,0 +1,380 @@
+// 1:1 port of Stage 04 `passes/specialization/installed_interrupts.rs`:
+// - `validate_registrar_shape`: checks sealed `StaticInterrupt::Install` ownership,
+//   optional receiver-trait match (`registrar.symbol == registrar_trait`), complete
+//   method requirement shape (no nested member or lifetime arguments), and boundary
+//   requirement ownership
+// - `validate_existing_prepared`: checks previously prepared receiving scope, timer
+//   slot, application validity, lexical owner, registration operation, and method args
+// - `select_prepared_target`: computes `needs_closed`, selects closed/direct target,
+//   defers open callers when unprepared, refuses remaining open operands, and verifies
+//   target stability on re-preparation
+// - `collect_late_static_selections`: zero-clone flat-table traversal of static
+//   argument trees collecting `(occurrence_id, symbol)` late-binding pairs
+// - `plan_late_selection_finalization`: filters late selections against valid symbols
+//   and `LateBound(CheckedStaticArgument)` rows
+
+public const IRQ_STATUS_OK: u8 = 0u8;
+public const IRQ_STATUS_NO_REQUEST: u8 = 1u8;
+public const IRQ_STATUS_DEFER_OPEN_CALLER: u8 = 2u8;
+public const IRQ_ERR_NO_BOUNDARY_DECL: u8 = 3u8;
+public const IRQ_ERR_NOT_SEALED_INSTALLER: u8 = 4u8;
+public const IRQ_ERR_OTHER_RECEIVING_TRAIT: u8 = 5u8;
+public const IRQ_ERR_LOST_MEMBER: u8 = 6u8;
+public const IRQ_ERR_INCOMPLETE_REQUIREMENT: u8 = 7u8;
+public const IRQ_ERR_NO_ORIGINAL_REQUIREMENT: u8 = 8u8;
+public const IRQ_ERR_NOT_BOUNDARY_REQUIREMENT: u8 = 9u8;
+public const IRQ_ERR_LOST_SCOPE_OR_SLOT: u8 = 10u8;
+public const IRQ_ERR_LOST_APPLICATION: u8 = 11u8;
+public const IRQ_ERR_OTHER_SOURCE_APP: u8 = 12u8;
+public const IRQ_ERR_OPEN_OPERAND: u8 = 13u8;
+public const IRQ_ERR_CHANGED_TARGET: u8 = 14u8;
+public const IRQ_ERR_CAPACITY: u8 = 15u8;
+
+public const SEL_ROW_OTHER: u8 = 0u8;
+public const SEL_ROW_LATE_CHECKED_STATIC_ARG: u8 = 1u8;
+
+public data RegistrarShapeInput [copy] {
+    has_request: bool;
+    has_boundary_decl: bool;
+    is_sealed_install: bool;
+    has_receiver: bool;
+    registrar_symbol: u32;
+    registrar_trait: u32;
+    has_static_member: bool;
+    method_has_member: bool;
+    method_lifetime_count: u32;
+    has_trait_signature: bool;
+    method_owner_is_boundary: bool;
+}
+
+public data PreparedConsistencyInput [copy] {
+    caller_sym: u32;
+    timer_slot: u32;
+    target_sym: u32;
+    prev_supplying_owner: u32;
+    prev_timer_slot: u32;
+    prev_scope_same_app: bool;
+    prev_app_valid: bool;
+    prev_app_owner: u32;
+    prev_app_reg_op: u32;
+}
+
+public data TargetSelectionInput [copy] {
+    has_prepared: bool;
+    prev_target: u32;
+    target_sym: u32;
+    header_has_binders: bool;
+    keeps_declared_signatures: bool;
+    method_arg_count: u64;
+    has_closed: bool;
+    closed_target: u32;
+    caller_is_open: bool;
+}
+
+public data TargetSelectionResult [copy] {
+    status: u8;
+    selected_target: u32;
+}
+
+public data StaticArgNode [copy] {
+    has_authored_selection: bool;
+    authored_occurrence: u32;
+    symbol: u32;
+    arg_start: u32;
+    arg_len: u32;
+    has_member: bool;
+    member_node: u32;
+}
+
+public data LateSelectionPair [copy] {
+    occurrence: u32;
+    symbol: u32;
+}
+
+public data LateSelectionCollectResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Mirrors lines 19-97 of `prepare_registrar`.
+public machine validate_registrar_shape(
+    input: RegistrarShapeInput
+) -> u8 {
+    transition {
+        !input.has_request -> IRQ_STATUS_NO_REQUEST,
+        !input.has_boundary_decl -> IRQ_ERR_NO_BOUNDARY_DECL,
+        !input.is_sealed_install -> IRQ_ERR_NOT_SEALED_INSTALLER,
+        input.has_receiver && input.registrar_symbol != input.registrar_trait -> IRQ_ERR_OTHER_RECEIVING_TRAIT,
+        input.has_receiver && !input.has_static_member -> IRQ_ERR_LOST_MEMBER,
+        input.method_has_member || input.method_lifetime_count > 0u32 -> IRQ_ERR_INCOMPLETE_REQUIREMENT,
+        !input.has_trait_signature -> IRQ_ERR_NO_ORIGINAL_REQUIREMENT,
+        !input.method_owner_is_boundary -> IRQ_ERR_NOT_BOUNDARY_REQUIREMENT,
+        _ -> IRQ_STATUS_OK
+    }
+}
+
+machine args_slice_eq(
+    a: @[u32],
+    b: @[u32]
+) -> bool
+    requires a.length <= 1048576u64
+    requires b.length <= 1048576u64
+{
+    transition a.length == b.length {
+        false -> false,
+        true -> walk(a, b, 0u64)
+    }
+    machine walk(
+        a: @[u32],
+        b: @[u32],
+        i: u64
+    ) -> bool
+        requires a.length <= 1048576u64
+        requires b.length == a.length
+        requires i <= a.length
+        terminates by a.length - i
+    {
+        transition i == a.length {
+            true -> true,
+            false ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Mirrors lines 126-169 of `prepare_registrar`.
+public machine validate_existing_prepared(
+    input: PreparedConsistencyInput,
+    prev_method_args: @[u32],
+    cur_method_args: @[u32]
+) -> u8
+    requires prev_method_args.length <= 1048576u64
+    requires cur_method_args.length <= 1048576u64
+{
+    let scope_bad: bool = input.prev_supplying_owner != input.caller_sym || input.prev_timer_slot != input.timer_slot || !input.prev_scope_same_app;
+    let app_mismatch: bool = input.prev_app_owner != input.caller_sym || input.prev_app_reg_op != input.target_sym || !args_slice_eq(
+        prev_method_args,
+        cur_method_args
+    );
+    transition {
+        scope_bad -> IRQ_ERR_LOST_SCOPE_OR_SLOT,
+        !input.prev_app_valid -> IRQ_ERR_LOST_APPLICATION,
+        app_mismatch -> IRQ_ERR_OTHER_SOURCE_APP,
+        _ -> IRQ_STATUS_OK
+    }
+}
+
+// Mirrors lines 144 and 196-224 of `prepare_registrar`.
+public machine select_prepared_target(
+    input: TargetSelectionInput
+) -> TargetSelectionResult {
+    let needs_closed: bool = input.header_has_binders || !input.keeps_declared_signatures;
+    transition {
+        input.has_closed -> {
+            let sel: u32 = input.closed_target;
+            match input.has_prepared && input.prev_target != sel {
+                true -> TargetSelectionResult { status: IRQ_ERR_CHANGED_TARGET, selected_target: 0u32 },
+                false -> TargetSelectionResult { status: IRQ_STATUS_OK, selected_target: sel }
+            }
+        },
+        !needs_closed && input.method_arg_count == 0u64 -> {
+            let sel: u32 = input.target_sym;
+            match input.has_prepared && input.prev_target != sel {
+                true -> TargetSelectionResult { status: IRQ_ERR_CHANGED_TARGET, selected_target: 0u32 },
+                false -> TargetSelectionResult { status: IRQ_STATUS_OK, selected_target: sel }
+            }
+        },
+        !input.has_prepared && input.caller_is_open -> TargetSelectionResult { status: IRQ_STATUS_DEFER_OPEN_CALLER, selected_target: 0u32 },
+        _ -> TargetSelectionResult { status: IRQ_ERR_OPEN_OPERAND, selected_target: 0u32 }
+    }
+}
+
+// Mirrors `collect_late_static_argument_selections`: traverses a flat `StaticArgNode`
+// arena using an explicit worklist stack (bounded by `fuel`), emitting every
+// `(authored_occurrence, symbol)` pair without cloning argument subtrees.
+public machine collect_late_static_selections(
+    nodes: @[StaticArgNode],
+    arg_children: @[u32],
+    has_registrar_selection: bool,
+    registrar_occurrence: u32,
+    target_sym: u32,
+    registrar_root: u32,
+    timer_slot_root: u32,
+    work_stack: @mutable [u32],
+    out_pairs: @mutable [LateSelectionPair]
+) -> LateSelectionCollectResult
+    requires nodes.length <= 1048576u64
+    requires arg_children.length <= 1048576u64
+    requires work_stack.length >= 2u64
+    requires work_stack.length <= 1048576u64
+    requires out_pairs.length <= 1048576u64
+{
+    let init_res: LateSelectionCollectResult = match has_registrar_selection {
+        true ->
+            match out_pairs.length > 0u64 {
+                true -> {
+                    out_pairs[0u64] = LateSelectionPair { occurrence: registrar_occurrence, symbol: target_sym };
+                    LateSelectionCollectResult { status: IRQ_STATUS_OK, count: 1u64 }
+                },
+                false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: 0u64 }
+            },
+        false -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: 0u64 }
+    };
+    transition init_res.status != IRQ_STATUS_OK {
+        true -> init_res,
+        false -> {
+            // Push timer_slot_root first, then registrar_root so registrar_root pops first (matching Rust order).
+            work_stack[0u64] = timer_slot_root;
+            work_stack[1u64] = registrar_root;
+            let fuel: u64 = nodes.length + arg_children.length + 4u64;
+            drain(nodes, arg_children, work_stack, 2u64, out_pairs, init_res.count, fuel)
+        }
+    }
+    machine push_children_rev(
+        arg_children: @[u32],
+        start: u64,
+        rem: u64,
+        work_stack: @mutable [u32],
+        sp: u64
+    ) -> u64
+        requires arg_children.length <= 1048576u64
+        requires start <= arg_children.length
+        requires rem <= arg_children.length - start
+        requires work_stack.length <= 1048576u64
+        requires sp <= work_stack.length
+        ensures result <= work_stack.length
+        terminates by rem
+    {
+        transition rem > 0u64 && sp < work_stack.length {
+            true -> {
+                let idx: u64 = start + (rem - 1u64);
+                transition idx < arg_children.length {
+                    true -> {
+                        work_stack[sp] = arg_children[idx];
+                        push_children_rev(arg_children, start, rem - 1u64, work_stack, sp + 1u64)
+                    },
+                    false -> sp
+                }
+            },
+            false -> sp
+        }
+    }
+    machine drain(
+        nodes: @[StaticArgNode],
+        arg_children: @[u32],
+        work_stack: @mutable [u32],
+        sp: u64,
+        out_pairs: @mutable [LateSelectionPair],
+        count: u64,
+        fuel: u64
+    ) -> LateSelectionCollectResult
+        requires nodes.length <= 1048576u64
+        requires arg_children.length <= 1048576u64
+        requires work_stack.length <= 1048576u64
+        requires sp <= work_stack.length
+        requires out_pairs.length <= 1048576u64
+        requires count <= out_pairs.length
+        terminates by fuel
+    {
+        transition sp == 0u64 || fuel == 0u64 {
+            true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
+            false -> {
+                let next_sp0: u64 = sp - 1u64;
+                let node_id: u64 = work_stack[next_sp0] as u64;
+                transition node_id < nodes.length {
+                    false -> drain(nodes, arg_children, work_stack, next_sp0, out_pairs, count, fuel - 1u64),
+                    true -> {
+                        let node: StaticArgNode = nodes[node_id];
+                        transition node.has_authored_selection && count >= out_pairs.length {
+                            true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count },
+                            false -> {
+                                let next_count: u64 = match node.has_authored_selection && count < out_pairs.length {
+                                    true -> {
+                                        out_pairs[count] = LateSelectionPair { occurrence: node.authored_occurrence, symbol: node.symbol };
+                                        count + 1u64
+                                    },
+                                    false -> count
+                                };
+                                // Push member first so nested arguments pop before member (matching Rust DFS order).
+                                let sp1: u64 = match node.has_member && next_sp0 < work_stack.length {
+                                    true -> {
+                                        work_stack[next_sp0] = node.member_node;
+                                        next_sp0 + 1u64
+                                    },
+                                    false -> next_sp0
+                                };
+                                let st: u64 = node.arg_start as u64;
+                                let ln: u64 = node.arg_len as u64;
+                                let sp2: u64 = match st <= arg_children.length && ln <= arg_children.length - st {
+                                    true -> push_children_rev(arg_children, st, ln, work_stack, sp1),
+                                    false -> sp1
+                                };
+                                transition sp2 <= work_stack.length && next_count <= out_pairs.length {
+                                    true -> drain(nodes, arg_children, work_stack, sp2, out_pairs, next_count, fuel - 1u64),
+                                    false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `finalize_late_static_selection`: filters candidate pairs to those
+// whose symbol is valid and whose authored selection row is currently
+// `LateBound(CheckedStaticArgument)`.
+public machine filter_finalizable_late_selections(
+    pairs: @[LateSelectionPair],
+    pair_count: u64,
+    symbol_valid: @[bool],
+    selection_row_kind: @[u8],
+    out_finalized: @mutable [LateSelectionPair]
+) -> u64
+    requires pairs.length <= 1048576u64
+    requires pair_count <= pairs.length
+    requires symbol_valid.length <= 1048576u64
+    requires selection_row_kind.length <= 1048576u64
+    requires out_finalized.length <= 1048576u64
+{
+    walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, 0u64, 0u64)
+    machine walk(
+        pairs: @[LateSelectionPair],
+        pair_count: u64,
+        symbol_valid: @[bool],
+        selection_row_kind: @[u8],
+        out_finalized: @mutable [LateSelectionPair],
+        i: u64,
+        count: u64
+    ) -> u64
+        requires pairs.length <= 1048576u64
+        requires pair_count <= pairs.length
+        requires symbol_valid.length <= 1048576u64
+        requires selection_row_kind.length <= 1048576u64
+        requires out_finalized.length <= 1048576u64
+        requires i <= pair_count
+        requires count <= out_finalized.length
+        terminates by pair_count - i
+    {
+        transition i == pair_count {
+            true -> count,
+            false -> {
+                let p: LateSelectionPair = pairs[i];
+                let sidx: u64 = p.symbol as u64;
+                let oidx: u64 = p.occurrence as u64;
+                let keep: bool = p.symbol > 0u32 && sidx < symbol_valid.length && symbol_valid[sidx] && oidx < selection_row_kind.length && selection_row_kind[oidx] == SEL_ROW_LATE_CHECKED_STATIC_ARG;
+                transition keep && count < out_finalized.length {
+                    true -> {
+                        out_finalized[count] = p;
+                        walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count + 1u64)
+                    },
+                    false -> walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count)
+                }
+            }
+        }
+    }
+}
