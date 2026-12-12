@@ -1,0 +1,8 @@
+use supply_subjects_and_families_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_supply_subjects_and_families" };
+    _ = builder.tests.group::<|tests|::Stage05SupplySubjectsAndFamiliesTests::run>();
+}

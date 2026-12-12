@@ -1,0 +1,274 @@
+// Port of Stage 05 `read/supply/subjects/selected_declarations.rs`:
+// Demanded Build selection dispatch and closed parameterized boundary applications.
+//
+// Status codes:
+//   0 = Ok
+//   1 = ForeignIdentity (invalid symbol 0)
+//   2 = Violation (unsupported selection kind)
+
+public data SelectionEntry [copy] {
+    symbol: u64;
+    demanded_toolchain: bool;
+    is_boundary_trait: bool;
+    is_trait_or_conformance: bool;
+    is_native_provider: bool;
+    is_machine: bool;
+    is_data: bool;
+    data_names_only: bool;
+    is_boundary_requirement: bool;
+    req_has_type_params: bool;
+}
+
+public data ClosedRequirementApp [copy] {
+    template_symbol: u64;
+    app_symbol: u64;
+    demanded_toolchain: bool;
+}
+
+public data SelectionState [copy] {
+    entries: [SelectionEntry; 12];
+    entry_count: u64;
+    closed_apps: [ClosedRequirementApp; 8];
+    closed_app_count: u64;
+    boundary_traits_claimed: u64;
+    admitted_count: u64;
+    native_providers_selected: u64;
+    fixed_contracts_pushed: u64;
+    records_read: u64;
+    boundaries_read: u64;
+    last_boundary_symbol: u64;
+}
+
+public machine empty_selection_entry(
+) -> SelectionEntry
+    terminates?
+{
+    SelectionEntry {
+        symbol: 0u64,
+        demanded_toolchain: true,
+        is_boundary_trait: false,
+        is_trait_or_conformance: false,
+        is_native_provider: false,
+        is_machine: false,
+        is_data: false,
+        data_names_only: false,
+        is_boundary_requirement: false,
+        req_has_type_params: false
+    }
+}
+
+public machine empty_closed_app(
+) -> ClosedRequirementApp
+    terminates?
+{
+    ClosedRequirementApp {
+        template_symbol: 0u64,
+        app_symbol: 0u64,
+        demanded_toolchain: false
+    }
+}
+
+public machine empty_selection_state(
+) -> SelectionState
+    terminates?
+{
+    let e: SelectionEntry = empty_selection_entry();
+    let a: ClosedRequirementApp = empty_closed_app();
+    SelectionState {
+        entries: [e, e, e, e, e, e, e, e, e, e, e, e],
+        entry_count: 0u64,
+        closed_apps: [a, a, a, a, a, a, a, a],
+        closed_app_count: 0u64,
+        boundary_traits_claimed: 0u64,
+        admitted_count: 0u64,
+        native_providers_selected: 0u64,
+        fixed_contracts_pushed: 0u64,
+        records_read: 0u64,
+        boundaries_read: 0u64,
+        last_boundary_symbol: 0u64
+    }
+}
+
+machine find_entry_loop(
+    state: @mutable SelectionState,
+    symbol: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    let count: u64 = state.entry_count;
+    match (idx < count) && (idx < 12u64) {
+        false -> 12u64,
+        true ->
+            match state.entries[idx].symbol == symbol {
+                true -> idx,
+                false ->
+                    match idx < 11u64 {
+                        true -> find_entry_loop(state, symbol, idx + 1u64),
+                        false -> 12u64
+                    }
+            }
+    }
+}
+
+machine applied_boundaries_loop(
+    state: @mutable SelectionState,
+    requirement: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    let count: u64 = state.closed_app_count;
+    match (idx < count) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let app: ClosedRequirementApp = state.closed_apps[idx];
+            match (app.template_symbol == requirement) && app.demanded_toolchain {
+                true -> {
+                    match state.boundaries_read < 1000u64 {
+                        true -> {
+                            state.boundaries_read = state.boundaries_read + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    state.last_boundary_symbol = app.app_symbol;
+                },
+                false -> {
+                }
+            };
+            match idx < 7u64 {
+                true -> applied_boundaries_loop(state, requirement, idx + 1u64),
+                false -> true
+            }
+        }
+    }
+}
+
+machine inc_u64(
+    x: u64
+) -> u64
+    terminates?
+{
+    match x < 1000u64 {
+        true -> x + 1u64,
+        false -> x
+    }
+}
+
+machine process_one_selection(
+    state: @mutable SelectionState,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    match symbol == 0u64 {
+        true -> 1u64,
+        false -> {
+            let idx: u64 = find_entry_loop(state, symbol, 0u64);
+            match idx < 12u64 {
+                false -> 2u64,
+                true -> {
+                    let e: SelectionEntry = state.entries[idx];
+                    match e.demanded_toolchain {
+                        false -> 0u64,
+                        true ->
+                            match e.is_boundary_trait {
+                                true -> {
+                                    state.boundary_traits_claimed = inc_u64(state.boundary_traits_claimed);
+                                    0u64
+                                },
+                                false ->
+                                    match e.is_trait_or_conformance {
+                                        true -> {
+                                            state.admitted_count = inc_u64(state.admitted_count);
+                                            0u64
+                                        },
+                                        false ->
+                                            match e.is_native_provider {
+                                                true -> {
+                                                    state.native_providers_selected = inc_u64(state.native_providers_selected);
+                                                    0u64
+                                                },
+                                                false ->
+                                                    match e.is_machine {
+                                                        true -> {
+                                                            state.fixed_contracts_pushed = inc_u64(state.fixed_contracts_pushed);
+                                                            0u64
+                                                        },
+                                                        false ->
+                                                            match e.is_data {
+                                                                true -> {
+                                                                    state.admitted_count = inc_u64(state.admitted_count);
+                                                                    match e.data_names_only {
+                                                                        true -> 0u64,
+                                                                        false -> {
+                                                                            state.records_read = inc_u64(state.records_read);
+                                                                            0u64
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match e.is_boundary_requirement {
+                                                                        true ->
+                                                                            match e.req_has_type_params {
+                                                                                false -> {
+                                                                                    state.boundaries_read = inc_u64(state.boundaries_read);
+                                                                                    state.last_boundary_symbol = symbol;
+                                                                                    0u64
+                                                                                },
+                                                                                true -> {
+                                                                                    _ = applied_boundaries_loop(state, symbol, 0u64);
+                                                                                    0u64
+                                                                                }
+                                                                            },
+                                                                        false -> 2u64
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine selected_loop(
+    state: @mutable SelectionState,
+    selected: @[u64; 12],
+    selected_len: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < selected_len) && (idx < 12u64) {
+        false -> 0u64,
+        true -> {
+            let st: u64 = process_one_selection(state, selected[idx]);
+            match st != 0u64 {
+                true -> st,
+                false ->
+                    match idx < 11u64 {
+                        true -> selected_loop(state, selected, selected_len, idx + 1u64),
+                        false -> 0u64
+                    }
+            }
+        }
+    }
+}
+
+public machine selected_declarations(
+    state: @mutable SelectionState,
+    selected: @[u64; 12],
+    selected_len: u64
+) -> u64
+    terminates?
+{
+    match selected_len == 0u64 {
+        true -> 0u64,
+        false -> selected_loop(state, selected, selected_len, 0u64)
+    }
+}
