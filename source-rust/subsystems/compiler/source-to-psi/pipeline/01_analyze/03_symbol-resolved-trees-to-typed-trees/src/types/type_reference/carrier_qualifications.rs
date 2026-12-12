@@ -158,7 +158,9 @@ impl CarrierQualifications {
     }
 
     pub(crate) fn include_policy(&mut self, policy: ArithmeticDomain) {
-        self.policies.push(policy);
+        if !self.policies.contains(&policy) {
+            self.policies.push(policy);
+        }
     }
 
     pub(crate) fn include(
@@ -224,6 +226,14 @@ impl CarrierQualifications {
             else {
                 return false;
             };
+            if !matches!(
+                program
+                    .type_reference_table
+                    .type_reference(candidate.target_type),
+                TypeReferenceNode::Constrained { .. }
+            ) {
+                return true;
+            }
             let substitutions = index_parameters(program, candidate)
                 .iter()
                 .zip(indices.iter())
@@ -287,6 +297,15 @@ impl CarrierQualifications {
             return false;
         };
         let parameters = index_parameters(program, declaration);
+        if parameters.is_empty()
+            && arguments.is_empty()
+            && self
+                .domains
+                .iter()
+                .any(|(supplied, indices)| *supplied == symbol && indices.is_empty())
+        {
+            return true;
+        }
         let expected = indexed_domain_instance_name_with_substitutions(
             program,
             declaration,
@@ -327,6 +346,9 @@ pub(crate) fn substitute_indices(
     let parameters = program.domain_type_parameters(declaration);
     if parameters.len() != bindings.len() {
         return false;
+    }
+    if arguments.is_empty() {
+        return true;
     }
     let mut application = CallableApplication::for_type_parameters(
         child,

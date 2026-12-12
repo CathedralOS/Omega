@@ -31,6 +31,7 @@ pub(crate) fn prepare_domain_applications(
         let carrier = program.domain_definitions().at(position).target_type;
         normalize_written_domains(source, program, carrier, AliasForm::Selected)?;
     }
+    let mut members = Vec::new();
     for position in cohort.clone() {
         let definition = program.domain_definitions().at(position);
         let Some(alias) = &definition.alias else {
@@ -40,19 +41,24 @@ pub(crate) fn prepare_domain_applications(
         if !definition.type_parameters.is_empty() || !index_argument_is_closed(program, carrier) {
             continue;
         }
-        let members = alias
-            .constituents
-            .iter()
-            .enumerate()
-            .filter_map(|(ordinal, edge)| {
-                let member = program.domain_definition(edge.domain_symbol)?;
-                index_parameters(program, member)
-                    .is_empty()
-                    .then_some((ordinal, member.symbol))
-            })
-            .collect::<Vec<_>>();
+        members.clear();
+        members.extend(
+            alias
+                .constituents
+                .iter()
+                .enumerate()
+                .filter_map(|(ordinal, edge)| {
+                    let member = program.domain_definition(edge.domain_symbol)?;
+                    index_parameters(program, member)
+                        .is_empty()
+                        .then_some((ordinal, member.symbol))
+                }),
+        );
+        if members.is_empty() {
+            continue;
+        }
         let row = program.roots.domain_definitions.handle_at(position as u32);
-        for (ordinal, member) in members {
+        for &(ordinal, member) in &members {
             let identity = program.retain_domain_application(member, carrier, &[])?;
             program
                 .tables
@@ -121,7 +127,8 @@ pub(crate) fn expand_domain_reference(
         path: Vec<resolved::name::DiagnosticName>,
         stack: &mut Vec<symbols::SymbolHandle>,
         visited: &mut Vec<symbols::SymbolHandle>,
-    ) -> Result<Vec<ExpandedDomainReference>, Diagnostic> {
+        out: &mut Vec<ExpandedDomainReference>,
+    ) -> Result<(), Diagnostic> {
         if let Some(cycle_start) = stack.iter().position(|candidate| *candidate == symbol) {
             let cycle = stack[cycle_start..]
                 .iter()
@@ -142,15 +149,16 @@ pub(crate) fn expand_domain_reference(
                 .last()
                 .and_then(|alias| typed.domain_definition(*alias))
                 .map(|alias| alias.target_type);
-            return Ok(vec![ExpandedDomainReference {
+            out.push(ExpandedDomainReference {
                 symbol,
                 path,
                 carrier,
                 application: None,
-            }]);
+            });
+            return Ok(());
         };
         if visited.contains(&symbol) {
-            return Ok(Vec::new());
+            return Ok(());
         }
         visited.push(symbol);
         if alias.constituents.is_empty() {
@@ -162,17 +170,17 @@ pub(crate) fn expand_domain_reference(
         }
 
         stack.push(symbol);
-        let mut expanded = Vec::new();
         for constituent in &alias.constituents {
             let constituent_path = program.domain_path_members(constituent.domain).to_vec();
-            expanded.extend(expand(
+            expand(
                 program,
                 typed,
                 constituent.domain_symbol,
                 constituent_path,
                 stack,
                 visited,
-            )?);
+                out,
+            )?;
         }
         if let Some(declaration) = typed.domain_definition(symbol) {
             for (required, identity) in
@@ -194,26 +202,27 @@ pub(crate) fn expand_domain_reference(
                                         diagnostics::TypingRefusalKind::DomainAliasInvalid,
                                     )
                             })?;
-                    expanded.extend(expand(
+                    expand(
                         program,
                         typed,
                         required,
                         vec![written.name.clone()],
                         stack,
                         visited,
-                    )?);
+                        out,
+                    )?;
                 } else {
                     let identity = if !identity.is_valid() && member.type_parameters.is_empty() {
                         member.semantic_id
                     } else {
                         identity
                     };
-                    expanded.push(applied_reference(program, typed, member, identity)?);
+                    out.push(applied_reference(program, typed, member, identity)?);
                 }
             }
         }
         stack.pop();
-        Ok(expanded)
+        Ok(())
     }
 
     if !program
@@ -237,13 +246,15 @@ pub(crate) fn expand_domain_reference(
             .map(|(member, identity)| applied_reference(program, typed, member, identity))
             .collect();
     }
-    let mut members = expand(
+    let mut members = Vec::new();
+    expand(
         program,
         typed,
         symbol,
         path,
         &mut Vec::new(),
         &mut Vec::new(),
+        &mut members,
     )?;
     if members.len() > 1 {
         let mut seen = Vec::with_capacity(members.len());
