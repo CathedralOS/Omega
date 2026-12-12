@@ -47,6 +47,76 @@ could halve it, even perfect isolation saves just 1% of the build. That is a
 poor trade for a new scheduler. A local removal of redundant work may still
 be worthwhile.
 
+## Measurements and decisions
+
+[Psi 06 machine slots](https://github.com/CathedralOS/Omega/pull/14062)
+landed in `c9a6fd86057`. Workers now fill machine-owned slots. Only the
+descriptors move during sorting. The ordered pass accounts for completed
+searches and builds the final machine table while collecting evidence.
+This removes the result scatter and a second table construction. Keep
+the existing weights and one-machine claims.
+
+The linked PR includes every sample and the commands. On Linux x86-64
+with four CPUs and a 32 GiB limit, median release check times in seconds
+were 2.39 → 2.33 for `floor` (15 pairs), 3.51 → 3.58 for
+`generics_heavy` and 16.39 → 15.92 for `codegen_heavy` (five pairs each).
+The differences fit within run-to-run variation. Count this as less
+serial data movement. All four `codegen_heavy` Psi artifacts matched
+byte for byte across revisions and one and four workers.
+
+### Where the time went
+
+On the same four-CPU host at `c9a6fd86057`, one release trace per
+configuration gave these elapsed seconds. Each column used that many
+workers. These diagnostic runs include local timers.
+Use the paired runs above to assess the change.
+
+| Request | 1 | 2 | 4 |
+| --- | ---: | ---: | ---: |
+| Check `source/subsystems/compiler/psi-to-native/build.omg` | 81.60 | 52.74 | 36.06 |
+| Check `samples/programs/systems/file_journal/build.omg` | 44.99 | 35.13 | 29.75 |
+| Build `tools/bench/workloads/codegen_heavy/build.omg` | 11.84 | 9.24 | 8.05 |
+
+Use `RAYON_NUM_THREADS=<workers> omega <action> --timings-tsv --target linux_x86_64 --build-dir <fresh-dir> <path>`
+with `--check` or `build`. The [measurement PR](https://github.com/CathedralOS/Omega/pull/14096)
+records CPU, memory and local timing boundaries. The stage timers overlap.
+In particular, the file journal check includes three Product judgments.
+
+- **Resolution and typing** barely scaled on the compiler check. From one
+  to four workers, Product Psi 02 took 1.38 and 1.30 s and Psi 03 took
+  2.67 and 3.05 s. Look for repeated work in retained declarations before
+  changing body ownership. Leave the import wavefront alone.
+- **Caller sharing** took 2.564 s in the four-worker file journal check.
+  Grouping five plans in each of three qualifying rounds took 40 µs total across
+  30 equality comparisons. Freezing took 28 ms. Nested policy judgments
+  and production took 2.506 s, including 1.437 s in lowering and 1.055 s
+  in checking. Each qualifying round had one group. Skip a plan index and a group
+  scheduler here. The separate batched value judgments took 9.8 ms.
+- **Lowering** the 3,884-machine compiler batch took 820 ms on one
+  worker and 261 ms on four. On four, only 5.7 ms elapsed from the last
+  body start to collection, then 27 ms for assembly. Reading bodies took
+  807 ms. Keep the scheduling cutoff and claim order for now. The file
+  journal check had six all-concrete witness waves and three all-stubbed
+  waves. Avoid splitting homogeneous waves into groups just to restore
+  row order. This sample cannot establish a benefit from mixing the two.
+- **Checking** that compiler batch took 15.74 s from dispatch to return
+  on four workers. The last two completions were 645 µs apart and
+  ordered collection took 31 ms. Keep the nested thresholds. Product
+  advisories also scaled, from 18.27 to 5.76 s. In the file journal
+  check, capturing selections took 186 ms and encoding the checked
+  module took 173 ms. Neither warrants another publication queue here.
+- **Native code** was a small share of these builds. The four-worker
+  codegen build spent 48 ms in native emission. Its 46-function
+  selection batch spent 22 µs summed across worker catalog setup.
+  The file journal build spent 164 ms in emission, with 88 µs in worker
+  setup for 122 functions. Keep the local scratch. With both Linux x86-64
+  and Arm64 requested, the codegen build took 14.45 s and reported two
+  source judgments. The two emission intervals totaled 106 ms. Overlapping
+  only those intervals could save at most 50 ms. The x86-64 images were
+  byte-identical across all worker counts and the dual-target build.
+  These cases leave large test cohorts and dependency joins open for
+  separate measurement.
+
 ## What the data should make easy
 
 Squalr's [element scanner](https://github.com/Squalr/Squalr/blob/91b300176988ecc49087be36331b7448783cabc1/squalr-engine-scanning/src/element_scans/element_scanner.rs#L50-L97)
@@ -90,7 +160,7 @@ flowchart LR
 The [Psi 06 machine batch](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/obligations/machine_batch.rs) is the local
 example. Its priority combines obligation count, four times the join
 obligation count, and block count. It sorts descriptors when needed, claims
-jobs dynamically and restores the original slots. Each other pass should use
+jobs dynamically and fills the original slots. Each other pass should use
 a cost it already knows.
 
 For example, take two workers and six independent bodies in declaration order
