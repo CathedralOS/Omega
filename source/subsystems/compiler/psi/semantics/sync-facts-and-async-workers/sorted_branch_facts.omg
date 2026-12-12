@@ -59,28 +59,27 @@ machine binary_search_loop(
     keys: [u64; 16],
     lo: u64,
     hi: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> u64
     requires lo <= hi
     requires hi <= 16u64
     ensures result <= 16u64
-    terminates by fuel
+    terminates by hi - lo
 {
-    transition (fuel == 0u64) {
-        true -> lo,
-        false -> {
-            transition (lo < hi) {
+    transition (lo < hi) {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (lo <= mid && mid < hi) {
                 false -> lo,
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    transition (mid < hi) {
+                    transition (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
                         false -> lo,
                         true -> {
                             let k: u64 = keys[mid];
                             transition (k < target) {
-                                true -> binary_search_loop(keys, mid + 1u64, hi, target, fuel - 1u64),
-                                false -> binary_search_loop(keys, lo, mid, target, fuel - 1u64)
+                                true -> binary_search_loop(keys, mid + 1u64, hi, target),
+                                false -> binary_search_loop(keys, lo, mid, target)
                             }
                         }
                     }
@@ -97,7 +96,7 @@ public machine facts_get(
 ) -> FactLookup
     requires page.len <= 16u64
 {
-    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key, 16u64);
+    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key);
     transition (pos < page.len) {
         false -> FactLookup { found: false, value: 0u64 },
         true -> {
@@ -167,7 +166,7 @@ public machine facts_insert(
                     }
                 },
                 false -> {
-                    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key, 16u64);
+                    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key);
                     transition (pos < page.len && page.keys[pos] == key) {
                         true -> {
                             mutable nv: [u64; 16] = page.vals;
@@ -225,7 +224,7 @@ public machine facts_remove(
     requires page.len <= 16u64
     ensures result.len <= 16u64
 {
-    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key, 16u64);
+    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key);
     transition (pos < page.len && page.keys[pos] == key) {
         false -> page,
         true -> shift_left_loop(page.keys, page.vals, pos, page.len - 1u64)
@@ -264,7 +263,7 @@ public machine facts_merge_intersect(
 {
     transition (left.len == 0u64 || right.len == 0u64) {
         true -> empty_page(),
-        false -> intersect_loop(left, right, 0u64, 0u64, empty_page(), 64u64)
+        false -> intersect_loop(left, right, 0u64, 0u64, empty_page())
     }
 }
 
@@ -273,8 +272,7 @@ machine intersect_loop(
     right: SortedPage,
     li: u64,
     ri: u64,
-    out: SortedPage,
-    fuel: u64
+    out: SortedPage
 ) -> SortedPage
     requires left.len <= 16u64
     requires right.len <= 16u64
@@ -282,23 +280,23 @@ machine intersect_loop(
     requires ri <= right.len
     requires out.len <= 16u64
     ensures result.len <= 16u64
-    terminates by fuel
+    terminates by left.len - li + (right.len - ri)
 {
-    transition (li == left.len || ri == right.len || fuel == 0u64) {
-        true -> out,
-        false -> {
+    transition (li < left.len && ri < right.len) {
+        false -> out,
+        true -> {
             let lk: u64 = left.keys[li];
             let rk: u64 = right.keys[ri];
             transition (lk < rk) {
-                true -> intersect_loop(left, right, li + 1u64, ri, out, fuel - 1u64),
+                true -> intersect_loop(left, right, li + 1u64, ri, out),
                 false -> {
                     transition (rk < lk) {
-                        true -> intersect_loop(left, right, li, ri + 1u64, out, fuel - 1u64),
+                        true -> intersect_loop(left, right, li, ri + 1u64, out),
                         false -> {
                             let merged: u64 = left.vals[li] & right.vals[ri];
                             transition (merged != 0u64) {
-                                true -> intersect_loop(left, right, li + 1u64, ri + 1u64, push_row(out, lk, merged), fuel - 1u64),
-                                false -> intersect_loop(left, right, li + 1u64, ri + 1u64, out, fuel - 1u64)
+                                true -> intersect_loop(left, right, li + 1u64, ri + 1u64, push_row(out, lk, merged)),
+                                false -> intersect_loop(left, right, li + 1u64, ri + 1u64, out)
                             }
                         }
                     }
@@ -323,7 +321,7 @@ public machine facts_merge_union(
         false -> {
             transition (left.len == 0u64) {
                 true -> right,
-                false -> union_loop(left, right, 0u64, 0u64, empty_page(), 64u64)
+                false -> union_loop(left, right, 0u64, 0u64, empty_page())
             }
         }
     }
@@ -334,8 +332,7 @@ machine union_loop(
     right: SortedPage,
     li: u64,
     ri: u64,
-    out: SortedPage,
-    fuel: u64
+    out: SortedPage
 ) -> SortedPage
     requires left.len <= 16u64
     requires right.len <= 16u64
@@ -343,46 +340,41 @@ machine union_loop(
     requires ri <= right.len
     requires out.len <= 16u64
     ensures result.len <= 16u64
-    terminates by fuel
+    terminates by left.len - li + (right.len - ri)
 {
-    transition (fuel == 0u64) {
-        true -> out,
+    transition (li < left.len) {
         false -> {
-            transition (li < left.len) {
+            transition (ri < right.len) {
+                false -> out,
+                true -> {
+                    let next_out: SortedPage = push_row(out, right.keys[ri], right.vals[ri]);
+                    union_loop(left, right, li, ri + 1u64, next_out)
+                }
+            }
+        },
+        true -> {
+            transition (ri < right.len) {
                 false -> {
-                    transition (ri < right.len) {
-                        false -> out,
-                        true -> {
-                            let next_out: SortedPage = push_row(out, right.keys[ri], right.vals[ri]);
-                            union_loop(left, right, li, ri + 1u64, next_out, fuel - 1u64)
-                        }
-                    }
+                    let next_out: SortedPage = push_row(out, left.keys[li], left.vals[li]);
+                    union_loop(left, right, li + 1u64, ri, next_out)
                 },
                 true -> {
-                    transition (ri < right.len) {
-                        false -> {
-                            let next_out: SortedPage = push_row(out, left.keys[li], left.vals[li]);
-                            union_loop(left, right, li + 1u64, ri, next_out, fuel - 1u64)
-                        },
+                    let lk: u64 = left.keys[li];
+                    let rk: u64 = right.keys[ri];
+                    transition (lk < rk) {
                         true -> {
-                            let lk: u64 = left.keys[li];
-                            let rk: u64 = right.keys[ri];
-                            transition (lk < rk) {
+                            let next_out: SortedPage = push_row(out, lk, left.vals[li]);
+                            union_loop(left, right, li + 1u64, ri, next_out)
+                        },
+                        false -> {
+                            transition (rk < lk) {
                                 true -> {
-                                    let next_out: SortedPage = push_row(out, lk, left.vals[li]);
-                                    union_loop(left, right, li + 1u64, ri, next_out, fuel - 1u64)
+                                    let next_out: SortedPage = push_row(out, rk, right.vals[ri]);
+                                    union_loop(left, right, li, ri + 1u64, next_out)
                                 },
                                 false -> {
-                                    transition (rk < lk) {
-                                        true -> {
-                                            let next_out: SortedPage = push_row(out, rk, right.vals[ri]);
-                                            union_loop(left, right, li, ri + 1u64, next_out, fuel - 1u64)
-                                        },
-                                        false -> {
-                                            let next_out: SortedPage = push_row(out, lk, left.vals[li] | right.vals[ri]);
-                                            union_loop(left, right, li + 1u64, ri + 1u64, next_out, fuel - 1u64)
-                                        }
-                                    }
+                                    let next_out: SortedPage = push_row(out, lk, left.vals[li] | right.vals[ri]);
+                                    union_loop(left, right, li + 1u64, ri + 1u64, next_out)
                                 }
                             }
                         }

@@ -389,20 +389,59 @@ machine reachable_step(
     }
 }
 
+machine popcount16(
+    mask: u64
+) -> u64
+    ensures result <= 510u64
+{
+    let m: u64 = mask & 65535u64;
+    let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
+    let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
+    let b4: u64 = (b2 & 3855u64) + ((b2 >> 4u64) & 3855u64);
+    (b4 & 255u64) + ((b4 >> 8u64) & 255u64)
+}
+
+machine unseen64(
+    mask: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let seen: u64 = popcount16(mask) + popcount16(mask >> 16u64) + popcount16(mask >> 32u64) + popcount16(mask >> 48u64);
+    match seen <= 64u64 {
+        true -> 64u64 - seen,
+        false -> 0u64
+    }
+}
+
+machine unmarked32(
+    packed: u64
+) -> u64
+    ensures result <= 32u64
+{
+    let nz: u64 = (packed | (packed >> 1u64)) & 6148914691236517205u64;
+    let marked: u64 = popcount16(nz) + popcount16(nz >> 16u64) + popcount16(nz >> 32u64) + popcount16(nz >> 48u64);
+    match marked <= 32u64 {
+        true -> 32u64 - marked,
+        false -> 0u64
+    }
+}
+
 machine compute_reachable_mask(
     blocks: @[BlockDesc],
     reached: u64,
-    fuel: u64
+    rem: u64
 ) -> u64
-    terminates by fuel
+    requires rem <= 64u64
+    terminates by rem
 {
-    transition (fuel == 0u64) {
+    let nxt: u64 = reachable_step(blocks, 0u64, reached);
+    transition (nxt == reached) {
         true -> reached,
         false -> {
-            let nxt: u64 = reachable_step(blocks, 0u64, reached);
-            transition (nxt == reached) {
-                true -> reached,
-                false -> compute_reachable_mask(blocks, nxt, fuel - 1u64)
+            let next_rem: u64 = unseen64(nxt);
+            transition (next_rem < rem) {
+                true -> compute_reachable_mask(blocks, nxt, next_rem),
+                false -> nxt
             }
         }
     }
@@ -444,11 +483,12 @@ machine walk_entry_must_prefix(
     cur: u64,
     packed: u64,
     wait_seeds: u64,
-    fuel: u64
+    rem: u64
 ) -> PrefixRes
-    terminates by fuel
+    requires rem <= 32u64
+    terminates by rem
 {
-    transition (fuel == 0u64 || cur >= blocks.length || cur >= 32u64) {
+    transition (cur >= blocks.length || cur >= 32u64) {
         true -> PrefixRes { packed_states: packed, wait_seeds: wait_seeds },
         false -> {
             let b: BlockDesc = blocks[cur];
@@ -477,7 +517,13 @@ machine walk_entry_must_prefix(
                                                     let target_block: BlockDesc = blocks[jt];
                                                     transition (target_block.in_cycle) {
                                                         true -> PrefixRes { packed_states: p1, wait_seeds: bit_set(wait_seeds, jt) },
-                                                        false -> walk_entry_must_prefix(blocks, jt, p1, wait_seeds, fuel - 1u64)
+                                                        false -> {
+                                                            let next_rem: u64 = unmarked32(p1);
+                                                            transition (next_rem < rem) {
+                                                                true -> walk_entry_must_prefix(blocks, jt, p1, wait_seeds, next_rem),
+                                                                false -> PrefixRes { packed_states: p1, wait_seeds: wait_seeds }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -531,17 +577,19 @@ machine flood_wait_gated(
     blocks: @[BlockDesc],
     packed: u64,
     seeds: u64,
-    fuel: u64
+    rem: u64
 ) -> u64
-    terminates by fuel
+    requires rem <= 96u64
+    terminates by rem
 {
-    transition (fuel == 0u64) {
+    let res: PrefixRes = mark_wait_gated_step(blocks, 0u64, packed, seeds);
+    transition (res.packed_states == packed && res.wait_seeds == seeds) {
         true -> packed,
         false -> {
-            let res: PrefixRes = mark_wait_gated_step(blocks, 0u64, packed, seeds);
-            transition (res.packed_states == packed && res.wait_seeds == seeds) {
-                true -> packed,
-                false -> flood_wait_gated(blocks, res.packed_states, res.wait_seeds, fuel - 1u64)
+            let next_rem: u64 = unmarked32(res.packed_states) + unseen64(res.wait_seeds);
+            transition (next_rem < rem) {
+                true -> flood_wait_gated(blocks, res.packed_states, res.wait_seeds, next_rem),
+                false -> res.packed_states
             }
         }
     }
@@ -557,12 +605,18 @@ public machine compute_block_reach_states(
     transition (entry_slot >= blocks.length || entry_slot >= 32u64) {
         true -> 0u64,
         false -> {
-            let reached: u64 = compute_reachable_mask(blocks, bit_set(0u64, entry_slot), 32u64);
+            let init_reached: u64 = bit_set(0u64, entry_slot);
+            let reached: u64 = compute_reachable_mask(blocks, init_reached, unseen64(init_reached));
             transition (caller_state != REACH_ENTRY_MUST) {
                 true -> fill_all_reachable(reached, caller_state, 0u64, blocks.length, 0u64),
                 false -> {
                     let pref: PrefixRes = walk_entry_must_prefix(blocks, entry_slot, 0u64, 0u64, 32u64);
-                    let after_wg: u64 = flood_wait_gated(blocks, pref.packed_states, pref.wait_seeds, 32u64);
+                    let after_wg: u64 = flood_wait_gated(
+                        blocks,
+                        pref.packed_states,
+                        pref.wait_seeds,
+                        unmarked32(pref.packed_states) + unseen64(pref.wait_seeds)
+                    );
                     fill_all_reachable(reached, REACH_CONDITIONAL, 0u64, blocks.length, after_wg)
                 }
             }
