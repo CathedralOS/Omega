@@ -39,8 +39,17 @@ impl PolicySource<'_> {
         for parent in applications {
             interface.requirements.append(&mut parent?.requirements);
         }
-        interface.requirements.sort();
-        interface.requirements.dedup();
+        if interface.requirements.len() > 1
+            && !interface
+                .requirements
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !interface.requirements.is_sorted() {
+                interface.requirements.sort();
+            }
+            interface.requirements.dedup();
+        }
         Ok(PackagePolicyConformanceShape {
             identity: self.nominal(conformance.symbol)?,
             lifetime_parameter_count: conformance.lifetime_parameters.len(),
@@ -65,7 +74,9 @@ impl PolicySource<'_> {
             }
             rows.push(self.public_conformance_shape(conformance)?);
         }
-        rows.sort_by(|a, b| a.identity.cmp(&b.identity));
+        if rows.len() > 1 && !rows.is_sorted_by(|a, b| a.identity <= b.identity) {
+            rows.sort_by(|a, b| a.identity.cmp(&b.identity));
+        }
         Ok(rows)
     }
 
@@ -159,14 +170,21 @@ impl PolicySource<'_> {
             if !self.owns(declaration.symbol, package)? {
                 continue;
             }
-            let mut requirements = Vec::new();
-            for signature in typed.trait_machine_signatures(declaration) {
+            let signatures = typed.trait_machine_signatures(declaration);
+            let mut requirements = Vec::with_capacity(signatures.len());
+            for signature in signatures {
                 requirements.push(self.requirement(declaration, signature)?);
             }
-            requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+            if requirements.len() > 1
+                && !requirements.is_sorted_by(|left, right| left.identity <= right.identity)
+            {
+                requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+            }
             rows.push(self.trait_shape(declaration, requirements)?);
         }
-        rows.sort_by(|left, right| left.identity.cmp(&right.identity));
+        if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.identity <= right.identity) {
+            rows.sort_by(|left, right| left.identity.cmp(&right.identity));
+        }
         Ok(rows)
     }
     pub(in crate::planning::package_review) fn trait_shape(
@@ -353,8 +371,13 @@ impl PolicySource<'_> {
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
-        if let Some(services) = &mut service_reach {
-            services.sort();
+        if let Some(services) = &mut service_reach
+            && services.len() > 1
+            && !services.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            if !services.is_sorted() {
+                services.sort();
+            }
             services.dedup();
         }
         let mut qualifications = Vec::new();
@@ -371,8 +394,12 @@ impl PolicySource<'_> {
                 });
             }
         }
-        qualifications.sort();
-        qualifications.dedup();
+        if qualifications.len() > 1 && !qualifications.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !qualifications.is_sorted() {
+                qualifications.sort();
+            }
+            qualifications.dedup();
+        }
         Ok(PackagePolicyTraitRequirement {
             identity: self.nominal(signature.symbol)?,
             spelling: signature.spelling,
@@ -423,8 +450,12 @@ impl PolicySource<'_> {
                             .try_map_service(|service| self.reviewed_requirement_service(service))
                     })
                     .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
-                invocations.sort();
-                invocations.dedup();
+                if invocations.len() > 1 && !invocations.windows(2).all(|pair| pair[0] < pair[1]) {
+                    if !invocations.is_sorted() {
+                        invocations.sort();
+                    }
+                    invocations.dedup();
+                }
                 invocations
             },
             suspends: metadata.suspends,

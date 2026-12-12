@@ -57,7 +57,9 @@ pub(super) fn paths(
         };
         result.push((origin, ReviewedUnsafePath { admission, calls }));
     }
-    result.sort_by_key(|(origin, _)| *origin);
+    if result.len() > 1 && !result.is_sorted_by_key(|(origin, _)| *origin) {
+        result.sort_by_key(|(origin, _)| *origin);
+    }
     Ok(result)
 }
 
@@ -65,6 +67,9 @@ pub(super) fn for_callable(
     paths: &[(Callable, ReviewedUnsafePath)],
     callable: Callable,
 ) -> Vec<ReviewedUnsafePath> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
     let start = paths.partition_point(|(origin, _)| *origin < callable);
     paths[start..]
         .iter()

@@ -98,7 +98,12 @@ impl PolicySource<'_> {
                 carrier: self.nominal(carrier.symbol)?,
             });
         }
-        rows.sort_by(|left, right| left.conformance.identity.cmp(&right.conformance.identity));
+        if rows.len() > 1
+            && !rows
+                .is_sorted_by(|left, right| left.conformance.identity <= right.conformance.identity)
+        {
+            rows.sort_by(|left, right| left.conformance.identity.cmp(&right.conformance.identity));
+        }
         Ok(rows)
     }
 
@@ -215,7 +220,11 @@ impl PolicySource<'_> {
                 ));
             }
         }
-        records.sort_by(|left, right| left.selection.opaque.cmp(&right.selection.opaque));
+        if records.len() > 1
+            && !records.is_sorted_by(|left, right| left.selection.opaque <= right.selection.opaque)
+        {
+            records.sort_by(|left, right| left.selection.opaque.cmp(&right.selection.opaque));
+        }
         Ok(records)
     }
 }
@@ -232,7 +241,17 @@ pub(in crate::planning::package_review) fn collect_demands<'a>(
             });
         }
     }
-    demands.sort_by(PackagePolicyRepresentationDemand::compare_application);
-    demands.dedup();
+    if demands.len() > 1
+        && !demands.windows(2).all(|pair| {
+            PackagePolicyRepresentationDemand::compare_application(&pair[0], &pair[1]).is_lt()
+        })
+    {
+        if !demands.is_sorted_by(|left, right| {
+            PackagePolicyRepresentationDemand::compare_application(left, right).is_le()
+        }) {
+            demands.sort_by(PackagePolicyRepresentationDemand::compare_application);
+        }
+        demands.dedup();
+    }
     demands
 }
