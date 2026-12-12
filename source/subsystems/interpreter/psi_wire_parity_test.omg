@@ -24,6 +24,34 @@ public trait PsiParityTests {
         crashes? Trap;
 }
 
+machine native_provider_link_lifetime(
+    program: @mutable |pops|::ProgramArena,
+    terminal: @mutable |psi|::TerminalMachine,
+    check_state: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(program, terminal, check_state, module, 1, |psi|::TY_UNIT);
+    state.frame_depth = 2;
+    state.frame_places[0] = |pw_cod|::FrameWindow { base: 0, count: 1 };
+    state.frame_places[1] = |pw_cod|::FrameWindow { base: 1, count: 1 };
+    state.place_offs[0] = 64;
+    state.place_sizes[0] = 16;
+    state.place_offs[1] = 96;
+    state.place_sizes[1] = 16;
+
+    // An inner record can point into an outer place, up to its last byte.
+    require_true(|phost|::provider_link_is_live(state, 96, 16, 72, 8));
+    require_true(!|phost|::provider_link_is_live(state, 96, 16, 72, 9));
+    // The same two addresses in reverse would outlive the pointee.
+    require_true(!|phost|::provider_link_is_live(state, 72, 8, 96, 16));
+    state.frame_depth = 1;
+    require_true(!|phost|::provider_link_is_live(state, 96, 16, 72, 8));
+}
+
 machine native_provider_nested_geometry(
     program: @mutable |pops|::ProgramArena,
     terminal: @mutable |psi|::TerminalMachine,

@@ -427,7 +427,7 @@ machine resume_with_session(
                         image_handle,
                         0
                     );
-                    let restored: bool = restore_links(state, @call.temporary_links, 0);
+                    let restored: bool = restore_links(state, @call.temporary_links, 0, true);
                     transition executed && restored {
                         true -> {
                             mutable bytes: [u8; 128];
@@ -447,7 +447,7 @@ machine resume_with_session(
                             }
                         },
                         _ -> {
-                            _ = restore_links(state, @call.retained_links, 0);
+                            _ = restore_links(state, @call.retained_links, 0, true);
                             suspended
                         }
                     }
@@ -499,7 +499,7 @@ machine settle_borrows(
         index == call.signature.parameter_count && call.completion.provider_instance == 0 -> true,
         index == call.signature.parameter_count -> {
             let released: bool = |psi_host|::release_native_provider_home(state, image, call.completion.occurrence, call.completion.guest_address);
-            restore_links(state, @call.completion.links, 0) && released
+            restore_links(state, @call.completion.links, 0, released)
         },
         index < 16 && (call.signature.retained_parameters & ((1u64 << index) as u16)) == 0 ->
             settle_borrows(module, state, request, request_step, call, image, index + 1),
@@ -584,20 +584,22 @@ machine patch_embedded_borrows(
 machine restore_links(
     state: @mutable |wire|::PsiExecState,
     links: @|wire|::ProviderLinks,
-    index: u64
+    index: u64,
+    valid: bool
 ) -> bool
     requires index <= |abi|::MAX_EMBEDDED_BORROWS
     terminates by |abi|::MAX_EMBEDDED_BORROWS - index
 {
     transition {
-        index == (links.count as u64) -> true,
+        index == (links.count as u64) -> valid,
         index < |abi|::MAX_EMBEDDED_BORROWS -> {
             let field_address: u64 = links.slots[index];
             let target: u64 = links.targets[index];
             let matches: bool = target < |wire|::PSI_MAX_MEM && |wire|::mem_read_le(state, field_address, 8) == (address_of(@state.mem[target]) as u64);
             |wire|::mem_write_le(state, field_address, 8, target);
-            let rest_valid: bool = restore_links(state, links, index + 1);
-            matches && rest_valid
+            transition {
+                _ -> restore_links(state, links, index + 1, valid && matches)
+            }
         },
         _ -> false
     }
