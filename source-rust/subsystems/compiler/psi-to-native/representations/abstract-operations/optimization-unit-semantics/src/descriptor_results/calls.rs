@@ -161,6 +161,13 @@ where
                 scalar_actuals,
                 |value| self.selector(value),
             );
+            self.graph.capture_indexed_arguments(
+                self.type_index,
+                position,
+                &call,
+                structural_arguments,
+                &callee.structural_parameters,
+            )?;
             let exact_arguments = call.arguments.iter().all(Option::is_some);
             kernel::insert_invocation(&mut self.graph.calls, position, call)?;
             if !exact_arguments {

@@ -877,6 +877,84 @@ mod incoming_calls {
         validate_invocation(*position, call, owner, callee)
     }
 
+    fn selected_origin(
+        origin: &target_operations::NativeCallOrigin,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        callee: MachineId,
+    ) -> bool {
+        match origin {
+            target_operations::NativeCallOrigin::Authored => false,
+            target_operations::NativeCallOrigin::ProgramEntry {
+                boundary: actual,
+                entry,
+                ..
+            } => *actual == boundary && *entry == callee,
+            target_operations::NativeCallOrigin::InstalledProvider {
+                boundary: actual,
+                provider,
+                ..
+            } => {
+                *actual == boundary && provider.boundary == boundary && provider.candidate == callee
+            }
+        }
+    }
+    fn entry(
+        source: &AbstractOperationPlan,
+        source_sorted: bool,
+        caller: Option<&DescriptorMachine>,
+        callee: MachineId,
+        site: &SourceSite<'_>,
+    ) -> Result<Inputs, &'static str> {
+        let declaration = if source_sorted {
+            let start = source
+                .functions
+                .partition_point(|body| body.machine < callee);
+            source
+                .functions
+                .get(start)
+                .filter(|body| body.machine == callee)
+        } else {
+            source.functions.iter().find(|body| body.machine == callee)
+        }
+        .ok_or("terminal callee has no abstract declaration")?;
+        if site.arguments.len() != declaration.structural_parameters.len() {
+            return Err("terminal source and callee argument arity disagree");
+        }
+        let position = site.position?;
+        let caller = caller.ok_or("terminal caller has no descriptor graph")?;
+        if !caller.flow.contains_key(&position) {
+            return Err("terminal call lost its current descriptor snapshot");
+        }
+        let mut locations = Vec::with_capacity(site.arguments.len());
+        let mut contents = Vec::with_capacity(site.arguments.len());
+        for actual in site.arguments {
+            let root = caller
+                .place_types
+                .get(&actual.place)
+                .copied()
+                .ok_or("terminal actual has no declared structural type")?;
+            locations.push(descriptor_location(
+                source.structural_types.as_slice(),
+                actual.place,
+                root,
+                &actual.path,
+                None,
+            ));
+            contents.push(descriptor_contents_query(
+                source.structural_types.as_slice(),
+                actual.place,
+                root,
+                &actual.path,
+                None,
+            ));
+        }
+        Ok(Inputs::Entry {
+            position,
+            arguments: locations,
+            contents,
+        })
+    }
+
     #[cfg(test)]
     mod invocation_index_tests {
         use super::{CallerInvocationIndex, Inputs, invocation};
@@ -916,6 +994,7 @@ mod incoming_calls {
                 unresolved_contents_writes: FlatIdSet::new(),
                 storage_derivations: FlatIdSet::new(),
                 calls: FlatIdMap::new(),
+                indexed_call_storage: FlatIdMap::new(),
                 normal_exits: Vec::new(),
             }
         }
@@ -1007,83 +1086,6 @@ mod incoming_calls {
                 inputs_key(invocation(None, op1, callee_a))
             );
         }
-    }
-    fn selected_origin(
-        origin: &target_operations::NativeCallOrigin,
-        boundary: semantic_vocabulary::BoundaryMachineId,
-        callee: MachineId,
-    ) -> bool {
-        match origin {
-            target_operations::NativeCallOrigin::Authored => false,
-            target_operations::NativeCallOrigin::ProgramEntry {
-                boundary: actual,
-                entry,
-                ..
-            } => *actual == boundary && *entry == callee,
-            target_operations::NativeCallOrigin::InstalledProvider {
-                boundary: actual,
-                provider,
-                ..
-            } => {
-                *actual == boundary && provider.boundary == boundary && provider.candidate == callee
-            }
-        }
-    }
-    fn entry(
-        source: &AbstractOperationPlan,
-        source_sorted: bool,
-        caller: Option<&DescriptorMachine>,
-        callee: MachineId,
-        site: &SourceSite<'_>,
-    ) -> Result<Inputs, &'static str> {
-        let declaration = if source_sorted {
-            let start = source
-                .functions
-                .partition_point(|body| body.machine < callee);
-            source
-                .functions
-                .get(start)
-                .filter(|body| body.machine == callee)
-        } else {
-            source.functions.iter().find(|body| body.machine == callee)
-        }
-        .ok_or("terminal callee has no abstract declaration")?;
-        if site.arguments.len() != declaration.structural_parameters.len() {
-            return Err("terminal source and callee argument arity disagree");
-        }
-        let position = site.position?;
-        let caller = caller.ok_or("terminal caller has no descriptor graph")?;
-        if !caller.flow.contains_key(&position) {
-            return Err("terminal call lost its current descriptor snapshot");
-        }
-        let mut locations = Vec::with_capacity(site.arguments.len());
-        let mut contents = Vec::with_capacity(site.arguments.len());
-        for actual in site.arguments {
-            let root = caller
-                .place_types
-                .get(&actual.place)
-                .copied()
-                .ok_or("terminal actual has no declared structural type")?;
-            locations.push(descriptor_location(
-                source.structural_types.as_slice(),
-                actual.place,
-                root,
-                &actual.path,
-                None,
-            ));
-            contents.push(descriptor_contents_query(
-                source.structural_types.as_slice(),
-                actual.place,
-                root,
-                &actual.path,
-                None,
-            ));
-        }
-        Ok(Inputs::Entry {
-            position,
-            arguments: locations,
-            contents,
-        })
     }
 }
 

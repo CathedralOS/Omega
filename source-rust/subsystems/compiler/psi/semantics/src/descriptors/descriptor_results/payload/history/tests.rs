@@ -82,6 +82,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         case_successors: FlatIdMap::new(),
         private_storage: Default::default(),
         unresolved_contents_writes: FlatIdSet::new(),
+        indexed_call_storage: FlatIdMap::new(),
         storage_derivations: FlatIdSet::new(),
         calls: FlatIdMap::new(),
         normal_exits: vec![position(4)],

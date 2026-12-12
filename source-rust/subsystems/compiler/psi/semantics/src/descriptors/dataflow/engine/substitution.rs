@@ -438,6 +438,16 @@ impl<'a> DescriptorDataflow<'a> {
         origin: &DescriptorStoredOrigin,
         reads: &DescriptorReadDepth<'_>,
     ) -> Value {
+        if let DescriptorStoredOrigin::Parameter {
+            position,
+            projection,
+        } = origin
+            && let Some((source, address)) =
+                machine.indexed_call_storage.get(&(call.owner, *position))
+        {
+            let storage = self.captured_source_value(machine, state, source, Some(address), reads);
+            return self.project(machine, storage, Some(projection));
+        }
         if let DescriptorStoredOrigin::Provider(provider) = origin {
             return self.substitute_provider_with_depth(machine, state, call, provider, reads);
         }

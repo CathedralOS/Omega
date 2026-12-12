@@ -394,6 +394,13 @@ impl FlowAdapter<'_> {
                 result,
                 selector,
             )?;
+            self.graph.capture_indexed_arguments(
+                self.zeroed_cases.types(),
+                position,
+                &call,
+                structural_arguments,
+                &callee_body.structural_parameters,
+            )?;
             // Dataflow (`states.rs`) and invocation flow (`flow_preparation.rs`)
             // apply the callee summary whenever every argument has a contents
             // query, including runtime-indexed borrows like `@mutable view[i]`.

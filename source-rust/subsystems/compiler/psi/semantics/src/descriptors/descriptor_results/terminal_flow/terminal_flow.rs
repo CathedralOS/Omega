@@ -298,6 +298,7 @@ fn adapt_flow(
         payload_scalar_bindings: FlatIdMap::new(),
         private_storage: super::private_parameters::across_closed_observations(module, machine),
         unresolved_contents_writes: FlatIdSet::new(),
+        indexed_call_storage: FlatIdMap::new(),
         storage_derivations: FlatIdSet::new(),
         calls: FlatIdMap::new(),
         normal_exits: Vec::new(),

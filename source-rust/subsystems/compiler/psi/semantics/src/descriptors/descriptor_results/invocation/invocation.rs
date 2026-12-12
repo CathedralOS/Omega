@@ -114,6 +114,67 @@ fn machine_invocation_for_signature_indexed(
 }
 
 impl DescriptorMachine {
+    pub(crate) fn indexed_argument_storage(
+        &self,
+        types: &StructuralTypeIndex<'_>,
+        position: DescriptorPosition,
+        argument: &StructuralArgument,
+    ) -> Result<Option<(DescriptorLocation, Projection)>, &'static str> {
+        let Some(index) = argument
+            .path
+            .iter()
+            .position(|step| step.runtime_index().is_some())
+        else {
+            return Ok(None);
+        };
+        let root_type = *self
+            .place_types
+            .get(&argument.place)
+            .ok_or("indexed argument has no declared type")?;
+        let descriptor = types
+            .descriptor_location(argument.place, root_type, &argument.path[..index], None)
+            .ok_or("indexed argument has no exact descriptor prefix")?;
+        Ok(Some((
+            descriptor,
+            Projection::new(&argument.path[index..]).at(position),
+        )))
+    }
+
+    /// A borrowed inline argument supplies its evaluated address to the
+    /// callee. A descriptor argument supplies the payload it carries instead.
+    pub fn capture_indexed_arguments(
+        &mut self,
+        types: &StructuralTypeIndex<'_>,
+        position: DescriptorPosition,
+        call: &DescriptorInvocation,
+        arguments: &[StructuralArgument],
+        parameters: &[terminal_psi::StructuralParameterDeclaration],
+    ) -> Option<()> {
+        if call.arguments.len() != arguments.len() || arguments.len() != parameters.len() {
+            return None;
+        }
+        for (index, (argument, parameter)) in arguments.iter().zip(parameters).enumerate() {
+            if call.arguments[index].is_some()
+                || parameter.access == StructuralAccess::Owned
+                || dataflow::engine::carries_backing(
+                    &types.unique(parameter.structural_type)?.shape,
+                )
+            {
+                continue;
+            }
+            if let Some(storage) = self
+                .indexed_argument_storage(types, position, argument)
+                .ok()?
+                && self
+                    .indexed_call_storage
+                    .insert((call.owner, index), storage)
+                    .is_some()
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
     /// Record the backing of scalar actuals when the callee can publish a
     /// reference through its result or a writable structural parameter.
     #[allow(clippy::too_many_arguments)]

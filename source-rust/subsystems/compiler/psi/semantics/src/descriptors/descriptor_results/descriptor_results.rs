@@ -805,6 +805,10 @@ pub struct DescriptorMachine {
     /// Private caller inputs and inline tags that a checked call cannot reach through its arguments.
     pub private_storage: PrivateStorage,
     pub unresolved_contents_writes: FlatIdSet<DescriptorPosition>,
+    /// Physical address of an indexed inline argument that has no exact
+    /// descriptor location. Contents queries still govern descriptor reads.
+    pub indexed_call_storage:
+        FlatIdMap<(DescriptorInvocationOwner, usize), (DescriptorLocation, Projection)>,
     pub storage_derivations:
         FlatIdSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
     /// Missing is not a call; None is a real invocation whose effects

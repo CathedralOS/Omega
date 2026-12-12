@@ -335,21 +335,12 @@ impl FlowAdapter<'_> {
                     parameter.access,
                 )
                 .ok_or("descriptor arrival has no valid source-to-parameter binding")?;
-                if binding.source.exact_location().is_none()
-                    && let Some(index) = argument
-                        .path
-                        .iter()
-                        .position(|step| step.runtime_index().is_some())
-                {
-                    let descriptor = self
-                        .location(argument.place, &argument.path[..index], None)
-                        .ok_or(
-                            "descriptor arrival indexed source has no exact descriptor prefix",
-                        )?;
-                    binding.captured_storage = Some((
-                        descriptor,
-                        Projection::new(&argument.path[index..]).at(position),
-                    ));
+                if binding.source.exact_location().is_none() {
+                    binding.captured_storage = self.graph.indexed_argument_storage(
+                        self.zeroed_cases.types(),
+                        position,
+                        argument,
+                    )?;
                 }
                 binding.source_access =
                     crate::storage::arrival_storage::structural_projection_authority_in(

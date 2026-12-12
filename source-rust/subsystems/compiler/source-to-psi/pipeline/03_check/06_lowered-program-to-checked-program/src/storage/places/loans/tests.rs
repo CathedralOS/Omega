@@ -162,6 +162,67 @@ machine entry(rows: @mutable [Row], index: u64, flag: bool) -> u64 {
 }
 
 #[test]
+fn reborrowing_nested_field_windows_preserves_the_caller_index() {
+    let source = r#"
+data Row { bytes: [u8; 8]; length: u64; }
+machine trim(row: @Row) -> @[u8] {
+    transition row.length <= 8 {
+        true -> {
+            let path: @[u8] = @row.bytes[0..row.length];
+            let offset: u64 = count(path);
+            transition offset > 0 {
+                true -> (@path[0..offset - 1]),
+                false -> ""
+            }
+        },
+        false -> ""
+    }
+}
+machine count(path: @[u8]) -> u64
+    ensures result <= path.length
+{
+    transition path.length > 0 {
+        true -> path.length - 1,
+        false -> 0
+    }
+}
+machine part(row: @Row) -> @[u8] {
+    let path: @[u8] = trim(row);
+    let end: u64 = count(path);
+    @path[0..end]
+}
+machine consume(column: u64, bytes: @[u8]) -> u64 {
+    bytes.length
+}
+machine entry(rows: @[Row], index: u64) -> u64 {
+    let selected: @[u8] = match index < rows.length {
+        true -> part(@rows[index]),
+        false -> ""
+    };
+    consume(count("test"), selected)
+}
+"#;
+    let verdict = judge_entry(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "slicing the returned window must keep the caller's row: {verdict:?}"
+    );
+
+    let conflicting = source.replace("rows: @[Row]", "rows: @mutable [Row]").replace(
+        "    consume(count(\"test\"), selected)",
+        "    match index < rows.length { true -> { rows[index].bytes[0] = 9u8; }, false -> {} };\n    consume(count(\"test\"), selected)",
+    );
+    let verdict = judge_entry(&conflicting);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "slicing the result must keep the row borrowed: {verdict:?}"
+    );
+}
+
+#[test]
 fn joined_byte_literal_views_can_be_reborrowed() {
     let positive = r#"
 machine first_byte(bytes: @[u8]) -> u8
