@@ -381,9 +381,31 @@ machine test_record_fields_and_obligations()
         @mutable decoded[..]
     );
 
+    mutable changing_dense: [u64; 2];
+    changing_dense[0] = 1u64;
+    changing_dense[1] = 2u64;
+    let ok_req_empty_changing: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @empty_ids[0..0],
+        @req_fields[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let bad_req_dense: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_dense[..],
+        @req_fields[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
     require_true(ok_lo.status == |em|::STATUS_OK && ok_lo.decoded_count == 2u64 && val0_ok && val1_ok && oob_res.status == |em|::STATUS_INITIALIZER_VIOLATES_DECLARATION
         && ch_res.status == |em|::STATUS_CHANGING_FIELD_NEEDS_PROOF && bad_bool_res.status == |em|::STATUS_NON_CANONICAL_BOOLEAN && ok_req.status == |em|::STATUS_OK
-        && bad_req.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD);
+        && bad_req.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD && ok_req_empty_changing.status == |em|::STATUS_OK && bad_req_dense.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD);
 }
 
 machine test_padding_and_overlap_across_bitset_words()

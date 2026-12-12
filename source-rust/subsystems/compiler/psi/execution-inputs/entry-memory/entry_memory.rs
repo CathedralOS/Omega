@@ -165,9 +165,18 @@ pub fn admit_private_entry_ram(
             "private entry RAM requires the complete nonempty bounded schema extent".into(),
         );
     }
-    let schema = declarations
-        .iter()
-        .find(|declaration| declaration.id == plan.schema)
+    let schema = plan
+        .schema
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        .and_then(|slot| declarations.get(slot))
+        .filter(|declaration| declaration.id == plan.schema)
+        .or_else(|| {
+            declarations
+                .iter()
+                .find(|declaration| declaration.id == plan.schema)
+        })
         .ok_or("private entry RAM schema declaration is missing")?;
     // A source field stays fixed only if the selected placement precludes
     // every changing transfer on that slot. Its correspondence supplies
@@ -229,6 +238,24 @@ pub fn admit_private_entry_ram(
     })
 }
 
+fn field_is_changing(
+    changing: &[semantic_vocabulary::StructuralFieldId],
+    id: semantic_vocabulary::StructuralFieldId,
+) -> bool {
+    if changing.is_empty() {
+        return false;
+    }
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && changing.get(slot) == Some(&id)
+    {
+        return true;
+    }
+    changing.binary_search(&id).is_ok()
+}
+
 /// Decode the supplied bytes against the selected declaration before its
 /// value and the resulting loan become observable.
 fn initialize_record(
@@ -269,7 +296,7 @@ fn initialize_record(
                 "private entry RAM does not establish a declared scalar field domain".into(),
             );
         }
-        if changing.binary_search(&field.id).is_ok()
+        if field_is_changing(changing, field.id)
             && terminal_semantics::scalar_field_requires_evidence(&field.field_type)
         {
             return Err(
@@ -387,7 +414,7 @@ fn initialize_record(
         &mut initializers,
         |field| field.field,
         |field| {
-            depends_on_changing_field |= changing.binary_search(&field.field).is_ok();
+            depends_on_changing_field |= field_is_changing(changing, field.field);
             Some(field.value.clone())
         },
     )

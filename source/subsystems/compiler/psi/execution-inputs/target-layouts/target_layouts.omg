@@ -346,7 +346,21 @@ public machine find_resolved_record(
 ) -> OptU64 {
     match record_ids.length == 0u64 {
         true -> OptU64 { found: false, value: 0u64 },
-        _ -> binary_search(record_ids, id, 0u64, record_ids.length)
+        _ ->
+            match id > 0u32 {
+                true -> {
+                    let probe: u64 = (id - 1u32) as u64;
+                    transition probe < record_ids.length {
+                        true ->
+                            match record_ids[probe] == id {
+                                true -> OptU64 { found: true, value: probe },
+                                _ -> binary_search(record_ids, id, 0u64, record_ids.length)
+                            },
+                        _ -> binary_search(record_ids, id, 0u64, record_ids.length)
+                    }
+                },
+                _ -> binary_search(record_ids, id, 0u64, record_ids.length)
+            }
     }
 
     machine binary_search(

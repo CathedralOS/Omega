@@ -249,11 +249,25 @@ public machine test_target_context_and_admission_lookups()
     require_true(hit.found && hit.value == 1u64);
     require_true(|tl|::realization_matches_target(@realizations[1u64], @target));
 
-    // Resolved record binary search.
+    // Resolved record dense 1-based probe and binary search fallback.
     let rec_ids: [u32; 4] = [3u32, 7u32, 12u32, 42u32];
     let r_hit: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 12u32);
     let r_miss: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 9u32);
     require_true(r_hit.found && r_hit.value == 2u64 && !r_miss.found);
+    let dense_rec_ids: [u32; 3] = [1u32, 2u32, 3u32];
+    let dr1: |tl|::OptU64 = |tl|::find_resolved_record(@dense_rec_ids[..], 1u32);
+    let dr3: |tl|::OptU64 = |tl|::find_resolved_record(@dense_rec_ids[..], 3u32);
+    let dr0: |tl|::OptU64 = |tl|::find_resolved_record(@dense_rec_ids[..], 0u32);
+    let dr4: |tl|::OptU64 = |tl|::find_resolved_record(@dense_rec_ids[..], 4u32);
+    require_true(dr1.found && dr1.value == 0u64 && dr3.found && dr3.value == 2u64 && !dr0.found && !dr4.found);
+    let dense_entry_res: |tc|::TerminalEntryResult = |tc|::resolve_entry(
+        true,
+        @ctx,
+        id_a,
+        @dense_rec_ids[..],
+        |tc|::TargetMachineCallable { kind: |tc|::TARGET_CALLABLE_MACHINE, id: 2u32 }
+    );
+    require_true(dense_entry_res.status == |tc|::ENTRY_OK && dense_entry_res.machine_id == 2u32);
 
     // Lifecycle plan admission & duplicate boundary rejection.
     let other_input: |tl|::TargetLayoutInput = |tl|::TargetLayoutInput {

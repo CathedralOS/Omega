@@ -70,7 +70,20 @@ machine contains_machine_id(
     machine_ids: @[u32],
     target: u32
 ) -> bool {
-    scan(machine_ids, target, 0u64)
+    match target > 0u32 {
+        true -> {
+            let probe: u64 = (target -1u32) as u64;
+            transition probe < machine_ids.length {
+                true ->
+                    match machine_ids[probe] == target {
+                        true -> true,
+                        _ -> scan(machine_ids, target, 0u64)
+                    },
+                _ -> scan(machine_ids, target, 0u64)
+            }
+        },
+        _ -> scan(machine_ids, target, 0u64)
+    }
 
     machine scan(
         machine_ids: @[u32],

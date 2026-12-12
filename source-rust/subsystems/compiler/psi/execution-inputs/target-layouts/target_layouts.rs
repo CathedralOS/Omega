@@ -91,6 +91,15 @@ impl<'a> TargetLayoutGeometry<'a> {
         if records.is_empty() {
             return None;
         }
+        if let Some(slot) = id
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(row) = records.get(slot)
+            && row.id == id
+        {
+            return Some(row);
+        }
         let position = records.binary_search_by_key(&id, |row| row.id).ok()?;
         Some(&records[position])
     }
@@ -222,11 +231,20 @@ pub fn admit_target_layouts<'artifact>(
             .fields_mut()
             .filter(|field| !field.relevance.is_erased())
         {
-            let row = realization
-                .fields
-                .binary_search_by_key(&field.id, |row| row.field)
-                .ok()
-                .map(|position| &realization.fields[position])
+            let row = field
+                .id
+                .get()
+                .checked_sub(1)
+                .and_then(|slot| usize::try_from(slot).ok())
+                .and_then(|slot| realization.fields.get(slot))
+                .filter(|row| row.field == field.id)
+                .or_else(|| {
+                    realization
+                        .fields
+                        .binary_search_by_key(&field.id, |row| row.field)
+                        .ok()
+                        .map(|position| &realization.fields[position])
+                })
                 .ok_or_else(stale)?;
             field.storage = Some(
                 row.storage
