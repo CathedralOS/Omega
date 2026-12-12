@@ -925,8 +925,14 @@ fn validate_frame_layout_plan(
             0
         };
         let mut outgoing = shadow;
-        for (index, slot) in source.outgoing_arguments.iter().enumerate() {
-            let end = u64::from(slot.abi_stack_byte_offset)
+        let mut outgoing_entries = if source.outgoing_arguments.len() > 1 {
+            Vec::with_capacity(source.outgoing_arguments.len())
+        } else {
+            Vec::new()
+        };
+        for slot in &source.outgoing_arguments {
+            let start = u64::from(slot.abi_stack_byte_offset);
+            let end = start
                 + u64::from(
                     slot.reserved_byte_size(call_site.stack_alignment_bytes)
                         .ok_or(Error::GeometryOverflow)?,
@@ -944,22 +950,18 @@ fn validate_frame_layout_plan(
                 || (slot.alignment > call_site.stack_alignment_bytes
                     && slot.id.role != selected_instructions::OutgoingArgumentSlotRole::ValueCopy)
                 || end > u64::from(u32::MAX)
-                || source.outgoing_arguments[..index].iter().any(|earlier| {
-                    earlier.id == slot.id
-                        || (earlier.id.invocation_site == slot.id.invocation_site
-                            && u64::from(earlier.abi_stack_byte_offset) < end
-                            && u64::from(slot.abi_stack_byte_offset)
-                                < u64::from(earlier.abi_stack_byte_offset)
-                                    + u64::from(
-                                        earlier
-                                            .reserved_byte_size(call_site.stack_alignment_bytes)
-                                            .unwrap_or(u32::MAX),
-                                    ))
-                })
             {
                 return Err(Error::NonCanonicalLayout);
             }
+            if source.outgoing_arguments.len() > 1 {
+                outgoing_entries.push((slot.id, start, end));
+            }
             outgoing = outgoing.max(end);
+        }
+        if outgoing_entries.len() > 1
+            && !outgoing_arguments_are_disjoint_and_unique(&mut outgoing_entries)
+        {
+            return Err(Error::NonCanonicalLayout);
         }
         if row.local_storage_slots.len() != source.local_storage_slots.len() {
             return Err(Error::NonCanonicalLayout);
@@ -1070,12 +1072,29 @@ fn validate_frame_layout_plan(
                 .ok_or(Error::GeometryOverflow)?;
         }
         let loans = &source.stable_address_loans;
-        if &row.stable_address_loans != loans
-            || loans
-                .iter()
-                .any(|loan| !row.local_storage_slots.iter().any(|slot| slot.id == *loan))
-        {
+        if &row.stable_address_loans != loans {
             return Err(Error::NonCanonicalLayout);
+        }
+        if !loans.is_empty() {
+            if row.local_storage_slots.is_sorted_by_key(|slot| slot.id) {
+                if loans.iter().any(|loan| {
+                    row.local_storage_slots
+                        .binary_search_by_key(loan, |slot| slot.id)
+                        .is_err()
+                }) {
+                    return Err(Error::NonCanonicalLayout);
+                }
+            } else {
+                let mut local_ids: Vec<_> =
+                    row.local_storage_slots.iter().map(|slot| slot.id).collect();
+                local_ids.sort_unstable();
+                if loans
+                    .iter()
+                    .any(|loan| local_ids.binary_search(loan).is_err())
+                {
+                    return Err(Error::NonCanonicalLayout);
+                }
+            }
         }
         let preservation_offset = if let Some((offset, _)) = low_preservation {
             offset
@@ -1317,6 +1336,19 @@ pub const fn save_region_is_disjoint(
         Some(limit) => limit <= end,
         None => false,
     }
+}
+
+fn outgoing_arguments_are_disjoint_and_unique(
+    entries: &mut [(selected_instructions::OutgoingArgumentSlotId, u64, u64)],
+) -> bool {
+    entries.sort_unstable_by_key(|&(slot_id, _, _)| slot_id);
+    if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return false;
+    }
+    entries.sort_unstable_by_key(|&(slot_id, start, end)| (slot_id.invocation_site, start, end));
+    !entries
+        .windows(2)
+        .any(|pair| pair[0].0.invocation_site == pair[1].0.invocation_site && pair[1].1 < pair[0].2)
 }
 
 #[cfg(test)]
