@@ -89,7 +89,9 @@ pub(super) fn retain_common_snapshot(
 pub(super) fn canonicalize_snapshot(premises: &mut Arc<Vec<SharedPremise>>) {
     if premises.windows(2).any(|pair| pair[0] >= pair[1]) {
         let premises = Arc::make_mut(premises);
-        premises.sort_unstable();
+        if !premises.is_sorted() {
+            premises.sort_unstable();
+        }
         premises.dedup();
     }
 }
@@ -169,13 +171,23 @@ pub(super) fn retain_common_memberships<Membership: Ord>(
     if retained.as_slice() == incoming {
         return;
     }
-    if incoming.windows(2).all(|pair| pair[0] <= pair[1]) {
-        retained.retain(|membership| incoming.binary_search(membership).is_ok());
+    if incoming.is_sorted() {
+        if retained.is_sorted() {
+            let mut remaining = incoming.iter().peekable();
+            retained.retain(|membership| next_premise_is(&mut remaining, membership));
+        } else {
+            retained.retain(|membership| incoming.binary_search(membership).is_ok());
+        }
         return;
     }
     let mut incoming_memberships: Vec<_> = incoming.iter().collect();
     incoming_memberships.sort_unstable();
-    retained.retain(|membership| incoming_memberships.binary_search(&membership).is_ok());
+    if retained.is_sorted() {
+        let mut remaining = incoming_memberships.iter().copied().peekable();
+        retained.retain(|membership| next_premise_is(&mut remaining, membership));
+    } else {
+        retained.retain(|membership| incoming_memberships.binary_search(&membership).is_ok());
+    }
 }
 
 pub(super) fn retire(
@@ -199,6 +211,11 @@ pub(super) fn retire(
     // only the incoming value's checked transfer can supply it again.
     if content_independent.is_empty() {
         contract.qualifications.clear();
+    } else if contract.qualifications.is_sorted() {
+        let mut remaining = content_independent.iter().peekable();
+        contract
+            .qualifications
+            .retain(|domain| next_premise_is(&mut remaining, domain));
     } else {
         contract.qualifications.retain(|domain| survives(*domain));
     }

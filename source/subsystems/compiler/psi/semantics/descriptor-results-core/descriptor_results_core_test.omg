@@ -96,3 +96,41 @@ public machine test_result_slot_longest_prefix_and_independent_storage()
     assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_OWNED));
     assert_true(!|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_MUTABLE));
 }
+
+public machine test_dense_flat_map_and_linear_sorted_set_ops()
+    satisfies DescriptorResultsCoreTests::run
+    crashes? Trap
+{
+    // Dense flat_map_lookup hits O(1) offset; out-of-range misses fast.
+    let dense_rows: [|drc|::FlatEntry; 4] = [
+        |drc|::FlatEntry { key: 50u64, value: 500u64 },
+        |drc|::FlatEntry { key: 51u64, value: 510u64 },
+        |drc|::FlatEntry { key: 52u64, value: 520u64 },
+        |drc|::FlatEntry { key: 53u64, value: 530u64 }
+    ];
+    let hit_dense: |drc|::LookupResult = |drc|::flat_map_lookup(@dense_rows[..], 4u64, 52u64);
+    assert_true(hit_dense.found && hit_dense.index == 2u64);
+    let miss_low: |drc|::LookupResult = |drc|::flat_map_lookup(@dense_rows[..], 4u64, 49u64);
+    assert_true(!miss_low.found && miss_low.index == 0u64);
+    let miss_high: |drc|::LookupResult = |drc|::flat_map_lookup(@dense_rows[..], 4u64, 99u64);
+    assert_true(!miss_high.found && miss_high.index == 4u64);
+
+    // O(N + M) sorted_intersects_u64 positive & negative twins.
+    let defs: [u64; 3] = [2u64, 8u64, 15u64];
+    let vals_hit: [u64; 4] = [1u64, 5u64, 8u64, 20u64];
+    let vals_miss: [u64; 3] = [1u64, 7u64, 16u64];
+    assert_true(|drc|::sorted_intersects_u64(@defs[..], @vals_hit[..]));
+    assert_true(!|drc|::sorted_intersects_u64(@defs[..], @vals_miss[..]));
+
+    // O(N + M) in-place sorted_retain_common_u64 keeps exact intersection in order.
+    mutable retained: [u64; 5] = [1u64, 4u64, 7u64, 10u64, 14u64];
+    let incoming: [u64; 4] = [2u64, 4u64, 10u64, 15u64];
+    let kept: u64 = |drc|::sorted_retain_common_u64(@mutable retained[..], 5u64, @incoming[..]);
+    assert_true(kept == 2u64);
+    assert_true(retained[0u64] == 4u64 && retained[1u64] == 10u64);
+
+    // Negative twin: disjoint incoming empties retained.
+    let disjoint: [u64; 2] = [3u64, 99u64];
+    let kept_empty: u64 = |drc|::sorted_retain_common_u64(@mutable retained[..], kept, @disjoint[..]);
+    assert_true(kept_empty == 0u64);
+}

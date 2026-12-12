@@ -18,12 +18,26 @@ pub(crate) fn close(
         .iter()
         .any(|domain| domain.content_projection.is_none() && domain.establishment_routes.is_none())
     {
-        if contract.qualifications.len() > 1 {
-            contract.qualifications.sort();
+        if contract.qualifications.len() > 1
+            && !contract
+                .qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !contract.qualifications.is_sorted() {
+                contract.qualifications.sort_unstable();
+            }
             contract.qualifications.dedup();
         }
-        if contract.projected_qualifications.len() > 1 {
-            contract.projected_qualifications.sort();
+        if contract.projected_qualifications.len() > 1
+            && !contract
+                .projected_qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !contract.projected_qualifications.is_sorted() {
+                contract.projected_qualifications.sort_unstable();
+            }
             contract.projected_qualifications.dedup();
         }
         return;
@@ -127,12 +141,26 @@ pub(crate) fn close(
             }
         }
     }
-    if contract.qualifications.len() > 1 {
-        contract.qualifications.sort();
+    if contract.qualifications.len() > 1
+        && !contract
+            .qualifications
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !contract.qualifications.is_sorted() {
+            contract.qualifications.sort_unstable();
+        }
         contract.qualifications.dedup();
     }
-    if contract.projected_qualifications.len() > 1 {
-        contract.projected_qualifications.sort();
+    if contract.projected_qualifications.len() > 1
+        && !contract
+            .projected_qualifications
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !contract.projected_qualifications.is_sorted() {
+            contract.projected_qualifications.sort_unstable();
+        }
         contract.projected_qualifications.dedup();
     }
 }

@@ -376,8 +376,12 @@ impl QueryFlow<'_> {
                 .enumerate()
                 .filter_map(|(idx, &pos)| visited[idx].then_some(pos))
                 .collect();
-            edges.sort_unstable();
-            edges.dedup();
+            if edges.len() > 1 && !edges.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !edges.is_sorted() {
+                    edges.sort_unstable();
+                }
+                edges.dedup();
+            }
             return Some(Reachability { positions, edges });
         }
         let mut conditions: Vec<Option<Conditions>> = vec![None; n];
@@ -419,8 +423,12 @@ impl QueryFlow<'_> {
             .enumerate()
             .filter_map(|(idx, &pos)| conditions[idx].is_some().then_some(pos))
             .collect();
-        edges.sort_unstable();
-        edges.dedup();
+        if edges.len() > 1 && !edges.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !edges.is_sorted() {
+                edges.sort_unstable();
+            }
+            edges.dedup();
+        }
         Some(Reachability { positions, edges })
     }
 

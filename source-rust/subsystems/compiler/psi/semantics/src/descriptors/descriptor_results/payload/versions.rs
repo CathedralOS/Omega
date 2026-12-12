@@ -93,7 +93,7 @@ impl ScalarCaptureAnalysis {
             .coordinates
             .binary_search(&observation)
             .map_err(|_| ScalarCaptureFailure::UnknownPosition(observation))?;
-        if values.len() <= 1 {
+        if values.len() <= 1 || values.windows(2).all(|pair| pair[0] < pair[1]) {
             return self.solve(source, observation, values, includes_edge);
         }
         let mut values = values.to_vec();
@@ -734,8 +734,10 @@ pub fn projected_stored_sources_in<'rows, Source: Ord>(
             }
         }
     }
-    if sources.len() > 1 {
-        sources.sort();
+    if sources.len() > 1 && !sources.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !sources.is_sorted() {
+            sources.sort_unstable();
+        }
         sources.dedup();
     }
     (!sources.is_empty()).then_some(sources)

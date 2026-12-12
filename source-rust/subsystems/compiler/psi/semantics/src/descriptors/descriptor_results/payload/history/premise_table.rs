@@ -28,6 +28,18 @@ impl SharedPremise {
         if definitions.is_empty() || self.0.values.is_empty() {
             return false;
         }
+        if definitions.len() > 1 && definitions.is_sorted() {
+            let mut definition_cursor = 0usize;
+            let mut value_cursor = 0usize;
+            while definition_cursor < definitions.len() && value_cursor < self.0.values.len() {
+                match definitions[definition_cursor].cmp(&self.0.values[value_cursor]) {
+                    std::cmp::Ordering::Equal => return true,
+                    std::cmp::Ordering::Less => definition_cursor += 1,
+                    std::cmp::Ordering::Greater => value_cursor += 1,
+                }
+            }
+            return false;
+        }
         definitions
             .iter()
             .any(|value| self.0.values.binary_search(value).is_ok())
@@ -113,8 +125,12 @@ impl PremiseTable {
         };
         let mut values = Vec::new();
         let closed = proposition.visit_value_ids(|value| values.push(value));
-        values.sort_unstable();
-        values.dedup();
+        if values.len() > 1 && !values.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !values.is_sorted() {
+                values.sort_unstable();
+            }
+            values.dedup();
+        }
         let empty_substitutions: &[(ValueId, ScalarTerm)] = &[];
         let substitution_stable =
             substitute_proposition_values(&proposition, empty_substitutions) == proposition;
