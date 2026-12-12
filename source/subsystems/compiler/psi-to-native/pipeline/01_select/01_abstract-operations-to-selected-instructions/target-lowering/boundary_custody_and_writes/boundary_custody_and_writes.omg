@@ -1,0 +1,533 @@
+// Target-lowering unit builtin boundary call validation, accessor scalar and
+// structural transfer lowering, run-custody offset and invocation checks, and
+// byte-sequence store/write/membership-disjointness validation.
+//
+// 1:1 port of:
+//   - target-lowering/src/target_lowering/unit/boundary_call/boundary_call.rs
+//   - target-lowering/src/target_lowering/control_flow/operations/accessor_scalar_access.rs
+//   - target-lowering/src/target_lowering/control_flow/operations/system/run_custody.rs
+//   - target-lowering/src/target_lowering/control_flow/storage/byte_write.rs
+
+public const U32_MAX: u64 = 4294967295u64;
+public const MAX_PATH: u64 = 16u64;
+public const MAX_RECEIPTS: u64 = 16u64;
+public const MAX_QUALIFICATIONS: u64 = 16u64;
+
+// Target architectures & object formats
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+
+public const OBJ_ELF: u8 = 0u8;
+public const OBJ_MACHO: u8 = 1u8;
+public const OBJ_PE: u8 = 2u8;
+public const OBJ_WASM: u8 = 3u8;
+
+// StructuralAccess tags
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// StructuralMultiplicity tags
+public const MULT_AFFINE: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+
+// BoundaryResult kind tags
+public const RES_UNIT: u8 = 0u8;
+public const RES_SCALAR: u8 = 1u8;
+public const RES_STRUCTURAL: u8 = 2u8;
+
+// Builtin boundary realization tags
+public const REAL_METADATA_PORT: u8 = 0u8;
+public const REAL_LINUX_WRITE_LINE: u8 = 1u8;
+public const REAL_HOSTED_READ_BYTE: u8 = 2u8;
+public const REAL_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
+public const REAL_DIRECT_PORT_READ_U8: u8 = 4u8;
+public const REAL_UNSUPPORTED: u8 = 5u8;
+
+// TerminalAccessorKind tags
+public const ACC_READ: u8 = 0u8;
+public const ACC_TAKE: u8 = 1u8;
+public const ACC_WRITE: u8 = 2u8;
+public const ACC_SWAP: u8 = 3u8;
+
+// Run custody operation tags
+public const RUN_EMPTY_RELEASE: u8 = 0u8;
+public const RUN_SPLIT: u8 = 1u8;
+public const RUN_MERGE: u8 = 2u8;
+public const RUN_SLICE: u8 = 3u8;
+public const RUN_INIT_ZEROED_BYTES: u8 = 4u8;
+public const RUN_RETIRE_BYTES: u8 = 5u8;
+public const RUN_ZEROED_TYPED: u8 = 6u8;
+
+// ByteSequenceCarrier tags
+public const CARRIER_BOUNDED_OWNED: u8 = 0u8;
+public const CARRIER_BORROWED_VIEW_MUT: u8 = 1u8;
+public const CARRIER_BORROWED_VIEW_SHARED: u8 = 2u8;
+public const CARRIER_BORROWED_VIEW_NONE: u8 = 3u8;
+public const CARRIER_BOUNDED_VIEW_MUT: u8 = 4u8;
+public const CARRIER_BOUNDED_VIEW_NONE: u8 = 5u8;
+
+// Error codes
+public const ERR_OK: u8 = 0u8;
+public const ERR_REALIZATION_MISMATCH: u8 = 1u8;
+public const ERR_LINUX_WRITE_LINE_INVALID: u8 = 2u8;
+public const ERR_HOSTED_WRITE_INVALID: u8 = 3u8;
+public const ERR_ACCESSOR_INVALID: u8 = 4u8;
+public const ERR_ORIGIN_FIELD_NOT_FOUND: u8 = 5u8;
+public const ERR_RUN_CUSTODY_INVALID: u8 = 6u8;
+public const ERR_OFFSET_OVERFLOW: u8 = 7u8;
+public const ERR_MEMBERSHIP_OVERLAP: u8 = 8u8;
+public const ERR_BYTE_WRITE_INVALID: u8 = 9u8;
+public const ERR_BYTE_STORE_INVALID: u8 = 10u8;
+
+// ---------------------------------------------------------------------------
+// 1. Builtin boundary call lowering (`unit/boundary_call/boundary_call.rs`)
+// ---------------------------------------------------------------------------
+
+public data BuiltinBoundaryCallSpec [copy] {
+    realization: u8;
+    arch: u8;
+    obj_format: u8;
+    supports_target: bool;
+    result_kind: u8;
+    decl_result_kind: u8;
+    scalar_arg_count: u64;
+    decl_scalar_param_count: u64;
+    struct_arg_count: u64;
+    decl_struct_param_count: u64;
+    claim_source_count: u64;
+    receipt_count: u64;
+    // Specific check flags
+    last_op_matches_port_write: bool;
+    all_struct_args_known: bool;
+    all_struct_paths_empty: bool;
+    linux_literal_matches: bool;
+    hosted_read_sum_valid: bool;
+    hosted_read_tagged_u32_at_zero: bool;
+    i32_arg_and_shape_valid: bool;
+    direct_port_rax_1byte: bool;
+}
+
+public machine validate_builtin_boundary_call(
+    spec: @BuiltinBoundaryCallSpec
+) -> u8 {
+    // Result-kind envelope check: only HostedReadByte returns Structural,
+    // only DirectPortReadU8 returns Scalar, all others must return Unit.
+    let envelope_ok: bool = (spec.realization == REAL_HOSTED_READ_BYTE && spec.result_kind == RES_STRUCTURAL) || (spec.realization == REAL_DIRECT_PORT_READ_U8
+        && spec.result_kind == RES_SCALAR) || spec.result_kind == RES_UNIT;
+    match !envelope_ok || spec.result_kind != spec.decl_result_kind {
+        true -> ERR_REALIZATION_MISMATCH,
+        _ ->
+            match spec.realization {
+                0u8 ->
+                    match (spec.scalar_arg_count == 0u64 && spec.last_op_matches_port_write && spec.all_struct_args_known) {
+                        true -> ERR_OK,
+                        _ -> ERR_REALIZATION_MISMATCH
+                    },
+                1u8 ->
+                    match (spec.obj_format == OBJ_ELF && (spec.arch == ARCH_X86_64 || spec.arch == ARCH_AARCH64) && spec.scalar_arg_count == 0u64
+                            && spec.decl_scalar_param_count == 0u64 && spec.struct_arg_count == 1u64 && spec.decl_struct_param_count == 1u64 && spec.all_struct_paths_empty
+                            && spec.linux_literal_matches) {
+                        true -> ERR_OK,
+                        _ -> ERR_LINUX_WRITE_LINE_INVALID
+                    },
+                2u8 ->
+                    match (spec.supports_target && spec.hosted_read_sum_valid && spec.hosted_read_tagged_u32_at_zero && spec.scalar_arg_count == 0u64
+                            && spec.struct_arg_count == 0u64 && spec.decl_scalar_param_count == 0u64 && spec.decl_struct_param_count == 0u64 && spec.claim_source_count == 0u64
+                            && spec.receipt_count == 0u64) {
+                        true -> ERR_OK,
+                        _ -> ERR_REALIZATION_MISMATCH
+                    },
+                3u8 ->
+                    match (spec.supports_target && spec.scalar_arg_count == 1u64 && spec.decl_scalar_param_count == 1u64 && spec.decl_struct_param_count == 0u64
+                            && spec.struct_arg_count == 0u64 && spec.i32_arg_and_shape_valid) {
+                        true -> ERR_OK,
+                        _ -> ERR_HOSTED_WRITE_INVALID
+                    },
+                4u8 ->
+                    match (spec.arch == ARCH_X86_64 && spec.scalar_arg_count == 0u64 && spec.decl_scalar_param_count == 0u64 && spec.claim_source_count == 0u64
+                            && spec.receipt_count == 0u64 && spec.all_struct_paths_empty && spec.all_struct_args_known && spec.direct_port_rax_1byte) {
+                        true -> ERR_OK,
+                        _ -> ERR_REALIZATION_MISMATCH
+                    },
+                _ -> ERR_REALIZATION_MISMATCH
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Accessor scalar & structural transfer (`accessor_scalar_access.rs`)
+// ---------------------------------------------------------------------------
+
+public data AccessorAccessSpec [copy] {
+    operation: u8;
+    has_suspension_crossing: bool;
+    arg_access: u8;
+    demand_access: u8;
+    source_type: u64;
+    demand_accessor_type: u64;
+    is_scalar_value: bool;
+    demand_value_type: u64;
+    uses_stable_observation: bool;
+    scalar_arg_count: u64;
+    scalar_arg_type: u64;
+    replacement_count: u64;
+    replacement_access: u8;
+    replacement_type: u64;
+    result_kind: u8;
+    result_type: u64;
+    receipt_arg_indices: [u64; 16];
+    receipt_count: u64;
+}
+
+machine receipts_valid_loop(
+    indices: @[u64; 16],
+    count: u64,
+    writes: bool,
+    idx: u64
+) -> bool
+    requires count <= MAX_RECEIPTS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        _ ->
+            match !writes || indices[idx] != 1u64 {
+                true -> false,
+                _ -> receipts_valid_loop(indices, count, writes, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_accessor_access(
+    spec: @AccessorAccessSpec
+) -> u8
+    requires spec.receipt_count <= MAX_RECEIPTS
+{
+    match (spec.has_suspension_crossing || spec.arg_access != spec.demand_access || spec.source_type != spec.demand_accessor_type) {
+        true -> ERR_ACCESSOR_INVALID,
+        _ -> {
+            let writes: bool = spec.operation == ACC_WRITE || spec.operation == ACC_SWAP;
+            let yields: bool = spec.operation != ACC_WRITE;
+            match spec.is_scalar_value {
+                true -> {
+                    let arg_ok: bool = (writes && spec.scalar_arg_count == 1u64 && spec.scalar_arg_type == spec.demand_value_type) || (!writes
+                        && spec.scalar_arg_count == 0u64);
+                    let res_ok: bool = (yields && spec.result_kind == RES_SCALAR && spec.result_type == spec.demand_value_type) || (!yields && spec.result_kind == RES_UNIT);
+                    match spec.replacement_count == 0u64 && spec.receipt_count == 0u64 && arg_ok && res_ok {
+                        true -> ERR_OK,
+                        _ -> ERR_ACCESSOR_INVALID
+                    }
+                },
+                _ -> {
+                    let rep_ok: bool = (writes && spec.replacement_count == 1u64 && spec.replacement_access == ACCESS_OWNED && spec.replacement_type == spec.demand_value_type)
+                        || (!writes && spec.replacement_count == 0u64);
+                    let res_ok: bool = (yields && spec.result_kind == RES_STRUCTURAL && spec.result_type == spec.demand_value_type) || (!yields
+                        && spec.result_kind == RES_UNIT);
+                    match (spec.scalar_arg_count == 0u64 && spec.uses_stable_observation && receipts_valid_loop(
+                            @spec.receipt_arg_indices,
+                            spec.receipt_count,
+                            writes,
+                            0u64
+                        ) && rep_ok && res_ok) {
+                        true -> ERR_OK,
+                        _ -> ERR_ACCESSOR_INVALID
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rewrites the last matching `view_field` segment on an origin path to `schema_field`
+// (mirrors `transfer_descriptor_origins` in `accessor_scalar_access.rs`).
+machine rewrite_last_field_loop(
+    segments: @mutable [u64; 16],
+    view_field: u64,
+    schema_field: u64,
+    remaining: u64
+) -> u8
+    requires remaining <= MAX_PATH
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_ORIGIN_FIELD_NOT_FOUND,
+        _ -> {
+            let pos: u64 = remaining - 1u64;
+            match segments[pos] == view_field {
+                true -> {
+                    segments[pos] = schema_field;
+                    ERR_OK
+                },
+                _ -> rewrite_last_field_loop(segments, view_field, schema_field, pos)
+            }
+        }
+    }
+}
+
+public machine rewrite_origin_view_to_schema_field(
+    segments: @mutable [u64; 16],
+    len: u64,
+    view_field: u64,
+    schema_field: u64
+) -> u8
+    requires len <= MAX_PATH
+{
+    rewrite_last_field_loop(segments, view_field, schema_field, len)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Run custody field offsets & invocation validation (`run_custody.rs`)
+// ---------------------------------------------------------------------------
+
+public data RunFieldOffsets [copy] {
+    error: u8;
+    base: u64;
+    length: u64;
+    count: u64;
+}
+
+// Mirrors incremental `run_field_offsets`: adds `storage_rel` directly to
+// `run_offset` without cloning or re-walking `prefix`.
+public machine compute_run_field_offsets(
+    run_offset: u64,
+    storage_rel: u64,
+    base_rel: u64,
+    length_rel: u64,
+    count_rel: u64
+) -> RunFieldOffsets {
+    match (run_offset > U32_MAX || storage_rel > U32_MAX || base_rel > U32_MAX || length_rel > U32_MAX || count_rel > U32_MAX) {
+        true -> RunFieldOffsets {
+                error: ERR_OFFSET_OVERFLOW,
+                base: 0u64,
+                length: 0u64,
+                count: 0u64
+            },
+        _ -> {
+            let storage_offset: u64 = run_offset + storage_rel;
+            match (storage_offset > U32_MAX || base_rel > U32_MAX - storage_offset || length_rel > U32_MAX - storage_offset || count_rel > U32_MAX - run_offset) {
+                true -> RunFieldOffsets {
+                        error: ERR_OFFSET_OVERFLOW,
+                        base: 0u64,
+                        length: 0u64,
+                        count: 0u64
+                    },
+                _ -> RunFieldOffsets {
+                        error: ERR_OK,
+                        base: storage_offset + base_rel,
+                        length: storage_offset + length_rel,
+                        count: run_offset + count_rel
+                    }
+            }
+        }
+    }
+}
+
+public data RunCustodySpec [copy] {
+    op_kind: u8;
+    execution_matches: bool;
+    struct_arg_count: u64;
+    scalar_arg_count: u64;
+    first_access: u8;
+    second_access: u8;
+    expected_access: u8;
+    result_type: u64;
+    contract_result_type: u64;
+    result_mult: u8;
+    contract_result_mult: u8;
+    element_matches: bool;
+}
+
+public machine validate_run_custody_op(
+    spec: @RunCustodySpec
+) -> u8 {
+    match (!spec.execution_matches || spec.result_type != spec.contract_result_type || spec.result_mult != spec.contract_result_mult) {
+        true -> ERR_RUN_CUSTODY_INVALID,
+        _ ->
+            match spec.op_kind {
+                1u8 ->
+                    match spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 1u64 && spec.first_access == ACCESS_OWNED {
+                        true -> ERR_OK,
+                        _ -> ERR_RUN_CUSTODY_INVALID
+                    },
+                2u8 ->
+                    match (spec.struct_arg_count == 2u64 && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED && spec.second_access == ACCESS_OWNED) {
+                        true -> ERR_OK,
+                        _ -> ERR_RUN_CUSTODY_INVALID
+                    },
+                3u8 ->
+                    match spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 0u64 && spec.first_access == spec.expected_access {
+                        true -> ERR_OK,
+                        _ -> ERR_RUN_CUSTODY_INVALID
+                    },
+                6u8 ->
+                    match spec.element_matches && spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED {
+                        true -> ERR_OK,
+                        _ -> ERR_RUN_CUSTODY_INVALID
+                    },
+                _ ->
+                    match spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED {
+                        true -> ERR_OK,
+                        _ -> ERR_RUN_CUSTODY_INVALID
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Byte-sequence stores, writes & membership disjointness (`byte_write.rs`)
+// ---------------------------------------------------------------------------
+
+public data PathRow [copy] {
+    segments: [u64; 16];
+    len: u64;
+}
+
+machine paths_overlap_loop(
+    a: @PathRow,
+    b: @PathRow,
+    remaining: u64
+) -> bool
+    requires remaining <= MAX_PATH
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> true,
+        _ -> {
+            let pos: u64 = remaining - 1u64;
+            match a.segments[pos] != b.segments[pos] {
+                true -> false,
+                _ -> paths_overlap_loop(a, b, pos)
+            }
+        }
+    }
+}
+
+machine paths_may_overlap(
+    a: @PathRow,
+    b: @PathRow
+) -> bool
+    requires a.len <= MAX_PATH
+    requires b.len <= MAX_PATH
+{
+    let min_len: u64 = match a.len <= b.len {
+        true -> a.len,
+        _ -> b.len
+    };
+    paths_overlap_loop(a, b, min_len)
+}
+
+machine projected_disjoint_loop(
+    projected: @[PathRow; 16],
+    count: u64,
+    written: @PathRow,
+    idx: u64
+) -> bool
+    requires count <= MAX_QUALIFICATIONS
+    requires idx <= count
+    requires written.len <= MAX_PATH
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        _ ->
+            match projected[idx].len <= MAX_PATH {
+                true ->
+                    match paths_may_overlap(@projected[idx], written) {
+                        true -> false,
+                        _ -> projected_disjoint_loop(projected, count, written, idx + 1u64)
+                    },
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `writable_byte_field` membership check with fast-fail on non-empty
+// `whole_count` and zero-work fast-pass on empty `projected_count`.
+public machine check_byte_field_membership_disjoint(
+    require_disjoint: bool,
+    whole_count: u64,
+    projected: @[PathRow; 16],
+    projected_count: u64,
+    written: @PathRow
+) -> u8
+    requires projected_count <= MAX_QUALIFICATIONS
+    requires written.len <= MAX_PATH
+{
+    match !require_disjoint {
+        true -> ERR_OK,
+        _ ->
+            match whole_count > 0u64 {
+                true -> ERR_MEMBERSHIP_OVERLAP,
+                _ ->
+                    match projected_count == 0u64 {
+                        true -> ERR_OK,
+                        _ ->
+                            match projected_disjoint_loop(projected, projected_count, written, 0u64) {
+                                true -> ERR_OK,
+                                _ -> ERR_MEMBERSHIP_OVERLAP
+                            }
+                    }
+            }
+    }
+}
+
+public data ByteWriteSpec [copy] {
+    observes_count: bool;
+    has_live_backing: bool;
+    access: u8;
+    carrier: u8;
+    path_empty: bool;
+    index_unsigned: bool;
+    index_bits: u64;
+    index_is_address: bool;
+    value_unsigned: bool;
+    value_bits: u64;
+    value_is_address: bool;
+}
+
+public machine validate_byte_sequence_write(
+    spec: @ByteWriteSpec
+) -> u8 {
+    let mutating_access: bool = spec.access == ACCESS_OWNED || spec.access == ACCESS_MUTABLE_BORROW;
+    let carrier_ok: bool = match spec.carrier {
+        0u8 -> true,
+        1u8 -> true,
+        4u8 -> true,
+        3u8 -> spec.path_empty,
+        5u8 -> spec.path_empty,
+        _ -> false
+    };
+    let index_ok: bool = spec.index_unsigned && spec.index_bits == 64u64 && !spec.index_is_address;
+    let value_ok: bool = spec.value_unsigned && (spec.value_bits == 8u64 || spec.value_bits == 32u64 || spec.value_bits == 64u64) && !spec.value_is_address;
+    match spec.observes_count && spec.has_live_backing && mutating_access && carrier_ok && index_ok && value_ok {
+        true -> ERR_OK,
+        _ -> ERR_BYTE_WRITE_INVALID
+    }
+}
+
+public data ByteStoreSpec [copy] {
+    dest_place: u64;
+    source_place: u64;
+    access: u8;
+    multiplicity: u8;
+    is_bounded_owned: bool;
+    has_entry_claim: bool;
+    length_observes_source_root: bool;
+    source_is_live_or_arrival: bool;
+    length_is_u64: bool;
+}
+
+public machine validate_byte_sequence_store(
+    spec: @ByteStoreSpec
+) -> u8 {
+    let writable_access: bool = spec.access == ACCESS_OWNED || spec.access == ACCESS_MUTABLE_BORROW || spec.access == ACCESS_WRITE_ONLY_BORROW;
+    match (spec.dest_place != spec.source_place && writable_access && spec.multiplicity == MULT_UNRESTRICTED && spec.is_bounded_owned && !spec.has_entry_claim
+            && spec.length_observes_source_root && spec.source_is_live_or_arrival && spec.length_is_u64) {
+        true -> ERR_OK,
+        _ -> ERR_BYTE_STORE_INVALID
+    }
+}

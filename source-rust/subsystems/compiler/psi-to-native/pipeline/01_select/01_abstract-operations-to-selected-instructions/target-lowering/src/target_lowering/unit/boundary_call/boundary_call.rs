@@ -8,7 +8,7 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use calling_conventions::{
-    CallSignature, CallingPolicy, ValueLocation, ValuePlacement, ValueShape, evaluate_call_plan,
+    CallSignature, CallingPolicy, ValueLocation, ValueShape, evaluate_call_plan,
 };
 use semantic_vocabulary::{
     BoundaryMachineId, IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, ValueId,
@@ -63,7 +63,6 @@ pub(crate) fn lower_boundary_call(
                 .map_or(&[][..], Vec::as_slice);
             let binding = settlements
                 .get(boundary)
-                .cloned()
                 .ok_or(LoweringError::MissingBoundarySettlement(*boundary))?;
             let declaration = boundary_machines
                 .get(boundary)
@@ -412,19 +411,6 @@ pub(crate) fn lower_boundary_call(
                     let shape = fixed_native_integer_shape(i32_type).ok_or(
                         LoweringError::InvalidHostedExitProcessShape(function.machine),
                     )?;
-                    let call_plan = evaluate_call_plan(
-                        CallingPolicy::native_for_target(target),
-                        &CallSignature {
-                            parameters: vec![shape],
-                            result: None,
-                        },
-                    )
-                    .map_err(LoweringError::AbiPlan)?;
-                    let [placement] = call_plan.parameters.as_slice() else {
-                        return Err(LoweringError::InvalidHostedExitProcessShape(
-                            function.machine,
-                        ));
-                    };
                     let supports_target =
                         target_operations::HostedWriteByteI32Realization::supports_target(target);
                     if !supports_target
@@ -434,16 +420,32 @@ pub(crate) fn lower_boundary_call(
                         || !declaration.result.is_unit()
                         || known.scalar_type() != i32_type
                         || !structural_arguments.is_empty()
-                        || placement.shape != shape
                     {
                         return Err(LoweringError::InvalidHostedExitProcessShape(
                             function.machine,
                         ));
                     }
+                    let mut call_plan = evaluate_call_plan(
+                        CallingPolicy::native_for_target(target),
+                        &CallSignature {
+                            parameters: vec![shape],
+                            result: None,
+                        },
+                    )
+                    .map_err(LoweringError::AbiPlan)?;
+                    if call_plan.parameters.len() != 1 || call_plan.parameters[0].shape != shape {
+                        return Err(LoweringError::InvalidHostedExitProcessShape(
+                            function.machine,
+                        ));
+                    }
+                    let placement = call_plan
+                        .parameters
+                        .pop()
+                        .expect("single parameter checked");
                     runtime_scalar_arguments.push(TargetUnitScalarCallArgument {
                         parameter_index: 0,
                         source: known.into_target_source(*source_value),
-                        placement: placement.clone(),
+                        placement,
                     });
                 }
                 BoundaryRealization::HostedExitProcessI32(_) => {
@@ -463,24 +465,7 @@ pub(crate) fn lower_boundary_call(
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
                 }
                 BoundaryRealization::DirectPortReadU8(_) => {
-                    let call_plan = evaluate_call_plan(
-                        CallingPolicy::native_for_target(target),
-                        &CallSignature {
-                            parameters: Vec::new(),
-                            result: Some(ValueShape::integer(1, 1)),
-                        },
-                    )
-                    .map_err(LoweringError::AbiPlan)?;
                     if target.architecture != Architecture::X86_64
-                        || call_plan.result
-                            != Some(ValuePlacement {
-                                shape: ValueShape::integer(1, 1),
-                                locations: vec![ValueLocation::Register {
-                                    register: calling_conventions::MachineRegister::X86Rax,
-                                    value_byte_offset: 0,
-                                    byte_size: 1,
-                                }],
-                            })
                         || !arguments.is_empty()
                         || !declaration.scalar_parameters.is_empty()
                         || !completion_claim_sources.is_empty()
@@ -490,6 +475,28 @@ pub(crate) fn lower_boundary_call(
                                 && parameters_by_place.contains_key(&argument.place)
                         })
                     {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let call_plan = evaluate_call_plan(
+                        CallingPolicy::native_for_target(target),
+                        &CallSignature {
+                            parameters: Vec::new(),
+                            result: Some(ValueShape::integer(1, 1)),
+                        },
+                    )
+                    .map_err(LoweringError::AbiPlan)?;
+                    let valid_result = call_plan.result.as_ref().is_some_and(|placement| {
+                        placement.shape == ValueShape::integer(1, 1)
+                            && matches!(
+                                placement.locations.as_slice(),
+                                [ValueLocation::Register {
+                                    register: calling_conventions::MachineRegister::X86Rax,
+                                    value_byte_offset: 0,
+                                    byte_size: 1,
+                                }]
+                            )
+                    });
+                    if !valid_result {
                         return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
                     }
                     let target_operations::TargetBoundaryResult::Scalar(home) = &target_result
