@@ -256,3 +256,35 @@ public machine test_pending_position_queue_and_min_unsatisfied_call_site()
     let clean: |ma|::UnsatisfiedCallLookup = |ma|::min_unsatisfied_call_site(@all_ok[..], 2u64);
     require_true(!clean.found);
 }
+
+public machine test_dependency_merge_and_observed_body_filter()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    // Disjoint-tail fast path: left < right and right < left.
+    let left_low: [u64; 3] = [1u64, 4u64, 7u64];
+    let right_high: [u64; 2] = [10u64, 15u64];
+    mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let disjoint_count: u64 = |ma|::merge_sorted_dependencies_u64(@left_low[..], 3u64, @right_high[..], 2u64, @mutable merged[..]);
+    require_true(disjoint_count == 5u64 && merged[0u64] == 1u64 && merged[1u64] == 4u64 && merged[2u64] == 7u64 && merged[3u64] == 10u64 && merged[4u64] == 15u64);
+
+    let swapped_count: u64 = |ma|::merge_sorted_dependencies_u64(@right_high[..], 2u64, @left_low[..], 3u64, @mutable merged[..]);
+    require_true(swapped_count == 5u64 && merged[0u64] == 1u64 && merged[4u64] == 15u64);
+
+    // Interleaved two-pointer merge with duplicates collapsed.
+    let left_overlap: [u64; 4] = [2u64, 5u64, 9u64, 12u64];
+    let right_overlap: [u64; 4] = [1u64, 5u64, 10u64, 12u64];
+    let overlap_count: u64 = |ma|::merge_sorted_dependencies_u64(@left_overlap[..], 4u64, @right_overlap[..], 4u64, @mutable merged[..]);
+    require_true(overlap_count == 6u64 && merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 5u64 && merged[3u64] == 9u64 && merged[4u64] == 10u64
+        && merged[5u64] == 12u64);
+
+    // Empty fast path.
+    let empty_count: u64 = |ma|::merge_sorted_dependencies_u64(@left_overlap[..], 0u64, @right_high[..], 2u64, @mutable merged[..]);
+    require_true(empty_count == 2u64 && merged[0u64] == 10u64 && merged[1u64] == 15u64);
+
+    // In-place O(N + M) observed-body compaction.
+    mutable bodies: [u64; 6] = [2u64, 5u64, 8u64, 11u64, 14u64, 19u64];
+    let observed: [u64; 5] = [1u64, 5u64, 9u64, 14u64, 19u64];
+    let retained_count: u64 = |ma|::retain_observed_bodies_u64(@mutable bodies[..], 6u64, @observed[..], 5u64);
+    require_true(retained_count == 3u64 && bodies[0u64] == 5u64 && bodies[1u64] == 14u64 && bodies[2u64] == 19u64);
+}

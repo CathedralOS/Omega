@@ -1132,3 +1132,202 @@ public machine min_unsatisfied_call_site(
         }
     }
 }
+
+/// 1:1 Omega mirror of `membership_facts/state.rs::combine_dependencies`:
+/// merges two strictly-ascending deduplicated dependency slices into
+/// `output_deps` in O(N + M) with empty and disjoint-tail fast paths.
+public machine merge_sorted_dependencies_u64(
+    left_deps: @[u64],
+    left_len: u64,
+    right_deps: @[u64],
+    right_len: u64,
+    output_deps: @mutable [u64]
+) -> u64 {
+    match left_len <= left_deps.length && right_len <= right_deps.length {
+        false -> 0u64,
+        _ ->
+            match left_len == 0u64 {
+                true -> copy_tail(right_deps, right_len, 0u64, output_deps, 0u64),
+                _ ->
+                    match right_len == 0u64 {
+                        true -> copy_tail(left_deps, left_len, 0u64, output_deps, 0u64),
+                        _ ->
+                            match left_deps[left_len - 1u64] < right_deps[0u64] {
+                                true -> {
+                                    let after_left: u64 = copy_tail(left_deps, left_len, 0u64, output_deps, 0u64);
+                                    copy_tail(right_deps, right_len, 0u64, output_deps, after_left)
+                                },
+                                _ ->
+                                    match right_deps[right_len - 1u64] < left_deps[0u64] {
+                                        true -> {
+                                            let after_right: u64 = copy_tail(right_deps, right_len, 0u64, output_deps, 0u64);
+                                            copy_tail(left_deps, left_len, 0u64, output_deps, after_right)
+                                        },
+                                        _ -> merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, 0u64, 0u64, 0u64)
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine copy_tail(
+        source_deps: @[u64],
+        source_len: u64,
+        source_cursor: u64,
+        output_deps: @mutable [u64],
+        write_cursor: u64
+    ) -> u64
+        requires source_len <= source_deps.length && source_cursor <= source_len
+        requires write_cursor <= output_deps.length
+        ensures result >= write_cursor && result <= output_deps.length
+        terminates by source_len - source_cursor
+    {
+        transition source_cursor < source_len && write_cursor < output_deps.length {
+            false -> write_cursor,
+            _ -> {
+                output_deps[write_cursor] = source_deps[source_cursor];
+                copy_tail(source_deps, source_len, source_cursor + 1u64, output_deps, write_cursor + 1u64)
+            }
+        }
+    }
+
+    machine merge_two_pointer(
+        left_deps: @[u64],
+        left_len: u64,
+        right_deps: @[u64],
+        right_len: u64,
+        output_deps: @mutable [u64],
+        left_cursor: u64,
+        right_cursor: u64,
+        write_cursor: u64
+    ) -> u64
+        requires left_len <= left_deps.length && left_cursor <= left_len
+        requires right_len <= right_deps.length && right_cursor <= right_len
+        requires write_cursor <= output_deps.length
+        terminates by output_deps.length - write_cursor
+    {
+        transition write_cursor < output_deps.length {
+            false -> write_cursor,
+            _ ->
+                match left_cursor < left_len {
+                    false -> copy_tail(right_deps, right_len, right_cursor, output_deps, write_cursor),
+                    _ ->
+                        match right_cursor < right_len {
+                            false -> copy_tail(left_deps, left_len, left_cursor, output_deps, write_cursor),
+                            _ -> {
+                                let left_dep: u64 = left_deps[left_cursor];
+                                let right_dep: u64 = right_deps[right_cursor];
+                                match left_dep < right_dep {
+                                    true -> {
+                                        output_deps[write_cursor] = left_dep;
+                                        merge_two_pointer(
+                                            left_deps,
+                                            left_len,
+                                            right_deps,
+                                            right_len,
+                                            output_deps,
+                                            left_cursor + 1u64,
+                                            right_cursor,
+                                            write_cursor + 1u64
+                                        )
+                                    },
+                                    _ ->
+                                        match right_dep < left_dep {
+                                            true -> {
+                                                output_deps[write_cursor] = right_dep;
+                                                merge_two_pointer(
+                                                    left_deps,
+                                                    left_len,
+                                                    right_deps,
+                                                    right_len,
+                                                    output_deps,
+                                                    left_cursor,
+                                                    right_cursor + 1u64,
+                                                    write_cursor + 1u64
+                                                )
+                                            },
+                                            _ -> {
+                                                output_deps[write_cursor] = left_dep;
+                                                merge_two_pointer(
+                                                    left_deps,
+                                                    left_len,
+                                                    right_deps,
+                                                    right_len,
+                                                    output_deps,
+                                                    left_cursor + 1u64,
+                                                    right_cursor + 1u64,
+                                                    write_cursor + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+/// 1:1 Omega mirror of `membership_facts/analysis.rs` observed-body compaction:
+/// retains only sorted body IDs that also appear in sorted `observed` in place
+/// using a single O(N + M) two-pointer pass.
+public machine retain_observed_bodies_u64(
+    bodies: @mutable [u64],
+    body_len: u64,
+    observed: @[u64],
+    observed_len: u64
+) -> u64 {
+    match body_len <= bodies.length && observed_len <= observed.length {
+        false -> 0u64,
+        _ -> compact_bodies(bodies, body_len, observed, observed_len, 0u64, 0u64, 0u64)
+    }
+
+    machine advance_observed_cursor(
+        observed: @[u64],
+        observed_len: u64,
+        observed_cursor: u64,
+        target_body: u64
+    ) -> u64
+        requires observed_len <= observed.length && observed_cursor <= observed_len
+        ensures result >= observed_cursor && result <= observed_len
+        terminates by observed_len - observed_cursor
+    {
+        transition observed_cursor < observed_len {
+            false -> observed_cursor,
+            _ ->
+                match observed[observed_cursor] < target_body {
+                    true -> advance_observed_cursor(observed, observed_len, observed_cursor + 1u64, target_body),
+                    _ -> observed_cursor
+                }
+        }
+    }
+
+    machine compact_bodies(
+        bodies: @mutable [u64],
+        body_len: u64,
+        observed: @[u64],
+        observed_len: u64,
+        read_cursor: u64,
+        write_cursor: u64,
+        observed_cursor: u64
+    ) -> u64
+        requires body_len <= bodies.length && read_cursor <= body_len && write_cursor <= read_cursor
+        requires observed_len <= observed.length && observed_cursor <= observed_len
+        terminates by body_len - read_cursor
+    {
+        transition read_cursor < body_len {
+            false -> write_cursor,
+            _ -> {
+                let body_id: u64 = bodies[read_cursor];
+                let next_observed: u64 = advance_observed_cursor(observed, observed_len, observed_cursor, body_id);
+                match next_observed < observed_len && observed[next_observed] == body_id {
+                    true -> {
+                        bodies[write_cursor] = body_id;
+                        compact_bodies(bodies, body_len, observed, observed_len, read_cursor + 1u64, write_cursor + 1u64, next_observed)
+                    },
+                    _ -> compact_bodies(bodies, body_len, observed, observed_len, read_cursor + 1u64, write_cursor, next_observed)
+                }
+            }
+        }
+    }
+}

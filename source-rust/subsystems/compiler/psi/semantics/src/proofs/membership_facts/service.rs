@@ -160,9 +160,13 @@ fn service_memberships(
             domain: domain.to_owned(),
         });
     }
-    actual.sort();
-    if actual.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("boundary domain memberships repeat an exact service subject".into());
+    if actual.len() > 1 {
+        if !actual.is_sorted() {
+            actual.sort_unstable();
+        }
+        if actual.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("boundary domain memberships repeat an exact service subject".into());
+        }
     }
     Ok(actual)
 }

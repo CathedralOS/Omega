@@ -167,8 +167,12 @@ pub(super) fn prepare_promises(
                 .map(|domain| Domain::Structural(domain.id)),
         )
         .collect::<Vec<_>>();
-    predicates.sort_unstable();
-    predicates.dedup();
+    if predicates.len() > 1 && !predicates.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !predicates.is_sorted() {
+            predicates.sort_unstable();
+        }
+        predicates.dedup();
+    }
     let mut promises = Vec::new();
     for machine in &module.machines {
         append_promises(
@@ -346,8 +350,10 @@ pub(super) fn prepare_promises(
             &contract.proof.membership_ensures,
         )?;
     }
-    promises.sort();
-    promises.dedup();
+    if !promises.is_sorted_by(|left, right| left < right) {
+        promises.sort_unstable();
+        promises.dedup();
+    }
     Ok(promises)
 }
 

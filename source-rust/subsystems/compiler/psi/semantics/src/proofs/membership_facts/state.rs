@@ -106,7 +106,15 @@ impl DependencySet {
     }
 
     pub(super) fn insert(&mut self, dependency: Dependency) -> bool {
-        if self.0.last().is_some_and(|last| *last < dependency) {
+        if let Some(last) = self.0.last() {
+            if *last < dependency {
+                self.0.push(dependency);
+                return true;
+            }
+            if *last == dependency {
+                return false;
+            }
+        } else {
             self.0.push(dependency);
             return true;
         }
@@ -131,8 +139,12 @@ impl DependencySet {
 impl<const N: usize> From<[Dependency; N]> for DependencySet {
     fn from(items: [Dependency; N]) -> Self {
         let mut entries = items.into_iter().collect::<Vec<_>>();
-        entries.sort();
-        entries.dedup();
+        if entries.len() > 1 && !entries.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+        }
         Self(entries)
     }
 }
@@ -140,8 +152,12 @@ impl<const N: usize> From<[Dependency; N]> for DependencySet {
 impl FromIterator<Dependency> for DependencySet {
     fn from_iter<I: IntoIterator<Item = Dependency>>(iter: I) -> Self {
         let mut entries = iter.into_iter().collect::<Vec<_>>();
-        entries.sort();
-        entries.dedup();
+        if entries.len() > 1 && !entries.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+        }
         Self(entries)
     }
 }
@@ -168,6 +184,10 @@ pub(super) fn combine_dependencies(left: &mut Dependencies, right: &Dependencies
             }
             if left.0.is_empty() {
                 left.0 = right.0.clone();
+                return true;
+            }
+            if left.0.last().is_some_and(|last| *last < right.0[0]) {
+                left.0.extend(right.0.iter().cloned());
                 return true;
             }
             let mut left_index = 0usize;
