@@ -58,15 +58,46 @@ pub fn compose(
     let _anchor = scope.context_anchor().ok_or(Error::Mismatch(
         "arrival composition has no exact timer anchor",
     ))?;
+    let mut req_index: Vec<(usize, usize)> = requirements
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.placement_index, index))
+        .collect();
+    if req_index.len() > 1 && !req_index.is_sorted_by_key(|row| row.0) {
+        req_index.sort_unstable_by_key(|row| row.0);
+    }
+    let acks = scope.acknowledgement_entries();
+    let mut ack_index: Vec<((u32, semantic_vocabulary::MachineId), usize)> = acks
+        .iter()
+        .enumerate()
+        .map(|(index, ack)| ((ack.application(), ack.machine()), index))
+        .collect();
+    if ack_index.len() > 1 && !ack_index.is_sorted() {
+        ack_index.sort_unstable();
+    }
+    let fatals = scope.fatal_entries();
+    let mut fatal_index: Vec<((u32, semantic_vocabulary::MachineId), usize)> = fatals
+        .iter()
+        .enumerate()
+        .map(|(index, fatal)| ((fatal.application(), fatal.machine()), index))
+        .collect();
+    if fatal_index.len() > 1 && !fatal_index.is_sorted_by_key(|row| row.0) {
+        fatal_index.sort_unstable_by_key(|row| row.0);
+    }
     let mut inputs = Vec::with_capacity(entries.len());
     for entry in entries {
-        let mut matching = requirements
-            .iter()
-            .filter(|row| row.placement_index == entry.placement_index);
-        let Some(row) = matching.next() else {
+        let req_pos = req_index.partition_point(|row| row.0 < entry.placement_index);
+        let Some(&(placement, req_idx)) = req_index
+            .get(req_pos)
+            .filter(|row| row.0 == entry.placement_index)
+        else {
             return Err(Error::Mismatch("arrival entry has no measured body"));
         };
-        if matching.next().is_some()
+        let row = &requirements[req_idx];
+        let duplicate_req = req_index
+            .get(req_pos + 1)
+            .is_some_and(|next| next.0 == placement);
+        if duplicate_req
             || row.installation_machine != scope.machine()
             || row.operation != scope.operation()
             || entry.machine != scope.machine()
@@ -82,24 +113,25 @@ pub fn compose(
                 "arrival entry changed its body, installation or fault premises",
             ));
         }
-        let gate = if let Some(ack) = scope.acknowledgement_entries().iter().find(|ack| {
-            ack.application() == entry.placement.application_index && ack.machine() == row.entry
-        }) {
-            ack.gate_byte_offset()
+        let key = (entry.placement.application_index, row.entry);
+        let ack_pos = ack_index.partition_point(|row| row.0 < key);
+        let gate = if let Some(&(_, ack_idx)) = ack_index.get(ack_pos).filter(|row| row.0 == key) {
+            acks[ack_idx].gate_byte_offset()
         } else {
-            let mut matching = scope.fatal_entries().iter().filter(|fatal| {
-                fatal.application() == entry.placement.application_index
-                    && fatal.machine() == row.entry
-            });
-            let Some(fatal) = matching.next() else {
+            let fatal_pos = fatal_index.partition_point(|row| row.0 < key);
+            let Some(&(_, fatal_idx)) = fatal_index.get(fatal_pos).filter(|row| row.0 == key)
+            else {
                 return Err(Error::Mismatch(
                     "arrival entry has no admitted fatal identity",
                 ));
             };
-            if matching.next().is_some() {
+            if fatal_index
+                .get(fatal_pos + 1)
+                .is_some_and(|next| next.0 == key)
+            {
                 return Err(Error::Mismatch("fatal arrival identity is duplicated"));
             }
-            fatal.gate_byte_offset()
+            fatals[fatal_idx].gate_byte_offset()
         };
         if gate % 16 != 0 || gate / 16 > 255 {
             return Err(Error::Mismatch(
@@ -161,7 +193,7 @@ pub fn compose(
         .ok_or(Error::Mismatch(
             "fatal arrival has no matching physical entry stack provision",
         ))?;
-    let mut peaks = vec![0; inputs.len()];
+    let mut domain_peaks: Vec<(Option<u16>, u64)> = Vec::new();
     let mut simultaneous = vec![Vec::new(); inputs.len()];
     let mut root_peak = 0;
     let mut history = Vec::with_capacity(3);
@@ -172,7 +204,7 @@ pub fn compose(
             &inputs,
             [nmi_index, mc_index],
             &mut history,
-            &mut peaks,
+            &mut domain_peaks,
             &mut simultaneous,
             &mut root_peak,
         )?;
@@ -187,10 +219,14 @@ pub fn compose(
             }
             simultaneous[index].dedup();
         }
+        let domain_bytes = domain_peaks
+            .binary_search_by_key(&inputs[index].domain, |&(domain, _)| domain)
+            .map(|pos| domain_peaks[pos].1)
+            .unwrap_or(0);
         row.arrival = Some(InstalledArrivalStackDemand {
             physical_entry,
             root_reserve_bytes: root_peak,
-            domain_bytes: peaks[index],
+            domain_bytes,
             simultaneous_placements: std::mem::take(&mut simultaneous[index]),
         });
     }
@@ -201,7 +237,7 @@ fn histories(
     entries: &[Entry],
     nested_targets: [Option<usize>; 2],
     history: &mut Vec<usize>,
-    peaks: &mut [u64],
+    domain_peaks: &mut Vec<(Option<u16>, u64)>,
     simultaneous: &mut [Vec<usize>],
     root_peak: &mut u64,
 ) -> Result<(), Error> {
@@ -238,10 +274,9 @@ fn histories(
         if domain.is_none() {
             *root_peak = (*root_peak).max(bytes);
         }
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.domain == domain {
-                peaks[index] = peaks[index].max(bytes);
-            }
+        match domain_peaks.binary_search_by_key(&domain, |&(d, _)| d) {
+            Ok(pos) => domain_peaks[pos].1 = domain_peaks[pos].1.max(bytes),
+            Err(pos) => domain_peaks.insert(pos, (domain, bytes)),
         }
     }
     for (position, &left) in history.iter().enumerate() {
@@ -270,7 +305,7 @@ fn histories(
             entries,
             nested_targets,
             history,
-            peaks,
+            domain_peaks,
             simultaneous,
             root_peak,
         )?;

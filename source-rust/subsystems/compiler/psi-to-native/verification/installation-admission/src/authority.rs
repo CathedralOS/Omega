@@ -70,8 +70,29 @@ impl BoundInstallationAuthority {
                 return Err("installed stack guard differs from the retained handler measurement");
             }
         }
+        let scopes = resources.installed_interrupts().scopes();
+        let cohort_entries = resources.installed_interrupts().entries();
+        let indexed_entries: Option<
+            Vec<(
+                (
+                    semantic_vocabulary::MachineId,
+                    semantic_vocabulary::OperationId,
+                ),
+                usize,
+            )>,
+        > = (scopes.len() > 1 && cohort_entries.len() > 8).then(|| {
+            let mut rows: Vec<_> = cohort_entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| ((entry.machine, entry.operation), index))
+                .collect();
+            if rows.len() > 1 && !rows.is_sorted() {
+                rows.sort_unstable();
+            }
+            rows
+        });
         let mut entries = Vec::new();
-        for scope in resources.installed_interrupts().scopes() {
+        for scope in scopes {
             let first = actual.partition_point(|row| {
                 (row.installation_machine, row.operation) < (scope.machine(), scope.operation())
             });
@@ -84,15 +105,20 @@ impl BoundInstallationAuthority {
                 continue;
             }
             entries.clear();
-            entries.extend(
-                resources
-                    .installed_interrupts()
-                    .entries()
-                    .iter()
-                    .filter(|entry| {
-                        entry.machine == scope.machine() && entry.operation == scope.operation()
-                    }),
-            );
+            if let Some(indexed) = &indexed_entries {
+                let key = (scope.machine(), scope.operation());
+                let lo = indexed.partition_point(|row| row.0 < key);
+                for &(row_key, idx) in &indexed[lo..] {
+                    if row_key != key {
+                        break;
+                    }
+                    entries.push(&cohort_entries[idx]);
+                }
+            } else {
+                entries.extend(cohort_entries.iter().filter(|entry| {
+                    entry.machine == scope.machine() && entry.operation == scope.operation()
+                }));
+            }
             arrival::compose(scope, &entries, &mut actual[first..end], root).map_err(|error| {
                 match error {
                     arrival::ArrivalCompositionError::Mismatch(reason) => reason,
