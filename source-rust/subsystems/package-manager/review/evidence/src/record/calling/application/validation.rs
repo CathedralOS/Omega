@@ -14,7 +14,6 @@ use crate::record::{
 use application_identity::callback_declarations::BOUNDARY_CALLBACK_CAPACITY;
 use application_identity::type_identity::encoding::CoordinateTag;
 use application_identity::type_identity::vocabulary::Spelled;
-use std::collections::BTreeSet;
 
 impl PackagePolicyCallingPlan {
     pub(crate) fn lifetime_scope(&self) -> Result<(u32, u32), &'static str> {
@@ -198,7 +197,7 @@ impl PackagePolicyCallingPlan {
         shapes::validate(self)?;
         let mut semantic_native_counts = [0u16; 256];
         let mut names_strictly_ascending = true;
-        let mut seen_native_names: Option<BTreeSet<&str>> = None;
+        let mut seen_native_names: Option<FlatUniqueStrSet<'_>> = None;
         for (ordinal, parameter) in self.native_parameters.iter().enumerate() {
             if parameter.name.is_empty() {
                 return Err("calling native names are empty or repeated");
@@ -281,11 +280,76 @@ impl PackagePolicyCallingPlan {
     }
 }
 
+struct FlatUniqueStrSet<'a> {
+    entries: Vec<&'a str>,
+    buckets: Vec<usize>,
+}
+
+impl<'a> FlatUniqueStrSet<'a> {
+    const EMPTY: usize = usize::MAX;
+
+    fn hash_str(text: &str) -> usize {
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in text.as_bytes() {
+            state ^= u64::from(byte);
+            state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (state ^ (state >> 33)) as usize
+    }
+
+    fn from_prefix(prefix: &'a [super::PackagePolicyNativeParameter], total_len: usize) -> Self {
+        let mut set = Self {
+            entries: Vec::with_capacity(total_len),
+            buckets: Vec::new(),
+        };
+        set.rebuild_buckets(total_len.saturating_mul(2));
+        for parameter in prefix {
+            let _ = set.insert(parameter.name.as_str());
+        }
+        set
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &entry) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_str(entry) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, name: &'a str) -> bool {
+        if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_str(name) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(name);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == name {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 fn is_duplicate_native_name<'a>(
     parameters: &'a [super::PackagePolicyNativeParameter],
     ordinal: usize,
     strictly_ascending: &mut bool,
-    seen: &mut Option<BTreeSet<&'a str>>,
+    seen: &mut Option<FlatUniqueStrSet<'a>>,
 ) -> bool {
     if ordinal == 0 {
         return false;
@@ -301,10 +365,7 @@ fn is_duplicate_native_name<'a>(
     *strictly_ascending = false;
     if parameters.len() > 16 {
         let name_set = seen.get_or_insert_with(|| {
-            parameters[..ordinal]
-                .iter()
-                .map(|parameter| parameter.name.as_str())
-                .collect()
+            FlatUniqueStrSet::from_prefix(&parameters[..ordinal], parameters.len())
         });
         !name_set.insert(current_name)
     } else {

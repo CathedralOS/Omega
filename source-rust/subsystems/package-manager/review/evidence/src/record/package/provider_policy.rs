@@ -26,7 +26,6 @@ use semantic_vocabulary::PackageKeyIdentity;
 use service_surface::{
     ServiceProgressEstablishmentRouteKind, ServiceProgressSubject, ServiceSynchronousInvocation,
 };
-use std::collections::BTreeSet;
 use std::slice::from_ref;
 use target::TargetProfile;
 
@@ -351,12 +350,115 @@ pub(crate) fn validate_service_methods(
     Ok(requirements_strictly_ascending)
 }
 
-fn check_unique_key<'a, T, K: Ord>(
+struct FnvHasher(u64);
+
+impl std::hash::Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 33)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+trait UniqueKeyHash: Ord {
+    fn hash_key(&self) -> usize;
+}
+
+impl UniqueKeyHash for semantic_vocabulary::CallingAbiIdentity {
+    fn hash_key(&self) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = FnvHasher(0xcbf2_9ce4_8422_2325);
+        self.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+}
+
+impl UniqueKeyHash for PackageReviewNominalIdentity {
+    fn hash_key(&self) -> usize {
+        use std::hash::Hasher;
+        let mut hasher = FnvHasher(0xcbf2_9ce4_8422_2325);
+        hasher.write(self.path.as_bytes());
+        hasher.finish() as usize
+    }
+}
+
+#[cfg(test)]
+impl UniqueKeyHash for u32 {
+    fn hash_key(&self) -> usize {
+        let mut mixed = u64::from(*self).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+}
+
+struct FlatUniqueRefSet<'a, K> {
+    entries: Vec<&'a K>,
+    buckets: Vec<usize>,
+}
+
+impl<'a, K: UniqueKeyHash> FlatUniqueRefSet<'a, K> {
+    const EMPTY: usize = usize::MAX;
+
+    fn from_prefix<T>(prefix: &'a [T], key: impl Fn(&'a T) -> &'a K, total_len: usize) -> Self {
+        let mut set = Self {
+            entries: Vec::with_capacity(total_len),
+            buckets: Vec::new(),
+        };
+        set.rebuild_buckets(total_len.saturating_mul(2));
+        for item in prefix {
+            let _ = set.insert(key(item));
+        }
+        set
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &entry) in self.entries.iter().enumerate() {
+            let mut slot = entry.hash_key() & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, value: &'a K) -> bool {
+        if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = value.hash_key() & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(value);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == value {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+fn check_unique_key<'a, T, K: UniqueKeyHash>(
     items: &'a [T],
     position: usize,
     key: impl Fn(&'a T) -> &'a K,
     strictly_ascending: &mut bool,
-    seen: &mut Option<BTreeSet<&'a K>>,
+    seen: &mut Option<FlatUniqueRefSet<'a, K>>,
     duplicate_error: &'static str,
 ) -> Result<(), &'static str> {
     if position == 0 {
@@ -372,7 +474,9 @@ fn check_unique_key<'a, T, K: Ord>(
     }
     *strictly_ascending = false;
     if items.len() > 16 {
-        let key_set = seen.get_or_insert_with(|| items[..position].iter().map(&key).collect());
+        let key_set = seen.get_or_insert_with(|| {
+            FlatUniqueRefSet::from_prefix(&items[..position], &key, items.len())
+        });
         if !key_set.insert(current) {
             return Err(duplicate_error);
         }

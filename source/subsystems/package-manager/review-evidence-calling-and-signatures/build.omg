@@ -1,0 +1,8 @@
+use review_evidence_calling_and_signatures_test.omg as recastest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "review_evidence_calling_and_signatures" };
+    _ = builder.tests.group::<|recastest|::ReviewEvidenceCallingAndSignaturesTests::run>();
+}

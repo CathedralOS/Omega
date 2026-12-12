@@ -1,0 +1,439 @@
+// 1:1 port of review-evidence calling & signature validation kernels:
+// - record/package/callable_policy/validation/signature.rs (`matches_normalized_lifetime_partition`)
+// - record/calling/application/validation.rs (`validate_calling_telescopes_and_native_parameters`)
+// - record/package/provider_policy.rs (`keys_are_unique_u64` with strictly-ascending fast path)
+
+public const ORIGIN_SEMANTIC_FORMAL: u32 = 0u32;
+public const ORIGIN_PRIVATE_CALLBACK: u32 = 1u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_TELESCOPE_MISMATCH: u32 = 1u32;
+public const STATUS_EMPTY_OR_REPEATED_NATIVE_NAME: u32 = 2u32;
+public const STATUS_NATIVE_FORMAL_OUT_OF_BOUNDS: u32 = 3u32;
+public const STATUS_NATIVE_FORMAL_ORIGIN_MISMATCH: u32 = 4u32;
+public const STATUS_NATIVE_SHAPE_OUT_OF_BOUNDS: u32 = 5u32;
+public const STATUS_PRIVATE_CALLBACK_INVALID: u32 = 6u32;
+public const STATUS_PLACEMENT_MISMATCH: u32 = 7u32;
+public const STATUS_DISPATCH_FORMAL_OUT_OF_BOUNDS: u32 = 8u32;
+public const STATUS_SEMANTIC_PLACEMENT_MISSING: u32 = 9u32;
+public const STATUS_RESULT_PLACEMENT_MISMATCH: u32 = 10u32;
+
+const MAX_U32: u32 = 4294967295u32;
+
+public data CallingShapeRow [copy] {
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data CallingSemanticFormalRow [copy] {
+    name_id: u64;
+    shape_root: u64;
+}
+
+public data CallingNativeParameterRow [copy] {
+    name_id: u64;
+    name_is_empty: bool;
+    origin_kind: u32;
+    formal_ordinal: u64;
+    shape_root: u64;
+    callback_binder_index: u64;
+    callback_byte_size: u32;
+    callback_alignment: u32;
+    placement_byte_size: u32;
+    placement_alignment: u32;
+}
+
+public data CallingPlanHeaderCheck [copy] {
+    semantic_parameter_count: u64;
+    shape_graph_parameter_count: u64;
+    native_parameter_count: u64;
+    physical_parameter_count: u64;
+    has_semantic_result: bool;
+    has_shape_graph_result: bool;
+    has_physical_result: bool;
+    shape_result_root: u64;
+    physical_result_byte_size: u32;
+    physical_result_alignment: u32;
+    target_pointer_size: u32;
+    target_pointer_alignment: u32;
+    callback_binder_count: u64;
+    has_dispatch_only_formal: bool;
+    dispatch_only_formal: u64;
+}
+
+public data UniqueKeyScanResult [copy] {
+    unique: bool;
+    strictly_ascending: bool;
+}
+
+public data LifetimeScopeResult [copy] {
+    ok: bool;
+    application_scope: u32;
+    lifetime_count: u32;
+}
+
+public machine compute_calling_lifetime_scope(
+    boundary_lifetime_parameter_count: u32,
+    application_lifetime_parameter_count: u32,
+    requirement_lifetime_parameter_count: u32
+) -> LifetimeScopeResult {
+    match boundary_lifetime_parameter_count <= MAX_U32 - application_lifetime_parameter_count {
+        false -> LifetimeScopeResult { ok: false, application_scope: 0u32, lifetime_count: 0u32 },
+        _ -> {
+            let application_scope: u32 = boundary_lifetime_parameter_count + application_lifetime_parameter_count;
+            match application_scope <= MAX_U32 - requirement_lifetime_parameter_count {
+                false -> LifetimeScopeResult { ok: false, application_scope: 0u32, lifetime_count: 0u32 },
+                _ ->
+                    LifetimeScopeResult {
+                        ok: true,
+                        application_scope: application_scope,
+                        lifetime_count: application_scope + requirement_lifetime_parameter_count
+                    }
+            }
+        }
+    }
+}
+
+machine slice_contains_u64_prefix(
+    keys: @[u64],
+    limit: u64,
+    needle: u64,
+    scan_index: u64
+) -> bool
+    requires limit <= keys.length && scan_index <= limit
+    terminates by limit - scan_index
+{
+    transition scan_index < limit {
+        true -> {
+            match keys[scan_index] == needle {
+                true -> true,
+                _ -> slice_contains_u64_prefix(keys, limit, needle, scan_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine scan_unique_keys_u64(
+    keys: @[u64],
+    key_index: u64,
+    strictly_ascending: bool
+) -> UniqueKeyScanResult
+    requires key_index <= keys.length
+    terminates by keys.length - key_index
+{
+    transition key_index < keys.length {
+        true -> {
+            match key_index == 0u64 {
+                true -> scan_unique_keys_u64(keys, 1u64, strictly_ascending),
+                _ -> {
+                    let previous_key: u64 = keys[key_index - 1u64];
+                    let current_key: u64 = keys[key_index];
+                    match strictly_ascending && previous_key < current_key {
+                        true -> scan_unique_keys_u64(keys, key_index + 1u64, true),
+                        _ -> {
+                            match previous_key == current_key {
+                                true -> UniqueKeyScanResult { unique: false, strictly_ascending: false },
+                                _ -> {
+                                    match slice_contains_u64_prefix(keys, key_index, current_key, 0u64) {
+                                        true -> UniqueKeyScanResult { unique: false, strictly_ascending: false },
+                                        _ -> scan_unique_keys_u64(keys, key_index + 1u64, false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> UniqueKeyScanResult { unique: true, strictly_ascending: strictly_ascending }
+    }
+}
+
+public machine keys_are_unique_u64(
+    keys: @[u64]
+) -> UniqueKeyScanResult {
+    scan_unique_keys_u64(keys, 0u64, true)
+}
+
+machine find_first_class_argument(
+    arguments: @[u32],
+    partition: @[u32],
+    limit: u64,
+    target_class: u32,
+    scan_index: u64
+) -> u32
+    requires arguments.length == partition.length && limit <= arguments.length && scan_index <= limit
+    terminates by limit - scan_index
+{
+    transition scan_index < limit {
+        true -> {
+            match partition[scan_index] == target_class {
+                true -> arguments[scan_index],
+                _ -> find_first_class_argument(arguments, partition, limit, target_class, scan_index + 1u64)
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+machine argument_seen_before(
+    arguments: @[u32],
+    limit: u64,
+    candidate_arg: u32,
+    scan_index: u64
+) -> bool
+    requires limit <= arguments.length && scan_index <= limit
+    terminates by limit - scan_index
+{
+    transition scan_index < limit {
+        true -> {
+            match arguments[scan_index] == candidate_arg {
+                true -> true,
+                _ -> argument_seen_before(arguments, limit, candidate_arg, scan_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_lifetime_partition_step(
+    arguments: @[u32],
+    partition: @[u32],
+    arg_index: u64,
+    next_fresh: u64
+) -> bool
+    requires arguments.length == partition.length && arg_index <= arguments.length && next_fresh <= arg_index
+    terminates by arguments.length - arg_index
+{
+    transition arg_index < arguments.length {
+        true -> {
+            let arg_value: u32 = arguments[arg_index];
+            let class_value: u64 = partition[arg_index] as u64;
+            match class_value == next_fresh {
+                true -> {
+                    match argument_seen_before(arguments, arg_index, arg_value, 0u64) {
+                        true -> false,
+                        _ -> check_lifetime_partition_step(arguments, partition, arg_index + 1u64, next_fresh + 1u64)
+                    }
+                },
+                _ -> {
+                    match class_value < next_fresh {
+                        false -> false,
+                        _ -> {
+                            let expected_arg: u32 = find_first_class_argument(arguments, partition, arg_index, partition[arg_index], 0u64);
+                            match expected_arg == arg_value {
+                                true -> check_lifetime_partition_step(arguments, partition, arg_index + 1u64, next_fresh),
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine matches_normalized_lifetime_partition(
+    arguments: @[u32],
+    partition: @[u32]
+) -> bool {
+    match arguments.length == partition.length {
+        false -> false,
+        _ -> check_lifetime_partition_step(arguments, partition, 0u64, 0u64)
+    }
+}
+
+machine native_name_seen_before(
+    native_parameters: @[CallingNativeParameterRow],
+    limit: u64,
+    name_id: u64,
+    scan_index: u64
+) -> bool
+    requires limit <= native_parameters.length && scan_index <= limit
+    terminates by limit - scan_index
+{
+    transition scan_index < limit {
+        true -> {
+            match native_parameters[scan_index].name_id == name_id {
+                true -> true,
+                _ -> native_name_seen_before(native_parameters, limit, name_id, scan_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine count_native_uses_of_formal(
+    native_parameters: @[CallingNativeParameterRow],
+    formal_ordinal: u64,
+    param_index: u64,
+    found_count: u64
+) -> u64
+    requires param_index <= native_parameters.length && found_count <= param_index
+    terminates by native_parameters.length - param_index
+{
+    transition param_index < native_parameters.length {
+        true -> {
+            let parameter: CallingNativeParameterRow = native_parameters[param_index];
+            let matches_formal: bool = parameter.origin_kind == ORIGIN_SEMANTIC_FORMAL && parameter.formal_ordinal == formal_ordinal;
+            let next_count: u64 = match matches_formal {
+                true -> found_count + 1u64,
+                _ -> found_count
+            };
+            count_native_uses_of_formal(native_parameters, formal_ordinal, param_index + 1u64, next_count)
+        },
+        _ -> found_count
+    }
+}
+
+machine validate_native_parameters_step(
+    header: CallingPlanHeaderCheck,
+    semantic_parameters: @[CallingSemanticFormalRow],
+    native_parameters: @[CallingNativeParameterRow],
+    shapes: @[CallingShapeRow],
+    param_index: u64
+) -> u32
+    requires param_index <= native_parameters.length
+    terminates by native_parameters.length - param_index
+{
+    transition param_index < native_parameters.length {
+        true -> {
+            let parameter: CallingNativeParameterRow = native_parameters[param_index];
+            match parameter.name_is_empty || native_name_seen_before(native_parameters, param_index, parameter.name_id, 0u64) {
+                true -> STATUS_EMPTY_OR_REPEATED_NATIVE_NAME,
+                _ -> {
+                    match parameter.origin_kind == ORIGIN_SEMANTIC_FORMAL {
+                        true -> {
+                            match parameter.formal_ordinal < semantic_parameters.length {
+                                false -> STATUS_NATIVE_FORMAL_OUT_OF_BOUNDS,
+                                _ -> {
+                                    let formal: CallingSemanticFormalRow = semantic_parameters[parameter.formal_ordinal];
+                                    match formal.shape_root == parameter.shape_root && formal.name_id == parameter.name_id {
+                                        false -> STATUS_NATIVE_FORMAL_ORIGIN_MISMATCH,
+                                        _ -> {
+                                            match parameter.shape_root < shapes.length {
+                                                false -> STATUS_NATIVE_SHAPE_OUT_OF_BOUNDS,
+                                                _ -> {
+                                                    let shape: CallingShapeRow = shapes[parameter.shape_root];
+                                                    match parameter.placement_byte_size == shape.byte_size && parameter.placement_alignment == shape.alignment {
+                                                        false -> STATUS_PLACEMENT_MISMATCH,
+                                                        _ ->
+                                                            validate_native_parameters_step(
+                                                                header,
+                                                                semantic_parameters,
+                                                                native_parameters,
+                                                                shapes,
+                                                                param_index + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let callback_ok: bool = parameter.callback_binder_index < header.callback_binder_count && parameter.callback_byte_size == header.target_pointer_size
+                                && parameter.callback_alignment == header.target_pointer_alignment;
+                            match callback_ok {
+                                false -> STATUS_PRIVATE_CALLBACK_INVALID,
+                                _ -> {
+                                    match parameter.placement_byte_size == parameter.callback_byte_size && parameter.placement_alignment == parameter.callback_alignment {
+                                        false -> STATUS_PLACEMENT_MISMATCH,
+                                        _ -> validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, param_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+machine validate_semantic_placements_step(
+    header: CallingPlanHeaderCheck,
+    semantic_parameters: @[CallingSemanticFormalRow],
+    shape_parameter_roots: @[u64],
+    native_parameters: @[CallingNativeParameterRow],
+    formal_index: u64
+) -> u32
+    requires semantic_parameters.length == shape_parameter_roots.length && formal_index <= semantic_parameters.length
+    terminates by semantic_parameters.length - formal_index
+{
+    transition formal_index < semantic_parameters.length {
+        true -> {
+            let formal: CallingSemanticFormalRow = semantic_parameters[formal_index];
+            let expected_count: u64 = match header.has_dispatch_only_formal && header.dispatch_only_formal == formal_index {
+                true -> 0u64,
+                _ -> 1u64
+            };
+            let actual_count: u64 = count_native_uses_of_formal(native_parameters, formal_index, 0u64, 0u64);
+            match shape_parameter_roots[formal_index] == formal.shape_root && actual_count == expected_count {
+                false -> STATUS_SEMANTIC_PLACEMENT_MISSING,
+                _ -> validate_semantic_placements_step(header, semantic_parameters, shape_parameter_roots, native_parameters, formal_index + 1u64)
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+public machine validate_calling_telescopes_and_native_parameters(
+    header: CallingPlanHeaderCheck,
+    semantic_parameters: @[CallingSemanticFormalRow],
+    shape_parameter_roots: @[u64],
+    native_parameters: @[CallingNativeParameterRow],
+    shapes: @[CallingShapeRow]
+) -> u32 {
+    let telescopes_ok: bool = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
+        && header.semantic_parameter_count == header.shape_graph_parameter_count && header.semantic_parameter_count == semantic_parameters.length
+        && semantic_parameters.length == shape_parameter_roots.length && header.has_semantic_result == header.has_shape_graph_result && header.has_semantic_result == header.has_physical_result;
+    match telescopes_ok {
+        false -> STATUS_TELESCOPE_MISMATCH,
+        _ -> {
+            let native_status: u32 = validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, 0u64);
+            match native_status != STATUS_OK {
+                true -> native_status,
+                _ -> {
+                    match header.has_dispatch_only_formal && header.dispatch_only_formal >= semantic_parameters.length {
+                        true -> STATUS_DISPATCH_FORMAL_OUT_OF_BOUNDS,
+                        _ -> {
+                            let semantic_status: u32 = validate_semantic_placements_step(
+                                header,
+                                semantic_parameters,
+                                shape_parameter_roots,
+                                native_parameters,
+                                0u64
+                            );
+                            match semantic_status != STATUS_OK {
+                                true -> semantic_status,
+                                _ -> {
+                                    match header.has_shape_graph_result && header.has_physical_result {
+                                        false -> STATUS_OK,
+                                        _ -> {
+                                            match header.shape_result_root < shapes.length {
+                                                false -> STATUS_RESULT_PLACEMENT_MISMATCH,
+                                                _ -> {
+                                                    let result_shape: CallingShapeRow = shapes[header.shape_result_root];
+                                                    match result_shape.byte_size == header.physical_result_byte_size && result_shape.alignment == header.physical_result_alignment {
+                                                        true -> STATUS_OK,
+                                                        _ -> STATUS_RESULT_PLACEMENT_MISMATCH
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

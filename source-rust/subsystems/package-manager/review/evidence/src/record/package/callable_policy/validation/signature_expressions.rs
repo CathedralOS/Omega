@@ -9,7 +9,73 @@ use crate::record::{
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
     PackageReviewMatchFieldAction, PackageReviewMatchPattern,
 };
-use std::collections::BTreeSet;
+struct FlatFieldSet<'a> {
+    entries: Vec<&'a crate::record::PackageReviewNominalIdentity>,
+    buckets: Vec<usize>,
+}
+
+impl<'a> FlatFieldSet<'a> {
+    const EMPTY: usize = usize::MAX;
+
+    fn hash_identity(identity: &crate::record::PackageReviewNominalIdentity) -> usize {
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in identity.path.as_bytes() {
+            state ^= u64::from(byte);
+            state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (state ^ (state >> 33)) as usize
+    }
+
+    fn from_prefix(
+        prefix: impl Iterator<Item = &'a crate::record::PackageReviewNominalIdentity>,
+        total_len: usize,
+    ) -> Self {
+        let mut set = Self {
+            entries: Vec::with_capacity(total_len),
+            buckets: Vec::new(),
+        };
+        set.rebuild_buckets(total_len.saturating_mul(2));
+        for item in prefix {
+            let _ = set.insert(item);
+        }
+        set
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &entry) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_identity(entry) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, identity: &'a crate::record::PackageReviewNominalIdentity) -> bool {
+        if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_identity(identity) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(identity);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == identity {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
 
 pub(in crate::record) fn expression(
     value: &PackageReviewContractExpression,
@@ -91,8 +157,7 @@ fn expression_in_match(
                 owned_pair(data, case)?;
             }
             let mut fields_strictly_ascending = true;
-            let mut seen_fields: Option<BTreeSet<&crate::record::PackageReviewNominalIdentity>> =
-                None;
+            let mut seen_fields: Option<FlatFieldSet<'_>> = None;
             for (field_index, field) in fields.iter().enumerate() {
                 owned_pair(data, &field.field)?;
                 if field_index > 0 {
@@ -105,10 +170,10 @@ fn expression_in_match(
                         fields_strictly_ascending = false;
                         if fields.len() > 16 {
                             let seen = seen_fields.get_or_insert_with(|| {
-                                fields[..field_index]
-                                    .iter()
-                                    .map(|entry| &entry.field)
-                                    .collect()
+                                FlatFieldSet::from_prefix(
+                                    fields[..field_index].iter().map(|entry| &entry.field),
+                                    fields.len(),
+                                )
                             });
                             if !seen.insert(&field.field) {
                                 return Err("constructor repeats an exact field");
