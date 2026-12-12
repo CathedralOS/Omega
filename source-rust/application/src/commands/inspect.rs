@@ -171,7 +171,7 @@ fn inspect_profile(
     }
 }
 
-fn inspection_error_exit_status(
+pub(super) fn inspection_error_exit_status(
     error: &crate::inspection::InspectTerminalError,
     diagnostics: DiagnosticOutput,
 ) -> i32 {

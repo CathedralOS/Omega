@@ -1,0 +1,64 @@
+use {omega}/language/core/concurrency/activation.omg;
+
+machine touch(
+    bytes: @mutable [u8],
+    marker: u8
+) -> u8 {
+    transition bytes.length > 0 {
+        true -> write_read(bytes, marker),
+        false -> (0u8)
+    }
+    machine write_read(
+        bytes: @mutable [u8],
+        marker: u8
+    ) -> u8
+        requires bytes.length > 0
+    {
+        bytes[0] = marker ^ 1u8;
+        bytes[0]
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    transition trial() == 6u8 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine trial(
+) -> u8 {
+    match |activation|::Activation::try_claim::<4096>(4096) {
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            mutable live: |activation|::ActivationClaim = claim;
+            let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
+            let observed: u8 = step(bytes, 1000001, 7u8);
+            |activation|::ActivationClaim::release(live);
+            observed
+        },
+        |activation|::ActivationClaimAttempt::Rejected -> 0u8
+    }
+}
+machine step(
+    bytes: @mutable [u8],
+    remaining: u64,
+    marker: u8
+) -> u8
+    requires remaining > 0
+    terminates by remaining
+{
+    let next: u8 = touch(bytes, marker);
+    transition remaining > 1 {
+        true -> step(bytes, remaining - 1, next),
+        false -> next
+    }
+}

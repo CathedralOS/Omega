@@ -88,6 +88,7 @@ pub use source_compiler::{
     check_with_declaration_usage, check_with_retained_typing_and_declaration_usage, inspect,
     recheck_staged_source_rewrites,
 };
+pub use source_compiler::{InspectionLocation, SourceInspection, inspect_with_origins};
 
 /// Source-checked package declarations and target publication, before semantic
 /// bindings and independent component descriptions enter native provider review.

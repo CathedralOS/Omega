@@ -25,7 +25,7 @@ Individual selections combine. Omit them or pass `--all` for all three. Threshol
 
 An established observation describes the checked representation. An opportunity describes an attainable local change whose value depends on use. A heuristic requires investigation even to establish its relevance. Each detailed finding labels its observation and advice separately.
 
-Source input follows [ordinary planning and publication](origins.md). A saved artifact uses its existing semantic identities, skips planning and has no source locations. `--max-psi-input-bytes` bounds the artifact read. Select the intended hosted layout with `--target` (default host). Changing this option for a saved module cannot select different source branches. Use source input to recheck target-dependent declarations.
+Source input follows [ordinary planning and publication](origins.md). A successful analysis does not establish native admissibility. For example, the target may reject a layout-dependent constant during native admission. A saved artifact uses its existing semantic identities, skips planning and has no source locations. `--max-psi-input-bytes` bounds the artifact read. Select the intended hosted layout with `--target` (default host). Changing this option for a saved module cannot select different source branches. Use source input to recheck target-dependent declarations.
 
 The [binary report](wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps.
 
