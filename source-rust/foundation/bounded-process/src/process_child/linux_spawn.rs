@@ -144,12 +144,12 @@ fn resolve_program_candidates(
     let mut candidates = Vec::new();
     if let Some(path) = path_value {
         for dir in path.as_bytes().split(|&b| b == b':') {
-            let mut full = if dir.is_empty() {
-                b".".to_vec()
-            } else {
-                dir.to_vec()
-            };
-            if !full.ends_with(b"/") {
+            let base: &[u8] = if dir.is_empty() { b"." } else { dir };
+            let needs_slash = !base.ends_with(b"/");
+            let mut full =
+                Vec::with_capacity(base.len() + usize::from(needs_slash) + prog_bytes.len());
+            full.extend_from_slice(base);
+            if needs_slash {
                 full.push(b'/');
             }
             full.extend_from_slice(prog_bytes);
@@ -182,7 +182,11 @@ fn trampoline_memfd() -> io::Result<RawFd> {
         let owned = unsafe { OwnedFd::from_raw_fd(raw) };
         // Guarantee `mfd >= 4` so `posix_spawn_file_actions_adddup2(..., 0..=3)`
         // cannot clobber `/proc/self/fd/{mfd}` before `execve` opens it.
-        let owned = rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|err| err.raw_os_error())?;
+        let owned = if owned.as_raw_fd() >= 4 {
+            owned
+        } else {
+            rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|err| err.raw_os_error())?
+        };
         let mut offset = 0usize;
         while offset < TRAMPOLINE_ELF.len() {
             match rustix::io::write(&owned, &TRAMPOLINE_ELF[offset..]) {
@@ -292,6 +296,13 @@ pub(crate) struct LinuxTrampolineChild {
     resource_usage: Option<ProcessResourceUsage>,
 }
 
+fn relocate_descriptor_above_reserved(descriptor: OwnedFd) -> io::Result<OwnedFd> {
+    if descriptor.as_raw_fd() >= 4 {
+        return Ok(descriptor);
+    }
+    rustix::io::fcntl_dupfd_cloexec(&descriptor, 4).map_err(io::Error::from)
+}
+
 fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [-1 as libc::c_int; 2];
     // SAFETY: `fds` is a valid 2-element array.
@@ -352,12 +363,12 @@ impl LinuxTrampolineChild {
 
         let (mut ctrl_parent, ctrl_child) = UnixStream::pair()?;
 
-        // Relocate all four child descriptors to `>= 4` so `adddup2(src, 0..=3)`
+        // Relocate any child descriptor below `4` so `adddup2(src, 0..=3)`
         // never overwrites an unconsumed source descriptor and clears CLOEXEC on 0..=3.
-        let child_stdin = rustix::io::fcntl_dupfd_cloexec(&child_stdin, 4)?;
-        let child_stdout = rustix::io::fcntl_dupfd_cloexec(&child_stdout, 4)?;
-        let child_stderr = rustix::io::fcntl_dupfd_cloexec(&child_stderr, 4)?;
-        let ctrl_child = rustix::io::fcntl_dupfd_cloexec(&ctrl_child, 4)?;
+        let child_stdin = relocate_descriptor_above_reserved(child_stdin)?;
+        let child_stdout = relocate_descriptor_above_reserved(child_stdout)?;
+        let child_stderr = relocate_descriptor_above_reserved(child_stderr)?;
+        let ctrl_child = relocate_descriptor_above_reserved(ctrl_child)?;
 
         let mut fa = FileActionsGuard::new()?;
         fa.add_dup2(child_stdin.as_raw_fd(), 0)?;

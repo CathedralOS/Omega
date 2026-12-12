@@ -1,0 +1,307 @@
+// Linux `memfd` spawn trampoline wire protocol, descriptor relocation fast path,
+// SCM_RIGHTS batching, completion frame decoding, and PATH candidate resolution.
+// Mirrors `source-rust/foundation/bounded-process/src/process_child/linux_spawn.rs` 1:1.
+
+public const LINUX_SPAWN_MAGIC: u32 = 1330463312u32; // 0x4F4D_4250 ("OMBP")
+public const FLAG_CREATE_PRIVATE_FILES: u32 = 1u32;
+public const FLAG_HAS_CURRENT_DIR: u32 = 2u32;
+public const FLAG_HAS_PRIVATE_ROOT: u32 = 4u32;
+
+public const RESERVED_CHILD_FD_FLOOR: i32 = 4i32;
+public const SCM_RIGHTS_MAX_PER_BATCH: u64 = 64u64;
+public const SPAWN_REPLY_BYTES: u64 = 8u64;
+public const COMPLETION_FRAME_BYTES: u64 = 152u64;
+public const COMPLETION_RUSAGE_OFFSET: u64 = 8u64;
+public const COMPLETION_RUSAGE_BYTES: u64 = 144u64;
+
+public const PURPOSE_NATIVE_TEST: u8 = 0u8;
+public const PURPOSE_REVIEWED_PROGRAM: u8 = 1u8;
+public const PURPOSE_PROGRAM_ADMISSION_PROBE: u8 = 2u8;
+
+public const REPLY_SPAWNED_OK: u8 = 0u8;
+public const REPLY_SPAWN_ERROR: u8 = 1u8;
+public const REPLY_TRUNCATED: u8 = 2u8;
+
+public data LinuxRlimitEntry [copy] {
+    resource_id: i32;
+    soft_limit: u64;
+    hard_limit: u64;
+}
+
+public data ScmBatchPlan [copy] {
+    total_descriptors: u64;
+    batch_count: u64;
+}
+
+public data LaunchEncodeResult [copy] {
+    ok: bool;
+    bytes_written: u64;
+}
+
+public data SpawnReplyResult [copy] {
+    status: u8;
+    target_pid: i32;
+    error_number: i32;
+}
+
+public data CompletionFrameResult [copy] {
+    valid: bool;
+    raw_exit_status: i32;
+    rusage_offset: u64;
+    rusage_length: u64;
+}
+
+public data ProgramCandidatePlan [copy] {
+    is_direct_path: bool;
+    candidate_count: u64;
+}
+
+public machine build_launch_flags(
+    create_private_files: bool,
+    has_current_dir: bool,
+    has_private_root: bool
+) -> u32 {
+    let f0: u32 = match create_private_files {
+        true -> FLAG_CREATE_PRIVATE_FILES,
+        false -> 0u32
+    };
+    let f1: u32 = match has_current_dir {
+        true -> f0 | FLAG_HAS_CURRENT_DIR,
+        false -> f0
+    };
+    match has_private_root {
+        true -> f1 | FLAG_HAS_PRIVATE_ROOT,
+        false -> f1
+    }
+}
+
+// Mirrors `relocate_descriptor_above_reserved`: descriptors already `>= 4`
+// skip `fcntl(F_DUPFD_CLOEXEC, 4)` + `close`.
+public machine descriptor_needs_relocation(
+    raw_descriptor: i32
+) -> bool {
+    raw_descriptor < RESERVED_CHILD_FD_FLOOR
+}
+
+public machine plan_scm_rights_batches(
+    retained_descriptor_count: u64,
+    has_private_root: bool,
+    has_root_sender: bool
+) -> ScmBatchPlan {
+    let extra_for_root: u64 = match has_private_root {
+        true ->
+            match has_root_sender {
+                true -> 2u64,
+                false -> 1u64
+            },
+        false -> 0u64
+    };
+    match retained_descriptor_count > 18446744073709551613u64 {
+        true -> ScmBatchPlan { total_descriptors: 0u64, batch_count: 0u64 },
+        false -> {
+            let total: u64 = retained_descriptor_count + extra_for_root;
+            let batches: u64 = match total == 0u64 {
+                true -> 0u64,
+                false -> ((total - 1u64) / SCM_RIGHTS_MAX_PER_BATCH) + 1u64
+            };
+            ScmBatchPlan { total_descriptors: total, batch_count: batches }
+        }
+    }
+}
+
+machine write_u32_le(
+    output: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires output.length >= 4u64 && offset <= output.length - 4u64
+{
+    output[offset] = (value & 255u32) as u8;
+    output[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    output[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    output[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine i32_to_u32_bits(
+    value: i32
+) -> u32 {
+    match value >= 0i32 {
+        true -> value as u32,
+        false -> ((value + 2147483647i32 + 1i32) as u32) + 2147483648u32
+    }
+}
+
+machine u32_bits_to_i32(
+    raw: u32
+) -> i32 {
+    match raw < 2147483648u32 {
+        true -> raw as i32,
+        false -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
+    }
+}
+
+machine write_u64_le(
+    output: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires output.length >= 8u64 && offset <= output.length - 8u64
+{
+    write_u32_le(output, offset, (value & 4294967295u64) as u32);
+    write_u32_le(output, offset + 4u64, ((value >> 32u64) & 4294967295u64) as u32);
+}
+
+machine read_u32_le(
+    input: @[u8],
+    offset: u64
+) -> u32
+    requires input.length >= 4u64 && offset <= input.length - 4u64
+{
+    let b0: u32 = input[offset] as u32;
+    let b1: u32 = (input[offset + 1u64] as u32) << 8u32;
+    let b2: u32 = (input[offset + 2u64] as u32) << 16u32;
+    let b3: u32 = (input[offset + 3u64] as u32) << 24u32;
+    b0 | b1 | b2 | b3
+}
+
+machine encode_rlimits_loop(
+    output: @mutable [u8],
+    write_offset: u64,
+    rlimits: @[LinuxRlimitEntry],
+    limit_index: u64
+) -> LaunchEncodeResult
+    requires limit_index <= rlimits.length
+    requires write_offset <= output.length
+    terminates by rlimits.length - limit_index
+{
+    transition {
+        limit_index >= rlimits.length -> LaunchEncodeResult { ok: true, bytes_written: write_offset },
+        _ ->
+            match output.length - write_offset < 20u64 {
+                true -> LaunchEncodeResult { ok: false, bytes_written: write_offset },
+                false -> {
+                    let entry: LinuxRlimitEntry = rlimits[limit_index];
+                    let slot: @mutable [u8] = @mutable output[write_offset..write_offset + 20u64];
+                    write_u32_le(slot, 0u64, i32_to_u32_bits(entry.resource_id));
+                    write_u64_le(slot, 4u64, entry.soft_limit);
+                    write_u64_le(slot, 12u64, entry.hard_limit);
+                    encode_rlimits_loop(output, write_offset + 20u64, rlimits, limit_index + 1u64)
+                }
+            }
+    }
+}
+
+public machine encode_launch_header_and_rlimits(
+    output: @mutable [u8],
+    flags: u32,
+    rlimits: @[LinuxRlimitEntry]
+) -> LaunchEncodeResult {
+    match output.length < 12u64 || rlimits.length > 4294967295u64 {
+        true -> LaunchEncodeResult { ok: false, bytes_written: 0u64 },
+        false -> {
+            write_u32_le(output, 0u64, LINUX_SPAWN_MAGIC);
+            write_u32_le(output, 4u64, flags);
+            write_u32_le(output, 8u64, rlimits.length as u32);
+            encode_rlimits_loop(output, 12u64, rlimits, 0u64)
+        }
+    }
+}
+
+public machine decode_spawn_reply(
+    reply_bytes: @[u8]
+) -> SpawnReplyResult {
+    match reply_bytes.length < SPAWN_REPLY_BYTES {
+        true -> SpawnReplyResult {
+                status: REPLY_TRUNCATED,
+                target_pid: 0i32,
+                error_number: 0i32
+            },
+        false -> {
+            let reply_kind: i32 = u32_bits_to_i32(read_u32_le(reply_bytes, 0u64));
+            let pid_or_errno: i32 = u32_bits_to_i32(read_u32_le(reply_bytes, 4u64));
+            match reply_kind == 0i32 {
+                true -> SpawnReplyResult {
+                        status: REPLY_SPAWNED_OK,
+                        target_pid: pid_or_errno,
+                        error_number: 0i32
+                    },
+                false -> SpawnReplyResult {
+                        status: REPLY_SPAWN_ERROR,
+                        target_pid: 0i32,
+                        error_number: pid_or_errno
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_completion_frame_header(
+    frame_bytes: @[u8]
+) -> CompletionFrameResult {
+    match frame_bytes.length < COMPLETION_FRAME_BYTES {
+        true -> CompletionFrameResult {
+                valid: false,
+                raw_exit_status: 0i32,
+                rusage_offset: 0u64,
+                rusage_length: 0u64
+            },
+        false ->
+            CompletionFrameResult {
+                valid: true,
+                raw_exit_status: u32_bits_to_i32(read_u32_le(frame_bytes, 0u64)),
+                rusage_offset: COMPLETION_RUSAGE_OFFSET,
+                rusage_length: COMPLETION_RUSAGE_BYTES
+            }
+    }
+}
+
+machine contains_slash_loop(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    transition {
+        byte_index >= bytes.length -> false,
+        bytes[byte_index] == 47u8 -> true,
+        _ -> contains_slash_loop(bytes, byte_index + 1u64)
+    }
+}
+
+machine count_colons_loop(
+    path_bytes: @[u8],
+    byte_index: u64,
+    colon_count: u64
+) -> u64
+    requires byte_index <= path_bytes.length
+    requires colon_count <= byte_index
+    requires path_bytes.length < 18446744073709551615u64
+    terminates by path_bytes.length - byte_index
+{
+    transition {
+        byte_index >= path_bytes.length -> {
+            colon_count + 1u64
+        },
+        path_bytes[byte_index] == 58u8 -> count_colons_loop(path_bytes, byte_index + 1u64, colon_count + 1u64),
+        _ -> count_colons_loop(path_bytes, byte_index + 1u64, colon_count)
+    }
+}
+
+public machine plan_program_lookup_candidates(
+    program_bytes: @[u8],
+    has_path_env: bool,
+    path_bytes: @[u8]
+) -> ProgramCandidatePlan {
+    match program_bytes.length == 0u64 || contains_slash_loop(program_bytes, 0u64) {
+        true -> ProgramCandidatePlan { is_direct_path: true, candidate_count: 1u64 },
+        false ->
+            match !has_path_env || path_bytes.length >= 18446744073709551615u64 {
+                true -> ProgramCandidatePlan { is_direct_path: false, candidate_count: 1u64 },
+                false -> ProgramCandidatePlan {
+                        is_direct_path: false,
+                        candidate_count: count_colons_loop(path_bytes, 0u64, 0u64)
+                    }
+            }
+    }
+}
