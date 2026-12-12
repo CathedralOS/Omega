@@ -97,14 +97,15 @@ machine scan_call_edges_loop(
     is_unit: bool,
     frame_bytes: u64,
     return_bytes: u64,
-    alignment: u64,
+    non_tail_overflow: bool,
+    non_tail_live: u64,
+    non_tail_aligned: bool,
     contains_call: bool,
     calls: @[CallStackEdge],
     rows: @[CallStackRow],
     index: u64,
     state: EdgeScanState
 ) -> EdgeScanState
-    requires alignment > 0u64
     requires calls.length == rows.length
     requires index <= calls.length
     terminates by calls.length - index
@@ -121,7 +122,7 @@ machine scan_call_edges_loop(
                         decomposition_ok: state.decomposition_ok
                     },
                 false ->
-                    match !call.tail_call && return_bytes > MAX_U64 - frame_bytes {
+                    match !call.tail_call && non_tail_overflow {
                         true -> EdgeScanState {
                                 status: ERR_OVERFLOW,
                                 peak: state.peak,
@@ -130,10 +131,14 @@ machine scan_call_edges_loop(
                         false -> {
                             let expected_live: u64 = match call.tail_call {
                                 true -> 0u64,
-                                false -> frame_bytes + return_bytes
+                                false -> non_tail_live
+                            };
+                            let aligned_ok: bool = match call.tail_call {
+                                true -> true,
+                                false -> non_tail_aligned
                             };
                             match row.owner_id != call.owner_id || row.target_id != call.callee_id || row.text_offset != call.section_offset || row.caller_live_bytes != expected_live
-                                    || (row.caller_live_bytes % alignment) != 0u64 {
+                                    || !aligned_ok {
                                 true -> EdgeScanState {
                                         status: ERR_PREFIX_CHANGED,
                                         peak: state.peak,
@@ -161,7 +166,9 @@ machine scan_call_edges_loop(
                                         is_unit,
                                         frame_bytes,
                                         return_bytes,
-                                        alignment,
+                                        non_tail_overflow,
+                                        non_tail_live,
+                                        non_tail_aligned,
                                         contains_call,
                                         calls,
                                         rows,
@@ -196,12 +203,23 @@ public machine validate_shared_function_stack(
                         true -> 8u64,
                         false -> 0u64
                     };
+                    let non_tail_overflow: bool = return_bytes > MAX_U64 - spec.frame_bytes;
+                    let non_tail_live: u64 = match non_tail_overflow {
+                        true -> 0u64,
+                        false -> spec.frame_bytes + return_bytes
+                    };
+                    let non_tail_aligned: bool = match (spec.alignment & (spec.alignment - 1u64)) == 0u64 {
+                        true -> (non_tail_live & (spec.alignment - 1u64)) == 0u64,
+                        false -> (non_tail_live % spec.alignment) == 0u64
+                    };
                     let initial_peak: u64 = spec.frame_bytes + spec.temporary_bytes;
                     let final_state: EdgeScanState = scan_call_edges_loop(
                         spec.is_unit,
                         spec.frame_bytes,
                         return_bytes,
-                        spec.alignment,
+                        non_tail_overflow,
+                        non_tail_live,
+                        non_tail_aligned,
                         spec.contains_call,
                         calls,
                         rows,
