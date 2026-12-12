@@ -1,0 +1,99 @@
+use compile_build.omg as build_mod;
+
+public trait CompilerDriverCompileBuildTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_build_subject_files_provider_conformances_and_frontier()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    let selected: [|build_mod|::BuildSelectedFile; 4] = [
+        |build_mod|::BuildSelectedFile {
+            source_id: 1u64,
+            dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
+            origin: |build_mod|::BUILD_ORIGIN_USER,
+            is_build_prelude: false
+        },
+        |build_mod|::BuildSelectedFile {
+            source_id: 2u64,
+            dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
+            origin: |build_mod|::BUILD_ORIGIN_USER,
+            is_build_prelude: false
+        },
+        |build_mod|::BuildSelectedFile {
+            source_id: 3u64,
+            dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
+            origin: |build_mod|::BUILD_ORIGIN_TOOLCHAIN,
+            is_build_prelude: true
+        },
+        |build_mod|::BuildSelectedFile {
+            source_id: 4u64,
+            dependency_scope: |build_mod|::BUILD_SCOPE_PRODUCT,
+            origin: |build_mod|::BUILD_ORIGIN_USER,
+            is_build_prelude: false
+        }
+    ];
+    mutable checked_subjects: |build_mod|::BuildIdList;
+    |build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, true, @mutable checked_subjects);
+    require_true(checked_subjects.count == 2u64);
+    require_true(checked_subjects.ids[0u64] == 1u64 && checked_subjects.ids[1u64] == 3u64);
+
+    // Dependency activation (`check_entry_file == false`) only includes Build prelude
+    mutable dep_subjects: |build_mod|::BuildIdList;
+    |build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, false, @mutable dep_subjects);
+    require_true(dep_subjects.count == 1u64 && dep_subjects.ids[0u64] == 3u64);
+
+    // Override suppresses default with same subject_id
+    let overrides: [|build_mod|::BuildProviderChoice; 1] = [|build_mod|::BuildProviderChoice { subject_id: 10u64, provider_symbol_id: 100u64 }];
+    let defaults: [|build_mod|::BuildProviderChoice; 2] = [
+        |build_mod|::BuildProviderChoice { subject_id: 10u64, provider_symbol_id: 101u64 },
+        |build_mod|::BuildProviderChoice { subject_id: 20u64, provider_symbol_id: 200u64 }
+    ];
+    mutable conformances: |build_mod|::BuildIdList;
+    |build_mod|::collect_build_provider_conformances(overrides[0u64..1u64], defaults[0u64..2u64], @mutable conformances);
+    require_true(conformances.count == 2u64);
+    require_true(conformances.ids[0u64] == 100u64 && conformances.ids[1u64] == 200u64);
+
+    // Frontier build sources sorted & deduplicated
+    let raw: [u64; 4] = [9u64, 3u64, 9u64, 1u64];
+    mutable frontier_sources: |build_mod|::BuildIdList;
+    |build_mod|::canonicalize_frontier_build_sources(raw[0u64..4u64], @mutable frontier_sources);
+    require_true(frontier_sources.count == 3u64);
+    require_true(frontier_sources.ids[0u64] == 1u64 && frontier_sources.ids[1u64] == 3u64 && frontier_sources.ids[2u64] == 9u64);
+}
+
+public machine test_build_invocation_roots_and_provider_production_guards()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    let overrides: [u64; 1] = [50u64];
+    let defaults: [u64; 2] = [60u64, 61u64];
+    mutable roots: |build_mod|::BuildIdList;
+
+    require_true(|build_mod|::collect_build_invocation_roots(false, 10u64, overrides[0u64..1u64], defaults[0u64..2u64], @mutable roots) == |build_mod|::BUILD_INVOCATION_MISSING_ENTRY_SPAN);
+    require_true(|build_mod|::collect_build_invocation_roots(true, 10u64, overrides[0u64..1u64], defaults[0u64..2u64], @mutable roots) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(roots.count == 4u64);
+    require_true(roots.ids[0u64] == 10u64 && roots.ids[1u64] == 50u64 && roots.ids[2u64] == 60u64 && roots.ids[3u64] == 61u64);
+
+    let targets: [u64; 2] = [1u64, 2u64];
+    require_true(|build_mod|::validate_build_provider_production_inputs(false, targets[0u64..2u64], 1u64) == |build_mod|::BUILD_PROVIDER_MISSING_PACKAGE);
+    require_true(|build_mod|::validate_build_provider_production_inputs(true, targets[0u64..2u64], 9u64) == |build_mod|::BUILD_PROVIDER_UNSELECTED_TARGET);
+    require_true(|build_mod|::validate_build_provider_production_inputs(true, targets[0u64..2u64], 2u64) == |build_mod|::BUILD_PROVIDER_OK);
+}

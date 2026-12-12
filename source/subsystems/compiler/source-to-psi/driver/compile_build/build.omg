@@ -1,0 +1,8 @@
+use compile_build_test.omg as compile_build_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_compile_build" };
+    _ = builder.tests.group::<|compile_build_tests|::CompilerDriverCompileBuildTests::run>();
+}
