@@ -212,10 +212,7 @@ impl WorkAttributionMap {
                         .get(raw as usize)
                         .filter(|row| row.executions > 0)
                 } else {
-                    self.sparse_ops
-                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
-                        .ok()
-                        .map(|index| &self.sparse_ops[index].1)
+                    Self::lookup_sparse(&self.sparse_ops, id)
                 }
             }
             WorkChargeSite::Edge(id) => {
@@ -225,11 +222,68 @@ impl WorkAttributionMap {
                         .get(raw as usize)
                         .filter(|row| row.executions > 0)
                 } else {
-                    self.sparse_edges
-                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
-                        .ok()
-                        .map(|index| &self.sparse_edges[index].1)
+                    Self::lookup_sparse(&self.sparse_edges, id)
                 }
+            }
+        }
+    }
+
+    fn lookup_sparse<K: Copy + Ord>(
+        entries: &[(K, WorkAttribution)],
+        id: K,
+    ) -> Option<&WorkAttribution> {
+        let &(first, _) = entries.first()?;
+        if id <= first {
+            return (id == first).then_some(&entries[0].1);
+        }
+        let last_index = entries.len() - 1;
+        let last = entries[last_index].0;
+        if id >= last {
+            return (id == last).then_some(&entries[last_index].1);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        let offset = entries[1..last_index]
+            .binary_search_by_key(&id, |(candidate, _)| *candidate)
+            .ok()?;
+        Some(&entries[1 + offset].1)
+    }
+
+    fn insert_sparse_unique<K: Copy + Ord>(
+        entries: &mut Vec<(K, WorkAttribution)>,
+        id: K,
+        row: WorkAttribution,
+    ) -> bool {
+        let Some(&(last, _)) = entries.last() else {
+            entries.push((id, row));
+            return true;
+        };
+        if id >= last {
+            if id == last {
+                return false;
+            }
+            entries.push((id, row));
+            return true;
+        }
+        let first = entries[0].0;
+        if id <= first {
+            if id == first {
+                return false;
+            }
+            entries.insert(0, (id, row));
+            return true;
+        }
+        let last_index = entries.len() - 1;
+        if last_index <= 1 {
+            entries.insert(1, (id, row));
+            return true;
+        }
+        match entries[1..last_index].binary_search_by_key(&id, |(candidate, _)| *candidate) {
+            Ok(_) => false,
+            Err(offset) => {
+                entries.insert(1 + offset, (id, row));
+                true
             }
         }
     }
@@ -305,22 +359,11 @@ impl WorkAttributionMap {
                     self.operations[index] = row;
                     self.populated += 1;
                     true
-                } else if self.sparse_ops.last().is_none_or(|(last, _)| *last < id) {
-                    self.sparse_ops.push((id, row));
+                } else if Self::insert_sparse_unique(&mut self.sparse_ops, id, row) {
                     self.populated += 1;
                     true
                 } else {
-                    match self
-                        .sparse_ops
-                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
-                    {
-                        Ok(_) => false,
-                        Err(slot) => {
-                            self.sparse_ops.insert(slot, (id, row));
-                            self.populated += 1;
-                            true
-                        }
-                    }
+                    false
                 }
             }
             WorkChargeSite::Edge(id) => {
@@ -336,22 +379,11 @@ impl WorkAttributionMap {
                     self.edges[index] = row;
                     self.populated += 1;
                     true
-                } else if self.sparse_edges.last().is_none_or(|(last, _)| *last < id) {
-                    self.sparse_edges.push((id, row));
+                } else if Self::insert_sparse_unique(&mut self.sparse_edges, id, row) {
                     self.populated += 1;
                     true
                 } else {
-                    match self
-                        .sparse_edges
-                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
-                    {
-                        Ok(_) => false,
-                        Err(slot) => {
-                            self.sparse_edges.insert(slot, (id, row));
-                            self.populated += 1;
-                            true
-                        }
-                    }
+                    false
                 }
             }
         }
@@ -744,7 +776,18 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             *populated += 1;
             return Ok(());
         }
-        match entries.binary_search_by_key(&id, |(candidate, _)| *candidate) {
+        let last_index = entries.len() - 1;
+        let lookup = if id <= entries[0].0 {
+            if id == entries[0].0 { Ok(0) } else { Err(0) }
+        } else if last_index <= 1 {
+            Err(1)
+        } else {
+            match entries[1..last_index].binary_search_by_key(&id, |(candidate, _)| *candidate) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        };
+        match lookup {
             Ok(index) => {
                 let slot = &mut entries[index].1;
                 let executions = slot
