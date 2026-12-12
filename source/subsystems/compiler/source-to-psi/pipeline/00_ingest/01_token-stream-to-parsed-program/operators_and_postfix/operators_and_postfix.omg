@@ -1,0 +1,231 @@
+// Stage 01 operator-spelling scanning, cast-entry classification, and test-group facet rewriting.
+// Mirrors `01_tokens-to-syntax-trees/src/{declarations/operators.rs,expressions/postfix.rs}`.
+
+public const PUNCT_OTHER: u8 = 0u8;
+public const PUNCT_PLUS: u8 = 1u8;
+public const PUNCT_MINUS: u8 = 2u8;
+public const PUNCT_EQUAL: u8 = 3u8;
+public const PUNCT_LBRACKET: u8 = 4u8;
+public const PUNCT_LPAREN: u8 = 5u8;
+public const PUNCT_PIPE: u8 = 6u8;
+public const PUNCT_SEMICOLON: u8 = 7u8;
+public const PUNCT_DOT_DOT: u8 = 8u8;
+public const PUNCT_DOT_DOT_EQUAL: u8 = 9u8;
+public const PUNCT_LESS: u8 = 10u8;
+public const PUNCT_GREATER: u8 = 11u8;
+
+public const OPERATOR_KIND_UNKNOWN: u8 = 0u8;
+public const OPERATOR_KIND_VALID: u8 = 1u8;
+public const OPERATOR_KIND_POLICY_SUFFIXED: u8 = 2u8;
+
+public const CAST_ENTRY_NONE: u8 = 0u8;
+public const CAST_ENTRY_ADD: u8 = 1u8;
+public const CAST_ENTRY_REMOVE: u8 = 2u8;
+public const CAST_ENTRY_KEEP: u8 = 3u8;
+
+public const RANGE_SEP_NONE: u8 = 0u8;
+public const RANGE_SEP_EXCLUSIVE: u8 = 1u8;
+public const RANGE_SEP_INCLUSIVE: u8 = 2u8;
+
+public data SourcePunctuationToken [copy] {
+    is_punctuation: bool;
+    punctuation_kind: u8;
+    byte_start: u64;
+    byte_end: u64;
+}
+
+public data OperatorSliceResult [copy] {
+    byte_start: u64;
+    byte_end: u64;
+    tokens_consumed: u64;
+    classification: u8;
+}
+
+public data TestGroupFacetCheck [copy] {
+    target_is_group: bool;
+    has_machine_arguments: bool;
+    receiver_is_valid: bool;
+    receiver_is_plain_name: bool;
+    receiver_path_length: u64;
+    last_member_is_tests: bool;
+}
+
+machine bytes_equal_two(
+    slice: @[u8],
+    first: u8,
+    second: u8
+) -> bool {
+    match slice.length == 2u64 {
+        false -> false,
+        true -> (slice[0u64] == first && slice[1u64] == second)
+    }
+}
+
+machine is_arithmetic_or_shift_base(
+    slice: @[u8]
+) -> bool {
+    match {
+        slice.length == 1u64 -> {
+            let b0: u8 = slice[0u64];
+            b0 == 43u8 || b0 == 45u8 || b0 == 42u8 || b0 == 47u8 || b0 == 37u8
+        },
+        slice.length == 2u64 -> (bytes_equal_two(slice, 60u8, 60u8) || bytes_equal_two(slice, 62u8, 62u8)),
+        _ -> false
+    }
+}
+
+machine is_valid_operator_spelling_slice(
+    slice: @[u8]
+) -> bool {
+    match {
+        slice.length == 1u64 -> {
+            let b0: u8 = slice[0u64];
+            b0 == 43u8 || b0 == 45u8 || b0 == 42u8 || b0 == 47u8 || b0 == 37u8 || b0 == 38u8 || b0 == 124u8 || b0 == 94u8 || b0 == 60u8 || b0 == 62u8
+                || b0 == 33u8 || b0 == 126u8
+        },
+        slice.length == 2u64 ->
+            (bytes_equal_two(slice, 61u8, 61u8) || bytes_equal_two(slice, 33u8, 61u8) || bytes_equal_two(slice, 60u8, 61u8) || bytes_equal_two(
+                slice,
+                62u8,
+                61u8
+            ) || bytes_equal_two(slice, 60u8, 60u8) || bytes_equal_two(slice, 62u8, 62u8) || bytes_equal_two(slice, 38u8, 38u8) || bytes_equal_two(
+                slice,
+                124u8,
+                124u8
+            )),
+        _ -> false
+    }
+}
+
+machine is_policy_suffix_byte(
+    byte: u8
+) -> bool {
+    byte == 37u8 || byte == 124u8 || byte == 33u8
+}
+
+machine classify_operator_slice(
+    slice: @[u8]
+) -> u8 {
+    match {
+        is_valid_operator_spelling_slice(slice) -> OPERATOR_KIND_VALID,
+        slice.length > 1u64 -> {
+            let base_end: u64 = slice.length - 1u64;
+            match is_policy_suffix_byte(slice[base_end]) && is_arithmetic_or_shift_base(@slice[0u64..base_end]) {
+                true -> OPERATOR_KIND_POLICY_SUFFIXED,
+                false -> OPERATOR_KIND_UNKNOWN
+            }
+        },
+        _ -> OPERATOR_KIND_UNKNOWN
+    }
+}
+
+machine scan_operator_tokens_loop(
+    source_bytes: @[u8],
+    tokens: @[SourcePunctuationToken],
+    token_index: u64,
+    span_start: u64,
+    span_end: u64
+) -> OperatorSliceResult
+    requires token_index <= tokens.length, span_start <= span_end, span_end <= source_bytes.length
+    terminates by (tokens.length - token_index)
+{
+    transition token_index < tokens.length {
+        false ->
+            OperatorSliceResult {
+                byte_start: span_start,
+                byte_end: span_end,
+                tokens_consumed: token_index,
+                classification: classify_operator_slice(@source_bytes[span_start..span_end])
+            },
+        true -> {
+            let token: SourcePunctuationToken = tokens[token_index];
+            match token.is_punctuation && token.punctuation_kind != PUNCT_SEMICOLON && token.byte_start <= token.byte_end && token.byte_end <= source_bytes.length {
+                false ->
+                    OperatorSliceResult {
+                        byte_start: span_start,
+                        byte_end: span_end,
+                        tokens_consumed: token_index,
+                        classification: classify_operator_slice(@source_bytes[span_start..span_end])
+                    },
+                true ->
+                    match token_index == 0u64 {
+                        true -> scan_operator_tokens_loop(source_bytes, tokens, 1u64, token.byte_start, token.byte_end),
+                        false ->
+                            match token.byte_start == span_end && token.punctuation_kind != PUNCT_LPAREN && !(token.punctuation_kind == PUNCT_PIPE
+                                    && !is_arithmetic_or_shift_base(@source_bytes[span_start..span_end])) {
+                                false ->
+                                    OperatorSliceResult {
+                                        byte_start: span_start,
+                                        byte_end: span_end,
+                                        tokens_consumed: token_index,
+                                        classification: classify_operator_slice(@source_bytes[span_start..span_end])
+                                    },
+                                true -> scan_operator_tokens_loop(source_bytes, tokens, token_index + 1u64, span_start, token.byte_end)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `parse_operator_spelling` without heap-allocating a `String`: slices directly into `source_bytes`.
+public machine scan_operator_spelling(
+    source_bytes: @[u8],
+    tokens: @[SourcePunctuationToken]
+) -> OperatorSliceResult {
+    scan_operator_tokens_loop(source_bytes, tokens, 0u64, 0u64, 0u64)
+}
+
+// Mirrors `at_cast_entry` and `parse_cast_entries` entry-kind decoding.
+public machine classify_cast_entry_punctuation(
+    punctuation_kind: u8
+) -> u8 {
+    match {
+        punctuation_kind == PUNCT_PLUS -> CAST_ENTRY_ADD,
+        punctuation_kind == PUNCT_MINUS -> CAST_ENTRY_REMOVE,
+        punctuation_kind == PUNCT_EQUAL -> CAST_ENTRY_KEEP,
+        _ -> CAST_ENTRY_NONE
+    }
+}
+
+// Mirrors `at_bracketed_cast_entry` without constructing a parse error when `[` is absent.
+public machine at_bracketed_cast_entry(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    match start_index < tokens.length {
+        false -> false,
+        true ->
+            match tokens[start_index] == PUNCT_LBRACKET {
+                false -> false,
+                true -> {
+                    let next_index: u64 = start_index + 1u64;
+                    match next_index < tokens.length {
+                        false -> false,
+                        true -> classify_cast_entry_punctuation(tokens[next_index]) != CAST_ENTRY_NONE
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `range_separator`.
+public machine classify_range_separator(
+    punctuation_kind: u8
+) -> u8 {
+    match {
+        punctuation_kind == PUNCT_DOT_DOT_EQUAL -> RANGE_SEP_INCLUSIVE,
+        punctuation_kind == PUNCT_DOT_DOT -> RANGE_SEP_EXCLUSIVE,
+        _ -> RANGE_SEP_NONE
+    }
+}
+
+// Mirrors `spell_test_group_facet` cheap-first predicate ordering.
+public machine should_rewrite_test_group_facet(
+    check: TestGroupFacetCheck
+) -> bool {
+    check.has_machine_arguments && check.receiver_is_valid && check.target_is_group && check.receiver_is_plain_name && check.receiver_path_length >= 2u64
+        && check.last_member_is_tests
+}

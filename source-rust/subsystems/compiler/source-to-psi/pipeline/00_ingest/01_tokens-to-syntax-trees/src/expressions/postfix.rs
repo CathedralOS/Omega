@@ -224,9 +224,10 @@ fn at_cast_entry(input: Input<'_, '_>) -> bool {
 }
 
 fn at_bracketed_cast_entry(input: Input<'_, '_>) -> bool {
-    input
-        .take_punctuation(PunctuationKind::LeftBracket, "[")
-        .is_ok_and(at_cast_entry)
+    input.at_punctuation(PunctuationKind::LeftBracket)
+        && input
+            .take_punctuation(PunctuationKind::LeftBracket, "[")
+            .is_ok_and(at_cast_entry)
 }
 
 /*
@@ -469,6 +470,9 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     position: SelectionPosition,
 ) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
+    if !input.at_path_head() {
+        return Ok(None);
+    }
     let Ok((first, mut input)) = input.take_path_head() else {
         return Ok(None);
     };
@@ -634,6 +638,9 @@ pub(crate) fn try_parse_static_symbol_application<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Result<Option<(Box<StaticSymbolApplication>, Input<'tokens, 'source>)>, ParseError> {
+    if !input.at_punctuation(PunctuationKind::Less) {
+        return Ok(None);
+    }
     let checkpoint = syntax_trees.append_checkpoint();
     let result = parse_static_symbol_application(syntax_trees, input);
     if !matches!(&result, Ok(Some(_))) {
@@ -731,9 +738,9 @@ fn spell_test_group_facet(
     syntax_trees: &mut SyntaxTrees,
     mut call: TableCallExpression,
 ) -> TableCallExpression {
-    if call.target.as_str(syntax_trees) != "group"
-        || call.machine_arguments.is_empty()
+    if call.machine_arguments.is_empty()
         || !call.receiver.is_valid()
+        || call.target.as_str(syntax_trees) != "group"
     {
         return call;
     }
@@ -747,21 +754,20 @@ fn spell_test_group_facet(
     if path_application.is_some() {
         return call;
     }
-    let path = path.to_owned();
-    let members = syntax_trees
-        .expressions
-        .identifier_path_members(path)
-        .to_vec();
-    let [.., facet] = members.as_slice() else {
-        return call;
+    let path = *path;
+    let (member_count, facet) = {
+        let members = syntax_trees.expressions.identifier_path_members(path);
+        let [.., facet] = members else {
+            return call;
+        };
+        if members.len() < 2 || facet.as_str(syntax_trees) != "tests" {
+            return call;
+        }
+        (members.len(), facet.clone())
     };
-    if members.len() < 2 || facet.as_str(syntax_trees) != "tests" {
-        return call;
-    }
-    let facet = facet.clone();
     let owner_path = syntax_trees
         .expressions
-        .copy_identifier_path_prefix(path, members.len() - 1);
+        .copy_identifier_path_prefix(path, member_count - 1);
     let owner = syntax_trees.expressions.insert(ExpressionNode::Name {
         members: owner_path,
         application: None,
