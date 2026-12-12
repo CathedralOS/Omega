@@ -128,17 +128,25 @@ impl<'request> AuthoredFormations<'request> {
             .filter(move |row| row.request.operation == operation)
     }
 
-    /// The authored formation an executed event ran, refused unless the event
+    fn row(&self, row_index: usize) -> &AuthoredFormation<'request> {
+        &self.rows[row_index]
+    }
+
+    fn rows(&self) -> &[AuthoredFormation<'request>] {
+        &self.rows
+    }
+
+    /// The authored formation index an executed event ran, refused unless the event
     /// came from the exact root Build activation and rejoins one source
     /// occurrence written by the same Build machine.
-    fn executed(
+    fn executed_index(
         &self,
         typed: &TypedTrees,
         authors: &ProductRequestAuthors<'_>,
         activation: Option<SymbolHandle>,
         event: &ExecutedProductSelection,
         what: &str,
-    ) -> Result<&AuthoredFormation<'request>, Vec<Diagnostic>> {
+    ) -> Result<usize, Vec<Diagnostic>> {
         let request = &event.request;
         if activation.is_none_or(|machine| {
             typed.machine_by_symbol(machine).is_none()
@@ -174,9 +182,11 @@ impl<'request> AuthoredFormations<'request> {
         let start = self.rows.partition_point(|row| row.occurrence < key);
         self.rows[start..]
             .iter()
-            .take_while(|row| row.occurrence == key)
-            .find(|row| {
-                row.author == author && typed.same_product_request_source(row.request, request)
+            .enumerate()
+            .take_while(|(_, row)| row.occurrence == key)
+            .find_map(|(offset, row)| {
+                (row.author == author && typed.same_product_request_source(row.request, request))
+                    .then_some(start + offset)
             })
             .ok_or_else(|| {
                 refuse(
@@ -203,15 +213,29 @@ fn admit_service_audits(
     }
     let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
     // Every authored audit names a real boundary service, whether or not the
-    // Build reached it.
-    for formation in formations.of(BuildOperation::ServiceAudit) {
-        audit_service(typed, &declarations, formation.request)?;
+    // Build reached it. Resolve each authored formation once and reuse it for
+    // executed events.
+    let mut resolved_services = vec![None; formations.rows().len()];
+    for (row_index, formation) in formations.rows().iter().enumerate() {
+        if formation.request.operation == BuildOperation::ServiceAudit {
+            resolved_services[row_index] =
+                Some(audit_service(typed, &declarations, formation.request)?);
+        }
     }
     let authors = ProductRequestAuthors::new(typed);
     let mut services = Vec::new();
     for event in audits {
-        let formation = formations.executed(typed, &authors, activation, event, "service audit")?;
-        services.push(audit_service(typed, &declarations, formation.request)?);
+        let formation_index =
+            formations.executed_index(typed, &authors, activation, event, "service audit")?;
+        let symbol = match resolved_services[formation_index] {
+            Some(symbol) => symbol,
+            None => audit_service(
+                typed,
+                &declarations,
+                formations.row(formation_index).request,
+            )?,
+        };
+        services.push(symbol);
     }
     services.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
     services.dedup();
@@ -243,16 +267,18 @@ fn admit_deferred_services(
     }
     let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
     let mut resolved = Vec::<(String, Vec<String>)>::new();
+    let mut work = Vec::new();
+    let mut seen = Vec::new();
     for formation in formations.of(BuildOperation::ServiceDescription) {
         let request = formation.request;
         let symbol = audit_service(typed, &declarations, request)?;
         // As for a supplied service, the ceiling admits the service and its
         // normalized parents.
-        let mut work = typed
-            .service_reaches
-            .id_for_symbol(symbol)
-            .into_iter()
-            .collect::<Vec<_>>();
+        work.clear();
+        seen.clear();
+        if let Some(id) = typed.service_reaches.id_for_symbol(symbol) {
+            work.push(id);
+        }
         if work.is_empty() {
             return Err(refuse(
                 request,
@@ -260,7 +286,6 @@ fn admit_deferred_services(
                 "Build service names no checked boundary service",
             ));
         }
-        let mut seen = Vec::new();
         let mut identities = Vec::new();
         while let Some(id) = work.pop() {
             if seen.contains(&id) {
@@ -284,8 +309,8 @@ fn admit_deferred_services(
         }
         identities.sort_unstable();
         identities.dedup();
-        let path = request.operands[0].path.clone();
-        match resolved.iter().find(|(prior, _)| *prior == path) {
+        let path = request.operands[0].path.as_str();
+        match resolved.iter().find(|(prior, _)| prior.as_str() == path) {
             Some((_, prior)) if *prior != identities => {
                 return Err(refuse(
                     request,
@@ -294,7 +319,7 @@ fn admit_deferred_services(
                 ));
             }
             Some(_) => {}
-            None => resolved.push((path, identities)),
+            None => resolved.push((path.to_owned(), identities)),
         }
     }
     Ok(resolved)
@@ -327,15 +352,27 @@ fn admit_test_groups(
         &[ProductOperandRole::TestRequirement]
     };
     let declarations = ProductDeclarationLookup::new(typed, roles);
-    for formation in formations.of(operation) {
-        test_group_operands(typed, &declarations, formation.request)?;
+    let mut resolved_groups = vec![None; formations.rows().len()];
+    for (row_index, formation) in formations.rows().iter().enumerate() {
+        if formation.request.operation == operation {
+            resolved_groups[row_index] = Some(test_group_operands(
+                typed,
+                &declarations,
+                formation.request,
+            )?);
+        }
     }
     let authors = ProductRequestAuthors::new(typed);
     let mut groups = Vec::<TestGroupRegistration>::new();
     for (ordinal, event) in events.enumerate() {
-        let formation = formations.executed(typed, &authors, activation, event, "test group")?;
+        let formation_index =
+            formations.executed_index(typed, &authors, activation, event, "test group")?;
+        let formation = formations.row(formation_index);
         let request = formation.request;
-        let (requirement, adapter) = test_group_operands(typed, &declarations, request)?;
+        let (requirement, adapter) = match resolved_groups[formation_index] {
+            Some(resolved) => resolved,
+            None => test_group_operands(typed, &declarations, request)?,
+        };
         let operand = &event.request.operands[0];
         let closed_requirement = if operand.application.is_some() {
             let application = typed
@@ -377,6 +414,7 @@ fn admit_test_groups(
                 "test group registration repeats the same requirement",
             ));
         }
+        let rejoined_span = typed.symbols.rejoin_product_occurrence(request.source_span);
         groups.push(TestGroupRegistration {
             configuration: event.test_group.clone().ok_or_else(|| {
                 refuse(
@@ -389,7 +427,7 @@ fn admit_test_groups(
             closed_requirement,
             adapter,
             selecting_machine: formation.author,
-            source_span: typed.symbols.rejoin_product_occurrence(request.source_span),
+            source_span: rejoined_span,
             origin: super::declaration_lookup::capture_build_selection_origin(
                 &typed.symbols,
                 activation.ok_or_else(|| {
@@ -400,7 +438,7 @@ fn admit_test_groups(
                     )
                 })?,
                 formation.author,
-                typed.symbols.rejoin_product_occurrence(request.source_span),
+                rejoined_span,
                 Some(u64::try_from(ordinal).map_err(|_| {
                     refuse(
                         request,
@@ -594,6 +632,31 @@ mod tests {
             refusal[0].refusal_kind,
             Some(diagnostics::RefusalKind::Driver(
                 diagnostics::DriverRefusalKind::UnsupportedBuildOperation
+            )),
+            "{refusal:?}"
+        );
+    }
+
+    #[test]
+    fn mismatched_formation_count_is_refused() {
+        let request = Arc::new(ProductDeclarationRequest {
+            source_span: source_text::SourceSpan::default(),
+            operation: BuildOperation::ServiceAudit,
+            operands: Box::new([]),
+        });
+        let Err(refusal) = admit(
+            &crate::source_state::TypedTrees::default(),
+            None,
+            &[request],
+            &[],
+            &[],
+        ) else {
+            panic!("missing Build formation for authored service audit must be refused");
+        };
+        assert_eq!(
+            refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                diagnostics::DriverRefusalKind::BuildRequestOccurrenceMissing
             )),
             "{refusal:?}"
         );
