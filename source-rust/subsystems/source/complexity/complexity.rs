@@ -2,6 +2,8 @@
 mod estimate;
 mod inputs;
 mod paths;
+mod summaries;
+mod views;
 mod work;
 
 use inputs::{Facts, Number, Traversal};
@@ -14,6 +16,7 @@ use work::{Bound, Paths};
 const SCHEDULE: WorkSchedule = WorkSchedule::CURRENT;
 const DEFAULT_LIMIT: u64 = 250_000;
 const MAX_DEPTH: usize = 80;
+const NOTE_LIMIT: usize = 8192;
 
 #[derive(Debug)]
 enum Failure {
@@ -36,6 +39,7 @@ struct Analysis<'module> {
     module: &'module TerminalModule,
     fuel: Fuel,
     stack: Vec<MachineId>,
+    summaries: summaries::Summaries,
     chain: String,
     notes: String,
     estimate: Option<String>,
@@ -50,6 +54,7 @@ struct Frame<'module> {
     // Acyclic suffixes with no traversal cannot depend on scalar bindings.
     suffixes: Vec<Option<Paths>>,
     traversal: Option<Traversal>,
+    header_lengths: Vec<(semantic_vocabulary::PlaceId, u64)>,
 }
 
 impl Analysis<'_> {
@@ -66,9 +71,9 @@ impl Analysis<'_> {
     }
 
     fn note(&mut self, message: &str) {
-        if self.notes.len() < 8192 {
+        if self.notes.len() < NOTE_LIMIT {
             let _ = writeln!(self.notes, "  {message}");
-            if self.notes.len() >= 8192 {
+            if self.notes.len() >= NOTE_LIMIT {
                 self.notes.push_str("  further attribution omitted\n");
             }
         }
@@ -78,6 +83,7 @@ impl Analysis<'_> {
         &mut self,
         id: MachineId,
         arguments: &[Option<Number>],
+        lengths: &[Option<u64>],
         depth: usize,
     ) -> Result<Paths, Failure> {
         if depth > MAX_DEPTH {
@@ -88,6 +94,22 @@ impl Analysis<'_> {
                 "recursive call without a quantitative summary",
             ));
         }
+        let context = summaries::Context {
+            id,
+            depth,
+            enclosing: self.loops.last().map(|(serial, _)| *serial),
+        };
+        if let Some((paths, traversed)) = self.summaries.get(context, arguments, lengths) {
+            self.fuel.pay(1)?;
+            // A path through a traversal still depends on the incoming facts.
+            // Keep it out of the context-free block suffix cache.
+            if traversed {
+                self.serial += 1;
+            }
+            return Ok(paths);
+        }
+        let initial_serial = self.serial;
+        let initial_notes = self.notes.len();
         let machine = self
             .module
             .machine(id)
@@ -109,6 +131,9 @@ impl Analysis<'_> {
             ));
         }
         let mut facts = Facts::default();
+        facts
+            .lengths
+            .bind(&machine.structural_parameters, lengths, &mut self.fuel)?;
         self.fuel.pay(machine.parameters.len())?;
         for (index, parameter) in machine.parameters.iter().enumerate() {
             if !inputs::unsigned(parameter) {
@@ -139,9 +164,21 @@ impl Analysis<'_> {
             header: None,
             suffixes: vec![None; machine.blocks.len()],
             traversal: None,
+            header_lengths: vec![],
         };
         let result = self.walk(&mut frame, machine.entry, facts, depth + 1, false)?;
         self.stack.pop();
+        // Revisit attributed bodies until the report has no space for
+        // further sites. Once truncated, a report stays truncated.
+        if depth != 0 && initial_notes == self.notes.len() {
+            self.summaries.remember(
+                context,
+                arguments,
+                lengths,
+                &result,
+                initial_serial != self.serial,
+            );
+        }
         Ok(result)
     }
 
@@ -168,6 +205,9 @@ impl Analysis<'_> {
                     .transpose()?;
                 let count = pairs.map_or("unknown".into(), |value| value.to_string());
                 self.note(&format!("triangular visits at {at} ≤ choose({outer}, 2) · maximum {count} unordered distinct index pairs (separate from scheduled work)"));
+            } else if extent.is_constant() {
+                let product = outer.times(extent)?;
+                self.note(&format!("fixed inner traversal at {at} ≤ {outer} × {extent} (inner visit bound {extent} per outer iteration, maximum {} visits per site)", maximum(&product)));
             } else {
                 let product = outer.times(extent)?;
                 self.note(&format!(
@@ -182,11 +222,58 @@ impl Analysis<'_> {
 
 /// Analyze a published entry. The analysis limit pays for exploration, not Psi execution.
 pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Option<u64>) -> String {
+    analyze(module, budget, analysis_limit).text
+}
+
+/// A rendered report with a comparison boundary before the exploration counter.
+/// Only complete evidence can compare unchanged. The schedule, selected entry,
+/// call sites, expression, maximum and optional budget all participate.
+pub struct Report {
+    text: String,
+    evidence_end: usize,
+    conclusion: Conclusion,
+}
+
+#[derive(Clone, Copy)]
+enum Conclusion {
+    Numeric(u64),
+    Symbolic,
+    Incomplete,
+}
+
+impl Report {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Return a review reason. This compares evidence, not elapsed time.
+    pub fn review_against(&self, baseline: &Self) -> Option<&'static str> {
+        use Conclusion::*;
+        match (baseline.conclusion, self.conclusion) {
+            (Incomplete, _) | (_, Incomplete) => Some("incomplete analysis"),
+            (Numeric(before), Numeric(after)) if after > before => Some("work ceiling increased"),
+            (Numeric(before), Numeric(after)) if after < before => Some("work ceiling decreased"),
+            (Symbolic, Numeric(_)) | (Numeric(_), Symbolic) => Some("numeric coverage changed"),
+            _ if baseline.text[..baseline.evidence_end] != self.text[..self.evidence_end] => {
+                Some("entry, attribution or expression changed")
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Analyze once and retain the result for comparison after releasing the module.
+pub fn analyze(
+    module: &TerminalModule,
+    budget: Option<u64>,
+    analysis_limit: Option<u64>,
+) -> Report {
     let limit = analysis_limit.unwrap_or(DEFAULT_LIMIT).min(2_000_000);
     let mut analysis = Analysis {
         module,
         fuel: Fuel(limit),
         stack: vec![],
+        summaries: summaries::Summaries::default(),
         chain: String::new(),
         notes: String::new(),
         estimate: None,
@@ -199,11 +286,21 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
     );
     let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
         output.push_str("Unknown: no executable entry. Select --machine.\n");
-        return output;
+        return Report {
+            text: output,
+            evidence_end: 0,
+            conclusion: Conclusion::Incomplete,
+        };
     };
     analysis.chain = analysis.name(entry);
     let _ = writeln!(output, "Entry {}", analysis.chain);
-    let result = analysis.invoke(entry, &[], 0).and_then(Paths::total);
+    let result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
+    let conclusion = match &result {
+        Ok(bound) if analysis.notes.len() < NOTE_LIMIT => bound
+            .maximum
+            .map_or(Conclusion::Symbolic, Conclusion::Numeric),
+        _ => Conclusion::Incomplete,
+    };
     match result {
         Ok(bound) => {
             output.push_str(&analysis.notes);
@@ -245,10 +342,15 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
             let _ = writeln!(output, "{message} at {}", analysis.chain);
         }
     }
+    let evidence_end = output.len();
     let _ = writeln!(
         output,
         "Analysis steps {} of {limit}",
         limit - analysis.fuel.0
     );
-    output
+    Report {
+        text: output,
+        evidence_end,
+        conclusion,
+    }
 }

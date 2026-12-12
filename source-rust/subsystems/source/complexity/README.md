@@ -28,6 +28,43 @@ at most 120 unordered index pairs. This says nothing about equality of the
 items themselves. Borrowing a slice supplies no maximum length. A symbolic length refers to
 the greatest length at that operation over the invocation.
 
+## Comparing revisions
+
+Use the same executable and flags for both trees, with the earlier root
+as the argument to `--compare`. For example, from the newer checkout run
+
+```sh
+p=source-rust/application/tests/fixtures/complexity/valid/traversal/build.omg
+target/release/omega source complexity --machine repeated --compare "../previous/$p" "$p"
+```
+
+The command publishes each root separately and prints both reports. Exit 0
+means identical numeric or symbolic evidence. Exit 1 with `Review required`
+indicates a change or incomplete evidence, including unsupported inputs,
+waits, estimates, exhaustion and truncated attribution. A failed publication
+keeps its own diagnostics. The comparison includes entry and local operation
+IDs, so renumbering can prompt review. It ignores exploration steps. A higher
+ceiling alone does not establish a runtime regression. Without `--compare`
+an unknown report remains a successful advisory query.
+
+## Shared calls and fixed inner counts
+
+A report can reuse a completed call with matching argument facts, byte
+lengths, analysis depth and enclosing traversal. Its checked contract and
+work schedule are fixed by the published module. Each caller still pays
+the callee's scheduled work. The bounded table retains no failures, and
+a caller that needs traversal or cleanup attribution visits the body again
+until the report has explicitly truncated its list of sites.
+Repetition of a successful call can therefore cost fewer analysis steps
+without changing the number of operations it represents.
+
+The `escape_lines` fixture forwards a two-byte escape to a general copy
+helper. An exact inner count is reported as a fixed inner traversal.
+A variable length with an input ceiling still appears as a repeated
+traversal. Exact byte lengths follow whole shared borrows and leaf copies.
+A returning edge must preserve the known header lengths. Projected or
+unknown inputs cannot acquire a constant from a prior call.
+
 ## Reading the result
 
 The report sums scheduled operations and taken edges, including cleanup

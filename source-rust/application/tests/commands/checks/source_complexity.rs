@@ -218,3 +218,131 @@ fn scale_traversals_including_early_return() {
         }
     }
 }
+
+#[test]
+fn mutually_exclusive_calls_share_analysis_but_pay_for_execution() {
+    let shared = Path::new(FIXTURE).with_file_name("shared");
+    let report = |machine: &str| {
+        omega(
+            &shared,
+            &[
+                "source",
+                "complexity",
+                "--machine",
+                machine,
+                "--analysis-limit",
+                "2000",
+            ],
+        )
+    };
+    let shallow = report("layer_8");
+    let deep = report("layer_16");
+    // Each layer pays for the branch, one call and its return. Both
+    // alternative sites must be explored, but only one runs on any path.
+    assert_eq!(ceiling(&shallow), 33);
+    assert_eq!(ceiling(&deep), 65);
+
+    // The shared leaf can itself contain a loop. Keep distinct attribution
+    // until the display limit, then reuse only the context-matched cost.
+    let scratch = TemporaryDirectory::create("shared-loop", false).unwrap();
+    let root = scratch.path();
+    fs::copy(shared.join("build.omg"), root.join("build.omg")).unwrap();
+    let source = fs::read_to_string(shared.join("main.omg")).unwrap();
+    let source = source.replace("{ flag }", "{ tick(3); flag }");
+    fs::write(
+        root.join("main.omg"),
+        format!(
+            "{source}\nmachine tick(count: u64) terminates by count {{
+            transition count == 0 {{ true -> {{}}, false -> tick(count - 1) }}
+        }}\n"
+        ),
+    )
+    .unwrap();
+    let traced = omega(root, &["source", "complexity", "--machine", "layer_16"]);
+    assert!(traced.contains("further attribution omitted"), "{traced}");
+    assert_eq!(ceiling(&traced), 99);
+}
+
+#[test]
+fn escape_literals_have_a_fixed_inner_count_while_borrowed_lengths_vary() {
+    let fixed = inspect("escape_lines");
+    assert!(
+        fixed.contains("fixed inner traversal")
+            && fixed.contains("inner visit bound 2 per outer iteration"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("repeated traversal"), "{fixed}");
+    let variable = inspect("variable_copy");
+    assert!(
+        variable.contains("repeated traversal") && variable.contains("maximum unknown"),
+        "{variable}"
+    );
+    assert!(!variable.contains("fixed inner"), "{variable}");
+    let mixed = inspect("mixed_copies");
+    assert!(
+        mixed.contains("inner visit bound 1") && mixed.contains("inner visit bound 4"),
+        "{mixed}"
+    );
+    let changing = inspect("changing_copy");
+    assert!(
+        changing.contains("Unknown: changing byte length on loop backedge")
+            && !changing.contains("Work ceiling"),
+        "{changing}"
+    );
+    compare("mixed_copies(3);", false);
+    let small = compare("escape_lines(4);", false);
+    let medium = compare("escape_lines(8);", false);
+    let large = compare("escape_lines(16);", false);
+    assert_eq!(large - medium, 2 * (medium - small));
+}
+
+#[test]
+fn compare_roots_requires_complete_matching_evidence() {
+    let fixture = Path::new(FIXTURE);
+    let same = omega(
+        fixture,
+        &[
+            "source",
+            "complexity",
+            "--compare",
+            "build.omg",
+            "--machine",
+            "repeated",
+        ],
+    );
+    assert!(same.contains("Unchanged advisory evidence"), "{same}");
+    let scratch = TemporaryDirectory::create("compare-roots", false).unwrap();
+    let root = scratch.path();
+    fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
+    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    fs::write(
+        root.join("main.omg"),
+        source.replace("owners <= 32", "owners <= 64"),
+    )
+    .unwrap();
+    for (machine, reason) in [
+        ("repeated", "work ceiling increased"),
+        ("missing", "incomplete analysis"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(root)
+            .args(["source", "complexity", "--machine", machine, "--compare"])
+            .arg(fixture.join("build.omg"))
+            .arg("build.omg")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{text} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            text.contains(&format!("Review required · {reason}")),
+            "{text}"
+        );
+        assert_eq!(text.matches("Advisory Psi").count(), 2, "{text}");
+    }
+}

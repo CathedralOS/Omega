@@ -27,6 +27,10 @@ impl fmt::Display for Bound {
 }
 
 impl Bound {
+    pub fn is_constant(&self) -> bool {
+        self.term.is_empty()
+    }
+
     pub fn units(amount: u64) -> Self {
         Self {
             term: String::new(),
