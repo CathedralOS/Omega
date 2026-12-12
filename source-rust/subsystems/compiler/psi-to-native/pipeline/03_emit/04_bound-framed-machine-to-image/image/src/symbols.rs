@@ -29,6 +29,9 @@ pub fn final_image_symbol_address(
 }
 
 pub fn final_image_imports_symbol(image: &FinalImage, symbol: FinalImageSymbolHandle) -> bool {
+    if !symbol.is_valid() || image.symbol_table.imports.is_empty() {
+        return false;
+    }
     image
         .symbol_table
         .imports
@@ -52,8 +55,7 @@ pub fn final_image_entry_symbol<'a>(
         .symbol(image.symbol_table.entry_symbol)
         .ok_or_else(|| {
             diagnostics::Diagnostic::error(format!(
-                "{format} entry symbol `{}` is missing from the final image",
-                final_image_symbol_name(image, image.symbol_table.entry_symbol)
+                "{format} entry symbol `` is missing from the final image"
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         })?;
@@ -61,7 +63,7 @@ pub fn final_image_entry_symbol<'a>(
     if entry_symbol.section != FinalImageSection::Text {
         return Err(diagnostics::Diagnostic::error(format!(
             "{format} entry symbol `{}` is not in the text section",
-            final_image_symbol_name(image, image.symbol_table.entry_symbol)
+            entry_symbol.name
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
