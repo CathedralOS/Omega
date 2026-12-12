@@ -27,6 +27,18 @@ pub(crate) fn names_replaced_prelude_operation(
     else {
         return false;
     };
+    if selected == target
+        || !program.symbols.is_build_prelude_symbol(target)
+        // The protocol call targets a requirement: a member of a trait.
+        // The symbol table says so before the typed trees hold the trait.
+        || program.symbols.get(program.symbols.get(target).parent).kind
+            != symbols::SymbolKind::Trait
+    {
+        return false;
+    }
+    if program.symbols.is_build_prelude_symbol(selected) {
+        return true;
+    }
     let authored_declaration = if program.symbols.get(selected).kind == symbols::SymbolKind::State {
         program.symbols.get(selected).parent
     } else {
@@ -44,21 +56,14 @@ pub(crate) fn names_replaced_prelude_operation(
         )) => Some("describe_case"),
         _ => None,
     };
-    selected != target
-        && (program.symbols.is_build_prelude_symbol(selected)
-            || core_query.is_some_and(|name| {
-                program.symbols.name(target) == name
-                    && crate::source_symbols::is_build_protocol(
-                        &program.symbols,
-                        program.symbols.get(target).parent,
-                        language_core::build_protocol::SELECTION_PROTOCOL,
-                    )
-            }))
-        && program.symbols.is_build_prelude_symbol(target)
-        // The protocol call targets a requirement: a member of a trait.
-        // The symbol table says so before the typed trees hold the trait.
-        && program.symbols.get(program.symbols.get(target).parent).kind
-            == symbols::SymbolKind::Trait
+    core_query.is_some_and(|name| {
+        program.symbols.name(target) == name
+            && crate::source_symbols::is_build_protocol(
+                &program.symbols,
+                program.symbols.get(target).parent,
+                language_core::build_protocol::SELECTION_PROTOCOL,
+            )
+    })
 }
 
 /// A rewrite that already selected an exact declaration must retain that
