@@ -1,0 +1,287 @@
+// 1:1 port of Stage 03 `expressions/runtime_callables.rs` inline-first scope
+// set insertion, named implementation namespace-path authentication, and
+// runtime call-use contract assignment.
+
+public const SCOPE_ABSENT: u32 = 4294967295u32;
+
+public const IMPL_PATH_NONE: u8 = 0u8;
+public const IMPL_PATH_CONFORMANCE: u8 = 1u8;
+public const IMPL_PATH_ERR_STALE_OR_MISMATCH: u8 = 2u8;
+public const IMPL_PATH_ERR_NAMESPACE_CHAIN: u8 = 3u8;
+
+public const BIND_USE_SKIP_EXISTING: u8 = 0u8;
+public const BIND_USE_ASSIGNED: u8 = 1u8;
+public const BIND_USE_CONFLICT: u8 = 2u8;
+
+public data ScopeInsertResult [copy] {
+    inserted: bool;
+    new_first: u32;
+    new_extra_len: u64;
+    used_inline_slot: bool;
+}
+
+public data NamespaceSymbolNode [copy] {
+    valid: bool;
+    is_conformance: bool;
+    namespace_parent: u32;
+}
+
+public data ImplPathOutcome [copy] {
+    status: u8;
+    conformance_symbol: u32;
+}
+
+public data BindUseOutcome [copy] {
+    status: u8;
+    assigned_contract: u32;
+}
+
+machine insert_into_sorted_extra(
+    extra: @mutable [u32],
+    extra_len: u64,
+    scope: u32,
+    pos: u64
+) -> ScopeInsertResult
+    requires extra.length <= 4096u64
+    requires extra_len < extra.length
+    requires pos <= extra_len
+    terminates by extra_len - pos
+{
+    transition pos == extra_len {
+        true -> {
+            extra[extra_len] = scope;
+            ScopeInsertResult {
+                inserted: true,
+                new_first: 0u32,
+                new_extra_len: extra_len + 1u64,
+                used_inline_slot: false
+            }
+        },
+        false -> {
+            let cur: u32 = extra[pos];
+            transition cur == scope {
+                true -> ScopeInsertResult {
+                        inserted: false,
+                        new_first: 0u32,
+                        new_extra_len: extra_len,
+                        used_inline_slot: false
+                    },
+                false -> {
+                    transition scope < cur {
+                        true -> {
+                            extra[pos] = scope;
+                            insert_into_sorted_extra(extra, extra_len, cur, pos + 1u64)
+                        },
+                        false -> insert_into_sorted_extra(extra, extra_len, scope, pos + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScopeList::insert_sorted`: fills the inline `first` slot first,
+// deduplicates against `first`, takes an O(1) append fast path when `scope`
+// exceeds the current maximum in `extra`, and otherwise inserts in sorted order.
+public machine insert_scope_sorted_inline(
+    first: u32,
+    extra: @mutable [u32],
+    extra_len: u64,
+    scope: u32
+) -> ScopeInsertResult
+    requires extra.length <= 4096u64
+    requires extra_len < extra.length
+{
+    transition first == SCOPE_ABSENT {
+        true -> ScopeInsertResult {
+                inserted: true,
+                new_first: scope,
+                new_extra_len: extra_len,
+                used_inline_slot: true
+            },
+        false -> {
+            transition first == scope {
+                true -> ScopeInsertResult {
+                        inserted: false,
+                        new_first: first,
+                        new_extra_len: extra_len,
+                        used_inline_slot: true
+                    },
+                false -> {
+                    transition extra_len > 0u64 {
+                        true -> {
+                            let last: u32 = extra[extra_len - 1u64];
+                            transition scope > last {
+                                true -> {
+                                    extra[extra_len] = scope;
+                                    ScopeInsertResult {
+                                        inserted: true,
+                                        new_first: first,
+                                        new_extra_len: extra_len + 1u64,
+                                        used_inline_slot: false
+                                    }
+                                },
+                                false -> {
+                                    transition scope == last {
+                                        true -> ScopeInsertResult {
+                                                inserted: false,
+                                                new_first: first,
+                                                new_extra_len: extra_len,
+                                                used_inline_slot: false
+                                            },
+                                        false -> {
+                                            let res: ScopeInsertResult = insert_into_sorted_extra(extra, extra_len, scope, 0u64);
+                                            ScopeInsertResult {
+                                                inserted: res.inserted,
+                                                new_first: first,
+                                                new_extra_len: res.new_extra_len,
+                                                used_inline_slot: false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            extra[0u64] = scope;
+                            ScopeInsertResult {
+                                inserted: true,
+                                new_first: first,
+                                new_extra_len: 1u64,
+                                used_inline_slot: false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_valid_in_prefix(
+    members: @[u32],
+    cursor: u64,
+    limit: u64
+) -> bool
+    requires members.length <= 4096u64
+    requires limit <= members.length
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> false,
+        false -> {
+            transition members[cursor] != 0u32 {
+                true -> true,
+                false -> any_valid_in_prefix(members, cursor + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine walk_namespace_reverse(
+    nodes: @[NamespaceSymbolNode],
+    members: @[u32],
+    head_symbol: u32,
+    namespace_symbol: u32,
+    pos: u64,
+    current: u32
+) -> ImplPathOutcome
+    requires nodes.length <= 4096u64
+    requires members.length <= 4096u64
+    requires pos < members.length
+    terminates by pos
+{
+    transition (current as u64) >= nodes.length || !nodes[current as u64].valid || members[pos] != current {
+        true -> ImplPathOutcome {
+                status: IMPL_PATH_ERR_NAMESPACE_CHAIN,
+                conformance_symbol: 0u32
+            },
+        false -> {
+            transition current == head_symbol {
+                true -> {
+                    transition any_valid_in_prefix(members, 0u64, pos) {
+                        true -> ImplPathOutcome {
+                                status: IMPL_PATH_ERR_NAMESPACE_CHAIN,
+                                conformance_symbol: 0u32
+                            },
+                        false -> ImplPathOutcome {
+                                status: IMPL_PATH_CONFORMANCE,
+                                conformance_symbol: namespace_symbol
+                            }
+                    }
+                },
+                false -> {
+                    transition pos == 0u64 {
+                        true -> ImplPathOutcome {
+                                status: IMPL_PATH_ERR_NAMESPACE_CHAIN,
+                                conformance_symbol: 0u32
+                            },
+                        false -> walk_namespace_reverse(nodes, members, head_symbol, namespace_symbol, pos - 1u64, nodes[current as u64].namespace_parent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `named_implementation_source` for module-rooted paths: verifies that
+// `members[len - 2]` is a conformance whose namespace-parent chain matches
+// `members` back to `head_symbol` with no earlier valid prefix symbols.
+public machine verify_named_implementation_namespace_path(
+    nodes: @[NamespaceSymbolNode],
+    members: @[u32],
+    head_symbol: u32,
+    path_symbol: u32
+) -> ImplPathOutcome
+    requires nodes.length <= 4096u64
+    requires members.length <= 4096u64
+{
+    transition members.length < 2u64 {
+        true -> ImplPathOutcome { status: IMPL_PATH_NONE, conformance_symbol: 0u32 },
+        false -> {
+            let last_sym: u32 = members[members.length - 1u64];
+            transition last_sym != path_symbol {
+                true -> ImplPathOutcome {
+                        status: IMPL_PATH_ERR_STALE_OR_MISMATCH,
+                        conformance_symbol: 0u32
+                    },
+                false -> {
+                    let ns_pos: u64 = members.length - 2u64;
+                    let ns_sym: u32 = members[ns_pos];
+                    transition ns_sym == 0u32 || (ns_sym as u64) >= nodes.length || !nodes[ns_sym as u64].valid || !nodes[ns_sym as u64].is_conformance {
+                        true -> ImplPathOutcome { status: IMPL_PATH_NONE, conformance_symbol: 0u32 },
+                        false -> walk_namespace_reverse(nodes, members, head_symbol, ns_sym, ns_pos, ns_sym)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bind_calls_in_cohort` per-site binding decision: skips already-bound
+// pre-frontier uses, assigns a fresh contract, or rejects incompatible contracts
+// shared across lexical scopes.
+public machine assign_call_use_contract(
+    is_new_use: bool,
+    existing_binding_valid: bool,
+    previous_assigned_valid: bool,
+    previous_assigned_contract: u32,
+    resolved_contract: u32
+) -> BindUseOutcome {
+    transition !is_new_use && existing_binding_valid {
+        true -> BindUseOutcome {
+                status: BIND_USE_SKIP_EXISTING,
+                assigned_contract: previous_assigned_contract
+            },
+        false -> {
+            transition previous_assigned_valid && previous_assigned_contract != resolved_contract {
+                true -> BindUseOutcome { status: BIND_USE_CONFLICT, assigned_contract: 0u32 },
+                false -> BindUseOutcome {
+                        status: BIND_USE_ASSIGNED,
+                        assigned_contract: resolved_contract
+                    }
+            }
+        }
+    }
+}
