@@ -1,0 +1,581 @@
+// Package import resolution, pending Build import collection, and scoped
+// top-level import binding retention.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/bindings.rs`.
+
+use file_imports.omg as fi;
+
+public const RESOLVE_OK_SINGLE: u8 = 0u8;
+public const RESOLVE_OK_UNBOUND_BUILD: u8 = 1u8;
+public const RESOLVE_ERR_MISSING: u8 = 2u8;
+public const RESOLVE_ERR_AMBIGUOUS: u8 = 3u8;
+
+public const RETAIN_OK: u8 = 0u8;
+public const RETAIN_ERR_MISSING_SELECTED_SOURCE: u8 = 1u8;
+public const RETAIN_ERR_AMBIGUOUS_SELECTED_SOURCE: u8 = 2u8;
+public const RETAIN_ERR_CONFLICTING_OCCURRENCE: u8 = 3u8;
+public const RETAIN_ERR_CAPACITY: u8 = 4u8;
+
+public data SourceOrdinalKey [copy] {
+    source_id: u64;
+    ordinal: u64;
+}
+
+public data SortedSearchHit [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data BuildImportCandidate [copy] {
+    source_id: u64;
+    source_is_selected: bool;
+    ordinal: u64;
+    requires_build_binding: bool;
+    target_id: u64;
+}
+
+public data PendingBuildImportRow [copy] {
+    source_id: u64;
+    target_id: u64;
+}
+
+public data PendingCollectResult [copy] {
+    count: u64;
+    overflow: bool;
+}
+
+public data PendingResolveResult [copy] {
+    status: u8;
+    selected_file_id: u64;
+}
+
+public data SelectedSourceEntry [copy] {
+    file_id: u64;
+    dependency_scope: u8;
+    source_id: u64;
+    has_package_identity: bool;
+    package_identity: u64;
+}
+
+public data ResolvedImportRow [copy] {
+    importer_source_id: u64;
+    importer_scope: u8;
+    ordinal: u64;
+    target_file_id: u64;
+    alias_id: u64;
+    has_package_alias: bool;
+    package_alias_id: u64;
+}
+
+public data RetainedImportBinding [copy] {
+    importer_source_id: u64;
+    declaration_source_id: u64;
+    alias_id: u64;
+    has_dependency_custody: bool;
+    package_alias_id: u64;
+    package_identity: u64;
+}
+
+public data RetainBindingsResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Mirrors `bindings.rs::scope_order`.
+public machine scope_order(
+    scope: u8
+) -> u8 {
+    match scope == |fi|::SCOPE_PRODUCT {
+        true -> 0u8,
+        _ -> 1u8
+    }
+}
+
+machine cmp_source_ordinal(
+    a: SourceOrdinalKey,
+    b: SourceOrdinalKey
+) -> i8 {
+    transition a.source_id < b.source_id {
+        true -> -1i8,
+        _ -> {
+            transition a.source_id > b.source_id {
+                true -> 1i8,
+                _ -> {
+                    transition a.ordinal < b.ordinal {
+                        true -> -1i8,
+                        _ -> {
+                            transition a.ordinal > b.ordinal {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::lookup_sorted` with first/last fast path and binary search.
+public machine lookup_sorted_source_ordinal(
+    sorted: @[SourceOrdinalKey],
+    target: SourceOrdinalKey
+) -> SortedSearchHit {
+    transition sorted.length == 0u64 {
+        true -> SortedSearchHit { found: false, index: 0u64 },
+        _ -> {
+            let c0: i8 = cmp_source_ordinal(sorted[0u64], target);
+            transition c0 == 0i8 {
+                true -> SortedSearchHit { found: true, index: 0u64 },
+                _ -> {
+                    transition c0 > 0i8 {
+                        true -> SortedSearchHit { found: false, index: 0u64 },
+                        _ -> {
+                            let last: u64 = sorted.length - 1u64;
+                            transition last == 0u64 {
+                                true -> SortedSearchHit { found: false, index: 0u64 },
+                                _ -> {
+                                    let cl: i8 = cmp_source_ordinal(sorted[last], target);
+                                    transition cl == 0i8 {
+                                        true -> SortedSearchHit { found: true, index: last },
+                                        _ -> {
+                                            transition cl < 0i8 {
+                                                true -> SortedSearchHit { found: false, index: 0u64 },
+                                                _ -> {
+                                                    transition last > 1u64 {
+                                                        true -> bsearch(sorted, target, 1u64, last - 1u64),
+                                                        _ -> SortedSearchHit { found: false, index: 0u64 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine bsearch(
+        sorted: @[SourceOrdinalKey],
+        target: SourceOrdinalKey,
+        lo: u64,
+        len: u64
+    ) -> SortedSearchHit
+        requires lo <= sorted.length
+        requires len <= sorted.length - lo
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> SortedSearchHit { found: false, index: 0u64 },
+            _ -> {
+                let half: u64 = len / 2u64;
+                transition half < len && half <= sorted.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let c: i8 = cmp_source_ordinal(sorted[mid], target);
+                        transition c == 0i8 {
+                            true -> SortedSearchHit { found: true, index: mid },
+                            _ -> {
+                                transition c < 0i8 {
+                                    true -> {
+                                        let rem: u64 = len - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(sorted, target, mid + 1u64, rem - 1u64),
+                                            _ -> SortedSearchHit { found: false, index: 0u64 }
+                                        }
+                                    },
+                                    _ -> bsearch(sorted, target, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> SortedSearchHit { found: false, index: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::first_sorted_index_by` over `SelectedSourceEntry` sorted by `file_id`.
+public machine first_sorted_index_for_file(
+    sources: @[SelectedSourceEntry],
+    target_file_id: u64
+) -> u64
+    ensures result <= sources.length
+{
+    transition sources.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            transition !(sources[0u64].file_id < target_file_id) {
+                true -> 0u64,
+                _ -> {
+                    let last: u64 = sources.length - 1u64;
+                    transition last == 0u64 {
+                        true -> 1u64,
+                        _ -> {
+                            transition sources[last].file_id < target_file_id {
+                                true -> sources.length,
+                                _ -> {
+                                    transition last == 1u64 || sources[last - 1u64].file_id < target_file_id {
+                                        true -> last,
+                                        _ -> lower_bound(sources, target_file_id, 1u64, last - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine lower_bound(
+        sources: @[SelectedSourceEntry],
+        target_file_id: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= sources.length
+        requires len <= sources.length - lo
+        ensures result <= sources.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            _ -> {
+                let half: u64 = len / 2u64;
+                transition half < len && half <= sources.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        transition sources[mid].file_id < target_file_id {
+                            true -> {
+                                let rem: u64 = len - half;
+                                transition rem >= 1u64 {
+                                    true -> lower_bound(sources, target_file_id, mid + 1u64, rem - 1u64),
+                                    _ -> lo
+                                }
+                            },
+                            _ -> lower_bound(sources, target_file_id, lo, half)
+                        }
+                    },
+                    _ -> lo
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::PendingPackageImport::resolve_with_prepared_build`.
+// Collects deduplicated candidate file IDs from physical source, emitted
+// non-Base selected source (only when physical is absent), and admitted/prepared
+// handoff generated units, then enforces exact-single vs Build-unbound rules.
+public machine resolve_pending_package_import(
+    scope: u8,
+    has_physical: bool,
+    physical_file_id: u64,
+    has_emitted_non_base: bool,
+    emitted_file_id: u64,
+    handoff_file_ids: @[u64]
+) -> PendingResolveResult {
+    mutable distinct_count: u64 = 0u64;
+    mutable first_id: u64 = 0u64;
+    match has_physical {
+        true -> {
+            distinct_count = 1u64;
+            first_id = physical_file_id;
+        },
+        _ ->
+            match has_emitted_non_base {
+                true -> {
+                    distinct_count = 1u64;
+                    first_id = emitted_file_id;
+                },
+                _ -> {
+                }
+            }
+    };
+    scan_handoffs(scope, handoff_file_ids, 0u64, distinct_count, first_id)
+    machine scan_handoffs(
+        scope: u8,
+        handoff_file_ids: @[u64],
+        idx: u64,
+        count: u64,
+        first_id: u64
+    ) -> PendingResolveResult
+        requires idx <= handoff_file_ids.length
+        terminates by handoff_file_ids.length - idx
+    {
+        transition idx == handoff_file_ids.length {
+            true -> {
+                transition count == 0u64 {
+                    true -> {
+                        transition scope == |fi|::SCOPE_BUILD {
+                            true -> PendingResolveResult { status: RESOLVE_OK_UNBOUND_BUILD, selected_file_id: 0u64 },
+                            _ -> PendingResolveResult { status: RESOLVE_ERR_MISSING, selected_file_id: 0u64 }
+                        }
+                    },
+                    _ -> {
+                        transition count == 1u64 {
+                            true -> PendingResolveResult { status: RESOLVE_OK_SINGLE, selected_file_id: first_id },
+                            _ -> PendingResolveResult { status: RESOLVE_ERR_AMBIGUOUS, selected_file_id: 0u64 }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let fid: u64 = handoff_file_ids[idx];
+                transition count == 0u64 {
+                    true -> scan_handoffs(scope, handoff_file_ids, idx + 1u64, 1u64, fid),
+                    _ -> {
+                        transition fid == first_id {
+                            true -> scan_handoffs(scope, handoff_file_ids, idx + 1u64, count, first_id),
+                            _ -> PendingResolveResult { status: RESOLVE_ERR_AMBIGUOUS, selected_file_id: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_pending_row(
+    rows: @[PendingBuildImportRow],
+    len: u64,
+    source_id: u64,
+    target_id: u64
+) -> bool
+    requires len <= rows.length
+{
+    walk(rows, len, source_id, target_id, 0u64)
+    machine walk(
+        rows: @[PendingBuildImportRow],
+        len: u64,
+        source_id: u64,
+        target_id: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= len
+        requires len <= rows.length
+        terminates by len - idx
+    {
+        transition idx == len {
+            true -> false,
+            _ -> {
+                let r: PendingBuildImportRow = rows[idx];
+                transition r.source_id == source_id && r.target_id == target_id {
+                    true -> true,
+                    _ -> walk(rows, len, source_id, target_id, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::pending_build_imports`.
+// `resolved_sorted` must be sorted ascending by `(source_id, ordinal)`.
+public machine collect_pending_build_imports(
+    resolved_sorted: @[SourceOrdinalKey],
+    candidates: @[BuildImportCandidate],
+    out_rows: @mutable [PendingBuildImportRow]
+) -> PendingCollectResult {
+    walk(resolved_sorted, candidates, out_rows, 0u64, 0u64)
+    machine walk(
+        resolved_sorted: @[SourceOrdinalKey],
+        candidates: @[BuildImportCandidate],
+        out_rows: @mutable [PendingBuildImportRow],
+        idx: u64,
+        written: u64
+    ) -> PendingCollectResult
+        requires idx <= candidates.length
+        requires written <= out_rows.length
+        terminates by candidates.length - idx
+    {
+        transition idx == candidates.length {
+            true -> PendingCollectResult { count: written, overflow: false },
+            _ -> {
+                let cand: BuildImportCandidate = candidates[idx];
+                let need: bool = cand.source_is_selected && cand.requires_build_binding;
+                transition !need {
+                    true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
+                    _ -> {
+                        let hit: SortedSearchHit = lookup_sorted_source_ordinal(
+                            resolved_sorted,
+                            SourceOrdinalKey { source_id: cand.source_id, ordinal: cand.ordinal }
+                        );
+                        transition hit.found {
+                            true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
+                            _ -> {
+                                transition contains_pending_row(@out_rows[..], written, cand.source_id, cand.target_id) {
+                                    true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
+                                    _ -> {
+                                        transition written == out_rows.length {
+                                            true -> PendingCollectResult { count: written, overflow: true },
+                                            _ -> {
+                                                out_rows[written] = PendingBuildImportRow { source_id: cand.source_id, target_id: cand.target_id };
+                                                walk(resolved_sorted, candidates, out_rows, idx + 1u64, written + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ScopeMatchResult [copy] {
+    count: u64;
+    first_index: u64;
+}
+
+machine scan_scope_matches(
+    sources_sorted: @[SelectedSourceEntry],
+    file_id: u64,
+    scope: u8,
+    idx: u64,
+    found_count: u64,
+    first_index: u64
+) -> ScopeMatchResult
+    requires idx <= sources_sorted.length
+    terminates by sources_sorted.length - idx
+{
+    transition idx == sources_sorted.length {
+        true -> ScopeMatchResult { count: found_count, first_index: first_index },
+        _ -> {
+            let row: SelectedSourceEntry = sources_sorted[idx];
+            transition row.file_id != file_id {
+                true -> ScopeMatchResult { count: found_count, first_index: first_index },
+                _ -> {
+                    transition row.dependency_scope == scope {
+                        true -> {
+                            transition found_count == 0u64 {
+                                true -> scan_scope_matches(sources_sorted, file_id, scope, idx + 1u64, 1u64, idx),
+                                _ -> ScopeMatchResult { count: 2u64, first_index: first_index }
+                            }
+                        },
+                        _ -> scan_scope_matches(sources_sorted, file_id, scope, idx + 1u64, found_count, first_index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::retain_import_bindings`.
+// Preconditions:
+// - `sources_sorted` contains selected sources sorted by `(file_id, scope_order, source_id)`.
+// - `imports_sorted` contains resolved imports for selected importers sorted by `(importer_source_id, ordinal)`.
+public machine retain_import_bindings(
+    sources_sorted: @[SelectedSourceEntry],
+    imports_sorted: @[ResolvedImportRow],
+    out_bindings: @mutable [RetainedImportBinding]
+) -> RetainBindingsResult {
+    let empty_row: ResolvedImportRow = ResolvedImportRow {
+        importer_source_id: 0u64,
+        importer_scope: 0u8,
+        ordinal: 0u64,
+        target_file_id: 0u64,
+        alias_id: 0u64,
+        has_package_alias: false,
+        package_alias_id: 0u64
+    };
+    walk(sources_sorted, imports_sorted, out_bindings, 0u64, 0u64, false, empty_row, 0u64)
+    machine walk(
+        sources_sorted: @[SelectedSourceEntry],
+        imports_sorted: @[ResolvedImportRow],
+        out_bindings: @mutable [RetainedImportBinding],
+        idx: u64,
+        written: u64,
+        has_prev: bool,
+        prev_row: ResolvedImportRow,
+        prev_decl_source_id: u64
+    ) -> RetainBindingsResult
+        requires idx <= imports_sorted.length
+        requires written <= out_bindings.length
+        terminates by imports_sorted.length - idx
+    {
+        transition idx == imports_sorted.length {
+            true -> RetainBindingsResult { status: RETAIN_OK, count: written },
+            _ -> {
+                let imp: ResolvedImportRow = imports_sorted[idx];
+                let pos: u64 = first_sorted_index_for_file(sources_sorted, imp.target_file_id);
+                let matched: ScopeMatchResult = scan_scope_matches(sources_sorted, imp.target_file_id, imp.importer_scope, pos, 0u64, 0u64);
+                transition matched.count == 0u64 {
+                    true -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: written },
+                    _ -> {
+                        transition matched.count > 1u64 {
+                            true -> RetainBindingsResult { status: RETAIN_ERR_AMBIGUOUS_SELECTED_SOURCE, count: written },
+                            _ -> {
+                                transition matched.first_index < sources_sorted.length {
+                                    true -> {
+                                        let decl: SelectedSourceEntry = sources_sorted[matched.first_index];
+                                        let same_occ: bool = has_prev && prev_row.importer_source_id == imp.importer_source_id && prev_row.ordinal == imp.ordinal;
+                                        transition same_occ {
+                                            true -> {
+                                                let exact_same: bool = prev_row.target_file_id == imp.target_file_id && prev_row.alias_id == imp.alias_id
+                                                    && prev_row.has_package_alias == imp.has_package_alias && prev_row.package_alias_id == imp.package_alias_id
+                                                    && prev_decl_source_id == decl.source_id;
+                                                transition !exact_same {
+                                                    true -> RetainBindingsResult { status: RETAIN_ERR_CONFLICTING_OCCURRENCE, count: written },
+                                                    _ ->
+                                                        walk(
+                                                            sources_sorted,
+                                                            imports_sorted,
+                                                            out_bindings,
+                                                            idx + 1u64,
+                                                            written,
+                                                            true,
+                                                            prev_row,
+                                                            prev_decl_source_id
+                                                        )
+                                                }
+                                            },
+                                            _ -> {
+                                                transition written == out_bindings.length {
+                                                    true -> RetainBindingsResult { status: RETAIN_ERR_CAPACITY, count: written },
+                                                    _ -> {
+                                                        let has_dep: bool = imp.has_package_alias && decl.has_package_identity;
+                                                        out_bindings[written] = RetainedImportBinding {
+                                                            importer_source_id: imp.importer_source_id,
+                                                            declaration_source_id: decl.source_id,
+                                                            alias_id: imp.alias_id,
+                                                            has_dependency_custody: has_dep,
+                                                            package_alias_id: match has_dep {
+                                                                true -> imp.package_alias_id,
+                                                                _ -> 0u64
+                                                            },
+                                                            package_identity: match has_dep {
+                                                                true -> decl.package_identity,
+                                                                _ -> 0u64
+                                                            }
+                                                        };
+                                                        walk(
+                                                            sources_sorted,
+                                                            imports_sorted,
+                                                            out_bindings,
+                                                            idx + 1u64,
+                                                            written + 1u64,
+                                                            true,
+                                                            imp,
+                                                            decl.source_id
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: written }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

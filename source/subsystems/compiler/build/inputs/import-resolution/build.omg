@@ -1,0 +1,8 @@
+use import_resolution_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_import_resolution" };
+    _ = builder.tests.group::<|test|::ImportResolutionTests::run>();
+}

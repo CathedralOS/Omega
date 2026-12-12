@@ -1,0 +1,343 @@
+use file_imports.omg as fi;
+use import_bindings.omg as ib;
+
+public trait ImportResolutionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Mirrors `files/files.rs`, `files/capture_tests.rs`, and `package_selection.rs`.
+public machine test_file_imports_and_reconciled_custody()
+    satisfies ImportResolutionTests::run
+    crashes? Trap
+{
+    // Toolchain `{omega}` path rules.
+    let p_core: [u8; 31] = "language/core/memory/layout.omg";
+    let p_build: [u8; 16] = "build/helper.omg";
+    let p_other: [u8; 15] = "other/thing.omg";
+    require_true(|fi|::is_build_file(true, @p_build[..]));
+    require_true(!|fi|::is_build_file(false, @p_build[..]));
+    require_true(!|fi|::is_build_file(true, @p_core[..]));
+
+    let c1: |fi|::CoreRelativeResult = |fi|::core_relative_strip(@p_core[..]);
+    require_true(c1.status == |fi|::CORE_STRIP_OK && c1.prefix_offset == 14u64);
+    let c2: |fi|::CoreRelativeResult = |fi|::core_relative_strip(@p_build[..]);
+    require_true(c2.status == |fi|::CORE_STRIP_ERR_BUILD_ONLY_IN_BUILD);
+    let c3: |fi|::CoreRelativeResult = |fi|::core_relative_strip(@p_other[..]);
+    require_true(c3.status == |fi|::CORE_STRIP_ERR_EXPECTED_CORE_PREFIX);
+
+    // Build scope permits `{omega}/build/...`, Product scope rejects it.
+    let tb_ok: |fi|::FileSelectionOutcome = |fi|::select_toolchain_import(|fi|::SCOPE_BUILD, @p_build[..], true);
+    require_true(tb_ok.kind == |fi|::SELECTION_SELECTED && tb_ok.target_kind == |fi|::ROOT_TARGET_TOOLCHAIN_BUILD);
+    let tb_bad: |fi|::FileSelectionOutcome = |fi|::select_toolchain_import(|fi|::SCOPE_PRODUCT, @p_build[..], true);
+    require_true(tb_bad.kind == |fi|::SELECTION_ERR_TOOLCHAIN_INVALID);
+
+    // Standalone `{omega}/language/core/...` succeeds even with no current_root; local/dep fails without root.
+    let s_core: |fi|::FileSelectionOutcome = |fi|::file_import_select_standalone(
+        |fi|::StandaloneImportInput {
+            used_in_scope: true,
+            source_scope: |fi|::SCOPE_PRODUCT,
+            has_root_alias: true,
+            root_is_omega: true,
+            has_current_root: false,
+            has_mounted_inputs: false,
+            mounted_root_package: 0u64,
+            mounted_has_package_root: false,
+            captured_file_found: true
+        },
+        @p_core[..]
+    );
+    require_true(s_core.kind == |fi|::SELECTION_SELECTED && s_core.target_kind == |fi|::ROOT_TARGET_TOOLCHAIN_CORE);
+
+    let s_no_root: |fi|::FileSelectionOutcome = |fi|::file_import_select_standalone(
+        |fi|::StandaloneImportInput {
+            used_in_scope: true,
+            source_scope: |fi|::SCOPE_PRODUCT,
+            has_root_alias: false,
+            root_is_omega: false,
+            has_current_root: false,
+            has_mounted_inputs: true,
+            mounted_root_package: 1u64,
+            mounted_has_package_root: true,
+            captured_file_found: true
+        },
+        @p_other[..]
+    );
+    require_true(s_no_root.kind == |fi|::SELECTION_ERR_NO_PACKAGE_ROOT);
+
+    // Reconciled import: Build scope missing dep -> Unbound; Product scope dep only in Build -> UnavailableInScope.
+    let r_build_unbound: |fi|::FileSelectionOutcome = |fi|::file_import_select_reconciled(
+        |fi|::ReconciledImportInput {
+            used_in_scope: true,
+            source_scope: |fi|::SCOPE_PRODUCT,
+            purpose: |fi|::PURPOSE_BUILD,
+            has_root_alias: true,
+            root_is_omega: false,
+            has_requester: true,
+            requester_package: 1u64,
+            has_contract_root: false,
+            source_under_core_root: false,
+            has_purpose_dependency_target: false,
+            purpose_dependency_target: 0u64,
+            has_build_dependency_target: false,
+            owner_has_package_root: true,
+            captured_file_found: true
+        },
+        @p_other[..]
+    );
+    require_true(r_build_unbound.kind == |fi|::SELECTION_UNBOUND);
+
+    let r_scope_mismatch: |fi|::FileSelectionOutcome = |fi|::file_import_select_reconciled(
+        |fi|::ReconciledImportInput {
+            used_in_scope: true,
+            source_scope: |fi|::SCOPE_PRODUCT,
+            purpose: |fi|::PURPOSE_PRODUCT,
+            has_root_alias: true,
+            root_is_omega: false,
+            has_requester: true,
+            requester_package: 1u64,
+            has_contract_root: false,
+            source_under_core_root: false,
+            has_purpose_dependency_target: false,
+            purpose_dependency_target: 0u64,
+            has_build_dependency_target: true,
+            owner_has_package_root: true,
+            captured_file_found: true
+        },
+        @p_other[..]
+    );
+    require_true(r_scope_mismatch.kind == |fi|::SELECTION_ERR_UNAVAILABLE_IN_SCOPE);
+
+    // Captured file validation + ReconciledPackageImportRequest custody checks.
+    let rel_ok: [u8; 10] = "math/v.omg";
+    let rel_up: [u8; 11] = "../evil.omg";
+    require_true(|fi|::is_normal_relative_omg(@rel_ok[..]));
+    require_true(!|fi|::is_normal_relative_omg(@rel_up[..]));
+    require_true(|fi|::captured_file_validate(
+        @rel_ok[..],
+        |fi|::CapturedFileCheckInput {
+            has_captured_namespace: true,
+            canonicalize_not_found: false,
+            canonicalize_io_error: false,
+            resolved_within_root: true,
+            resolved_has_omg_ext: true,
+            resolved_is_file: true
+        }
+    ) == |fi|::CAPTURE_OK_FOUND);
+    require_true(|fi|::captured_file_validate(
+        @rel_ok[..],
+        |fi|::CapturedFileCheckInput {
+            has_captured_namespace: true,
+            canonicalize_not_found: false,
+            canonicalize_io_error: false,
+            resolved_within_root: false,
+            resolved_has_omg_ext: true,
+            resolved_is_file: true
+        }
+    ) == |fi|::CAPTURE_ERR_OUTSIDE_PACKAGE_ROOT);
+
+    // Symlink resolving to a dependency build file is refused when foreign.
+    require_true(|fi|::reconciled_request_check_exact_file(|fi|::ReconciledExactFileInput {
+        requested_package: 2u64,
+        dependency_build_forbidden: true,
+        selected_owner_matches: true,
+        selected_is_dep_build_file: false,
+        capture_status: |fi|::CAPTURE_OK_FOUND,
+        resolved_differs_from_selected: true,
+        resolved_owner_matches: true,
+        resolved_is_dep_build_file: true
+    }) == |fi|::RECONCILED_ERR_DEPENDENCY_BUILD_FILE);
+    require_true(|fi|::source_import_scope(false, |fi|::SCOPE_BUILD, |fi|::PURPOSE_BUILD) == |fi|::PURPOSE_PRODUCT);
+    require_true(|fi|::source_import_scope(true, |fi|::SCOPE_BUILD, |fi|::PURPOSE_BUILD) == |fi|::PURPOSE_BUILD);
+}
+
+// Mirrors all 4 tests in `bindings.rs::tests` plus `resolve_with_prepared_build`
+// and `pending_build_imports`.
+public machine test_import_bindings_and_pending_resolution()
+    satisfies ImportResolutionTests::run
+    crashes? Trap
+{
+    // PendingPackageImport::resolve_with_prepared_build: dedup identical handoff, refuse conflict, Build unbound.
+    let same_handoffs: [u64; 2] = [10u64, 10u64];
+    let diff_handoffs: [u64; 2] = [10u64, 11u64];
+    let p1: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_PRODUCT, true, 10u64, false, 0u64, @same_handoffs[..]);
+    require_true(p1.status == |ib|::RESOLVE_OK_SINGLE && p1.selected_file_id == 10u64);
+    let p2: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_PRODUCT, true, 10u64, false, 0u64, @diff_handoffs[..]);
+    require_true(p2.status == |ib|::RESOLVE_ERR_AMBIGUOUS);
+    let p3: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_BUILD, false, 0u64, false, 0u64, @same_handoffs[0..0]);
+    require_true(p3.status == |ib|::RESOLVE_OK_UNBOUND_BUILD);
+    let p4: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_PRODUCT, false, 0u64, false, 0u64, @same_handoffs[0..0]);
+    require_true(p4.status == |ib|::RESOLVE_ERR_MISSING);
+
+    // collect_pending_build_imports skips resolved ordinals and deduplicates (source_id, target_id).
+    let resolved_keys: [|ib|::SourceOrdinalKey; 2] = [
+        |ib|::SourceOrdinalKey { source_id: 1u64, ordinal: 0u64 },
+        |ib|::SourceOrdinalKey { source_id: 2u64, ordinal: 1u64 }
+    ];
+    let cands: [|ib|::BuildImportCandidate; 4] = [
+        |ib|::BuildImportCandidate {
+            source_id: 1u64,
+            source_is_selected: true,
+            ordinal: 0u64,
+            requires_build_binding: true,
+            target_id: 100u64
+        },
+        |ib|::BuildImportCandidate {
+            source_id: 1u64,
+            source_is_selected: true,
+            ordinal: 1u64,
+            requires_build_binding: true,
+            target_id: 200u64
+        },
+        |ib|::BuildImportCandidate {
+            source_id: 1u64,
+            source_is_selected: true,
+            ordinal: 2u64,
+            requires_build_binding: true,
+            target_id: 200u64
+        },
+        |ib|::BuildImportCandidate {
+            source_id: 3u64,
+            source_is_selected: false,
+            ordinal: 0u64,
+            requires_build_binding: true,
+            target_id: 300u64
+        }
+    ];
+    mutable pend_out: [|ib|::PendingBuildImportRow; 4];
+    let pc: |ib|::PendingCollectResult = |ib|::collect_pending_build_imports(@resolved_keys[..], @cands[..], @mutable pend_out[..]);
+    require_true(!pc.overflow && pc.count == 1u64 && pend_out[0u64].source_id == 1u64 && pend_out[0u64].target_id == 200u64);
+
+    // 1. file_import_uses_selected_replacement_and_one_binding_per_occurrence.
+    let sources_ok: [|ib|::SelectedSourceEntry; 3] = [
+        |ib|::SelectedSourceEntry {
+            file_id: 1u64,
+            dependency_scope: |fi|::SCOPE_PRODUCT,
+            source_id: 10u64,
+            has_package_identity: false,
+            package_identity: 0u64
+        },
+        |ib|::SelectedSourceEntry {
+            file_id: 2u64,
+            dependency_scope: |fi|::SCOPE_PRODUCT,
+            source_id: 20u64,
+            has_package_identity: false,
+            package_identity: 0u64
+        },
+        |ib|::SelectedSourceEntry {
+            file_id: 3u64,
+            dependency_scope: |fi|::SCOPE_PRODUCT,
+            source_id: 30u64,
+            has_package_identity: false,
+            package_identity: 0u64
+        }
+    ];
+    let dup_imports: [|ib|::ResolvedImportRow; 2] = [
+        |ib|::ResolvedImportRow {
+            importer_source_id: 10u64,
+            importer_scope: |fi|::SCOPE_PRODUCT,
+            ordinal: 0u64,
+            target_file_id: 2u64,
+            alias_id: 7u64,
+            has_package_alias: true,
+            package_alias_id: 5u64
+        },
+        |ib|::ResolvedImportRow {
+            importer_source_id: 10u64,
+            importer_scope: |fi|::SCOPE_PRODUCT,
+            ordinal: 0u64,
+            target_file_id: 2u64,
+            alias_id: 7u64,
+            has_package_alias: true,
+            package_alias_id: 5u64
+        }
+    ];
+    mutable out_b: [|ib|::RetainedImportBinding; 4];
+    let r1: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @dup_imports[..], @mutable out_b[..]);
+    require_true(r1.status == |ib|::RETAIN_OK && r1.count == 1u64);
+    require_true(out_b[0u64].importer_source_id == 10u64 && out_b[0u64].declaration_source_id == 20u64 && !out_b[0u64].has_dependency_custody);
+
+    // 2. a_build_file_alias_selects_separate_build_and_product_dependencies (scope filtering + custody).
+    let sources_scoped: [|ib|::SelectedSourceEntry; 2] = [
+        |ib|::SelectedSourceEntry {
+            file_id: 2u64,
+            dependency_scope: |fi|::SCOPE_PRODUCT,
+            source_id: 21u64,
+            has_package_identity: true,
+            package_identity: 43u64
+        },
+        |ib|::SelectedSourceEntry {
+            file_id: 2u64,
+            dependency_scope: |fi|::SCOPE_BUILD,
+            source_id: 22u64,
+            has_package_identity: true,
+            package_identity: 42u64
+        }
+    ];
+    let build_imp: [|ib|::ResolvedImportRow; 1] = [|ib|::ResolvedImportRow { importer_source_id: 10u64, importer_scope: |fi|::SCOPE_BUILD, ordinal: 0u64, target_file_id: 2u64, alias_id: 7u64, has_package_alias: true, package_alias_id: 9u64 }];
+    let r2: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_scoped[..], @build_imp[..], @mutable out_b[..]);
+    require_true(r2.status == |ib|::RETAIN_OK && r2.count == 1u64);
+    require_true(out_b[0u64].declaration_source_id == 22u64 && out_b[0u64].has_dependency_custody && out_b[0u64].package_identity == 42u64);
+
+    // 3. file_import_refuses_ambiguous_selected_instances.
+    let sources_ambig: [|ib|::SelectedSourceEntry; 2] = [
+        |ib|::SelectedSourceEntry {
+            file_id: 2u64,
+            dependency_scope: |fi|::SCOPE_PRODUCT,
+            source_id: 20u64,
+            has_package_identity: false,
+            package_identity: 0u64
+        },
+        |ib|::SelectedSourceEntry {
+            file_id: 2u64,
+            dependency_scope: |fi|::SCOPE_PRODUCT,
+            source_id: 21u64,
+            has_package_identity: false,
+            package_identity: 0u64
+        }
+    ];
+    let r3: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ambig[..], @dup_imports[0..1], @mutable out_b[..]);
+    require_true(r3.status == |ib|::RETAIN_ERR_AMBIGUOUS_SELECTED_SOURCE);
+
+    // 4. file_import_refuses_mixed_package_custody (same ordinal, different targets).
+    let mixed_imports: [|ib|::ResolvedImportRow; 2] = [
+        |ib|::ResolvedImportRow {
+            importer_source_id: 10u64,
+            importer_scope: |fi|::SCOPE_PRODUCT,
+            ordinal: 0u64,
+            target_file_id: 2u64,
+            alias_id: 7u64,
+            has_package_alias: true,
+            package_alias_id: 5u64
+        },
+        |ib|::ResolvedImportRow {
+            importer_source_id: 10u64,
+            importer_scope: |fi|::SCOPE_PRODUCT,
+            ordinal: 0u64,
+            target_file_id: 3u64,
+            alias_id: 7u64,
+            has_package_alias: true,
+            package_alias_id: 5u64
+        }
+    ];
+    let r4: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @mixed_imports[..], @mutable out_b[..]);
+    require_true(r4.status == |ib|::RETAIN_ERR_CONFLICTING_OCCURRENCE);
+}
