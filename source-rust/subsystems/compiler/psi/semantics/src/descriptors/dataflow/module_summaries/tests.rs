@@ -361,7 +361,10 @@ fn an_adopted_summary_is_the_one_its_caller_would_compute() {
     assert_eq!((answer, left(&first)), unshared(&types, &graph, TOP, 0));
     assert_eq!(shared.get(id(LEAF)).unwrap().height, Some(0));
     assert_eq!(shared.get(id(MIDDLE)).unwrap().height, Some(1));
-    assert_eq!(&*shared.get(id(MIDDLE)).unwrap().callees, &[id(LEAF)]);
+    let published = shared.get(id(MIDDLE)).unwrap();
+    let prepared = first.snapshots.get(&id(MIDDLE)).unwrap().ready().unwrap();
+    assert_eq!(&*published.callees, &[id(LEAF)]);
+    assert!(Arc::ptr_eq(&prepared.callees, &published.callees));
     assert_eq!(shared.get(id(TOP)).unwrap().height, Some(2));
     assert!(shared.get(id(OTHER_TOP)).is_none());
 

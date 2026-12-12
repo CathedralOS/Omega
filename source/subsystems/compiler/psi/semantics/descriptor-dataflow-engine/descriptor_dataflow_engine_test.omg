@@ -298,29 +298,34 @@ public machine test_flat_requested_machine_frame_stack()
     satisfies DescriptorDataflowEngineTests::run
     crashes? Trap
 {
-    mutable frame_starts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable requested_machines: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let m0: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { frame_depth: 0u64, machine_count: 0u64 };
-    // Recording with no active frame is a no-op.
-    let m_noop: |edisp|::RequestedFrameStackMeta = |edisp|::record_requested_machine(@mutable requested_machines[..], m0, 99u64);
-    assert_true(m_noop.frame_depth == 0u64 && m_noop.machine_count == 0u64);
+    mutable starts: [u64; 2] = [0u64, 0u64];
+    mutable requests: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { frame_depth: 0u64, machine_count: 0u64 };
+    let inactive: |edisp|::RequestedFrameStackMeta = |edisp|::record_requested_machine(@mutable requests[..], empty, 99u64);
+    assert_true(inactive.frame_depth == 0u64 && inactive.machine_count == 0u64);
 
-    // Outer frame records machine 10, nested inner frame records 20 and 30, takes & pops cleanly.
-    let m1: |edisp|::RequestedFrameStackMeta = |edisp|::push_requested_frame(@mutable frame_starts[..], m0);
-    let m2: |edisp|::RequestedFrameStackMeta = |edisp|::record_requested_machine(@mutable requested_machines[..], m1, 10u64);
-    let m3: |edisp|::RequestedFrameStackMeta = |edisp|::push_requested_frame(@mutable frame_starts[..], m2);
-    let m4: |edisp|::RequestedFrameStackMeta = |edisp|::record_requested_machine(@mutable requested_machines[..], m3, 20u64);
-    let m5: |edisp|::RequestedFrameStackMeta = |edisp|::record_requested_machine(@mutable requested_machines[..], m4, 30u64);
+    mutable outer: |edisp|::RequestedFrameStackMeta = |edisp|::push_requested_frame(@mutable starts[..], empty);
+    outer = |edisp|::record_requested_machine(@mutable requests[..], outer, 9u64);
+    mutable inner: |edisp|::RequestedFrameStackMeta = |edisp|::push_requested_frame(@mutable starts[..], outer);
+    let initial: |edisp|::RequestedFrameSpan = |edisp|::compact_requested_frame(@starts[..], @mutable requests[..], inner);
+    assert_true(initial.start_index == 1u64 && initial.end_index == 1u64);
 
-    let inner_span: |edisp|::RequestedFrameSpan = |edisp|::take_top_requested_frame(@frame_starts[..], m5);
-    assert_true(inner_span.start_index == 1u64 && inner_span.end_index == 3u64);
-    assert_true(requested_machines[1u64] == 20u64 && requested_machines[2u64] == 30u64);
+    inner = |edisp|::record_requested_machine(@mutable requests[..], inner, 3u64);
+    inner = |edisp|::record_requested_machine(@mutable requests[..], inner, 9u64);
+    inner = |edisp|::record_requested_machine(@mutable requests[..], inner, 2u64);
+    inner = |edisp|::record_requested_machine(@mutable requests[..], inner, 3u64);
+    inner = |edisp|::record_requested_machine(@mutable requests[..], inner, 2u64);
+    let nested: |edisp|::RequestedFrameSpan = |edisp|::compact_requested_frame(@starts[..], @mutable requests[..], inner);
+    assert_true(nested.start_index == 1u64 && nested.end_index == 4u64);
+    assert_true(requests[0u64] == 9u64);
+    assert_true(requests[1u64] == 2u64 && requests[2u64] == 3u64 && requests[3u64] == 9u64);
 
-    let m6: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@frame_starts[..], inner_span.next_meta);
-    assert_true(m6.frame_depth == 1u64 && m6.machine_count == 1u64);
-
-    let outer_span: |edisp|::RequestedFrameSpan = |edisp|::take_top_requested_frame(@frame_starts[..], m6);
-    assert_true(outer_span.start_index == 0u64 && outer_span.end_index == 1u64 && requested_machines[0u64] == 10u64);
-    let m7: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@frame_starts[..], outer_span.next_meta);
-    assert_true(m7.frame_depth == 0u64 && m7.machine_count == 0u64);
+    let resumed: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@starts[..], inner);
+    assert_true(resumed.frame_depth == 1u64 && resumed.machine_count == 1u64);
+    outer = |edisp|::record_requested_machine(@mutable requests[..], resumed, 10u64);
+    let parent: |edisp|::RequestedFrameSpan = |edisp|::compact_requested_frame(@starts[..], @mutable requests[..], outer);
+    assert_true(parent.start_index == 0u64 && parent.end_index == 2u64);
+    assert_true(requests[0u64] == 9u64 && requests[1u64] == 10u64);
+    let drained: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@starts[..], outer);
+    assert_true(drained.frame_depth == 0u64 && drained.machine_count == 0u64);
 }

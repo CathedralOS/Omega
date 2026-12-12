@@ -186,6 +186,25 @@ fn edge_is_passthrough(edge: &descriptor_lifetimes::DescriptorFlowEdge) -> bool 
     edge.parameters.is_empty() && edge.definitions.is_empty() && edge.bindings.is_empty()
 }
 
+/// Compact only the current frame. Its parent still owns the preceding requests.
+fn freeze_callees(requests: &mut [MachineId]) -> Arc<[MachineId]> {
+    if requests.is_empty() {
+        return Arc::default();
+    }
+    if requests.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Arc::from(&*requests);
+    }
+    requests.sort_unstable();
+    let mut unique = 1;
+    for index in 1..requests.len() {
+        if requests[index] != requests[unique - 1] {
+            requests[unique] = requests[index];
+            unique += 1;
+        }
+    }
+    Arc::from(&requests[..unique])
+}
+
 impl<'a> DescriptorDataflow<'a> {
     pub(crate) fn states(&mut self, identity: MachineId, depth: usize) -> Option<Arc<States>> {
         if let Some(cached) = self.snapshots.get(&identity) {
@@ -662,21 +681,10 @@ impl<'a> DescriptorDataflow<'a> {
         let arrivals = ranks.snapshots(arrivals_by_rank);
         let normal_exits = ranks.snapshots(normal_exits_by_rank);
         let states = Arc::new(states);
-        let mut callees = if let Some(&frame_start) = self.requested_frame_starts.last() {
-            if frame_start < self.requested_machines.len() {
-                let taken = self.requested_machines[frame_start..].to_vec();
-                self.requested_machines.truncate(frame_start);
-                taken
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
+        let callees = match self.requested_frame_starts.last() {
+            Some(&start) => freeze_callees(&mut self.requested_machines[start..]),
+            None => Arc::default(),
         };
-        if callees.len() > 1 && callees.windows(2).any(|pair| pair[0] >= pair[1]) {
-            callees.sort_unstable();
-            callees.dedup();
-        }
         self.snapshots.insert(
             identity,
             PreparedStateCache::Ready(PreparedStates {
@@ -1153,6 +1161,20 @@ impl<'a> DescriptorDataflow<'a> {
             DescriptorInvocationTarget::Provider { .. } => None,
         }
     }
+}
+
+#[test]
+fn frozen_callees_are_unique_and_survive_frame_reuse() {
+    let machine = |raw| MachineId::new(raw).unwrap();
+    let mut requests = [9, 3, 9, 2, 3, 2].map(machine);
+    let inner = freeze_callees(&mut requests[1..]);
+    assert_eq!(requests[0], machine(9));
+    assert_eq!(&*inner, &[machine(2), machine(3), machine(9)]);
+    requests[1] = machine(10);
+    let outer = freeze_callees(&mut requests[..2]);
+    assert_eq!(&*outer, &[machine(9), machine(10)]);
+    assert_eq!(inner[0], machine(2));
+    assert!(freeze_callees(&mut []).is_empty());
 }
 
 #[test]

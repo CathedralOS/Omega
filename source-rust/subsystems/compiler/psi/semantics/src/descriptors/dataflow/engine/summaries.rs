@@ -604,7 +604,7 @@ impl<'a> DescriptorDataflow<'a> {
                 return;
             };
             let mut height = 0;
-            for callee in &prepared.callees {
+            for callee in prepared.callees.iter() {
                 // Each callee completed in this analysis, which published or
                 // adopted it. Without its entry this one cannot be bounded.
                 let Some(entry) = shared.get(*callee) else {
@@ -614,9 +614,9 @@ impl<'a> DescriptorDataflow<'a> {
                     height = height.max(below + 1);
                 }
             }
-            (prepared.callees.clone().into_boxed_slice(), Some(height))
+            (Arc::clone(&prepared.callees), Some(height))
         } else {
-            (Box::default(), None)
+            (Arc::default(), None)
         };
         shared.publish(
             identity,

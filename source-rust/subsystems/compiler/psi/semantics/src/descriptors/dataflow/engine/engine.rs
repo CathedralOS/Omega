@@ -61,9 +61,8 @@ pub(crate) struct PreparedStates {
     pub(crate) arrivals: States,
     pub(crate) invocations: InvocationStates,
     pub(crate) normal_exits: States,
-    /// The summaries this analysis asked for, sorted and unique. Recorded
-    /// only while module summaries are shared (`ModuleSummaries`).
-    pub(crate) callees: Vec<MachineId>,
+    /// Sorted, unique requests shared with the published module summary.
+    pub(crate) callees: Arc<[MachineId]>,
     #[cfg(test)]
     visits: usize,
 }
