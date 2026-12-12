@@ -1,0 +1,64 @@
+data Buffer {
+    bytes: [u8; 3];
+}
+machine first(
+    part: @[u8]
+) -> u8 {
+    transition part.length > 0 {
+        true -> byte(part),
+        _ -> 0
+    }
+    machine byte(
+        part: @[u8]
+    ) -> u8
+        requires part.length > 0
+    {
+        part[0]
+    }
+}
+machine cut(
+    source: @[u8],
+    lo: u64,
+    hi: u64
+) -> u8
+    terminates?
+{
+    transition {
+        _ -> walk(source)
+    }
+    machine walk(
+        part: @[u8]
+    ) -> u8
+        terminates?
+    {
+        transition part.length > 1 {
+            true -> step(part),
+            _ -> finish(part)
+        }
+    }
+    machine step(
+        part: @[u8]
+    ) -> u8
+        requires part.length > 1
+        terminates?
+    {
+        transition {
+            _ -> walk(@part[1..])
+        }
+    }
+    machine finish(
+        part: @[u8]
+    ) -> u8 {
+        first(part)
+    }
+}
+machine main(
+) -> u8
+    terminates?
+{
+    mutable buffer: Buffer;
+    buffer.bytes[0] = 41;
+    buffer.bytes[1] = 42;
+    buffer.bytes[2] = 43;
+    cut(@buffer.bytes[..], 1, 2)
+}

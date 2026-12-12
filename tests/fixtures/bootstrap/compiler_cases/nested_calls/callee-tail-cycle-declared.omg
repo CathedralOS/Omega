@@ -1,0 +1,25 @@
+machine main(
+) -> u8
+    terminates?
+{
+    helper(false)
+    machine helper(
+        done: bool
+    ) -> u8
+        terminates?
+    {
+        transition done {
+            true -> 42,
+            _ -> step(true)
+        }
+    }
+    machine step(
+        done: bool
+    ) -> u8
+        terminates?
+    {
+        transition {
+            _ -> helper(done)
+        }
+    }
+}
