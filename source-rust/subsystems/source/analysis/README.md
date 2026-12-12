@@ -27,7 +27,50 @@ An established observation describes the checked representation. An opportunity 
 
 Source input follows [ordinary planning and publication](origins.md). A successful analysis does not establish native admissibility. For example, the target may reject a layout-dependent constant during native admission. A saved artifact uses its existing semantic identities, skips planning and has no source locations. `--max-psi-input-bytes` bounds the artifact read. Select the intended hosted layout with `--target` (default host). Changing this option for a saved module cannot select different source branches. Use source input to recheck target-dependent declarations.
 
-The [binary report](wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps.
+The [binary report](wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps, including [stage costs](validation.md#where-the-time-goes).
+
+## Diagnosing a slow report
+
+Run `omega source analyze build.omg --timings --details --wire result.omanalysis`
+with a fresh output path. Progress goes to standard error. A matching
+`analysis end` line gives wall time in nanoseconds. A start without an end
+after a timeout identifies the active stage. A failed command can also
+leave an unmatched start, so check the exit status and diagnostics.
+
+| Stage | Included work |
+| --- | --- |
+| `build_plan` | Inspection workspace, Build evaluation, target selection and preparation of the Product stage |
+| `publication` | Source checking, publication, portable admission and return from the inspection workspace |
+| `artifact_read`, `artifact_decode` | Saved input and ordinary artifact admission in place of planning and publication |
+| `inspect_psi` | Shared queries, rules and report assembly over the borrowed module |
+| `release_input` | Dropping the inspected program and source correspondence |
+| `wire_encode`, `wire_write` | Encoding and saving the complete report, only with `--wire` |
+| `render` | Printing the requested text view |
+
+The `analysis part` rows break down **only** `inspect_psi`. Adding them to
+the outer times would double-count work. Layout runs once when requested.
+Control flow runs once per machine and both loop rules use the resulting
+regions. The padding rule runs once. Sparse access runs once per cyclic
+region. Allocation includes one call to build the claim index plus one
+call per region. Report assembly includes sorting, grouping, counts and
+source line counting. Disabled rules are absent. A selected rule with
+zero calls did no work. Dispatch, timing overhead and cleanup can leave
+a difference between the parts and the enclosing measurement.
+
+Each rule reports the largest simultaneous capacity in bytes of its
+tracked working vectors. Padding tracks the constraint walk and field
+order search, including the subset table. Sparse access tracks the access
+list, transfers and induction search. Allocation tracks the direct claim
+index. A zero does not rule out temporary allocations. Shared layouts,
+graph internals, library temporaries, stack, evidence, source data and
+allocator overhead are outside these counters. Never sum the peaks to
+estimate process memory. Measure process peak RSS separately.
+
+The total spans analysis command work after target profile resolution through
+rendering. It excludes process startup, final timing output and shutdown.
+The report schema, stdout and rule selection are independent of timing.
+The timers measure a single traversal. Clock reads and writing the trace
+can perturb short operations.
 
 ## Isolation and extension
 

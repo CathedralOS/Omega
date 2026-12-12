@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const PARSE: &str = "usage: omega source parse [--] <file>";
 const FORMAT: &str = "usage: omega source format [--check] [--] <path>...";
-const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
+const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
 const REWRITE: &str = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
 
 pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError> {

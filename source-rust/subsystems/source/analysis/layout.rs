@@ -159,8 +159,10 @@ pub(super) fn findings(
     origins: &dyn Origins,
     config: &Config,
     output: &mut Vec<Finding>,
+    peak: &mut usize,
 ) {
-    let constrained = constraints::declarations(module);
+    let constrained = constraints::declarations(module, peak);
+    let mut order_peak = 0;
     for record in layouts.records.iter().flatten() {
         let declaration = record.declaration;
         if declaration.declaration_identity.is_absent()
@@ -169,7 +171,7 @@ pub(super) fn findings(
             continue;
         }
         let fields = &layouts.fields[record.fields.clone()];
-        let Some(evidence) = padding(record, fields, config, |ordinal| {
+        let Some(evidence) = padding(record, fields, config, &mut order_peak, |ordinal| {
             field_name(module, declaration, ordinal, origins)
         }) else {
             continue;
@@ -183,12 +185,14 @@ pub(super) fn findings(
             evidence: Evidence::Padding(evidence),
         });
     }
+    *peak = (*peak).max(super::timings::bytes(&constrained) + order_peak);
 }
 
 fn padding(
     record: &Record<'_>,
     fields: &[Placement],
     config: &Config,
+    order_peak: &mut usize,
     name: impl Fn(usize) -> String,
 ) -> Option<Padding> {
     let size = record.size;
@@ -204,7 +208,7 @@ fn padding(
     if !meets_threshold(lower_bound) {
         return None;
     }
-    let (alternative, order) = ordering::candidate(fields, alignment, lower_bound)?;
+    let (alternative, order) = ordering::candidate(fields, alignment, lower_bound, order_peak)?;
     if !meets_threshold(alternative) {
         return None;
     }

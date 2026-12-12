@@ -18,6 +18,7 @@ impl SourceInspection {
 pub fn inspect_source_with_origins(
     root_path: &Path,
     profile: TargetProfile,
+    product_ready: impl FnOnce(),
 ) -> Result<SourceInspection, InspectTerminalError> {
     let scratch = inspection_workspace()?;
     // File preserves the project's lock and lets the package manager settle
@@ -36,7 +37,10 @@ pub fn inspect_source_with_origins(
         .map_err(InspectTerminalError::Diagnostics)?;
     product
         .product_stage(&[profile])
-        .and_then(|stage| compiler::inspect_with_origins(stage.source()))
+        .and_then(|stage| {
+            product_ready();
+            compiler::inspect_with_origins(stage.source())
+        })
         .map(SourceInspection)
         .map_err(|mut rows| {
             product.attribute_diagnostics(&mut rows);
@@ -97,7 +101,7 @@ fn transient_origins_refer_to_the_ordinary_psi_module() {
             .join("tests/fixtures/analyze/layout/run/nested/main.omg");
         let ordinary = super::inspect_source(&root, Some("linux_x86_64"), None).unwrap();
         let profile = TargetProfile::from_omega_target_name(Some("linux_x86_64")).unwrap();
-        let inspection = inspect_source_with_origins(&root, profile).unwrap();
+        let inspection = inspect_source_with_origins(&root, profile, || {}).unwrap();
         let module = inspection.module();
         assert_eq!(module, ordinary.artifact.semantic_module());
         assert!(ordinary.artifact.debug_bytes().is_none());

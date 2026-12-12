@@ -286,3 +286,81 @@ array. The writable segment measures reserved bytes in the image. Static
 instruction counts include alignment instructions and the entry stub.
 No heap requests occur in either version. No memory bus counters were
 available, so no physical bandwidth or cache improvement is inferred.
+
+## Where the time goes
+
+On the four completed real roots below, planning and publication accounted
+for 98.43% to 99.64% of the command timer. Even the largest successful
+run here, the Squalr CLI, spent only 58.85 ms in the inspection of checked
+Psi. Dropping its input alone took 1.69 s. Start by measuring work inside
+publication when investigating end-to-end costs. Include Build evaluation
+for projects such as Prism HLS, where planning and publication took
+comparable time.
+
+These measurements used the [stage trace](README.md#diagnosing-a-slow-report)
+at `14f4e5cf3ae` on base `b4f7551a1c5` (development binary SHA-256 prefix
+`507035f068072363`). They reuse the Omega, Squalr and Prism input revisions
+and paths listed above. Each source command ran once, sequentially, on the
+same four-CPU, 16 GiB Cloud host after builds and tests finished. Runs
+used the default cache, a fresh wire destination and redirected text output.
+The limits were 150 s for Membership, Interpreter, HLS and the claim loop,
+350 s for Squalr, 620 s for Prism CLI and 780 s for Compiler.
+The claim loop is a positive synthetic control at
+`source-rust/application/tests/fixtures/analyze/allocation/loop/main.omg`.
+No times below measure an application entry. The four real wire reports
+matched the previous analysis byte for byte, using the source-aware
+grouping result for Squalr.
+
+```sh
+TIMEFMT='process wall=%*E rss_mib=%M user=%U system=%S'
+{ time timeout -k 5s "${limit}s" omega source analyze "$entry" --timings --details --wire "$name.omanalysis" </dev/null >"$name.txt" } 2>"$name.log"
+```
+
+All stage times are milliseconds. Total includes timing overhead. Process
+peak RSS in MiB comes from zsh. It includes publication and runtime memory.
+
+| Input | Plan | Publish | Inspect Psi | Release | Encode | Write | Render | Total | RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Membership | 204.150 | 976.610 | 0.163 | 5.036 | 0.012 | 1.264 | 0.075 | 1,187.434 | 424 |
+| Interpreter | 2,881.283 | 12,188.489 | 7.462 | 84.337 | 0.019 | 1.716 | 0.074 | 15,163.547 | 1,111 |
+| Prism HLS | 9,029.743 | 9,580.925 | 5.651 | 48.124 | 0.060 | 7.247 | 4.801 | 18,677.079 | 1,113 |
+| Squalr CLI | 7,902.894 | 101,905.425 | 58.852 | 1,693.084 | 0.365 | 2.964 | 0.469 | 111,564.510 | 4,161 |
+| Claim loop | 163.144 | 565.723 | 0.183 | 6.440 | 0.039 | 1.522 | 0.035 | 737.199 | 390 |
+
+The next table breaks down Inspect Psi. Layout and cycle discovery are
+shared costs. The last three values give peak working vector capacities in
+bytes for padding, sparse access and allocation, in that order.
+
+| Input | Layout | Control flow | Padding | Sparse | Allocation | Assemble report | Peak rule scratch bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Membership | 0.029 | 0.043 | 0.016 | 0.011 | 0.018 | 0.033 | 179 / 288 / 0 |
+| Interpreter | 0.264 | 2.751 | 0.107 | 0.866 | 1.194 | 2.189 | 8,250 / 608 / 0 |
+| Prism HLS | 0.185 | 1.808 | 0.138 | 0.194 | 1.080 | 2.041 | 7,287 / 384 / 0 |
+| Squalr CLI | 1.261 | 20.169 | 0.884 | 4.967 | 19.457 | 11.201 | 94,392 / 982 / 0 |
+| Claim loop | 0.079 | 0.046 | 0.011 | 0.001 | 0.027 | 0.009 | 1,132 / 0 / 224 |
+
+Squalr had 12,261 control graph queries and 2,576 cyclic components. The
+allocation rule visited every component and built the claim index once.
+It found no matching site and its index stayed empty. The control loop
+produced two findings and a 224-byte claim index. These measurements show
+the cost of detection. They cannot establish how useful the rule will be
+in a production workload with many claims.
+
+### Whole applications
+
+The full Prism CLI ended with status 1 at 618.71 s and 13,667 MiB peak
+RSS, just inside the 620 s limit. Planning took 22.170 s. The final marker
+was `analysis begin publication`. The compiler refused uncovered Trap
+routes in `prism_dsp`, including the call to `widen_i16x4` in
+`dsp/transform/dct8.omg:353:13` and the operation in `fold_lanes` at
+`dsp/checksum/crc32.omg:44:11`. No rule ran and no wire report appeared.
+This identifies the stage on this revision. The earlier timed-out binary
+had no stage markers.
+
+The full Omega compiler reached its 780 s limit with status 124 and
+10,921 MiB peak RSS. Planning finished in 32.702 s. The publication marker
+remained open at termination, accounting for roughly 747 s after planning.
+No inspection began. Neither full root contributes a finding count or an
+estimate of the cost of running the rules on its complete module. Separating
+checking, lowering, proof search and portable publication within that
+interval would require finer compiler measurements.

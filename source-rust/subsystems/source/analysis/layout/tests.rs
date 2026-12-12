@@ -51,7 +51,8 @@ fn all_five_field_inputs_agree_with_independent_permutation_search() {
         let alignment = fields.iter().map(|field| field.alignment).max().unwrap();
         let storage = fields.iter().map(|field| field.size).sum::<u32>();
         let bound = storage.next_multiple_of(alignment);
-        let (candidate, mut order) = ordering::candidate(&fields, alignment, bound).unwrap();
+        let (candidate, mut order) =
+            ordering::candidate(&fields, alignment, bound, &mut 0).unwrap();
         assert_eq!(
             candidate,
             enumerate(&fields, &mut [0, 1, 2, 3, 4], 0, alignment),
@@ -67,7 +68,9 @@ fn all_five_field_inputs_agree_with_independent_permutation_search() {
 fn alignment_sort_alone_misses_gaps_after_two_u24_fields() {
     let fields = shapes(&[(3, 4), (3, 4), (1, 1), (1, 1)]);
     assert_eq!(pack(&fields, &[0, 1, 2, 3], 4), 12);
-    assert_eq!(ordering::candidate(&fields, 4, 8).unwrap().0, 8);
+    let mut peak = 0;
+    assert_eq!(ordering::candidate(&fields, 4, 8, &mut peak).unwrap().0, 8);
+    assert!(peak >= 16 * size_of::<Option<(u32, usize)>>() + 4 * size_of::<u32>());
 }
 
 #[test]

@@ -2,6 +2,7 @@
 mod access;
 mod allocation;
 mod layout;
+mod timings;
 
 use omega_source::analysis::{Evidence, wire::decode};
 use platform_custody::temporary_directory::TemporaryDirectory;
@@ -111,6 +112,7 @@ fn malformed_options_fail_before_compilation() {
         &["--finding", "0"],
         &["--all", "--allocations"],
         &["--padding", "--padding"],
+        &["--timings", "--timings"],
         &["--artifact", "test.psi"],
         &["--top", "5"],
     ] {

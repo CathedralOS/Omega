@@ -1,12 +1,13 @@
 //! The only command that requests source origins and constructs an analysis report.
 mod render;
+mod timings;
 
 use crate::arguments::analyze::{Input, Request, View};
 use crate::diagnostic_output::DiagnosticOutput;
 use crate::inspection::{
     InspectTerminalError, inspect_source_with_origins, inspect_terminal_artifact,
 };
-use omega_source::analysis::{Report, analyze};
+use omega_source::analysis::{Origins, analyze, analyze_timed};
 use std::path::Path;
 
 pub(crate) fn run(request: Request, output: DiagnosticOutput) {
@@ -22,15 +23,31 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
     };
     let target = target::TargetProfile::from_omega_target_name(request.target.as_deref())
         .unwrap_or_else(|error| refuse(InspectTerminalError::Diagnostics(vec![error])));
-    let report = match request.input {
+    let mut trace = timings::Trace::new(request.timings);
+    let inspect =
+        |module: &terminal_psi::Psi, origins: &dyn Origins, trace: &mut timings::Trace| {
+            trace.begin("inspect_psi");
+            let result = if request.timings {
+                analyze_timed(module, target, origins, request.config)
+                    .map(|(report, times)| (report, Some(times)))
+            } else {
+                analyze(module, target, origins, request.config).map(|report| (report, None))
+            }?;
+            trace.begin("release_input");
+            Ok::<_, String>(result)
+        };
+    let (report, times) = match request.input {
         Input::Source(path) => {
-            let source =
-                inspect_source_with_origins(&path, target).unwrap_or_else(|error| refuse(error));
-            analyze(source.module(), target, &source, request.config)?
+            trace.begin("build_plan");
+            let source = inspect_source_with_origins(&path, target, || trace.begin("publication"))
+                .unwrap_or_else(|error| refuse(error));
+            inspect(source.module(), &source, &mut trace)?
         }
         Input::Artifact(path, max_input_bytes) => {
+            trace.begin("artifact_read");
             let bytes = crate::saved_program::input::read_artifact(&path, max_input_bytes)
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            trace.begin("artifact_decode");
             let saved = inspect_terminal_artifact(
                 &bytes,
                 terminal_codec::PsiLoadLimits {
@@ -39,12 +56,7 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
                 },
             )
             .unwrap_or_else(|error| refuse(error));
-            analyze(
-                saved.artifact.semantic_module(),
-                target,
-                &(),
-                request.config,
-            )?
+            inspect(saved.artifact.semantic_module(), &(), &mut trace)?
         }
     };
     if let View::Finding(number) = request.view
@@ -56,15 +68,20 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
         ));
     }
     if let Some(path) = request.wire {
-        save(&path, &report)?;
+        trace.begin("wire_encode");
+        let bytes =
+            omega_source::analysis::wire::encode(&report).map_err(|error| error.to_string())?;
+        trace.begin("wire_write");
+        save(&path, &bytes)?;
     }
+    trace.begin("render");
     render::print(&report, request.view);
+    trace.finish(times, request.config);
     Ok(())
 }
 
-fn save(path: &Path, report: &Report) -> Result<(), String> {
+fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};
-    let bytes = omega_source::analysis::wire::encode(report).map_err(|error| error.to_string())?;
     let directory = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -74,7 +91,7 @@ fn save(path: &Path, report: &Report) -> Result<(), String> {
         .and_then(|root| {
             root.write_new(
                 name,
-                &bytes,
+                bytes,
                 RecordFileLimits {
                     maximum_bytes: bytes.len(),
                 },

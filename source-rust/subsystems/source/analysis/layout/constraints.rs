@@ -4,7 +4,7 @@
 
 use terminal_psi::{BoundaryMachineResult, Psi, StructuralRecordStorage, StructuralTypeShape};
 
-pub(super) fn declarations(module: &Psi) -> Vec<bool> {
+pub(super) fn declarations(module: &Psi, peak: &mut usize) -> Vec<bool> {
     let mut pending = Vec::new();
     for boundary in &module.interfaces.boundary_machines {
         pending.extend(boundary.attachment);
@@ -105,5 +105,8 @@ pub(super) fn declarations(module: &Psi) -> Vec<bool> {
             ),
         }
     }
+    // None of these buffers shrink during the walk.
+    use super::super::timings::bytes;
+    *peak = bytes(&pending) + bytes(&visited) + bytes(&constrained);
     constrained
 }

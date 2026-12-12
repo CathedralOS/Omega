@@ -26,22 +26,22 @@ pub(super) fn findings(
     origins: &dyn Origins,
     config: &Config,
     output: &mut Vec<Finding>,
-) {
-    let Some(mut accesses) = direct_accesses(module, machine, cycle) else {
-        return;
-    };
-    if accesses.is_empty() {
-        return;
+) -> usize {
+    let mut accesses = Vec::new();
+    if direct_accesses(module, machine, cycle, &mut accesses).is_none() || accesses.is_empty() {
+        return super::timings::bytes(&accesses);
     }
-    let transfers = induction::Transfers::collect(machine, cycle);
+    let mut transfer_peak = 0;
+    let transfers = induction::Transfers::collect(machine, cycle, &mut transfer_peak);
     // Even different block parameters or collections can alias. Merge every
     // direct observation of the same element type, including conditional uses.
     accesses.sort_by_key(|access| access.element);
     for group in accesses.chunk_by(|left, right| left.element == right.element) {
-        let Some(site) = group
-            .iter()
-            .find(|access| access.index.is_some_and(|index| transfers.steps(index)))
-        else {
+        let Some(site) = group.iter().find(|access| {
+            access
+                .index
+                .is_some_and(|index| transfers.steps(index, &mut transfer_peak))
+        }) else {
             continue;
         };
         let Some(evidence) = summarize(module, group, cycle[0], layouts, origins, config) else {
@@ -58,6 +58,7 @@ pub(super) fn findings(
             evidence: Evidence::Sparse(evidence),
         });
     }
+    super::timings::bytes(&accesses) + transfer_peak
 }
 
 fn summarize(
@@ -117,8 +118,8 @@ fn direct_accesses(
     module: &Psi,
     machine: &TerminalMachine,
     cycle: &[BlockId],
-) -> Option<Vec<Access>> {
-    let mut accesses = Vec::new();
+    accesses: &mut Vec<Access>,
+) -> Option<()> {
     for &block_id in cycle {
         let block = machine.block(&block_id)?;
         if !matches!(
@@ -235,7 +236,7 @@ fn direct_accesses(
             });
         }
     }
-    Some(accesses)
+    Some(())
 }
 
 // Indirect or boundary calls can access storage beyond their explicit
