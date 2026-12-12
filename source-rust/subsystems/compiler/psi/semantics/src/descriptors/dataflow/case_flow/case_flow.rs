@@ -1,4 +1,5 @@
 use super::engine::{DescriptorDataflow, DescriptorReadDepth, State};
+use super::location_map::sort_and_dedup_last_wins;
 use super::*;
 use crate::descriptor_lifetimes::DescriptorFlowSource;
 use semantic_vocabulary::StructuralCaseId;
@@ -520,37 +521,20 @@ pub(crate) fn establish_batch_validated(
             }
         }
     }
-    // Stable sort + last-write-wins matches sequential `establish_validated`.
-    let deduped: Vec<(DescriptorLocation, CaseSet)> = if entries.windows(2).all(|w| w[0].0 < w[1].0)
-    {
-        entries
-    } else {
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-        let mut deduped: Vec<(DescriptorLocation, CaseSet)> = Vec::with_capacity(entries.len());
-        for entry in entries {
-            if let Some(last) = deduped.last_mut()
-                && last.0 == entry.0
-            {
-                *last = entry;
-            } else {
-                deduped.push(entry);
-            }
-        }
-        deduped
-    };
-    if deduped
+    sort_and_dedup_last_wins(&mut entries);
+    if entries
         .iter()
         .any(|(target, set)| state.cases.facts.get(target) != Some(set))
     {
         let cases = Arc::make_mut(&mut state.cases);
         if !cases.may_have_unowned_facts
-            && deduped
+            && entries
                 .iter()
                 .any(|(target, _)| !case_storage.owns_location(target))
         {
             cases.may_have_unowned_facts = true;
         }
-        cases.facts.extend_sorted(deduped);
+        cases.facts.extend_sorted(entries);
     }
     Some(())
 }

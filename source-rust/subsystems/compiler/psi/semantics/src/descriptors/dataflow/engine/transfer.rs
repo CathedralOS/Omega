@@ -1,30 +1,8 @@
 //! Initial state setup, operation/edge transfers, invocations, and cleanup effects.
 
+use super::super::location_map::{merge_sorted_owned, sort_and_dedup_last_wins};
 use super::state::RootStorage;
 use super::*;
-
-/// Stably sort `(DescriptorLocation, Value)` updates by location and compact
-/// duplicate keys in-place preserving last-write-wins order without allocating.
-fn sort_and_dedup_last_wins(entries: &mut Vec<(DescriptorLocation, Value)>) {
-    if entries.len() <= 1 || entries.windows(2).all(|w| w[0].0 < w[1].0) {
-        return;
-    }
-    if !entries.is_sorted_by(|(a, _), (b, _)| a <= b) {
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-    }
-    let mut write_cursor = 1usize;
-    for read_cursor in 1..entries.len() {
-        if entries[write_cursor - 1].0 == entries[read_cursor].0 {
-            entries.swap(write_cursor - 1, read_cursor);
-        } else {
-            if write_cursor != read_cursor {
-                entries.swap(write_cursor, read_cursor);
-            }
-            write_cursor += 1;
-        }
-    }
-    entries.truncate(write_cursor);
-}
 
 impl<'a> DescriptorDataflow<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
@@ -1036,26 +1014,7 @@ impl<'a> DescriptorDataflow<'a> {
             filtered_assigned
         } else {
             sort_and_dedup_last_wins(&mut cleared);
-            if filtered_assigned.is_empty() {
-                cleared
-            } else {
-                let mut merged = Vec::with_capacity(cleared.len() + filtered_assigned.len());
-                let mut left = cleared.into_iter().peekable();
-                let mut right = filtered_assigned.into_iter().peekable();
-                while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-                    match lk.cmp(rk) {
-                        std::cmp::Ordering::Less => merged.push(left.next().expect("peeked")),
-                        std::cmp::Ordering::Greater => merged.push(right.next().expect("peeked")),
-                        std::cmp::Ordering::Equal => {
-                            let _ = left.next();
-                            merged.push(right.next().expect("peeked"));
-                        }
-                    }
-                }
-                merged.extend(left);
-                merged.extend(right);
-                merged
-            }
+            merge_sorted_owned(cleared, filtered_assigned.into_iter())
         };
         if !updates.is_empty() {
             after.slots_mut().insert_sorted_batch(updates);
@@ -1752,34 +1711,13 @@ impl<'a> DescriptorDataflow<'a> {
             }
             if use_direct_vec {
                 if !direct_overwrites.is_empty() {
-                    // Preserve last-write-wins order across contents then unknown
-                    // overwrites via stable sort + dedup, then overlay onto slot_updates.
+                    // Unknown contents follow explicit writes and take precedence.
                     sort_and_dedup_last_wins(&mut direct_overwrites);
-                    if slot_updates.is_empty() {
-                        slot_updates = direct_overwrites;
+                    slot_updates = if slot_updates.is_empty() {
+                        direct_overwrites
                     } else {
-                        let mut combined =
-                            Vec::with_capacity(slot_updates.len() + direct_overwrites.len());
-                        let mut left = slot_updates.into_iter().peekable();
-                        let mut right = direct_overwrites.into_iter().peekable();
-                        while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-                            match lk.cmp(rk) {
-                                std::cmp::Ordering::Less => {
-                                    combined.push(left.next().expect("peeked"));
-                                }
-                                std::cmp::Ordering::Greater => {
-                                    combined.push(right.next().expect("peeked"));
-                                }
-                                std::cmp::Ordering::Equal => {
-                                    let _ = left.next();
-                                    combined.push(right.next().expect("peeked"));
-                                }
-                            }
-                        }
-                        combined.extend(left);
-                        combined.extend(right);
-                        slot_updates = combined;
-                    }
+                        merge_sorted_owned(slot_updates, direct_overwrites.into_iter())
+                    };
                 }
                 direct_result_updates = Some(slot_updates);
             }
