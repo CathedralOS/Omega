@@ -85,27 +85,22 @@ machine bfs_reaches_entry(
     pos_count: u64,
     known: @[bool],
     work: @mutable EntryReachWork,
-    budget: u64
+    head: u64
 ) -> EntryReachOutcome
     requires pos_count <= ER_MAX_POSITIONS && pos_count <= known.length
+    requires head <= ER_MAX_POSITIONS
     reaches none
-    terminates by budget
+    terminates by ER_MAX_POSITIONS - head
 {
-    match budget == 0u64 {
-        true -> EntryReachOutcome { valid: false, reaches: false },
-        false -> {
-            let head: u64 = work.head;
-            let tail: u64 = work.tail;
-            match head < tail && head < ER_MAX_POSITIONS {
-                false -> EntryReachOutcome { valid: true, reaches: false },
-                true -> {
-                    let dst: u64 = work.queue[head];
-                    work.head = head + 1u64;
-                    match scan_incoming_edges(edges, 0u64, dst, entry, pos_count, known, work) {
-                        true -> EntryReachOutcome { valid: true, reaches: true },
-                        false -> bfs_reaches_entry(edges, entry, pos_count, known, work, budget - 1u64)
-                    }
-                }
+    let tail: u64 = work.tail;
+    match head < tail && head < ER_MAX_POSITIONS {
+        false -> EntryReachOutcome { valid: true, reaches: false },
+        true -> {
+            let dst: u64 = work.queue[head];
+            work.head = head + 1u64;
+            match scan_incoming_edges(edges, 0u64, dst, entry, pos_count, known, work) {
+                true -> EntryReachOutcome { valid: true, reaches: true },
+                false -> bfs_reaches_entry(edges, entry, pos_count, known, work, head + 1u64)
             }
         }
     }
@@ -124,26 +119,29 @@ public machine reaches_entry_dense(
 {
     match pos_count > ER_MAX_POSITIONS || known.length != pos_count || entry >= pos_count || query >= pos_count {
         true -> EntryReachOutcome { valid: false, reaches: false },
-        false -> {
+        false ->
             match query == entry || known[query] {
                 true -> EntryReachOutcome { valid: true, reaches: true },
-                false -> {
-                    mutable work: EntryReachWork;
-                    work.visited[query] = true;
-                    work.queue[0u64] = query;
-                    work.head = 0u64;
-                    work.tail = 1u64;
-                    let outcome: EntryReachOutcome = bfs_reaches_entry(edges, entry, pos_count, @known[0u64..pos_count], @mutable work, ER_MAX_STEPS);
-                    match outcome.valid && outcome.reaches {
-                        true -> {
-                            known[query] = true;
-                            outcome
-                        },
-                        false -> outcome
+                false ->
+                    match edges.length == 0u64 {
+                        true -> EntryReachOutcome { valid: true, reaches: false },
+                        false -> {
+                            mutable work: EntryReachWork;
+                            work.visited[query] = true;
+                            work.queue[0u64] = query;
+                            work.head = 0u64;
+                            work.tail = 1u64;
+                            let outcome: EntryReachOutcome = bfs_reaches_entry(edges, entry, pos_count, @known[0u64..pos_count], @mutable work, 0u64);
+                            match outcome.valid && outcome.reaches {
+                                true -> {
+                                    known[query] = true;
+                                    outcome
+                                },
+                                false -> outcome
+                            }
+                        }
                     }
-                }
             }
-        }
     }
 }
 
