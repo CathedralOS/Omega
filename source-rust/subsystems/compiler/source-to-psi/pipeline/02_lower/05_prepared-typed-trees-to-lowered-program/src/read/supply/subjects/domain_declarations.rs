@@ -32,12 +32,24 @@ impl<'source> Program<'source> {
         schemas: &[prepared_source::DomainSchema],
         forms: &mut [DomainForm],
     ) -> Checked<()> {
+        let typed = self.typed;
+        let root_index = typed
+            .domain_position_by_symbol(domain.symbol)
+            .ok_or_else(|| {
+                crate::publication::identity(id, "domain declaration without its typed row")
+            })?;
+        if matches!(forms[root_index], DomainForm::Checked) {
+            return Ok(());
+        }
+        if domain.alias.is_none() {
+            self.served(id, domain.symbol)?;
+            return self.check_non_alias_domain(id, domain, root_index, schemas, forms);
+        }
         // A stack keeps long chains of nested aliases off the host call stack.
         enum Visit<'a> {
             Read(&'a DomainDefinition),
             Finish(usize, SymbolHandle),
         }
-        let typed = self.typed;
         let unsupported = |reason| refuse_at(id, Unserved::Declaration(reason));
         let mut pending = vec![Visit::Read(domain)];
         let root = domain.symbol;
@@ -112,28 +124,44 @@ impl<'source> Program<'source> {
                     pending.push(Visit::Read(member));
                 }
             } else {
-                if !judged_where_used(typed, domain) {
-                    return Err(unsupported(
-                        "domain with a cleanup machine, operators or unsupported parameters",
-                    ));
-                }
-                let schema = if domain.type_parameters.is_empty() {
-                    None
-                } else {
-                    schemas
-                        .binary_search_by_key(&index, |row| {
-                            typed
-                                .domain_position_by_symbol(row.declaration)
-                                .unwrap_or(usize::MAX)
-                        })
-                        .ok()
-                        .map(|position| &schemas[position])
-                };
-                self.declared_domain_schema(id, domain, schema)?;
-                self.admitted_declarations.include(domain.symbol);
-                forms[index] = DomainForm::Checked;
+                self.check_non_alias_domain(id, domain, index, schemas, forms)?;
             }
         }
+        Ok(())
+    }
+
+    fn check_non_alias_domain(
+        &mut self,
+        id: MachineId,
+        domain: &DomainDefinition,
+        index: usize,
+        schemas: &[prepared_source::DomainSchema],
+        forms: &mut [DomainForm],
+    ) -> Checked<()> {
+        let typed = self.typed;
+        if !judged_where_used(typed, domain) {
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration(
+                    "domain with a cleanup machine, operators or unsupported parameters",
+                ),
+            ));
+        }
+        let schema = if domain.type_parameters.is_empty() {
+            None
+        } else {
+            schemas
+                .binary_search_by_key(&index, |row| {
+                    typed
+                        .domain_position_by_symbol(row.declaration)
+                        .unwrap_or(usize::MAX)
+                })
+                .ok()
+                .map(|position| &schemas[position])
+        };
+        self.declared_domain_schema(id, domain, schema)?;
+        self.admitted_declarations.include(domain.symbol);
+        forms[index] = DomainForm::Checked;
         Ok(())
     }
 
