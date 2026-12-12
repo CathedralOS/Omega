@@ -115,7 +115,7 @@ impl<'a> DescriptorDataflow<'a> {
         Ok(Some(origins))
     }
 
-    fn validate_storage_origins(
+    pub(super) fn validate_storage_origins(
         &self,
         machine: &DescriptorMachine,
         origins: &[DescriptorCallOrigin],
@@ -409,7 +409,8 @@ impl<'a> DescriptorDataflow<'a> {
         self.resolve_indirect_storage(machine, state, location, completed)
     }
 
-    fn resolve_indirect_storage(
+    /// The caller has already ruled out direct storage for this location.
+    pub(in crate::descriptors::dataflow) fn resolve_indirect_storage(
         &self,
         machine: &DescriptorMachine,
         state: &State,

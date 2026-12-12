@@ -1081,13 +1081,13 @@ impl StorageResolution {
 
     /// Slot transfers and unknown-contents packets use the original carrier
     /// for a singular projected address. A family has no single carrier.
-    pub(in crate::descriptors::dataflow) fn slot_coordinate(
-        &self,
-        carrier: &DescriptorLocation,
+    pub(in crate::descriptors::dataflow) fn into_slot_coordinate(
+        self,
+        carrier: DescriptorLocation,
     ) -> Option<DescriptorLocation> {
-        match self.singular_coordinate()? {
-            StorageCoordinate::Local(location) => Some(location.clone()),
-            StorageCoordinate::Projected(_) => Some(carrier.clone()),
+        match self {
+            Self::Projected(_) | Self::OpaqueProjection(..) => Some(carrier),
+            other => other.into_local_coordinate(),
         }
     }
 
