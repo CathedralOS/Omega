@@ -83,17 +83,17 @@ impl RecordSource {
     /// included: what a record pattern accounts for. Generic value-index
     /// binders are type parameters, not record fields.
     fn record_members(&self, declaration: &RecordType) -> Vec<SymbolHandle> {
-        self.fields
-            .iter()
-            .copied()
-            .chain(
-                self.erased
-                    .iter()
-                    .zip(&declaration.erased)
-                    .filter(|(_, erased)| !erased.value_index)
-                    .map(|(symbol, _)| *symbol),
-            )
-            .collect()
+        if self.erased.is_empty() {
+            return self.fields.clone();
+        }
+        let mut members = Vec::with_capacity(self.fields.len() + self.erased.len());
+        members.extend_from_slice(&self.fields);
+        for (&symbol, erased) in self.erased.iter().zip(&declaration.erased) {
+            if !erased.value_index {
+                members.push(symbol);
+            }
+        }
+        members
     }
 }
 
