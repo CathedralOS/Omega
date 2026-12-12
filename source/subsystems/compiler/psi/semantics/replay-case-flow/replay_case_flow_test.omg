@@ -224,6 +224,59 @@ public machine test_flat_result_cases_and_graph_keys()
     assert_true(|frc|::graph_keys_enter(@keys[..0u64], @mutable visited[..0u64], 0u64) == |frc|::GRAPH_INVALID);
 }
 
+machine element_path(
+    index: u64
+) -> |cr|::CompactPath {
+    let unused: |cr|::PathSeg = |cr|::seg_field(0u64);
+    |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_fixed_index(index), unused, unused, unused]
+    }
+}
+
+machine check_shared_paths(
+    joined: @|frc|::FlatResultCases
+)
+    crashes? Trap
+{
+    assert_true(joined.has_root_type && joined.root_type == 12u64 && joined.len == 2u64);
+    let third: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(joined, element_path(3u64));
+    let seventh: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(joined, element_path(7u64));
+    assert_true(third.found && third.case_mask == 12u64);
+    assert_true(seventh.found && seventh.case_mask == 12u64);
+}
+
+public machine test_result_case_join_interleaved_paths()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+{
+    mutable left: |frc|::FlatResultCases;
+    mutable right: |frc|::FlatResultCases;
+    mutable joined: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_init(@mutable left, 12u64);
+    |frc|::flat_result_cases_init(@mutable right, 12u64);
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(1u64), 4u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(3u64), 4u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(5u64), 4u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(7u64), 4u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(2u64), 8u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(3u64), 8u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(6u64), 8u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(7u64), 8u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(9u64), 8u64));
+
+    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
+    check_shared_paths(@joined);
+    |frc|::flat_result_cases_join(@right, @left, @mutable joined);
+    check_shared_paths(@joined);
+    right.root_type = 13u64;
+    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
+    assert_true(!joined.has_root_type && joined.len == 0u64);
+    |frc|::flat_result_cases_init(@mutable right, 12u64);
+    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
+    assert_true(joined.has_root_type && joined.len == 0u64);
+}
+
 machine fill_graph_keys(
     keys: @mutable [u64],
     position: u64
