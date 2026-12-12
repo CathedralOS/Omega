@@ -4,10 +4,10 @@
 use super::lifetimes::{FlowPredecessors, root_bit};
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
-use crate::descriptor_results::FlatIdMap;
+use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::hash::BuildHasher;
 
 pub(super) fn transported_locations(
@@ -246,8 +246,8 @@ impl LocSet {
         }
     }
 
-    fn to_btree_set(&self, locs: &[DescriptorLocation]) -> BTreeSet<DescriptorLocation> {
-        let mut set = BTreeSet::new();
+    fn to_flat_set(&self, locs: &[DescriptorLocation]) -> FlatIdSet<DescriptorLocation> {
+        let mut set = FlatIdSet::new();
         self.for_each_bit(|id| {
             set.insert(locs[id as usize].clone());
         });
@@ -305,15 +305,15 @@ impl CompactLocations {
 
     #[cfg(test)]
     pub(crate) fn to_btree_map(&self, positions: &[DescriptorPosition]) -> LocationsByPosition {
-        let mut out = BTreeMap::new();
+        let mut out = FlatIdMap::new();
         for &(pos_idx, ref set) in &self.by_pos {
             if !set.is_empty() {
-                out.insert(positions[pos_idx as usize], set.to_btree_set(&self.locs));
+                out.insert(positions[pos_idx as usize], set.to_flat_set(&self.locs));
             }
         }
         for &(pos, ref set) in &self.overflow {
             if !set.is_empty() {
-                out.insert(pos, set.to_btree_set(&self.locs));
+                out.insert(pos, set.to_flat_set(&self.locs));
             }
         }
         out
@@ -806,24 +806,24 @@ fn materialize_loc_sets(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     pad_empty_positions: bool,
 ) -> LocationsByPosition {
-    let mut out = BTreeMap::new();
+    let mut out = FlatIdMap::new();
     for &pos_idx in &scratch.touched {
         let set = &scratch.established[pos_idx as usize];
         if !set.is_empty() {
             out.insert(
                 index.positions[pos_idx as usize],
-                set.to_btree_set(&scratch.loc_table.locs),
+                set.to_flat_set(&scratch.loc_table.locs),
             );
         }
     }
     for (pos, set) in overflow {
         if !set.is_empty() {
-            out.insert(*pos, set.to_btree_set(&scratch.loc_table.locs));
+            out.insert(*pos, set.to_flat_set(&scratch.loc_table.locs));
         }
     }
     if pad_empty_positions {
         for &position in steps.keys() {
-            out.entry(position).or_default();
+            out.entry_or_default(position);
         }
     }
     out
@@ -1035,7 +1035,7 @@ fn run_forward_may_pass(
                 if filtered.is_empty() {
                     LocSet::EMPTY
                 } else {
-                    let set = filtered.to_btree_set(&scratch.loc_table.locs);
+                    let set = filtered.to_flat_set(&scratch.loc_table.locs);
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
                     let mut mask = LocSet::EMPTY;
                     for loc in moved {
@@ -1163,7 +1163,7 @@ fn run_must_refinement_pass(
                     if filtered.is_empty() {
                         LocSet::EMPTY
                     } else {
-                        let set = filtered.to_btree_set(&scratch.loc_table.locs);
+                        let set = filtered.to_flat_set(&scratch.loc_table.locs);
                         let moved = edge.transport_locations(&set, invalidate_containers, false);
                         let mut mask = LocSet::EMPTY;
                         for loc in moved {
@@ -1287,7 +1287,7 @@ fn transported_locations_with_scratch(
 }
 
 pub(super) fn transport_authority<'locations>(
-    before: &BTreeSet<DescriptorLocation>,
+    before: &FlatIdSet<DescriptorLocation>,
     definitions: &[DescriptorLocation],
     derivations: impl Clone
     + Iterator<
@@ -1298,7 +1298,7 @@ pub(super) fn transport_authority<'locations>(
     >,
     invalidate_containers: bool,
     may: bool,
-) -> BTreeSet<DescriptorLocation> {
+) -> FlatIdSet<DescriptorLocation> {
     let mut after = before
         .iter()
         .filter(|location| {
@@ -1308,7 +1308,7 @@ pub(super) fn transport_authority<'locations>(
             })
         })
         .cloned()
-        .collect::<BTreeSet<_>>();
+        .collect::<FlatIdSet<_>>();
     if may {
         // Every candidate derived from `before` already has at least one source
         // in `before`, so insert directly without re-scanning `derivations`.
@@ -1427,9 +1427,8 @@ pub(super) fn transport_authority_slice<'locations>(
 
 #[cfg(test)]
 mod slice_transport_tests {
-    use super::{DescriptorLocation, transport_authority, transport_authority_slice};
+    use super::{DescriptorLocation, FlatIdSet, transport_authority, transport_authority_slice};
     use semantic_vocabulary::PlaceId;
-    use std::collections::BTreeSet;
 
     #[test]
     fn transport_authority_slice_matches_btree_transport() {
@@ -1439,7 +1438,7 @@ mod slice_transport_tests {
         let p4 = DescriptorLocation::whole(PlaceId::new(4).expect("place 4"));
 
         let before_vec = vec![p1.clone(), p2.clone()];
-        let before_set: BTreeSet<_> = before_vec.iter().cloned().collect();
+        let before_set: FlatIdSet<_> = before_vec.iter().cloned().collect();
         let definitions = vec![p1.clone()];
         let derivations = vec![
             (p1.clone(), p3.clone()),

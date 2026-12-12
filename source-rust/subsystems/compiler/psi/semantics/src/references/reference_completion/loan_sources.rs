@@ -828,7 +828,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
             if lifetime
                 .authorized
                 .values()
-                .all(std::collections::BTreeSet::is_empty)
+                .all(crate::descriptor_results::FlatIdSet::is_empty)
             {
                 continue;
             }

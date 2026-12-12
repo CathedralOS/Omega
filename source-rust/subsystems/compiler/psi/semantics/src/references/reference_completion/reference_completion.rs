@@ -14,12 +14,11 @@ pub use loan_sources::{
 use crate::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLifetime, DescriptorPosition, StructuralTypeIndex,
 };
-use crate::descriptor_results::FlatIdMap;
+use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 #[cfg(test)]
 use semantic_vocabulary::StructuralTypeId;
 use semantic_vocabulary::{BlockId, PlaceId};
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAccess, StructuralPathSegment, StructuralTypeDeclaration, TerminalAffineCleanupAction,
 };
@@ -84,15 +83,15 @@ pub fn disposed_reference_on_return(
             && lifetime
                 .surviving
                 .get(&position)
-                .is_none_or(BTreeSet::is_empty)
+                .is_none_or(FlatIdSet::is_empty)
             && lifetime
                 .authorized
                 .get(&position)
-                .is_none_or(BTreeSet::is_empty)
+                .is_none_or(FlatIdSet::is_empty)
             && lifetime
                 .demanded
                 .get(&position)
-                .is_none_or(BTreeSet::is_empty)
+                .is_none_or(FlatIdSet::is_empty)
     };
     let Some(flow) = flow else { return false };
     let mut pending = vec![formed_in];

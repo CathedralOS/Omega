@@ -1,8 +1,6 @@
+use crate::descriptor_results::FlatIdSet;
 #[cfg(test)]
 use semantic_vocabulary::{EdgeId, ObligationId};
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 pub use terminal_psi::types::descriptor_locations::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
@@ -114,9 +112,9 @@ impl DescriptorFlowStep {
 
     pub fn transport_authority(
         &self,
-        before: &BTreeSet<DescriptorLocation>,
+        before: &FlatIdSet<DescriptorLocation>,
         may: bool,
-    ) -> BTreeSet<DescriptorLocation> {
+    ) -> FlatIdSet<DescriptorLocation> {
         transport_authority(
             before,
             &self.definitions,
@@ -247,10 +245,10 @@ impl DescriptorFlowEdge {
 
     pub(crate) fn transport_locations(
         &self,
-        before: &BTreeSet<DescriptorLocation>,
+        before: &FlatIdSet<DescriptorLocation>,
         invalidate_containers: bool,
         may: bool,
-    ) -> BTreeSet<DescriptorLocation> {
+    ) -> FlatIdSet<DescriptorLocation> {
         if self.is_plain_fallthrough() {
             return before.clone();
         }
@@ -265,7 +263,7 @@ impl DescriptorFlowEdge {
             combined.extend(self.definitions.iter().cloned());
             std::borrow::Cow::Owned(combined)
         };
-        let after_cleanup: std::borrow::Cow<'_, BTreeSet<DescriptorLocation>> =
+        let after_cleanup: std::borrow::Cow<'_, FlatIdSet<DescriptorLocation>> =
             if self.effects.is_empty() {
                 std::borrow::Cow::Borrowed(before)
             } else {

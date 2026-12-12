@@ -1,5 +1,5 @@
 use super::*;
-use crate::descriptor_results::FlatIdMap;
+use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use semantic_vocabulary::{BlockId, PlaceId};
 
 fn position(ordinal: u32) -> DescriptorPosition {
@@ -79,8 +79,8 @@ fn ending_a_borrowed_header_keeps_its_contents_and_captured_successor_argument()
         .unwrap(),
     );
 
-    let before = BTreeSet::from([address.clone(), payload.clone()]);
-    let after = BTreeSet::from([received.clone(), payload.clone(), received_payload.clone()]);
+    let before = FlatIdSet::from([address.clone(), payload.clone()]);
+    let after = FlatIdSet::from([received.clone(), payload.clone(), received_payload.clone()]);
     for may in [false, true] {
         assert_eq!(selected.transport_locations(&before, false, may), after);
     }
@@ -307,8 +307,8 @@ fn a_loop_keeps_entry_authority_only_while_every_backedge_keeps_it() {
     ]);
     let lifetime = descriptor_entry_lifetime(&steps, position(0), &root(1));
     for cut in [position(1), position(2)] {
-        assert_eq!(lifetime.authorized[&cut], BTreeSet::from([root(1)]));
-        assert_eq!(lifetime.surviving[&cut], BTreeSet::from([root(1)]));
+        assert_eq!(lifetime.authorized[&cut], FlatIdSet::from([root(1)]));
+        assert_eq!(lifetime.surviving[&cut], FlatIdSet::from([root(1)]));
     }
     assert!(lifetime.authorized[&position(4)].is_empty());
     assert!(lifetime.authorized[&position(5)].is_empty());
@@ -319,7 +319,7 @@ fn a_loop_keeps_entry_authority_only_while_every_backedge_keeps_it() {
         .push(root(1));
     let retired = descriptor_entry_lifetime(&steps, position(0), &root(1));
     assert!(retired.authorized[&position(1)].is_empty());
-    assert_eq!(retired.surviving[&position(1)], BTreeSet::from([root(1)]));
+    assert_eq!(retired.surviving[&position(1)], FlatIdSet::from([root(1)]));
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn a_carrier_surviving_one_arrival_is_not_a_closed_resource() {
     steps.insert(position(3), DescriptorFlowStep::default());
     let lifetime = descriptor_entry_lifetime(&steps, position(0), &root(1));
     assert!(lifetime.authorized[&position(3)].is_empty());
-    assert_eq!(lifetime.surviving[&position(3)], BTreeSet::from([root(1)]));
+    assert_eq!(lifetime.surviving[&position(3)], FlatIdSet::from([root(1)]));
 }
 
 #[test]
@@ -488,8 +488,11 @@ fn a_selected_edge_captures_swapped_carriers_before_consuming_old_names() {
         (position(1), DescriptorFlowStep::default()),
     ]);
     let lifetime = descriptor_entry_lifetime(&steps, position(0), &root(1));
-    assert_eq!(lifetime.authorized[&position(1)], BTreeSet::from([root(2)]));
-    assert_eq!(lifetime.surviving[&position(1)], BTreeSet::from([root(2)]));
+    assert_eq!(
+        lifetime.authorized[&position(1)],
+        FlatIdSet::from([root(2)])
+    );
+    assert_eq!(lifetime.surviving[&position(1)], FlatIdSet::from([root(2)]));
 }
 
 #[test]
@@ -619,12 +622,12 @@ fn indexed_sparse_lifetimes_match_dense_counterparts_without_empty_positions() {
         assert_eq!(sparse.demanded, dense.demanded);
         assert!(sparse.authorized.values().all(|names| !names.is_empty()));
         assert!(sparse.surviving.values().all(|names| !names.is_empty()));
-        let dense_authorized: BTreeMap<_, _> = dense
+        let dense_authorized: FlatIdMap<_, _> = dense
             .authorized
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
             .collect();
-        let dense_surviving: BTreeMap<_, _> = dense
+        let dense_surviving: FlatIdMap<_, _> = dense
             .surviving
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
@@ -698,7 +701,7 @@ fn an_indexed_borrow_demands_its_view_through_the_headers_last_use() {
         (position(2), DescriptorFlowStep::default()),
     ]);
     let life = descriptor_entry_lifetime(&steps, position(0), &view);
-    assert_eq!(life.live, BTreeSet::from([position(0), position(1)]));
+    assert_eq!(life.live, FlatIdSet::from([position(0), position(1)]));
     assert!(life.demanded[&position(1)].contains(&header));
     assert!(!life.authorized[&position(1)].contains(&header));
 
@@ -924,12 +927,12 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
             |_, _| false,
         );
 
-        let expected_auth: BTreeMap<_, _> = unindexed
+        let expected_auth: FlatIdMap<_, _> = unindexed
             .authorized
             .into_iter()
             .filter(|(_, locs)| !locs.is_empty())
             .collect();
-        let expected_surv: BTreeMap<_, _> = unindexed
+        let expected_surv: FlatIdMap<_, _> = unindexed
             .surviving
             .into_iter()
             .filter(|(_, locs)| !locs.is_empty())
@@ -948,7 +951,7 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
             "indexed surv mismatch for slot {idx}"
         );
 
-        let compact_live: BTreeSet<_> = compact
+        let compact_live: FlatIdSet<_> = compact
             .live_pos
             .iter()
             .map(|&p| positions[p as usize])
@@ -1006,12 +1009,12 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
             true,
             |_, _| false,
         );
-        let expected_auth: BTreeMap<_, _> = unindexed
+        let expected_auth: FlatIdMap<_, _> = unindexed
             .authorized
             .into_iter()
             .filter(|(_, locs)| !locs.is_empty())
             .collect();
-        let compact_live: BTreeSet<_> = compact
+        let compact_live: FlatIdSet<_> = compact
             .live_pos
             .iter()
             .map(|&p| positions[p as usize])

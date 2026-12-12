@@ -850,7 +850,9 @@ impl<'a> super::super::Storage<'a> {
                 .then(|| references.location(self.machine, at, &descriptor))
                 .flatten()
                 .filter(|resolved| resolved != &descriptor);
-            let matches_descriptor = |names: &std::collections::BTreeSet<DescriptorLocation>| {
+            let matches_descriptor = |names: &terminal_semantics::descriptor_results::FlatIdSet<
+                DescriptorLocation,
+            >| {
                 names.contains(&descriptor) || resolved.as_ref().is_some_and(|r| names.contains(r))
             };
             for &candidate_idx in holding {

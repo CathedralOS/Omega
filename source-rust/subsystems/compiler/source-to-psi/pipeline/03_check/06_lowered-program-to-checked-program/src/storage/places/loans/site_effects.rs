@@ -44,7 +44,7 @@ impl ActiveLoanIndex {
             if life
                 .authorized
                 .values()
-                .all(std::collections::BTreeSet::is_empty)
+                .all(terminal_semantics::descriptor_results::FlatIdSet::is_empty)
             {
                 continue;
             }

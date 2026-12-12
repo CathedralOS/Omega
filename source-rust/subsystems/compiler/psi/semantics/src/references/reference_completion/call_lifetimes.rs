@@ -99,13 +99,13 @@ fn retain_call_lifetime(
         }
         previous.live.extend(lifetime.live);
         for (at, names) in lifetime.demanded {
-            previous.demanded.entry(at).or_default().extend(names);
+            previous.demanded.entry_or_default(at).extend(names);
         }
         for (at, names) in lifetime.surviving {
-            previous.surviving.entry(at).or_default().extend(names);
+            previous.surviving.entry_or_default(at).extend(names);
         }
         for (at, names) in lifetime.authorized {
-            previous.authorized.entry(at).or_default().extend(names);
+            previous.authorized.entry_or_default(at).extend(names);
         }
     } else {
         retained.push(RetainedCallLoan {
