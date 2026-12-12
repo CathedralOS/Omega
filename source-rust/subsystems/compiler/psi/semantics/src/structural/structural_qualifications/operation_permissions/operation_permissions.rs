@@ -1782,20 +1782,57 @@ impl<'a> Permissions<'_, 'a> {
             {
                 return Ok(false);
             }
-            let Some(query) = query else {
-                return Ok(false);
-            };
             let may_write = formal.access != terminal_psi::StructuralAccess::SharedBorrow
                 || crate::shared_mutation_indexed(
                     self.analysis.type_index(),
                     formal.structural_type,
                     &[],
                 ) != crate::SharedMutation::None;
+            let view;
+            let query = match query {
+                Some(query) => query,
+                None if !may_write => {
+                    let Some(container) =
+                        self.shared_byte_element_view(machine, actual.place, &actual.path)?
+                    else {
+                        return Ok(false);
+                    };
+                    view = container;
+                    &view
+                }
+                None => return Ok(false),
+            };
             if !self.query_is_ungoverned(machine, position, query, may_write)? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    // An indexed byte is a scalar, so it has no element descriptor. A
+    // shared read must still account for every backing of the containing
+    // view. The index and its bounds are checked by the argument verifier.
+    fn shared_byte_element_view(
+        &self,
+        machine: MachineId,
+        place: semantic_vocabulary::PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<Option<DescriptorContentsQuery>> {
+        let Some((StructuralPathSegment::RuntimeIndex { .. }, prefix)) = path.split_last() else {
+            return Ok(None);
+        };
+        let Some(&root) = self.descriptor(machine)?.place_types.get(&place) else {
+            return Ok(None);
+        };
+        let types = self.analysis.type_index();
+        let view = crate::descriptor_results::contents::descriptor_contents_query_indexed(
+            types, place, root, prefix, None,
+        );
+        Ok(view.filter(|view| {
+            view.access_byte_carrier_indexed(types, root)
+                .flatten()
+                .is_some_and(|carrier| carrier.is_shared_readable_view())
+        }))
     }
 
     fn has_any_operation_rule(&self, requirements: &[PolicyRequirement]) -> bool {
@@ -1881,6 +1918,53 @@ impl<'a> Permissions<'_, 'a> {
                 Ok(true)
             }
             None => {
+                // A later argument may have split the block after the
+                // borrow. Recover each captured byte at its formation site,
+                // before the current call could observe a different view.
+                if !may_write
+                    && query.steps.is_empty()
+                    && self
+                        .analysis
+                        .type_index()
+                        .find(root_type)
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                            )
+                        })
+                    && let Some(origins) = self
+                        .analysis
+                        .symbolic_contents_origins(machine, position, query)
+                    && !origins.is_empty()
+                {
+                    for origin in origins {
+                        let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                            source,
+                            projection,
+                        }) = origin
+                        else {
+                            return Ok(false);
+                        };
+                        let Some(at) = projection.captured_at else {
+                            return Ok(false);
+                        };
+                        if !projection.is_captured_element()
+                            || projection != Projection::new(&projection.path).at(at)
+                        {
+                            return Ok(false);
+                        }
+                        let Some(view) =
+                            self.shared_byte_element_view(machine, source, &projection.path)?
+                        else {
+                            return Ok(false);
+                        };
+                        if !self.query_is_ungoverned(machine, at, &view, false)? {
+                            return Ok(false);
+                        }
+                    }
+                    return Ok(true);
+                }
                 let run_slice_origins = query
                     .steps
                     .iter()

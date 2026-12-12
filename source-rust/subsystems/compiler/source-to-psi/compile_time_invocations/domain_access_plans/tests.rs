@@ -3994,6 +3994,31 @@ reaches WorkSink {
     judge_activation_with_layouts(&literal, &["launch"])
         .expect("a read-only call can receive a literal element");
 
+    // The checked cast in the second argument creates a block edge after
+    // the first argument is borrowed. The boundary sees the arriving place.
+    let capture = |source: &str| {
+        format!("use {{omega}}/language/core/memory/unsafe.omg as trust;\n{source}")
+            .replace(
+                "run(first: @u8) -> bool reaches none;",
+                "run(first: @u8, count: i32) -> bool reaches |trust|::ForeignCodeExecution;",
+            )
+            .replace(
+                "reaches WorkSink {",
+                "reaches WorkSink + |trust|::ForeignCodeExecution {",
+            )
+            .replace(
+                "bytes.length > 0",
+                "bytes.length > 0 && bytes.length <= 2147483647",
+            )
+            .replace(
+                "WorkSink::run(@bytes[0])",
+                "{ let ok: bool = WorkSink::run(@bytes[0], bytes.length as i32); (ok) }",
+            )
+    };
+    let captured = capture(source);
+    judge_activation_with_layouts(&captured, &["launch"])
+        .expect("a checked cast must preserve the preceding byte borrow");
+
     let restricted = r#"use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -4026,8 +4051,15 @@ reaches WorkSink {
     send(@work.name[..])
 }
 "#;
+    let unrestricted = restricted.replace("send(@work.name[..])", "send(\"ok\")");
+    judge_activation_with_layouts(&unrestricted, &["launch"])
+        .expect("the owner restriction does not apply to a literal");
     judge_activation_with_layouts(restricted, &["launch"])
         .expect_err("a shared view must not erase the array owner's read policy");
+    judge_activation_with_layouts(&capture(&unrestricted), &["launch"])
+        .expect("a literal element can be captured across the checked cast");
+    judge_activation_with_layouts(&capture(restricted), &["launch"])
+        .expect_err("a captured byte must preserve its array owner's read policy");
 }
 
 #[test]
