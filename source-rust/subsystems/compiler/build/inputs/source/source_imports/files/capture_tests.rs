@@ -73,13 +73,16 @@ machine inspect(layout: |layout|::Layout) {
     .unwrap();
     let unit = &parsed.sources.span_or_empty(parsed.batch)[0];
     let core = crate::source_imports::bundled_core_root().unwrap();
-    let capture = CapturedSourceTree::new([(
-        PathBuf::from("memory/layout.omg"),
-        CapturedSourceNode::File {
-            bytes: Arc::from(b"public data Layout {}".as_slice()),
-            executable: false,
-        },
-    )])
+    let capture = CapturedSourceTree::new([
+        (PathBuf::from("memory"), CapturedSourceNode::Directory),
+        (
+            PathBuf::from("memory/layout.omg"),
+            CapturedSourceNode::File {
+                bytes: Arc::from(b"public data Layout {}".as_slice()),
+                executable: false,
+            },
+        ),
+    ])
     .unwrap();
     let mut filesystem = SourceFileSystem::new();
     filesystem
