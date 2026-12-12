@@ -313,10 +313,19 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     });
                 }
                 incoming @ (DescriptorSourceOrigin::IncomingSlot(_)
-                | DescriptorSourceOrigin::IncomingContents { .. }) => {
-                    let incoming_root = match &incoming {
-                        DescriptorSourceOrigin::IncomingSlot(location) => location.root,
-                        DescriptorSourceOrigin::IncomingContents { query, .. } => query.root,
+                | DescriptorSourceOrigin::IncomingContents { .. }
+                | DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    ..
+                })) => {
+                    let (incoming_root, require_borrowed_parameter) = match &incoming {
+                        DescriptorSourceOrigin::IncomingSlot(location) => (location.root, false),
+                        DescriptorSourceOrigin::IncomingContents { query, .. } => {
+                            (query.root, false)
+                        }
+                        DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                            source,
+                            ..
+                        }) => (*source, true),
                         _ => return None,
                     };
                     let callback_entry =
@@ -331,6 +340,9 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                                             &self.module.identities,
                                             &application.body,
                                             &self.module.identities,
+                                        ) && !is_static_interrupt_work_callback(
+                                            self.module,
+                                            application,
                                         )
                                     },
                                 )
@@ -339,6 +351,14 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         return None;
                     }
                     if machine == self.entry {
+                        if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                            projection,
+                            ..
+                        }) = &incoming
+                            && !projection.path.is_empty()
+                        {
+                            return None;
+                        }
                         let (row, parameter) = self.private_entry_roots.iter().find_map(|row| {
                             if row.machine != machine {
                                 return None;
@@ -362,9 +382,14 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         .places
                         .iter()
                         .find(|row| row.place == incoming_root)?;
-                    let DescriptorDefinition::Parameter { .. } = parameter.definition else {
+                    let DescriptorDefinition::Parameter { access, .. } = parameter.definition
+                    else {
                         return None;
                     };
+                    if require_borrowed_parameter && access == terminal_psi::StructuralAccess::Owned
+                    {
+                        return None;
+                    }
                     let (caller_start, caller_end) = {
                         let index = self.ensure_callers_by_callee();
                         callee_caller_range(index, machine)
@@ -398,6 +423,43 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         }
         (complete.len() > start_len).then_some(())
     }
+}
+
+fn is_static_interrupt_work_callback(
+    module: &TerminalModule,
+    application: &terminal_psi::TerminalCallbackApplication,
+) -> bool {
+    if application.static_machine_ordinal != 2
+        || application.entry_admitted
+        || application.boundary.is_some()
+    {
+        return false;
+    }
+    let Some(registrar_machine) = module.machine(application.registrar_machine) else {
+        return false;
+    };
+    let Some(operation) = registrar_machine
+        .blocks
+        .iter()
+        .flat_map(|block| block.operations.iter())
+        .find(|operation| operation.id == application.registrar)
+    else {
+        return false;
+    };
+    let OperationKind::BoundaryCall {
+        boundary,
+        structural_arguments,
+        ..
+    } = &operation.kind
+    else {
+        return false;
+    };
+    matches!(structural_arguments.len(), 6 | 7)
+        && module
+            .boundary_machine(*boundary)
+            .and_then(|declaration| declaration.declaration.as_ref())
+            .and_then(|declaration| declaration.execution.static_interrupt_operation())
+            == Some(language_core::static_interrupts::StaticInterruptOperation::Install)
 }
 
 fn canonicalize_origins(mut origins: Vec<AccessRamOrigin>) -> Option<Vec<AccessRamOrigin>> {
@@ -532,5 +594,166 @@ mod tests {
         assert_eq!(callee_caller_range(&edges, m2), (1, 3));
         assert_eq!(callee_caller_range(&edges, m3), (3, 4));
         assert_eq!(callee_caller_range(&edges, m9), (4, 4));
+    }
+
+    #[test]
+    fn is_static_interrupt_work_callback_accepts_only_install_work_ordinal() {
+        use semantic_vocabulary::{
+            BlockId, BoundaryCompletion, BoundaryRequirementKind, ContractId, EdgeId,
+        };
+        use terminal_psi::{
+            Block, BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
+            MachineContract, NominalDeclarationIdentity, Operation, OperationResult,
+            RegisterTargetApplicability, StructuralAccess, StructuralArgument,
+            TerminalCallbackApplication, TerminalMachine, Terminator,
+        };
+
+        let make_module = |execution: CheckedBoundaryExecution, arg_count: usize| {
+            let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+            let installer_name = identities.intern("X86StaticInterruptScope::run_with_state");
+            let work_name = identities.intern("Work::run");
+            let boundary_id = BoundaryMachineId::new(1).unwrap();
+            let registrar_machine = MachineId::new(1).unwrap();
+            let registrar_op = OperationId::new(1).unwrap();
+            let block_id = BlockId::new(1).unwrap();
+            let structural_arguments = (0..arg_count)
+                .map(|index| StructuralArgument {
+                    place: PlaceId::new((index + 1) as u64).unwrap(),
+                    path: Vec::new(),
+                    access: StructuralAccess::SharedBorrow,
+                })
+                .collect();
+            let checked_decl = |name| CheckedMachineDeclaration {
+                crypto_round: None,
+                machine: NominalDeclarationIdentity::new(name),
+                state: NominalDeclarationIdentity::new(name),
+                semantic_declaration: name,
+                parameter_types: Vec::new(),
+                callable: name,
+                result_type: name,
+                contract: [0u8; 32],
+                published_may_suspend: false,
+                published_may_block: false,
+                specialization: None,
+            };
+            let mut module = TerminalModule::declarations();
+            module.identities = identities.build();
+            module
+                .interfaces
+                .boundary_machines
+                .push(BoundaryMachineDeclaration {
+                    id: boundary_id,
+                    declaration: Some(CheckedBoundaryCallable {
+                        service_declaration: [0u8; 32],
+                        source: checked_decl(installer_name),
+                        execution,
+                        method_arguments: Vec::new(),
+                    }),
+                    numeric_intrinsic: None,
+                    role: BoundaryDeclarationRole::Callable,
+                    kind: BoundaryRequirementKind::Machine,
+                    completion: BoundaryCompletion::NormalReturn,
+                    unconditional_termination: false,
+                    identity: installer_name,
+                    owner: NominalDeclarationIdentity::new(installer_name),
+                    attachment: None,
+                    parameter_order: Vec::new(),
+                    scalar_parameters: Vec::new(),
+                    crash_routes: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    result: BoundaryMachineResult::Unit,
+                    result_reference_regions: Vec::new(),
+                    result_lifetimes: None,
+                    requires: Vec::new(),
+                    normal_qualifications: Vec::new(),
+                    scalar_domain_requirements: Vec::new(),
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    scalar_requires: Vec::new(),
+                    scalar_ensures: Vec::new(),
+                    reference_outputs: Vec::new(),
+                    program_local_root_introductions: Vec::new(),
+                    content_guarantees: Vec::new(),
+                    fixed_service_reach: Vec::new(),
+                    service_reach_is_installation_bound: false,
+                    owning_service: None,
+                    published_service_ceiling: Vec::new(),
+                    published_synchronous_entries: Vec::new(),
+                });
+            let mut block = Block::plain(
+                block_id,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            );
+            block.operations.push(Operation::unsuspended(
+                registrar_op,
+                OperationResult::Unit,
+                OperationKind::BoundaryCall {
+                    boundary: boundary_id,
+                    arguments: Vec::new(),
+                    structural_arguments,
+                    completion_receipts: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                },
+            ));
+            module.machines.push(TerminalMachine {
+                id: registrar_machine,
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Vec::new(),
+                call_formations: Vec::new(),
+                block_entry_claims: Vec::new(),
+                loan_completions: Vec::new(),
+                content_identity_reshuffles: Vec::new(),
+                content_partition_compositions: Vec::new(),
+                entry: block_id,
+                blocks: vec![block],
+                contract: MachineContract::empty(ContractId::new(1).unwrap()),
+            });
+            let app = TerminalCallbackApplication {
+                application_index: 0,
+                registrar_machine,
+                registrar: registrar_op,
+                static_machine_ordinal: 2,
+                requirement: String::new(),
+                calling_owner_application: String::new(),
+                boundary: None,
+                published_contract: [0u8; 32],
+                entry_admitted: false,
+                body: checked_decl(work_name),
+            };
+            (module, app, boundary_id)
+        };
+
+        let (module7, app, boundary_id) =
+            make_module(CheckedBoundaryExecution::StaticInterruptInstall, 7);
+        assert!(is_static_interrupt_work_callback(&module7, &app));
+
+        let (module6, app6, _) = make_module(CheckedBoundaryExecution::StaticInterruptInstall, 6);
+        assert!(is_static_interrupt_work_callback(&module6, &app6));
+
+        let mut wrong_ordinal = app.clone();
+        wrong_ordinal.static_machine_ordinal = 1;
+        assert!(!is_static_interrupt_work_callback(&module7, &wrong_ordinal));
+
+        let mut handler_entry = app.clone();
+        handler_entry.entry_admitted = true;
+        assert!(!is_static_interrupt_work_callback(&module7, &handler_entry));
+
+        let mut with_boundary = app.clone();
+        with_boundary.boundary = Some(boundary_id);
+        assert!(!is_static_interrupt_work_callback(&module7, &with_boundary));
+
+        let (module5, app5, _) = make_module(CheckedBoundaryExecution::StaticInterruptInstall, 5);
+        assert!(!is_static_interrupt_work_callback(&module5, &app5));
+
+        let (module_ctx, app_ctx, _) =
+            make_module(CheckedBoundaryExecution::StaticInterruptContext, 7);
+        assert!(!is_static_interrupt_work_callback(&module_ctx, &app_ctx));
     }
 }
