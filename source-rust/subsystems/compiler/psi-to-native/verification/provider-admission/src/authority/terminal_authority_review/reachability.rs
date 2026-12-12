@@ -35,6 +35,8 @@ pub(crate) struct AuthorityGraph<'a> {
     calls: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
     target_profile: target::TargetProfile,
     installed_scopes: Vec<&'a crate::AdmittedInstalledInterruptScope>,
+    has_install_boundary: bool,
+    callback_targets: Vec<((MachineId, OperationId), MachineId)>,
 }
 
 impl<'a> AuthorityGraph<'a> {
@@ -52,12 +54,16 @@ impl<'a> AuthorityGraph<'a> {
             .iter()
             .map(|function| (function.machine, function))
             .collect();
-        functions.sort_unstable_by_key(|(machine, _)| *machine);
-        if let Some(pair) = functions.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(format!(
-                "abstract operation plan repeats machine {:?}",
-                pair[0].0
-            ));
+        if functions.len() > 1 {
+            if !functions.is_sorted_by_key(|(machine, _)| *machine) {
+                functions.sort_unstable_by_key(|(machine, _)| *machine);
+            }
+            if let Some(pair) = functions.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(format!(
+                    "abstract operation plan repeats machine {:?}",
+                    pair[0].0
+                ));
+            }
         }
         if functions
             .binary_search_by_key(&plan.entry, |(machine, _)| *machine)
@@ -77,11 +83,45 @@ impl<'a> AuthorityGraph<'a> {
             return Err("authority review installation belongs to another Terminal program".into());
         }
         let mut scopes: Vec<_> = installed.scopes().iter().collect();
-        scopes.sort_unstable_by_key(|scope| (scope.machine(), scope.operation()));
-        if scopes.windows(2).any(|pair| {
-            (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
-        }) {
-            return Err("authority review repeats an installed Scope operation".into());
+        if scopes.len() > 1 {
+            if !scopes.is_sorted_by_key(|scope| (scope.machine(), scope.operation())) {
+                scopes.sort_unstable_by_key(|scope| (scope.machine(), scope.operation()));
+            }
+            if scopes.windows(2).any(|pair| {
+                (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
+            }) {
+                return Err("authority review repeats an installed Scope operation".into());
+            }
+        }
+        let module = input.module();
+        let has_install_boundary = module.interfaces.boundary_machines.iter().any(|row| {
+            row.declaration
+                .as_ref()
+                .and_then(|row| row.execution.static_interrupt_operation())
+                == Some(language_core::static_interrupts::StaticInterruptOperation::Install)
+        });
+        let mut callback_targets = Vec::new();
+        if !module.interfaces.callback_applications.is_empty() {
+            for callback in &module.interfaces.callback_applications {
+                for candidate in &module.machines {
+                    if candidate.declaration.as_ref() == Some(&callback.body)
+                        && functions
+                            .binary_search_by_key(&candidate.id, |(id, _)| *id)
+                            .is_ok()
+                    {
+                        callback_targets.push((
+                            (callback.registrar_machine, callback.registrar),
+                            candidate.id,
+                        ));
+                    }
+                }
+            }
+            if callback_targets.len() > 1 {
+                if !callback_targets.is_sorted() {
+                    callback_targets.sort_unstable();
+                }
+                callback_targets.dedup();
+            }
         }
         Ok(Self {
             input,
@@ -89,6 +129,8 @@ impl<'a> AuthorityGraph<'a> {
             calls,
             target_profile,
             installed_scopes: scopes,
+            has_install_boundary,
+            callback_targets,
         })
     }
 
@@ -168,11 +210,12 @@ impl<'a> AuthorityGraph<'a> {
                 })?;
                 let mut scalars = None;
                 for operation in function.operations() {
-                    if let AbstractOperation::BoundaryCall {
-                        boundary,
-                        psi_operation,
-                        ..
-                    } = operation
+                    if self.has_install_boundary
+                        && let AbstractOperation::BoundaryCall {
+                            boundary,
+                            psi_operation,
+                            ..
+                        } = operation
                         && self
                             .input
                             .module()
@@ -228,20 +271,18 @@ impl<'a> AuthorityGraph<'a> {
                                 })?;
                             pending.push(selected.machine);
                         }
-                        AbstractOperation::BoundaryCall { psi_operation, .. } => {
-                            let module = self.input.module();
-                            for callback in &module.interfaces.callback_applications {
-                                if callback.registrar_machine == machine
-                                    && callback.registrar == *psi_operation
-                                {
-                                    for candidate in &module.machines {
-                                        if candidate.declaration.as_ref() == Some(&callback.body)
-                                            && self.function(candidate.id).is_some()
-                                        {
-                                            pending.push(candidate.id);
-                                        }
-                                    }
+                        AbstractOperation::BoundaryCall { psi_operation, .. }
+                            if !self.callback_targets.is_empty() =>
+                        {
+                            let key = (machine, *psi_operation);
+                            let start = self
+                                .callback_targets
+                                .partition_point(|(site, _)| *site < key);
+                            for &(site, target) in &self.callback_targets[start..] {
+                                if site != key {
+                                    break;
                                 }
+                                pending.push(target);
                             }
                         }
                         _ => {}
@@ -444,8 +485,18 @@ impl<'a> AuthorityGraph<'a> {
                 }
             }
         }
-        boundaries.sort_unstable();
-        checked_operations.sort_unstable_by_key(|(site, _)| *site);
+        if boundaries.len() > 1 && !boundaries.is_sorted() {
+            boundaries.sort_unstable();
+        }
+        if checked_operations.is_empty() {
+            return Ok(ReachableAuthorityEdges {
+                boundaries,
+                checked_operations: Vec::new(),
+            });
+        }
+        if checked_operations.len() > 1 && !checked_operations.is_sorted_by_key(|(site, _)| *site) {
+            checked_operations.sort_unstable_by_key(|(site, _)| *site);
+        }
         let mut deduped = Vec::with_capacity(checked_operations.len());
         let mut previous_site: Option<terminal_authority_receipts::CheckedRootSite> = None;
         for (site, instruction) in checked_operations {

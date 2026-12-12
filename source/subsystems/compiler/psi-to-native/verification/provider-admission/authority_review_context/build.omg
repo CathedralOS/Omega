@@ -1,0 +1,8 @@
+use review_context_test.omg as rctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_review_context" };
+    _ = builder.tests.group::<|rctest|::ReviewContextTests::run>();
+}

@@ -69,26 +69,44 @@ impl<'a> ReviewContext<'a> {
     ) -> Result<Self, String> {
         let plan = input.plan();
         let mut boundaries = Vec::with_capacity(plan.boundary_machines.len());
-        let mut boundary_identities = Vec::with_capacity(plan.boundary_machines.len());
+        let mut boundary_identities = if plan.boundary_machines.len() > 1 {
+            Vec::with_capacity(plan.boundary_machines.len())
+        } else {
+            Vec::new()
+        };
         for boundary in &plan.boundary_machines {
             if boundary.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
                 return Err(
                     "abstract operation plan has duplicate or empty boundary identity".into(),
                 );
             }
-            boundary_identities.push(boundary.identity);
+            if plan.boundary_machines.len() > 1 {
+                boundary_identities.push(boundary.identity);
+            }
             boundaries.push((boundary.id, boundary));
         }
-        boundary_identities.sort_unstable();
-        if boundary_identities
-            .windows(2)
-            .any(|pair| pair[0] == pair[1])
-        {
-            return Err("abstract operation plan has duplicate or empty boundary identity".into());
+        if boundary_identities.len() > 1 {
+            if !boundary_identities.is_sorted() {
+                boundary_identities.sort_unstable();
+            }
+            if boundary_identities
+                .windows(2)
+                .any(|pair| pair[0] == pair[1])
+            {
+                return Err(
+                    "abstract operation plan has duplicate or empty boundary identity".into(),
+                );
+            }
         }
-        boundaries.sort_unstable_by_key(|(id, _)| *id);
-        if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("abstract operation plan has duplicate or empty boundary identity".into());
+        if boundaries.len() > 1 {
+            if !boundaries.is_sorted_by_key(|(id, _)| *id) {
+                boundaries.sort_unstable_by_key(|(id, _)| *id);
+            }
+            if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(
+                    "abstract operation plan has duplicate or empty boundary identity".into(),
+                );
+            }
         }
         let mut mechanism_map = Vec::with_capacity(mechanisms.len());
         for admitted in mechanisms {
@@ -101,12 +119,16 @@ impl<'a> ReviewContext<'a> {
                 },
             ));
         }
-        mechanism_map.sort_unstable_by_key(|(boundary, _)| *boundary);
-        if let Some(pair) = mechanism_map.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(format!(
-                "native settlement repeats terminal mechanism for boundary {:?}",
-                pair[0].0
-            ));
+        if mechanism_map.len() > 1 {
+            if !mechanism_map.is_sorted_by_key(|(boundary, _)| *boundary) {
+                mechanism_map.sort_unstable_by_key(|(boundary, _)| *boundary);
+            }
+            if let Some(pair) = mechanism_map.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(format!(
+                    "native settlement repeats terminal mechanism for boundary {:?}",
+                    pair[0].0
+                ));
+            }
         }
         // The settlement belongs to the already indexed admitted mechanism.
         // Carry that association on its row instead of allocating a second
