@@ -480,7 +480,7 @@ impl<'a> DescriptorDataflow<'a> {
                             matches!(
                                 origin,
                                 Origin::IncomingContents(query, entry)
-                                    if query.exact_location().is_none()
+                                    if !query.is_exact_location()
                                         && *entry == Projection::new(&[])
                             )
                         })

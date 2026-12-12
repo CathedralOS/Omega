@@ -257,7 +257,7 @@ pub fn reference_result_contents(
             // A typed element step selects an array or a view. The access check
             // below follows the view's backing permission; unrelated indirect
             // storage still needs its own origin.
-            if query.exact_location().is_none()
+            if !query.is_exact_location()
                 && (!declaration.is_copyable()
                     || !query
                         .inline_layout_indexed(&type_index, parameter.structural_type)

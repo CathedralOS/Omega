@@ -64,6 +64,69 @@ machine contents_query_and_symbolic_selection_test()
     assert_true(|ct|::can_identify_packet_storage(@stripped[..]));
 }
 
+machine nested_packet_storage_and_slot_selection_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+{
+    let address: |ct|::ContentsStep = |ct|::ContentsStep {
+        kind: |ct|::STEP_ADDRESS,
+        seg_kind: |ct|::SEG_FIXED_INDEX,
+        id_or_element: 2u64,
+        selector_id: 0u64,
+        is_inline: false,
+        container_is_nonzero_fixed_array: false
+    };
+    let selected: |ct|::ContentsStep = |ct|::ContentsStep {
+        kind: |ct|::STEP_ELEMENT_SELECT,
+        seg_kind: |ct|::SEG_FIXED_INDEX,
+        id_or_element: 10u64,
+        selector_id: 7u64,
+        is_inline: true,
+        container_is_nonzero_fixed_array: false
+    };
+    let wildcard: |ct|::ContentsStep = |ct|::ContentsStep {
+        kind: |ct|::STEP_ELEMENT_ANY,
+        seg_kind: |ct|::SEG_FIXED_INDEX,
+        id_or_element: 10u64,
+        selector_id: 0u64,
+        is_inline: true,
+        container_is_nonzero_fixed_array: true
+    };
+    let empty_array: |ct|::ContentsStep = |ct|::ContentsStep {
+        kind: |ct|::STEP_ELEMENT_ANY,
+        seg_kind: |ct|::SEG_FIXED_INDEX,
+        id_or_element: 10u64,
+        selector_id: 0u64,
+        is_inline: true,
+        container_is_nonzero_fixed_array: false
+    };
+    let path: [|ct|::PathSegment; 3] = [
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIXED_INDEX, id: 2u64 },
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIXED_INDEX, id: 0u64 },
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIXED_INDEX, id: 1u64 }
+    ];
+    mutable steps: [|ct|::ContentsStep; 3] = [address, selected, selected];
+    assert_true(|ct|::is_exact_location(@steps[..0u64]));
+    assert_true(|ct|::is_exact_location(@steps[..1u64]));
+    assert_true(!|ct|::selects_inline_slot(1u64, @steps[..1u64], 1u64, @path[..1u64]));
+    assert_true(!|ct|::is_exact_location(@steps[..]));
+    assert_true(|ct|::selects_inline_slot(1u64, @steps[..], 1u64, @path[..]));
+    assert_true(|ct|::can_identify_packet_storage(@steps[..]));
+
+    steps[2u64] = wildcard;
+    assert_true(!|ct|::selects_inline_slot(1u64, @steps[..], 1u64, @path[..]));
+    assert_true(!|ct|::can_identify_packet_storage(@steps[..]));
+    steps[0u64] = wildcard;
+    assert_true(|ct|::can_identify_packet_storage(@steps[..]));
+    steps[2u64] = address;
+    assert_true(!|ct|::can_identify_packet_storage(@steps[..]));
+    steps[2u64] = empty_array;
+    assert_true(!|ct|::can_identify_packet_storage(@steps[..]));
+    steps[0u64] = empty_array;
+    steps[2u64] = wildcard;
+    assert_true(!|ct|::can_identify_packet_storage(@steps[..]));
+}
+
 machine contents_unknown_transfer_plan_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
