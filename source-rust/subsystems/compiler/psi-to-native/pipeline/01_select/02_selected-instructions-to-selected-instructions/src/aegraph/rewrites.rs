@@ -186,6 +186,45 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
     }
 }
 
+fn add_offset_alternatives(
+    class: EClassId,
+    base: EClassId,
+    displacement: u64,
+    caps: TargetRewriteCaps,
+    alternatives: &mut Vec<(EClassId, ENode)>,
+) {
+    if let Ok(offset) = i32::try_from(displacement as i64)
+        && caps.admits_add(offset)
+    {
+        alternatives.push((class, ENode::AddImm(base, offset)));
+    }
+    let magnitude = displacement.wrapping_neg();
+    if caps.admits_subtract(magnitude) {
+        alternatives.push((class, ENode::SubImm(base, magnitude as u32)));
+    }
+}
+
+// An extension preserves the low bits. Bypassing a narrower producer
+// would expose bits that it discarded.
+fn bypass_inner_extension(
+    graph: &AeGraph,
+    class: EClassId,
+    source: EClassId,
+    width: u8,
+    extend: fn(EClassId, u8) -> ENode,
+    alternatives: &mut Vec<(EClassId, ENode)>,
+) {
+    for &child in graph.class_nodes(source) {
+        if let ENode::Zext(original, preserved)
+        | ENode::Sext(original, preserved)
+        | ENode::AndMask(original, preserved) = graph.node(child)
+            && width <= preserved
+        {
+            alternatives.push((class, extend(original, width)));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_node_rewrites(
     eg: &mut AeGraph,
@@ -220,15 +259,7 @@ fn collect_node_rewrites(
             // Immediate forms for `x + Const(c)`
             for (var, c_opt) in [(a, cb), (b, ca)] {
                 if let Some(c) = c_opt {
-                    if let Ok(off) = i32::try_from(c as i64)
-                        && caps.admits_add(off)
-                    {
-                        equivs.push((class, ENode::AddImm(var, off)));
-                    }
-                    let neg = c.wrapping_neg();
-                    if caps.admits_subtract(neg) {
-                        equivs.push((class, ENode::SubImm(var, neg as u32)));
-                    }
+                    add_offset_alternatives(class, var, c, caps, equivs);
                 }
             }
             // Fuse `base + (idx << k)` -> `AddShiftedLeft(base, idx, k)`
@@ -615,10 +646,31 @@ fn collect_node_rewrites(
                     class,
                     ENode::Const(cb.wrapping_add(ci.wrapping_shl(u32::from(shift)))),
                 ));
-            } else if eg.const_val(index) == Some(0) {
-                unions.push((class, base));
+            } else if let Some(value) = eg.const_val(index) {
+                let displacement = value.wrapping_shl(u32::from(shift));
+                if displacement == 0 {
+                    unions.push((class, base));
+                } else {
+                    add_offset_alternatives(class, base, displacement, caps, equivs);
+                }
             } else if eg.const_val(base) == Some(0) && caps.can_introduce_shift_or_mask {
                 equivs.push((class, ENode::ShlImm(index, shift)));
+            } else {
+                for &child in eg.class_nodes(index) {
+                    if let ENode::ShlImm(original, inner) = eg.node(child)
+                        && let Some(combined) = inner.checked_add(shift)
+                        && (1..=caps.max_add_shifted_left).contains(&combined)
+                    {
+                        equivs.push((
+                            class,
+                            ENode::AddShiftedLeft {
+                                base,
+                                index: original,
+                                shift: combined,
+                            },
+                        ));
+                    }
+                }
             }
         }
 
@@ -737,6 +789,11 @@ fn collect_node_rewrites(
                 return;
             }
             for &child_nid in eg.class_nodes(a) {
+                if let ENode::ShlImm(source, left @ (32 | 48 | 56)) = eg.node(child_nid)
+                    && left == c2
+                {
+                    equivs.push((class, ENode::Zext(source, 64 - left)));
+                }
                 if let ENode::ShrUImm(inner, c1) = eg.node(child_nid) {
                     let sum = u16::from(c1) + u16::from(c2);
                     if sum >= 64 {
@@ -766,6 +823,11 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::ShrUImm(a, c2)));
             }
             for &child_nid in eg.class_nodes(a) {
+                if let ENode::ShlImm(source, left @ (32 | 48 | 56)) = eg.node(child_nid)
+                    && left == c2
+                {
+                    equivs.push((class, ENode::Sext(source, 64 - left)));
+                }
                 if let ENode::ShrSImm(inner, c1) = eg.node(child_nid)
                     && caps.can_introduce_shift_or_mask
                 {
@@ -843,11 +905,12 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::Const(0)));
                 return;
             }
-            if eg.const_val(a) == Some(0) {
-                unions.push((class, b));
-            }
-            if eg.const_val(b) == Some(0) {
-                unions.push((class, a));
+            for (source, mask) in [(a, b), (b, a)] {
+                match eg.const_val(mask) {
+                    Some(0) => unions.push((class, source)),
+                    Some(u64::MAX) => equivs.push((class, ENode::Not(source))),
+                    _ => {}
+                }
             }
             if caps.has_shifted_alu {
                 add_shifted_bitwise_rewrites(eg, class, ShiftedAluOp::BitwiseXor, a, b, equivs);
@@ -906,6 +969,18 @@ fn collect_node_rewrites(
             if matches!(node, ENode::AndMask(_, 8 | 16 | 32)) {
                 equivs.push((class, ENode::Zext(a, bits)));
             }
+            bypass_inner_extension(
+                eg,
+                class,
+                a,
+                bits,
+                if matches!(node, ENode::Zext(..)) {
+                    ENode::Zext
+                } else {
+                    ENode::AndMask
+                },
+                equivs,
+            );
             // If the value already fits, either operation is redundant.
             if let Some(range) = eg.value_range(a)
                 && let Some(ubits) = range.unsigned_bit_width()
@@ -922,6 +997,7 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::Const(val)));
                 return;
             }
+            bypass_inner_extension(eg, class, a, bits, ENode::Sext, equivs);
             // ProvedValueRanges rule: if `signed_bit_width(a) <= bits`, sign-extension is a no-op!
             if let Some(range) = eg.value_range(a)
                 && let Some(sbits) = range.signed_bit_width()
