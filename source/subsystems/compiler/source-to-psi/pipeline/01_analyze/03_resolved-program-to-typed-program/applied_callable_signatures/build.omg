@@ -1,0 +1,8 @@
+use applied_callable_signatures_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_applied_callable_signatures" };
+    _ = builder.tests.group::<|test|::Stage03AppliedCallableSignaturesTests::run>();
+}
