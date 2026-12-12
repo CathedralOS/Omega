@@ -97,7 +97,7 @@ impl<'module> CheckedBodyIndex<'module> {
                 Some(((callable, candidate.selection_package), pos, candidate))
             })
             .collect::<Vec<_>>();
-        if by_selection.len() > 1 {
+        if by_selection.len() > 1 && !by_selection.is_sorted_by_key(|&(key, pos, _)| (key, pos)) {
             by_selection.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
         }
         Self { by_selection }

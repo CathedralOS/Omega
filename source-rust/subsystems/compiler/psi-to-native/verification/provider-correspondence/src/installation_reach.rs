@@ -27,9 +27,13 @@ fn publisher_index(rows: &[InstallationReachRow]) -> Vec<usize> {
         )
     };
     let mut positions: Vec<_> = (0..rows.len()).collect();
-    // Position breaks ties so the first row wins without a stable sort buffer.
-    positions.sort_unstable_by_key(|&position| (key(position), position));
-    positions.dedup_by_key(|position| key(*position));
+    if positions.len() > 1 && !positions.windows(2).all(|pair| key(pair[0]) < key(pair[1])) {
+        if !positions.is_sorted_by_key(|&position| (key(position), position)) {
+            // Position breaks ties so the first row wins without a stable sort buffer.
+            positions.sort_unstable_by_key(|&position| (key(position), position));
+        }
+        positions.dedup_by_key(|position| key(*position));
+    }
     positions
 }
 

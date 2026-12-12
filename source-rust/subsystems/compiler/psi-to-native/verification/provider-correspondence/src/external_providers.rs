@@ -102,10 +102,14 @@ impl<'a> ExternalProviderIndex<'a> {
                 numeric_by_req_callable.push(((requirement, callable), pos, candidate));
             }
         }
-        if sealed_by_callable.len() > 1 {
+        if sealed_by_callable.len() > 1
+            && !sealed_by_callable.is_sorted_by_key(|&(callable, pos, _)| (callable, pos))
+        {
             sealed_by_callable.sort_unstable_by_key(|&(callable, pos, _)| (callable, pos));
         }
-        if numeric_by_req_callable.len() > 1 {
+        if numeric_by_req_callable.len() > 1
+            && !numeric_by_req_callable.is_sorted_by_key(|&(key, pos, _)| (key, pos))
+        {
             numeric_by_req_callable.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
         }
         Self {

@@ -102,13 +102,30 @@ fn requirement_schema(
         .as_ref()
         .ok_or("primitive schema has no checked declaration")?;
     let text = |identity| text(module, identity);
-    let service_name = |id| {
-        let service = module
+    let services_sorted = module.interfaces.services.len() > 8
+        && module
             .interfaces
             .services
-            .iter()
-            .find(|service| service.id == id)
-            .ok_or_else(|| "primitive schema lost a declared service".to_owned())?;
+            .is_sorted_by_key(|service| service.id);
+    let service_name = |id| {
+        let service = if services_sorted {
+            let start = module
+                .interfaces
+                .services
+                .partition_point(|service| service.id < id);
+            module
+                .interfaces
+                .services
+                .get(start)
+                .filter(|service| service.id == id)
+        } else {
+            module
+                .interfaces
+                .services
+                .iter()
+                .find(|service| service.id == id)
+        }
+        .ok_or_else(|| "primitive schema lost a declared service".to_owned())?;
         text(service.identity)
     };
     let mut surface = ServiceSurface::default();
@@ -141,7 +158,9 @@ fn requirement_schema(
             .map(|id| service_name(*id).map(str::to_owned))
             .collect::<Result<Vec<_>, _>>()?;
         if names.len() > 1 {
-            names.sort_unstable();
+            if !names.is_sorted() {
+                names.sort_unstable();
+            }
             names.dedup();
         }
         Ok::<_, String>(names)
@@ -157,7 +176,9 @@ fn requirement_schema(
         .map(|entry| entry.try_map_service(|id| service_name(*id).map(str::to_owned)))
         .collect::<Result<Vec<_>, String>>()?;
     if synchronous_invocations.len() > 1 {
-        synchronous_invocations.sort_unstable();
+        if !synchronous_invocations.is_sorted() {
+            synchronous_invocations.sort_unstable();
+        }
         synchronous_invocations.dedup();
     }
     let declared_type_signature = service_surface::declared_type_signature(

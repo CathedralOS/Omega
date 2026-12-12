@@ -90,7 +90,9 @@ pub fn visit_selected_intrinsics<'a>(
                     .map(|name| (name, boundary))
             })
             .collect();
-        raw.sort_unstable_by_key(|(name, _)| *name);
+        if raw.len() > 1 && !raw.is_sorted_by_key(|(name, _)| *name) {
+            raw.sort_unstable_by_key(|(name, _)| *name);
+        }
         let mut index: Vec<(&str, Option<&terminal_psi::BoundaryMachineDeclaration>)> =
             Vec::with_capacity(raw.len());
         for (name, boundary) in raw {

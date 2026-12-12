@@ -189,21 +189,51 @@ machine insert_helper_entry_iter(
     }
 }
 
+machine helper_entry_lt(
+    a: InstalledHelperRootsEntry,
+    b: InstalledHelperRootsEntry
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+}
+
+machine is_strictly_sorted_helper_entries(
+    buf: @[InstalledHelperRootsEntry],
+    len: u64,
+    entry_index: u64
+) -> bool
+    requires len <= buf.length && entry_index >= 1u64 && entry_index <= len
+    terminates by len - entry_index
+{
+    transition (entry_index >= len) {
+        true -> true,
+        false ->
+            match helper_entry_lt(buf[entry_index - 1u64], buf[entry_index]) {
+                true -> is_strictly_sorted_helper_entries(buf, len, entry_index + 1u64),
+                _ -> false
+            }
+    }
+}
+
 machine sort_helper_entries_iter(
     buf: @mutable [InstalledHelperRootsEntry],
     len: u64,
-    idx: u64
+    entry_index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
+    requires len <= buf.length && entry_index >= 1u64 && entry_index <= len
+    terminates by len - entry_index
 {
-    transition (idx >= len) {
+    transition (entry_index >= len) {
         true -> {
         },
         false -> {
-            let key: InstalledHelperRootsEntry = buf[idx];
-            insert_helper_entry_iter(buf, idx, key);
-            sort_helper_entries_iter(buf, len, idx + 1u64)
+            let key: InstalledHelperRootsEntry = buf[entry_index];
+            match helper_entry_le(buf[entry_index - 1u64], key) {
+                true -> sort_helper_entries_iter(buf, len, entry_index + 1u64),
+                _ -> {
+                    insert_helper_entry_iter(buf, entry_index, key);
+                    sort_helper_entries_iter(buf, len, entry_index + 1u64)
+                }
+            }
         }
     }
 }
@@ -338,11 +368,15 @@ public machine installed_helper_roots(
                             let total: u64 = registrations.length;
                             transition (total <= 1u64) {
                                 true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: total },
-                                false -> {
-                                    sort_helper_entries_iter(out_entries, total, 1u64);
-                                    let dedup_len: u64 = dedup_and_mark_duplicates_iter(out_entries, total, 1u64, 1u64);
-                                    InstalledHelperRootsOutcome { status: CBROOT_OK, count: dedup_len }
-                                }
+                                false ->
+                                    match is_strictly_sorted_helper_entries(@out_entries[..], total, 1u64) {
+                                        true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: total },
+                                        _ -> {
+                                            sort_helper_entries_iter(out_entries, total, 1u64);
+                                            let dedup_len: u64 = dedup_and_mark_duplicates_iter(out_entries, total, 1u64, 1u64);
+                                            InstalledHelperRootsOutcome { status: CBROOT_OK, count: dedup_len }
+                                        }
+                                    }
                             }
                         }
                     }
