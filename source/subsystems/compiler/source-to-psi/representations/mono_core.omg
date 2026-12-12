@@ -5600,6 +5600,37 @@ machine unify_leaf_type(
 }
 
 // Unify one formal type span against a concrete actual `TypeId` (handles `T`, `Data<A, B>`, `u<N>`/`i<N>`, acyclic!).
+public machine borrow_referent_start(
+    src: @[u8],
+    s0: u64,
+    e: u64
+) -> u64
+    requires s0 <= e, e <= src.length
+{
+    let s1: u64 = trim_start(src, s0, e);
+    let s: u64 = match s1 <= e {
+        true -> skip_lt_prefix(src, s1, e),
+        _ -> e
+    };
+    let l: u64 = match s <= e {
+        true -> e - s,
+        _ -> 0
+    };
+    let mut_kw: [u8; 8] = "mutable ";
+    let wr_kw: [u8; 6] = "write ";
+    let is_mut: bool = l > 8 && span_eq_lit(src, s, 8, @mut_kw[..]);
+    let is_wr: bool = !is_mut && l > 6 && span_eq_lit(src, s, 6, @wr_kw[..]);
+    let ns: u64 = match is_mut && s <= e && e - s > 8 {
+        true -> trim_start(src, s + 8, e),
+        _ ->
+            match is_wr && s <= e && e - s > 6 {
+                true -> trim_start(src, s + 6, e),
+                _ -> s
+            }
+    };
+    ns
+}
+
 public machine unify_type_span(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -5670,27 +5701,7 @@ public machine unify_type_span(
     ) -> bool
         requires s0 <= e, e <= src.length
     {
-        let s1: u64 = trim_start(src, s0, e);
-        let s: u64 = match s1 <= e {
-            true -> skip_lt_prefix(src, s1, e),
-            _ -> e
-        };
-        let l: u64 = match s <= e {
-            true -> e - s,
-            _ -> 0
-        };
-        let mut_kw: [u8; 8] = "mutable ";
-        let wr_kw: [u8; 6] = "write ";
-        let is_mut: bool = l > 8 && span_eq_lit(src, s, 8, @mut_kw[..]);
-        let is_wr: bool = !is_mut && l > 6 && span_eq_lit(src, s, 6, @wr_kw[..]);
-        let ns: u64 = match is_mut && s <= e && e - s > 8 {
-            true -> trim_start(src, s + 8, e),
-            _ ->
-                match is_wr && s <= e && e - s > 6 {
-                    true -> trim_start(src, s + 6, e),
-                    _ -> s
-                }
-        };
+        let ns: u64 = borrow_referent_start(src, s0, e);
         transition ns < e && e <= src.length {
             true -> check_non_borrow(src, prog, mono, callee_did, ns, e, e - ns, actual_ty, out_subst, ust),
             _ -> true

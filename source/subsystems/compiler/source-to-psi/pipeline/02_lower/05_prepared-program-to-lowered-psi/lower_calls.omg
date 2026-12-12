@@ -5892,11 +5892,51 @@ public machine lower_inferred_generic_call(
     requires callee_id < |arena|::MAX_DECLS
     terminates?
 {
+    lower_call_with_prefix(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, |mono|::CallPrefix { start: 0, end: 0 }, pos, base, expected_ty, ir)
+}
+
+public machine lower_call_with_prefix(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    arg_i: u64,
+    callee_id: u64,
+    contract_id: u64,
+    prefix: |mono|::CallPrefix,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires callee_id < |arena|::MAX_DECLS
+    terminates?
+{
     mutable arg_tys: [|mono|::CallInferenceArg; 8];
     mutable arg_vals: [u64; 32];
     let p_cnt: u64 = prog.decls[callee_id].param_count;
     transition p_cnt <= 8 {
-        true -> walk_inf(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, p_cnt, 0, @mutable arg_tys, @mutable arg_vals, pos, base, expected_ty, ir),
+        true ->
+            walk_inf(
+                src,
+                prog,
+                mono,
+                prov,
+                ts,
+                arg_i,
+                callee_id,
+                contract_id,
+                prefix,
+                p_cnt,
+                0,
+                @mutable arg_tys,
+                @mutable arg_vals,
+                pos,
+                base,
+                expected_ty,
+                ir
+            ),
         _ -> |lcor|::err_expr_d(ir, 143, pos)
     }
 
@@ -5909,6 +5949,7 @@ public machine lower_inferred_generic_call(
         cur: u64,
         callee_id: u64,
         contract_id: u64,
+        prefix: |mono|::CallPrefix,
         p_cnt: u64,
         idx: u64,
         arg_tys: @mutable [|mono|::CallInferenceArg; 8],
@@ -5923,9 +5964,9 @@ public machine lower_inferred_generic_call(
     {
         transition {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST && idx == p_cnt ->
-                infer_and_emit(src, prog, mono, cur + 1, callee_id, contract_id, p_cnt, arg_tys, arg_vals, pos, expected_ty, ir),
+                infer_and_emit(src, prog, mono, cur + 1, callee_id, contract_id, prefix, p_cnt, arg_tys, arg_vals, pos, expected_ty, ir),
             idx < p_cnt && idx < 8 ->
-                step_inf(src, prog, mono, prov, ts, cur, callee_id, contract_id, p_cnt, idx, arg_tys, arg_vals, pos, base, expected_ty, ir),
+                step_inf(src, prog, mono, prov, ts, cur, callee_id, contract_id, prefix, p_cnt, idx, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
         }
     }
@@ -5939,6 +5980,7 @@ public machine lower_inferred_generic_call(
         cur: u64,
         callee_id: u64,
         contract_id: u64,
+        prefix: |mono|::CallPrefix,
         p_cnt: u64,
         idx: u64,
         arg_tys: @mutable [|mono|::CallInferenceArg; 8],
@@ -6019,14 +6061,15 @@ public machine lower_inferred_generic_call(
         arg_tys[idx] = |mono|::CallInferenceArg {
             type_id: inf_ty,
             borrowed: borrowed,
-            array_shape: match inf_ty == |psi|::TY_ARRAY {
-                true -> shape,
+            array_shape: match {
+                inf_ty == |psi|::TY_ARRAY -> shape,
+                inf_ty == |psi|::TY_SLICE -> infer_borrow_pointee_ty(ir, a.val_id, |psi|::TY_NONE) as u64,
                 _ -> 0
             }
         };
         arg_vals[idx] = |lcst|::remember_record_argument(src, prog, callee_id, a, pos, ir);
         transition arg_vals[idx] > 0 && next_i > cur {
-            true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, contract_id, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
+            true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, contract_id, prefix, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
         }
     }
@@ -6130,6 +6173,7 @@ public machine lower_inferred_generic_call(
         next_i: u64,
         callee_id: u64,
         contract_id: u64,
+        prefix: |mono|::CallPrefix,
         p_cnt: u64,
         arg_tys: @[|mono|::CallInferenceArg; 8],
         arg_vals: @[u64; 32],
@@ -6141,7 +6185,7 @@ public machine lower_inferred_generic_call(
         terminates?
     {
         mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
-        let inf_ok: bool = |mono|::infer_call_generic_args(src, prog, mono, callee_id, @arg_tys[..], p_cnt, expected_ty, pos, @mutable sub);
+        let inf_ok: bool = |mono|::infer_call_generic_args(src, prog, mono, callee_id, prefix, @arg_tys[..], p_cnt, expected_ty, pos, @mutable sub);
         let cur_d: u64 = mono.cur_depth;
         let next_d: u64 = match cur_d < 64 {
             true -> cur_d + 1,
