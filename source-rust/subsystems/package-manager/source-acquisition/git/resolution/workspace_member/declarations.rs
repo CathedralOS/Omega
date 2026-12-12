@@ -45,26 +45,44 @@ pub(in crate::source_acquisition::git::resolution) fn open_root(
 }
 
 fn insert_sorted_unique_str<'a>(seen: &mut Vec<&'a str>, value: &'a str) -> bool {
-    if let Some(&last) = seen.last() {
-        match last.cmp(value) {
-            std::cmp::Ordering::Less => {
-                seen.push(value);
+    let Some(&last) = seen.last() else {
+        seen.push(value);
+        return true;
+    };
+    match last.cmp(value) {
+        std::cmp::Ordering::Less => {
+            seen.push(value);
+            true
+        }
+        std::cmp::Ordering::Equal => false,
+        std::cmp::Ordering::Greater => {
+            let last_index = seen.len() - 1;
+            if last_index == 0 {
+                seen.insert(0, value);
                 return true;
             }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {
-                return match seen[..seen.len() - 1].binary_search(&value) {
-                    Ok(_) => false,
-                    Err(insert_at) => {
-                        seen.insert(insert_at, value);
-                        true
+            match seen[0].cmp(value) {
+                std::cmp::Ordering::Equal => false,
+                std::cmp::Ordering::Greater => {
+                    seen.insert(0, value);
+                    true
+                }
+                std::cmp::Ordering::Less => {
+                    if last_index <= 1 {
+                        seen.insert(1, value);
+                        return true;
                     }
-                };
+                    match seen[1..last_index].binary_search(&value) {
+                        Ok(_) => false,
+                        Err(offset) => {
+                            seen.insert(offset + 1, value);
+                            true
+                        }
+                    }
+                }
             }
         }
     }
-    seen.push(value);
-    true
 }
 
 pub(in crate::source_acquisition::git::resolution) fn open_members(
