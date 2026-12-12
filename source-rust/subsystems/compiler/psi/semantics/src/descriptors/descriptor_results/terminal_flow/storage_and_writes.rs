@@ -364,6 +364,17 @@ impl FlowAdapter<'_> {
             self.private_tags.observe(root, exposed);
             // Initializing a local or moving a value out of it gives no
             // other machine an address into that local's inline storage.
+            let inline = |path: &[StructuralPathSegment], field| {
+                root_type.is_some_and(|carrier| {
+                    types
+                        .descriptor_location(root, carrier, path, field)
+                        .and_then(|location| {
+                            DescriptorContentsQuery::from_location(&location)
+                                .inline_steps_indexed(types, carrier)
+                        })
+                        .is_some_and(|steps| !steps.contains(&false))
+                })
+            };
             let value_only = match &operation.kind {
                 OperationKind::StoreStructuralField {
                     destination, value, ..
@@ -372,6 +383,14 @@ impl FlowAdapter<'_> {
                     source.place == root && source.access == StructuralAccess::Owned
                 }
                 OperationKind::PrimitiveScalarRead { .. } => true,
+                // An inline scalar store exports no address. Its precise
+                // payload write still invalidates overlapping observations.
+                OperationKind::StructuralScalarFieldStore {
+                    destination,
+                    path,
+                    field,
+                    ..
+                } => *destination == root && inline(path, Some(*field)),
                 // A sealed Run slice exposes the allocation's elements. The
                 // caller retains the inline Run descriptor in its own home.
                 OperationKind::BoundaryCall {
@@ -394,14 +413,7 @@ impl FlowAdapter<'_> {
                         // Resolve the entire projection. A prefix covering a
                         // dynamic element or a view into other storage does
                         // not identify an inline field of this local.
-                        && (run.path.is_empty() || root_type.is_some_and(|carrier| {
-                            types.descriptor_location(root, carrier, &run.path, None)
-                                .and_then(|location| {
-                                    DescriptorContentsQuery::from_location(&location)
-                                        .inline_steps_indexed(types, carrier)
-                                })
-                                .is_some_and(|steps| !steps.contains(&false))
-                        }))
+                        && (run.path.is_empty() || inline(&run.path, None))
                 }
                 _ => false,
             };

@@ -638,9 +638,25 @@ fn collect_calls(
                         visited.origin();
                     } else {
                         if call.descriptor_origins.is_empty() {
+                            // Only a fully resolved inline field can exclude
+                            // borrowed siblings from this result's custody.
+                            let selected = if !coordinate.path.is_empty()
+                                && coordinate.path.iter().all(|step| {
+                                    matches!(step, terminal_psi::StructuralPathSegment::Field(_))
+                                }) {
+                                reference_source_geometry(
+                                    structural_type,
+                                    &coordinate.path,
+                                    function.geometry(),
+                                )
+                                .filter(|projection| !projection.uses_borrowed_backing)
+                                .map_or(structural_type, |projection| projection.selected)
+                            } else {
+                                structural_type
+                            };
                             if contains_borrowed_storage(
                                 function.geometry(),
-                                structural_type,
+                                selected,
                                 &mut Vec::new(),
                             ) {
                                 return Err(SelectedInstructionError::custody());
