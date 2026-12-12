@@ -3,8 +3,7 @@ use calling_abis.omg as abi;
 
 public trait Stage05CallablesAndAbisTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_callable_contract_admission_and_dedup()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
-    terminates?
 {
     // Closed callable crash-axis checks.
     assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_OK);
@@ -128,7 +126,6 @@ public machine test_callable_contract_admission_and_dedup()
 public machine test_machine_value_descriptor_interning()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
-    terminates?
 {
     mutable descs: [|cb|::MachineSelectionRow; 4];
 
@@ -209,7 +206,6 @@ public machine test_machine_value_descriptor_interning()
 public machine test_calling_abi_parameter_and_projections()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
-    terminates?
 {
     // Mutable borrowed slice uses formal slice descriptor; shared borrow uses ordinary storage.
     let mut_slice: |abi|::AbiParamInput = |abi|::AbiParamInput {
@@ -317,7 +313,6 @@ public machine test_calling_abi_parameter_and_projections()
 public machine test_calling_policy_retention_and_boundary_publish()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
-    terminates?
 {
     // Policy body retention deduplicates and distinguishes retained vs ordinary bodies.
     mutable retained: [u64; 4];

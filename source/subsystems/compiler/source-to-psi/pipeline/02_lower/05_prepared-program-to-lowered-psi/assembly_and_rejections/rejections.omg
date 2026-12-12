@@ -68,7 +68,7 @@ machine peel_open_param_loop(
     rem_pos: u64,
     fuel: u64
 ) -> OpenParamResult
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 || exp_idx >= leaves.length || found_idx >= leaves.length {
         true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
@@ -125,9 +125,7 @@ public machine peel_open_parameter_mismatch(
     leaves: @[OpenLeaf],
     exp_idx: u64,
     found_idx: u64
-) -> OpenParamResult
-    terminates?
-{
+) -> OpenParamResult {
     match !is_rigid && !has_alternative {
         true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
         false -> peel_open_param_loop(leaves, exp_idx, found_idx, unconstrained, has_rem_excluded, rem_pos, 32u64)
@@ -141,7 +139,7 @@ machine scan_region_rejection(
 ) -> u64
     requires expected_regs.length == found_regs.length
     requires idx <= expected_regs.length
-    terminates?
+    terminates by expected_regs.length - idx
 {
     match idx < expected_regs.length {
         false -> REJ_UNSERVED,
@@ -167,9 +165,7 @@ public machine classify_mistyped(
     has_open_param_mismatch: bool,
     expected_regs: @[RegionTag],
     found_regs: @[RegionTag]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match found.is_scalar && expected.is_reference {
         true -> REJ_SCALAR_IN_REF,
         false ->

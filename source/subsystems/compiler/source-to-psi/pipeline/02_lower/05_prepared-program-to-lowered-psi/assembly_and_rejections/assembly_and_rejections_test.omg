@@ -3,8 +3,7 @@ use rejections.omg as rej;
 
 public trait Stage05AssemblyAndRejectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_assembly_service_authority_and_ceiling()
     satisfies Stage05AssemblyAndRejectionsTests::run
     crashes? Trap
-    terminates?
 {
     let traits: [|asm|::TraitServiceEntry; 2] = [
         |asm|::TraitServiceEntry {
@@ -61,7 +59,6 @@ public machine test_assembly_service_authority_and_ceiling()
 public machine test_assembly_register_op_and_msr_entry_stub()
     satisfies Stage05AssemblyAndRejectionsTests::run
     crashes? Trap
-    terminates?
 {
     let exp_bits: [u64; 2] = [32u64, 64u64];
     let act_ok: [u64; 2] = [32u64, 64u64];
@@ -81,7 +78,6 @@ public machine test_assembly_register_op_and_msr_entry_stub()
 public machine test_mistyped_scalar_array_domain_and_access_rejections()
     satisfies Stage05AssemblyAndRejectionsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_regs: [|rej|::RegionTag; 0] = [];
     let scalar_u32: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
@@ -149,7 +145,6 @@ public machine test_mistyped_scalar_array_domain_and_access_rejections()
 public machine test_open_parameter_mismatch_and_region_rejections()
     satisfies Stage05AssemblyAndRejectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Leaves: 0=Param(0), 1=Concrete, 2=Ref(Shared -> 0), 3=Ref(Shared -> 1).
     let leaves: [|rej|::OpenLeaf; 4] = [

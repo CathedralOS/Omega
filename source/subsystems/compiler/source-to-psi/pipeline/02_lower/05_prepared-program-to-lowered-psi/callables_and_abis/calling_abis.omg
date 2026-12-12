@@ -105,7 +105,7 @@ machine verify_projections_loop(
     requires idx <= rows.length
     requires matched_count <= idx
     requires !has_first || first_idx < rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     match idx < rows.length {
         false ->
@@ -159,9 +159,7 @@ machine verify_projections_loop(
 public machine verify_calling_projections(
     rows: @[AbiProjectionRow],
     purpose: u64
-) -> ProjectionVerifyResult
-    terminates?
-{
+) -> ProjectionVerifyResult {
     verify_projections_loop(rows, purpose, 0u64, false, 0u64, 0u64)
 }
 
@@ -173,7 +171,7 @@ machine u64_contains_loop(
 ) -> bool
     requires count <= items.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -192,7 +190,6 @@ public machine retain_calling_policy_body(
 ) -> u64
     requires count <= bodies.length
     ensures result <= bodies.length
-    terminates?
 {
     match u64_contains_loop(@bodies[..], count, body_id, 0u64) {
         true -> count,
@@ -213,7 +210,6 @@ public machine keeps_witness_body(
     body_id: u64
 ) -> bool
     requires count <= bodies.length
-    terminates?
 {
     u64_contains_loop(bodies, count, body_id, 0u64)
 }
@@ -227,7 +223,7 @@ machine find_published_boundary_loop(
     requires count <= published.length
     requires idx <= count
     ensures result <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -249,7 +245,7 @@ machine publish_boundaries_loop(
 ) -> PublishCallingResult
     requires idx <= incoming.length
     requires pub_count <= published.length
-    terminates?
+    terminates by incoming.length - idx
 {
     match idx < incoming.length {
         false -> PublishCallingResult {
@@ -304,7 +300,6 @@ public machine publish_boundary_calling_signatures(
     pub_count: u64
 ) -> PublishCallingResult
     requires pub_count <= published.length
-    terminates?
 {
     let skipped_identities: bool = declaration_count == 0u64;
     publish_boundaries_loop(known_boundaries, incoming, 0u64, published, pub_count, skipped_identities)
