@@ -1,0 +1,224 @@
+use package_fields.omg as pf;
+
+public data Trap {}
+
+public trait Stage03PackageFieldsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_package_field_storage_lattice_and_violations()
+    satisfies Stage03PackageFieldsTests::run
+    crashes? Trap
+{
+    let witness_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 7u32, generation: 1u32 };
+    let public_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 8u32, generation: 1u32 };
+    let bindings: [|pf|::StorageBinding; 1] = [|pf|::StorageBinding { symbol: witness_symbol, storage: |pf|::STORAGE_INLINE }];
+    assert_true(|pf|::lookup_bound_storage(@bindings[..], witness_symbol) == |pf|::STORAGE_INLINE);
+    assert_true(|pf|::lookup_bound_storage(@bindings[..], public_symbol) == |pf|::STORAGE_INDEPENDENT);
+
+    assert_true(|pf|::reference_storage(|pf|::STORAGE_INDEPENDENT) == |pf|::STORAGE_INDEPENDENT);
+    assert_true(|pf|::reference_storage(|pf|::STORAGE_INLINE) == |pf|::STORAGE_UNIFORM);
+    assert_true(|pf|::reference_storage(|pf|::STORAGE_OWNED) == |pf|::STORAGE_UNIFORM);
+    assert_true(|pf|::reference_storage(|pf|::STORAGE_UNSIZED) == |pf|::STORAGE_INVALID);
+    assert_true(|pf|::reference_storage(|pf|::STORAGE_INVALID) == |pf|::STORAGE_INVALID);
+
+    assert_true(|pf|::slice_storage(|pf|::STORAGE_INDEPENDENT) == |pf|::STORAGE_INDEPENDENT);
+    assert_true(|pf|::slice_storage(|pf|::STORAGE_INLINE) == |pf|::STORAGE_UNSIZED);
+
+    assert_true(|pf|::fixed_array_storage(|pf|::STORAGE_INDEPENDENT, |pf|::STORAGE_UNIFORM) == |pf|::STORAGE_UNIFORM);
+    assert_true(|pf|::fixed_array_storage(|pf|::STORAGE_INLINE, |pf|::STORAGE_INDEPENDENT) == |pf|::STORAGE_INLINE);
+
+    let uniform_params: [u8; 2] = [|pf|::STORAGE_UNIFORM, |pf|::STORAGE_OWNED];
+    assert_true(|pf|::merge_callable_storage(@uniform_params[..], |pf|::STORAGE_UNIFORM) == |pf|::STORAGE_UNIFORM);
+    let invalid_params: [u8; 2] = [|pf|::STORAGE_INLINE, |pf|::STORAGE_UNIFORM];
+    assert_true(|pf|::merge_callable_storage(@invalid_params[..], |pf|::STORAGE_INDEPENDENT) == |pf|::STORAGE_INVALID);
+
+    let resident_constraints: [|pf|::DomainConstraintArgument; 2] = [
+        |pf|::DomainConstraintArgument {
+            is_resident_domain: true,
+            argument_index: 0u64,
+            argument_storage: |pf|::STORAGE_INLINE
+        },
+        |pf|::DomainConstraintArgument {
+            is_resident_domain: true,
+            argument_index: 1u64,
+            argument_storage: |pf|::STORAGE_INLINE
+        }
+    ];
+    assert_true(|pf|::merge_constrained_storage(|pf|::STORAGE_INDEPENDENT, @resident_constraints[..]) == |pf|::STORAGE_OWNED);
+    assert_true(|pf|::merge_constrained_storage(|pf|::STORAGE_INLINE, @resident_constraints[..]) == |pf|::STORAGE_INLINE);
+
+    let policy_only_constraints: [|pf|::DomainConstraintArgument; 1] = [|pf|::DomainConstraintArgument { is_resident_domain: true, argument_index: 0u64, argument_storage: |pf|::STORAGE_INLINE }];
+    assert_true(|pf|::merge_constrained_storage(|pf|::STORAGE_INDEPENDENT, @policy_only_constraints[..]) == |pf|::STORAGE_UNIFORM);
+
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_INDEPENDENT, false) == |pf|::FIELD_VIOLATION_NONE);
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_UNIFORM, false) == |pf|::FIELD_VIOLATION_NONE);
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_OWNED, false) == |pf|::FIELD_VIOLATION_REQUIRES_LINEAR);
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_OWNED, true) == |pf|::FIELD_VIOLATION_NONE);
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_INLINE, true) == |pf|::FIELD_VIOLATION_INLINE_LAYOUT);
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_UNSIZED, true) == |pf|::FIELD_VIOLATION_UNSIZED_ELEMENT);
+    assert_true(|pf|::classify_package_field_violation(|pf|::STORAGE_INVALID, true) == |pf|::FIELD_VIOLATION_INVALID_ABI);
+}
+
+public machine test_completed_table_lookup_overwrite_and_probing()
+    satisfies Stage03PackageFieldsTests::run
+    crashes? Trap
+{
+    mutable buckets: [u32; 8] = [
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET,
+        |pf|::EMPTY_BUCKET
+    ];
+    let empty_entry: |pf|::CompletedEntry = |pf|::CompletedEntry {
+        symbol: |pf|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+        pool_start: 0u32,
+        argument_count: 0u32,
+        usage: |pf|::STORAGE_INDEPENDENT
+    };
+    mutable entries: [|pf|::CompletedEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable storage_pool: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    let wrap_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 12u32, generation: 1u32 };
+    let alloc_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 19u32, generation: 1u32 };
+    let single_inline_args: [u8; 1] = [|pf|::STORAGE_INLINE];
+    let pair_inline_args: [u8; 2] = [|pf|::STORAGE_INDEPENDENT, |pf|::STORAGE_INLINE];
+    let pair_uniform_args: [u8; 2] = [|pf|::STORAGE_INDEPENDENT, |pf|::STORAGE_UNIFORM];
+
+    let state_after_first: |pf|::CompletedTableState = |pf|::insert_completed_storage(
+        @mutable buckets[..],
+        @mutable entries[..],
+        0u64,
+        @mutable storage_pool[..],
+        0u64,
+        wrap_symbol,
+        @single_inline_args[..],
+        |pf|::STORAGE_UNIFORM
+    );
+    assert_true(state_after_first.inserted_or_updated);
+    assert_true(state_after_first.entry_count == 1u64);
+    assert_true(state_after_first.pool_length == 1u64);
+
+    let state_after_second: |pf|::CompletedTableState = |pf|::insert_completed_storage(
+        @mutable buckets[..],
+        @mutable entries[..],
+        state_after_first.entry_count,
+        @mutable storage_pool[..],
+        state_after_first.pool_length,
+        alloc_symbol,
+        @pair_inline_args[..],
+        |pf|::STORAGE_OWNED
+    );
+    assert_true(state_after_second.inserted_or_updated);
+    assert_true(state_after_second.entry_count == 2u64);
+    assert_true(state_after_second.pool_length == 3u64);
+
+    let state_after_third: |pf|::CompletedTableState = |pf|::insert_completed_storage(
+        @mutable buckets[..],
+        @mutable entries[..],
+        state_after_second.entry_count,
+        @mutable storage_pool[..],
+        state_after_second.pool_length,
+        alloc_symbol,
+        @pair_uniform_args[..],
+        |pf|::STORAGE_UNIFORM
+    );
+    assert_true(state_after_third.inserted_or_updated);
+    assert_true(state_after_third.entry_count == 3u64);
+    assert_true(state_after_third.pool_length == 5u64);
+
+    let state_after_update: |pf|::CompletedTableState = |pf|::insert_completed_storage(
+        @mutable buckets[..],
+        @mutable entries[..],
+        state_after_third.entry_count,
+        @mutable storage_pool[..],
+        state_after_third.pool_length,
+        wrap_symbol,
+        @single_inline_args[..],
+        |pf|::STORAGE_OWNED
+    );
+    assert_true(state_after_update.inserted_or_updated);
+    assert_true(state_after_update.entry_count == 3u64);
+    assert_true(state_after_update.pool_length == 5u64);
+
+    let found_wrap: |pf|::CompletedLookup = |pf|::lookup_completed_storage(
+        @buckets[..],
+        @entries[..],
+        state_after_update.entry_count,
+        @storage_pool[..],
+        state_after_update.pool_length,
+        wrap_symbol,
+        @single_inline_args[..]
+    );
+    assert_true(found_wrap.found && found_wrap.usage == |pf|::STORAGE_OWNED);
+
+    let found_alloc_inline: |pf|::CompletedLookup = |pf|::lookup_completed_storage(
+        @buckets[..],
+        @entries[..],
+        state_after_update.entry_count,
+        @storage_pool[..],
+        state_after_update.pool_length,
+        alloc_symbol,
+        @pair_inline_args[..]
+    );
+    assert_true(found_alloc_inline.found && found_alloc_inline.usage == |pf|::STORAGE_OWNED);
+
+    let found_alloc_uniform: |pf|::CompletedLookup = |pf|::lookup_completed_storage(
+        @buckets[..],
+        @entries[..],
+        state_after_update.entry_count,
+        @storage_pool[..],
+        state_after_update.pool_length,
+        alloc_symbol,
+        @pair_uniform_args[..]
+    );
+    assert_true(found_alloc_uniform.found && found_alloc_uniform.usage == |pf|::STORAGE_UNIFORM);
+
+    let missing_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 99u32, generation: 1u32 };
+    let missing_lookup: |pf|::CompletedLookup = |pf|::lookup_completed_storage(
+        @buckets[..],
+        @entries[..],
+        state_after_update.entry_count,
+        @storage_pool[..],
+        state_after_update.pool_length,
+        missing_symbol,
+        @single_inline_args[..]
+    );
+    assert_true(!missing_lookup.found);
+}
