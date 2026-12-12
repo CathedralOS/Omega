@@ -323,8 +323,7 @@ public machine merge_unique_sorted_u64(
     b: @[u64],
     out: @mutable [u64]
 ) -> u64 {
-    let total_steps: u128 = (a.length as u128) + (b.length as u128);
-    merge_loop(a, b, out, 0u64, 0u64, 0u64, total_steps)
+    merge_loop(a, b, out, a.length, b.length, 0u64)
 
     machine push_if_new(
         out: @mutable [u64],
@@ -364,17 +363,18 @@ public machine merge_unique_sorted_u64(
         a: @[u64],
         b: @[u64],
         out: @mutable [u64],
-        left_index: u64,
-        right_index: u64,
-        written_count: u64,
-        remaining_steps: u128
+        rem_a: u64,
+        rem_b: u64,
+        written_count: u64
     ) -> u64
-        requires left_index <= a.length
-        requires right_index <= b.length
+        requires rem_a <= a.length
+        requires rem_b <= b.length
         requires written_count <= out.length
-        terminates by remaining_steps
+        terminates by 0u128 + (rem_a as u128) + (rem_b as u128)
     {
-        transition left_index < a.length && right_index < b.length && remaining_steps > 0u128 {
+        let left_index: u64 = a.length - rem_a;
+        let right_index: u64 = b.length - rem_b;
+        transition rem_a > 0u64 && rem_b > 0u64 {
             true -> {
                 let left_value: u64 = a[left_index];
                 let right_value: u64 = b[right_index];
@@ -382,7 +382,7 @@ public machine merge_unique_sorted_u64(
                     true -> {
                         let next_written: u64 = push_if_new(out, written_count, left_value);
                         match next_written <= out.length {
-                            true -> merge_loop(a, b, out, left_index + 1u64, right_index, next_written, remaining_steps - 1u128),
+                            true -> merge_loop(a, b, out, rem_a - 1u64, rem_b, next_written),
                             _ -> written_count
                         }
                     },
@@ -391,14 +391,14 @@ public machine merge_unique_sorted_u64(
                             true -> {
                                 let next_written: u64 = push_if_new(out, written_count, right_value);
                                 match next_written <= out.length {
-                                    true -> merge_loop(a, b, out, left_index, right_index + 1u64, next_written, remaining_steps - 1u128),
+                                    true -> merge_loop(a, b, out, rem_a, rem_b - 1u64, next_written),
                                     _ -> written_count
                                 }
                             },
                             _ -> {
                                 let next_written: u64 = push_if_new(out, written_count, left_value);
                                 match next_written <= out.length {
-                                    true -> merge_loop(a, b, out, left_index + 1u64, right_index + 1u64, next_written, remaining_steps - 1u128),
+                                    true -> merge_loop(a, b, out, rem_a - 1u64, rem_b - 1u64, next_written),
                                     _ -> written_count
                                 }
                             }
