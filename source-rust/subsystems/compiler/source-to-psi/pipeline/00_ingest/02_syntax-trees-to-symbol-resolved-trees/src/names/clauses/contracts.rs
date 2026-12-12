@@ -387,6 +387,9 @@ fn assign_callable_value_symbols(
         .chain(parameters.iter().map(|parameter| &parameter.type_reference))
         .chain(return_type)
     {
+        if !type_reference_needs_value_resolution(reference) {
+            continue;
+        }
         let mut reference = reference.clone();
         crate::names::type_references::assign_type_value_expression_symbols(
             symbols,
@@ -427,6 +430,20 @@ fn assign_callable_value_symbols(
                 expression
             );
         }
+    }
+}
+
+fn type_reference_needs_value_resolution(
+    type_reference: &crate::source_resolved::types::TypeReference,
+) -> bool {
+    use crate::source_resolved::types::TypeReference;
+    match type_reference {
+        TypeReference::Named {
+            supplied_operand_owner,
+            ..
+        } => supplied_operand_owner.is_valid(),
+        TypeReference::Callable { .. } | TypeReference::Unit => false,
+        _ => true,
     }
 }
 
@@ -509,7 +526,12 @@ fn assign_contract_call_symbols(
             semantic_domain_arguments:
                 arena::HandleSpan<crate::source_resolved::types::TypeReference>,
         },
-        Call(Box<crate::source_resolved::expression::TableCallExpression>),
+        Call {
+            callee: crate::source_resolved::expression::ExpressionHandle,
+            requirement_application: arena::Handle<crate::source_resolved::types::TypeReference>,
+            receiver: crate::source_resolved::expression::ExpressionHandle,
+            arguments: arena::HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
+        },
         Member {
             receiver: crate::source_resolved::expression::ExpressionHandle,
             member: DiagnosticName,
@@ -546,7 +568,12 @@ fn assign_contract_call_symbols(
             semantic_domain: cast.semantic_domain,
             semantic_domain_arguments: cast.semantic_domain_arguments,
         },
-        ExpressionNode::Call(call) => Action::Call(call.clone()),
+        ExpressionNode::Call(call) => Action::Call {
+            callee: call.callee,
+            requirement_application: call.requirement_application,
+            receiver: call.receiver,
+            arguments: call.arguments,
+        },
         ExpressionNode::Indexed(indexed) => Action::Two(indexed.collection, indexed.index),
         ExpressionNode::Member(member) => Action::Member {
             receiver: member.receiver,
@@ -588,9 +615,9 @@ fn assign_contract_call_symbols(
                 {
                     assign_calls!(pattern);
                 }
-                for component in expression_table.match_patterns(arm.patterns).to_vec() {
+                for index in 0..arm.patterns.len() {
                     if let crate::source_resolved::expression::MatchPattern::Destructure(pattern) =
-                        component
+                        expression_table.match_patterns(arm.patterns)[index]
                     {
                         crate::names::expression_paths::assign_pattern_field_symbols(
                             symbols,
@@ -603,11 +630,9 @@ fn assign_contract_call_symbols(
             }
         }
         Action::ArrayLiteral(values) => {
-            if !values.is_empty() {
-                let values = expression_table.expression_handles(values).to_vec();
-                for value in values {
-                    assign_calls!(value);
-                }
+            for offset in 0..values.count() {
+                let value = *expression_table.expression_handle_at_offset(values, offset);
+                assign_calls!(value);
             }
         }
         Action::Cast {
@@ -635,9 +660,14 @@ fn assign_contract_call_symbols(
                 child_type_references,
             );
         }
-        Action::Call(call) => {
-            assign_calls!(call.callee);
-            if call.requirement_application.is_valid() {
+        Action::Call {
+            callee,
+            requirement_application,
+            receiver,
+            arguments,
+        } => {
+            assign_calls!(callee);
+            if requirement_application.is_valid() {
                 crate::names::type_references::reassign_type_reference_symbols_and_values(
                     symbols,
                     machine,
@@ -645,24 +675,26 @@ fn assign_contract_call_symbols(
                     state_symbol,
                     expression_table,
                     child_type_references,
-                    call.requirement_application,
+                    requirement_application,
                 );
             }
-            assign_calls!(call.receiver);
-            if !call.arguments.is_empty() {
-                let arguments = expression_table.expression_handles(call.arguments).to_vec();
-                for argument in arguments {
-                    assign_calls!(argument);
-                }
+            assign_calls!(receiver);
+            for offset in 0..arguments.count() {
+                let argument = *expression_table.expression_handle_at_offset(arguments, offset);
+                assign_calls!(argument);
             }
             let callback_relation =
-                crate::names::expression_paths::resolve_callback_result_relation(
-                    machine,
-                    state_symbol,
-                    &call,
-                    expression_table,
-                    symbols,
-                );
+                if let ExpressionNode::Call(call) = expression_table.expression(expression) {
+                    crate::names::expression_paths::resolve_callback_result_relation(
+                        machine,
+                        state_symbol,
+                        call,
+                        expression_table,
+                        symbols,
+                    )
+                } else {
+                    None
+                };
             // A contract call takes the same static qualification as a
             // body call, so a fixed `core::` name such as
             // `core::Identity::<T>(left, right)` and a module-qualified
@@ -677,17 +709,31 @@ fn assign_contract_call_symbols(
                     )
                 })
                 .unwrap_or_else(|| {
-                    resolve_expression_table_call_target_symbol(
-                        machine,
-                        parameters,
-                        state_symbol,
-                        &call,
-                        expression_table,
-                        child_type_references,
-                        symbols,
-                    )
+                    if let ExpressionNode::Call(call) = expression_table.expression(expression) {
+                        resolve_expression_table_call_target_symbol(
+                            machine,
+                            parameters,
+                            state_symbol,
+                            call,
+                            expression_table,
+                            child_type_references,
+                            symbols,
+                        )
+                    } else {
+                        SymbolHandle::invalid()
+                    }
                 });
-            if !call.machine_arguments.is_empty() {
+            let mut machine_arguments = Box::default();
+            if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
+                call.target_symbol = target_symbol;
+                if let Some(binder) = callback_relation {
+                    call.callback_result_relation = binder;
+                }
+                if !call.machine_arguments.is_empty() {
+                    machine_arguments = std::mem::take(&mut call.machine_arguments);
+                }
+            }
+            if !machine_arguments.is_empty() {
                 crate::names::expressions::assign_static_arguments_type_symbols(
                     symbols,
                     machine,
@@ -695,43 +741,38 @@ fn assign_contract_call_symbols(
                     state_symbol,
                     expression_table,
                     child_type_references,
-                    &call.machine_arguments,
+                    &machine_arguments,
+                );
+                for (position, argument) in machine_arguments.iter_mut().enumerate() {
+                    crate::names::targets::assign_call_static_argument_symbol(
+                        symbols,
+                        machine,
+                        state_symbol,
+                        expression_table,
+                        child_type_references,
+                        target_symbol,
+                        position,
+                        argument,
+                    );
+                }
+                if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
+                    call.machine_arguments = machine_arguments;
+                }
+            }
+            if target_symbol.is_valid() {
+                expression_table.set_unresolved_name(expression, Default::default());
+            } else if let ExpressionNode::Call(call) = expression_table.expression(expression) {
+                let call = call.clone();
+                crate::names::expressions::retain_unresolved_call(
+                    symbols,
+                    machine,
+                    parameters,
+                    expression_table,
+                    &call,
+                    target_symbol,
+                    expression,
                 );
             }
-            if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
-                call.target_symbol = target_symbol;
-                if let Some(binder) = callback_relation {
-                    call.callback_result_relation = binder;
-                }
-                if !call.machine_arguments.is_empty() {
-                    let mut arguments = std::mem::take(&mut call.machine_arguments);
-                    for (position, argument) in arguments.iter_mut().enumerate() {
-                        crate::names::targets::assign_call_static_argument_symbol(
-                            symbols,
-                            machine,
-                            state_symbol,
-                            expression_table,
-                            child_type_references,
-                            target_symbol,
-                            position,
-                            argument,
-                        );
-                    }
-                    if let ExpressionNode::Call(call) = expression_table.expression_mut(expression)
-                    {
-                        call.machine_arguments = arguments;
-                    }
-                }
-            }
-            crate::names::expressions::retain_unresolved_call(
-                symbols,
-                machine,
-                parameters,
-                expression_table,
-                &call,
-                target_symbol,
-                expression,
-            );
         }
         Action::Member { receiver, member } => {
             assign_calls!(receiver);
@@ -762,11 +803,9 @@ fn assign_contract_call_symbols(
             assign_membership_symbol(symbols, None, expression_table, domain, expression);
         }
         Action::StructLiteral(fields) => {
-            if !fields.is_empty() {
-                let fields = expression_table.struct_fields(fields).to_vec();
-                for field in fields {
-                    assign_calls!(field.value);
-                }
+            for index in 0..fields.len() {
+                let value = expression_table.struct_fields(fields)[index].value;
+                assign_calls!(value);
             }
             assign_struct_literal_symbols(symbols, None, expression_table, expression);
         }

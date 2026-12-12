@@ -595,6 +595,9 @@ pub(in crate::names) fn assign_type_value_expression_symbols(
     child_types: &mut crate::source_resolved::types::TypeReferenceArena,
     type_reference: &mut TypeReference,
 ) {
+    if !type_reference_needs_value_resolution(type_reference) {
+        return;
+    }
     assign_type_value_expressions_with_declarations(
         symbols,
         machine,
@@ -718,8 +721,7 @@ fn assign_type_value_expressions_with_declarations(
             let header = match symbols.get(owner).kind {
                 SymbolKind::Data => machine
                     .data_definitions
-                    .iter()
-                    .find(|data| data.symbol == owner)
+                    .by_symbol(owner)
                     .map(|data| data.type_parameters),
                 SymbolKind::Trait => machine
                     .traits
