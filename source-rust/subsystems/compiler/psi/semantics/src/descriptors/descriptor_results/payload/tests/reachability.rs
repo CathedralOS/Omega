@@ -56,6 +56,42 @@ impl Graph {
 }
 
 #[test]
+fn long_payload_paths_resolve_entry_and_every_feasible_predecessor() {
+    // One linear chain with more edges than the former worklist cutoff.
+    let last = 65_538u64;
+    let positions: Vec<_> = (1..=last).map(position).collect();
+    let incoming = IncomingFlow {
+        offsets: std::iter::once(0).chain(0..positions.len()).collect(),
+        edges: (0..positions.len() - 1).map(|source| (source, 0)).collect(),
+        positions,
+    };
+    let check = |graph: &Graph, reachable: bool| {
+        let query = graph.query();
+        let mut known = vec![false; incoming.len()];
+        assert_eq!(
+            query.reaches_entry_with_incoming(position(1), &incoming, position(last), &mut known),
+            Some(reachable)
+        );
+        let predecessors = query
+            .predecessors_with_incoming(&incoming, position(last))
+            .unwrap();
+        assert_eq!(predecessors.contains(position(1)), reachable);
+        assert_eq!(predecessors.includes_edge(position(1), 0), reachable);
+        assert!(predecessors.contains(position(2)));
+    };
+    let mut graph = Graph::default();
+    check(&graph, true);
+    graph
+        .predicates
+        .insert(position(last - 1), vec![selected(1, true)]);
+    check(&graph, true);
+    graph
+        .predicates
+        .insert(position(1), vec![selected(1, false)]);
+    check(&graph, false);
+}
+
+#[test]
 fn differently_bound_edges_to_one_target_remain_distinct() {
     let mut graph = Graph {
         flow: FlatIdMap::from([

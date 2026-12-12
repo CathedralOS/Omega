@@ -266,6 +266,19 @@ struct QueryFlow<'flow> {
     definitions: &'flow FlatIdMap<DescriptorPosition, Vec<ValueId>>,
 }
 
+// Both backward searches queue each position once without predicates. With
+// predicates, only a strict loss of conditions can reopen a visited position.
+// Each position's first arrival supplies a finite set, even on a cycle.
+fn merge_arrival(stored: &mut Option<Conditions>, arrival: Conditions) -> bool {
+    let Some(previous) = stored else {
+        *stored = Some(arrival);
+        return true;
+    };
+    let count = previous.len();
+    previous.retain(|value, polarity| arrival.get(value) == Some(polarity));
+    previous.len() < count
+}
+
 impl QueryFlow<'_> {
     #[cfg(test)]
     fn predecessors(&self, query: DescriptorPosition) -> Option<Reachability> {
@@ -292,9 +305,7 @@ impl QueryFlow<'_> {
             let mut visited = vec![false; n];
             visited[query_idx] = true;
             let mut pending = VecDeque::from([query_idx]);
-            let mut remaining = 65_536usize;
             while let Some(dst_idx) = pending.pop_front() {
-                remaining = remaining.checked_sub(1)?;
                 for &(src_idx, _) in incoming.incoming_for(dst_idx) {
                     let position = incoming.positions[src_idx];
                     if position == entry || known_reaches_entry[src_idx] {
@@ -314,10 +325,8 @@ impl QueryFlow<'_> {
         let mut in_queue = vec![false; n];
         in_queue[query_idx] = true;
         let mut pending = VecDeque::from([query_idx]);
-        let mut remaining = 65_536usize;
         while let Some(dst_idx) = pending.pop_front() {
             in_queue[dst_idx] = false;
-            remaining = remaining.checked_sub(1)?;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
             for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
@@ -330,15 +339,7 @@ impl QueryFlow<'_> {
                     known_reaches_entry[query_idx] = true;
                     return Some(true);
                 }
-                let changed = if let Some(previous) = conditions[src_idx].as_mut() {
-                    let count = previous.len();
-                    previous.retain(|value, polarity| arrival.get(value) == Some(polarity));
-                    previous.len() != count
-                } else {
-                    conditions[src_idx] = Some(arrival);
-                    true
-                };
-                if changed && !in_queue[src_idx] {
+                if merge_arrival(&mut conditions[src_idx], arrival) && !in_queue[src_idx] {
                     in_queue[src_idx] = true;
                     pending.push_back(src_idx);
                 }
@@ -359,9 +360,7 @@ impl QueryFlow<'_> {
             visited[query_idx] = true;
             let mut edges = Vec::new();
             let mut pending = VecDeque::from([query_idx]);
-            let mut remaining = 65_536usize;
             while let Some(dst_idx) = pending.pop_front() {
-                remaining = remaining.checked_sub(1)?;
                 for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
                     edges.push((incoming.positions[src_idx], ordinal));
                     if !visited[src_idx] {
@@ -390,10 +389,8 @@ impl QueryFlow<'_> {
         let mut in_queue = vec![false; n];
         in_queue[query_idx] = true;
         let mut pending = VecDeque::from([query_idx]);
-        let mut remaining = 65_536usize;
         while let Some(dst_idx) = pending.pop_front() {
             in_queue[dst_idx] = false;
-            remaining = remaining.checked_sub(1)?;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
             for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
@@ -403,15 +400,7 @@ impl QueryFlow<'_> {
                     continue;
                 };
                 edges.push((position, ordinal));
-                let changed = if let Some(previous) = conditions[src_idx].as_mut() {
-                    let count = previous.len();
-                    previous.retain(|value, polarity| arrival.get(value) == Some(polarity));
-                    previous.len() != count
-                } else {
-                    conditions[src_idx] = Some(arrival);
-                    true
-                };
-                if changed && !in_queue[src_idx] {
+                if merge_arrival(&mut conditions[src_idx], arrival) && !in_queue[src_idx] {
                     in_queue[src_idx] = true;
                     pending.push_back(src_idx);
                 }
