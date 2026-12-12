@@ -1,0 +1,890 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/{delegated,runtime_directory,successor_directory}.rs`.
+
+use filesystem_scope_core.omg as core;
+
+public const FS_OK: u8 = 0u8;
+public const FS_ERR_INVALID_INPUT: u8 = 1u8;
+public const FS_ERR_IS_A_DIRECTORY: u8 = 2u8;
+public const FS_ERR_ALREADY_EXISTS: u8 = 3u8;
+public const FS_ERR_NOT_FOUND: u8 = 4u8;
+public const FS_ERR_NOT_A_DIRECTORY: u8 = 5u8;
+public const FS_ERR_PERMISSION_DENIED: u8 = 6u8;
+public const FS_ERR_CAPACITY: u8 = 7u8;
+
+public const PROVIDER_VIRTUAL: u8 = 0u8;
+public const PROVIDER_CAPTURED: u8 = 1u8;
+public const PROVIDER_REAL_SCOPED: u8 = 2u8;
+
+public const DELEGATED_MEMORY: u8 = 0u8;
+public const DELEGATED_DIRECTORY: u8 = 1u8;
+
+public const DIR_ACCESS_READ_ONLY: u8 = 0u8;
+public const DIR_ACCESS_READ_WRITE: u8 = 1u8;
+
+public const BUILD_DIR_LIVE: u8 = 0u8;
+public const BUILD_DIR_STAGING: u8 = 1u8;
+public const BUILD_DIR_CAPTURED: u8 = 2u8;
+
+public const SNAPSHOT_ERR_NOT_FOUND: u8 = 1u8;
+public const SNAPSHOT_ERR_NOT_DIRECTORY: u8 = 2u8;
+public const SNAPSHOT_ERR_NOT_FILE: u8 = 3u8;
+public const SNAPSHOT_ERR_SYMLINK_TRAVERSAL: u8 = 4u8;
+public const SNAPSHOT_ERR_OTHER: u8 = 5u8;
+
+public const ENTRY_KIND_DIRECTORY: u8 = 0u8;
+public const ENTRY_KIND_FILE: u8 = 1u8;
+public const ENTRY_KIND_SYMLINK: u8 = 2u8;
+
+public data MemoryFileEntry [copy] {
+    name: |core|::TextSpan;
+    content: |core|::TextSpan;
+}
+
+public data MemoryTreeCounts [copy] {
+    status: u8;
+    file_count: u64;
+    dir_count: u64;
+}
+
+public data MemoryReadResult [copy] {
+    status: u8;
+    content: |core|::TextSpan;
+}
+
+public data DelegatedFilesystemHeader [copy] {
+    id: u64;
+    backing_kind: u8;
+    memory_writable: bool;
+    directory_handle: u64;
+    directory_access: u8;
+    directory_provider: u8;
+}
+
+public data SuccessorSourceEntry [copy] {
+    name: |core|::TextSpan;
+    entry_kind: u8;
+    payload: |core|::TextSpan;
+    executable: bool;
+}
+
+public data SuccessorFreezeOutcome [copy] {
+    status: u8;
+    selected_count: u64;
+}
+
+public data JoinPrefixOutcome [copy] {
+    status: u8;
+    span: |core|::TextSpan;
+    next_pool_len: u64;
+}
+
+// Binary search returning lower bound in `[lo, hi]`.
+machine lower_bound_dirs(
+    pool: @[u8],
+    dirs: @[|core|::TextSpan],
+    lo: u64,
+    hi: u64,
+    target: |core|::TextSpan
+) -> u64
+    requires lo <= hi
+    requires hi <= dirs.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cmp: u8 = |core|::compare_spans(pool, dirs[mid], target);
+            transition cmp == 1u8 {
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    transition hi - next_lo < hi - lo {
+                        true -> lower_bound_dirs(pool, dirs, next_lo, hi, target),
+                        _ -> hi
+                    }
+                },
+                false -> {
+                    transition mid - lo < hi - lo {
+                        true -> lower_bound_dirs(pool, dirs, lo, mid, target),
+                        _ -> lo
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_files(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    lo: u64,
+    hi: u64,
+    target: |core|::TextSpan
+) -> u64
+    requires lo <= hi
+    requires hi <= files.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cmp: u8 = |core|::compare_spans(pool, files[mid].name, target);
+            transition cmp == 1u8 {
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    transition hi - next_lo < hi - lo {
+                        true -> lower_bound_files(pool, files, next_lo, hi, target),
+                        _ -> hi
+                    }
+                },
+                false -> {
+                    transition mid - lo < hi - lo {
+                        true -> lower_bound_files(pool, files, lo, mid, target),
+                        _ -> lo
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine memory_contains_dir(
+    pool: @[u8],
+    dirs: @[|core|::TextSpan],
+    dir_count: u64,
+    target: |core|::TextSpan
+) -> bool
+    requires dir_count <= dirs.length
+{
+    let pos: u64 = lower_bound_dirs(pool, dirs, 0u64, dir_count, target);
+    transition pos < dir_count {
+        true -> |core|::spans_equal(pool, dirs[pos], target),
+        false -> false
+    }
+}
+
+public machine memory_contains_file(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    file_count: u64,
+    target: |core|::TextSpan
+) -> bool
+    requires file_count <= files.length
+{
+    let pos: u64 = lower_bound_files(pool, files, 0u64, file_count, target);
+    transition pos < file_count {
+        true -> |core|::spans_equal(pool, files[pos].name, target),
+        false -> false
+    }
+}
+
+machine has_file_ancestor(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    file_count: u64,
+    name: |core|::TextSpan,
+    cursor: u64
+) -> bool
+    requires file_count <= files.length
+    requires name.offset <= pool.length
+    requires name.len <= pool.length - name.offset
+    requires cursor <= name.len
+    terminates by name.len - cursor
+{
+    transition cursor == name.len {
+        true -> false,
+        false -> {
+            transition pool[name.offset + cursor] == 47u8 {
+                true -> {
+                    let ancestor: |core|::TextSpan = |core|::TextSpan { offset: name.offset, len: cursor };
+                    transition memory_contains_file(pool, files, file_count, ancestor) {
+                        true -> true,
+                        false -> has_file_ancestor(pool, files, file_count, name, cursor + 1u64)
+                    }
+                },
+                false -> has_file_ancestor(pool, files, file_count, name, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine shift_dirs_right(
+    dirs: @mutable [|core|::TextSpan],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < dirs.length
+    terminates by cursor - insert_at
+{
+    transition cursor == insert_at {
+        true -> {
+        },
+        false -> {
+            dirs[cursor] = dirs[cursor - 1u64];
+            shift_dirs_right(dirs, insert_at, cursor - 1u64)
+        }
+    }
+}
+
+machine shift_files_right(
+    files: @mutable [MemoryFileEntry],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < files.length
+    terminates by cursor - insert_at
+{
+    transition cursor == insert_at {
+        true -> {
+        },
+        false -> {
+            files[cursor] = files[cursor - 1u64];
+            shift_files_right(files, insert_at, cursor - 1u64)
+        }
+    }
+}
+
+machine insert_dir_sorted(
+    pool: @[u8],
+    dirs: @mutable [|core|::TextSpan],
+    dir_count: u64,
+    target: |core|::TextSpan
+) -> MemoryTreeCounts
+    requires dir_count <= dirs.length
+    ensures result.dir_count <= dirs.length
+{
+    let pos: u64 = lower_bound_dirs(pool, dirs, 0u64, dir_count, target);
+    transition pos < dir_count {
+        true -> {
+            transition |core|::spans_equal(pool, dirs[pos], target) {
+                true -> MemoryTreeCounts { status: FS_OK, file_count: 0u64, dir_count: dir_count },
+                false -> {
+                    transition dir_count == dirs.length {
+                        true -> MemoryTreeCounts {
+                                status: FS_ERR_CAPACITY,
+                                file_count: 0u64,
+                                dir_count: dir_count
+                            },
+                        false -> {
+                            shift_dirs_right(dirs, pos, dir_count);
+                            dirs[pos] = target;
+                            MemoryTreeCounts { status: FS_OK, file_count: 0u64, dir_count: dir_count + 1u64 }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition dir_count == dirs.length {
+                true -> MemoryTreeCounts {
+                        status: FS_ERR_CAPACITY,
+                        file_count: 0u64,
+                        dir_count: dir_count
+                    },
+                false -> {
+                    dirs[dir_count] = target;
+                    MemoryTreeCounts { status: FS_OK, file_count: 0u64, dir_count: dir_count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine insert_parent_dirs(
+    pool: @[u8],
+    dirs: @mutable [|core|::TextSpan],
+    dir_count: u64,
+    name: |core|::TextSpan,
+    cursor: u64
+) -> MemoryTreeCounts
+    requires dir_count <= dirs.length
+    requires name.offset <= pool.length
+    requires name.len <= pool.length - name.offset
+    requires cursor <= name.len
+    ensures result.dir_count <= dirs.length
+    terminates by name.len - cursor
+{
+    transition cursor == name.len {
+        true -> MemoryTreeCounts { status: FS_OK, file_count: 0u64, dir_count: dir_count },
+        false -> {
+            transition pool[name.offset + cursor] == 47u8 {
+                true -> {
+                    let ancestor: |core|::TextSpan = |core|::TextSpan { offset: name.offset, len: cursor };
+                    let res: MemoryTreeCounts = insert_dir_sorted(pool, dirs, dir_count, ancestor);
+                    transition res.status != FS_OK {
+                        true -> res,
+                        false -> insert_parent_dirs(pool, dirs, res.dir_count, name, cursor + 1u64)
+                    }
+                },
+                false -> insert_parent_dirs(pool, dirs, dir_count, name, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `MemoryFilesystemTree::write_file` in `delegated.rs`.
+public machine memory_write_file(
+    pool: @[u8],
+    files: @mutable [MemoryFileEntry],
+    file_count: u64,
+    dirs: @mutable [|core|::TextSpan],
+    dir_count: u64,
+    name: |core|::TextSpan,
+    content: |core|::TextSpan
+) -> MemoryTreeCounts
+    requires file_count <= files.length
+    requires dir_count <= dirs.length
+    ensures result.file_count <= files.length
+    ensures result.dir_count <= dirs.length
+{
+    transition !|core|::relative_name_is_canonical(pool, name, false) || !|core|::span_valid(content, pool.length) {
+        true -> MemoryTreeCounts {
+                status: FS_ERR_INVALID_INPUT,
+                file_count: file_count,
+                dir_count: dir_count
+            },
+        false -> {
+            transition memory_contains_dir(pool, dirs, dir_count, name) {
+                true -> MemoryTreeCounts {
+                        status: FS_ERR_IS_A_DIRECTORY,
+                        file_count: file_count,
+                        dir_count: dir_count
+                    },
+                false -> {
+                    transition name.offset <= pool.length && name.len <= pool.length - name.offset {
+                        false -> MemoryTreeCounts {
+                                status: FS_ERR_INVALID_INPUT,
+                                file_count: file_count,
+                                dir_count: dir_count
+                            },
+                        true -> {
+                            transition has_file_ancestor(pool, files, file_count, name, 0u64) {
+                                true -> MemoryTreeCounts {
+                                        status: FS_ERR_INVALID_INPUT,
+                                        file_count: file_count,
+                                        dir_count: dir_count
+                                    },
+                                false -> {
+                                    let dir_res: MemoryTreeCounts = insert_parent_dirs(pool, dirs, dir_count, name, 0u64);
+                                    transition dir_res.status != FS_OK {
+                                        true -> MemoryTreeCounts {
+                                                status: dir_res.status,
+                                                file_count: file_count,
+                                                dir_count: dir_res.dir_count
+                                            },
+                                        false -> insert_or_replace_file(pool, files, file_count, dir_res.dir_count, name, content)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_or_replace_file(
+    pool: @[u8],
+    files: @mutable [MemoryFileEntry],
+    file_count: u64,
+    next_dirs: u64,
+    name: |core|::TextSpan,
+    content: |core|::TextSpan
+) -> MemoryTreeCounts
+    requires file_count <= files.length
+    ensures result.file_count <= files.length
+    ensures result.dir_count == next_dirs
+{
+    let pos: u64 = lower_bound_files(pool, files, 0u64, file_count, name);
+    transition pos < file_count {
+        true -> {
+            transition |core|::spans_equal(pool, files[pos].name, name) {
+                true -> {
+                    files[pos] = MemoryFileEntry { name: name, content: content };
+                    MemoryTreeCounts { status: FS_OK, file_count: file_count, dir_count: next_dirs }
+                },
+                false -> {
+                    transition file_count == files.length {
+                        true -> MemoryTreeCounts {
+                                status: FS_ERR_CAPACITY,
+                                file_count: file_count,
+                                dir_count: next_dirs
+                            },
+                        false -> {
+                            shift_files_right(files, pos, file_count);
+                            files[pos] = MemoryFileEntry { name: name, content: content };
+                            MemoryTreeCounts {
+                                status: FS_OK,
+                                file_count: file_count + 1u64,
+                                dir_count: next_dirs
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition file_count == files.length {
+                true -> MemoryTreeCounts {
+                        status: FS_ERR_CAPACITY,
+                        file_count: file_count,
+                        dir_count: next_dirs
+                    },
+                false -> {
+                    files[file_count] = MemoryFileEntry { name: name, content: content };
+                    MemoryTreeCounts {
+                        status: FS_OK,
+                        file_count: file_count + 1u64,
+                        dir_count: next_dirs
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `MemoryFilesystemTree::create_dir` in `delegated.rs`.
+public machine memory_create_dir(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    file_count: u64,
+    dirs: @mutable [|core|::TextSpan],
+    dir_count: u64,
+    name: |core|::TextSpan
+) -> MemoryTreeCounts
+    requires file_count <= files.length
+    requires dir_count <= dirs.length
+    ensures result.file_count == file_count
+    ensures result.dir_count <= dirs.length
+{
+    transition !|core|::relative_name_is_canonical(pool, name, false) {
+        true -> MemoryTreeCounts {
+                status: FS_ERR_INVALID_INPUT,
+                file_count: file_count,
+                dir_count: dir_count
+            },
+        false -> {
+            transition memory_contains_file(pool, files, file_count, name) {
+                true -> MemoryTreeCounts {
+                        status: FS_ERR_ALREADY_EXISTS,
+                        file_count: file_count,
+                        dir_count: dir_count
+                    },
+                false -> {
+                    transition name.offset <= pool.length && name.len <= pool.length - name.offset {
+                        false -> MemoryTreeCounts {
+                                status: FS_ERR_INVALID_INPUT,
+                                file_count: file_count,
+                                dir_count: dir_count
+                            },
+                        true -> {
+                            transition has_file_ancestor(pool, files, file_count, name, 0u64) {
+                                true -> MemoryTreeCounts {
+                                        status: FS_ERR_INVALID_INPUT,
+                                        file_count: file_count,
+                                        dir_count: dir_count
+                                    },
+                                false -> {
+                                    let res: MemoryTreeCounts = insert_dir_sorted(pool, dirs, dir_count, name);
+                                    MemoryTreeCounts {
+                                        status: res.status,
+                                        file_count: file_count,
+                                        dir_count: res.dir_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `MemoryFilesystemTree::read_file` in `delegated.rs`.
+public machine memory_read_file(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    file_count: u64,
+    dirs: @[|core|::TextSpan],
+    dir_count: u64,
+    name: |core|::TextSpan
+) -> MemoryReadResult
+    requires file_count <= files.length
+    requires dir_count <= dirs.length
+{
+    let empty: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
+    transition !|core|::relative_name_is_canonical(pool, name, false) {
+        true -> MemoryReadResult { status: FS_ERR_INVALID_INPUT, content: empty },
+        false -> {
+            transition memory_contains_dir(pool, dirs, dir_count, name) {
+                true -> MemoryReadResult { status: FS_ERR_IS_A_DIRECTORY, content: empty },
+                false -> {
+                    let pos: u64 = lower_bound_files(pool, files, 0u64, file_count, name);
+                    transition pos < file_count {
+                        true -> {
+                            transition |core|::spans_equal(pool, files[pos].name, name) {
+                                true -> MemoryReadResult { status: FS_OK, content: files[pos].content },
+                                false -> MemoryReadResult { status: FS_ERR_NOT_FOUND, content: empty }
+                            }
+                        },
+                        false -> MemoryReadResult { status: FS_ERR_NOT_FOUND, content: empty }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine delegated_is_writable(
+    header: DelegatedFilesystemHeader
+) -> bool {
+    match header.backing_kind == DELEGATED_MEMORY {
+        true -> header.memory_writable,
+        _ -> header.directory_access == DIR_ACCESS_READ_WRITE
+    }
+}
+
+public machine delegated_provider(
+    header: DelegatedFilesystemHeader
+) -> u8 {
+    match header.backing_kind == DELEGATED_MEMORY {
+        true -> PROVIDER_VIRTUAL,
+        _ -> header.directory_provider
+    }
+}
+
+public machine delegated_equals(
+    a: DelegatedFilesystemHeader,
+    b: DelegatedFilesystemHeader
+) -> bool {
+    transition a.id == b.id {
+        true -> true,
+        false -> {
+            transition a.backing_kind == DELEGATED_DIRECTORY && b.backing_kind == DELEGATED_DIRECTORY {
+                true -> {
+                    a.directory_handle == b.directory_handle && a.directory_access == b.directory_access
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine delegated_check_write_permission(
+    pool: @[u8],
+    header: DelegatedFilesystemHeader,
+    name: |core|::TextSpan
+) -> u8 {
+    transition !|core|::relative_name_is_canonical(pool, name, false) {
+        true -> FS_ERR_INVALID_INPUT,
+        false -> {
+            match delegated_is_writable(header) {
+                true -> FS_OK,
+                _ -> FS_ERR_PERMISSION_DENIED
+            }
+        }
+    }
+}
+
+// Mirrors `BuildDirectory::provider` and `snapshot_error` in `runtime_directory.rs`.
+public machine build_directory_provider(
+    backing_kind: u8
+) -> u8 {
+    match backing_kind == BUILD_DIR_CAPTURED {
+        true -> PROVIDER_CAPTURED,
+        _ -> PROVIDER_REAL_SCOPED
+    }
+}
+
+public machine map_snapshot_error(
+    snapshot_error: u8
+) -> u8 {
+    transition snapshot_error == SNAPSHOT_ERR_NOT_FOUND {
+        true -> FS_ERR_NOT_FOUND,
+        false -> {
+            transition snapshot_error == SNAPSHOT_ERR_NOT_DIRECTORY {
+                true -> FS_ERR_NOT_A_DIRECTORY,
+                false -> {
+                    transition snapshot_error == SNAPSHOT_ERR_NOT_FILE {
+                        true -> FS_ERR_IS_A_DIRECTORY,
+                        false -> {
+                            match snapshot_error == SNAPSHOT_ERR_SYMLINK_TRAVERSAL {
+                                true -> FS_ERR_PERMISSION_DENIED,
+                                _ -> FS_ERR_INVALID_INPUT
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `BuildDirectory::subtree` / `open_read` prefix joining in `runtime_directory.rs`.
+public machine join_directory_prefix(
+    pool: @mutable [u8],
+    pool_len: u64,
+    prefix: |core|::TextSpan,
+    relative: |core|::TextSpan
+) -> JoinPrefixOutcome
+    requires pool_len <= pool.length
+    ensures result.next_pool_len <= pool.length
+{
+    let empty: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
+    transition prefix.offset <= pool_len && relative.offset <= pool_len {
+        false -> JoinPrefixOutcome {
+                status: FS_ERR_INVALID_INPUT,
+                span: empty,
+                next_pool_len: pool_len
+            },
+        true -> {
+            transition prefix.len <= pool_len - prefix.offset && relative.len <= pool_len - relative.offset && prefix.len <= pool.length - prefix.offset
+                    && relative.len <= pool.length - relative.offset {
+                false -> JoinPrefixOutcome {
+                        status: FS_ERR_INVALID_INPUT,
+                        span: empty,
+                        next_pool_len: pool_len
+                    },
+                true -> {
+                    transition relative.len == 0u64 {
+                        true -> JoinPrefixOutcome { status: FS_OK, span: prefix, next_pool_len: pool_len },
+                        false -> {
+                            transition prefix.len == 0u64 {
+                                true -> JoinPrefixOutcome { status: FS_OK, span: relative, next_pool_len: pool_len },
+                                false -> {
+                                    let avail: u64 = pool.length - pool_len;
+                                    transition prefix.len < avail {
+                                        false -> JoinPrefixOutcome {
+                                                status: FS_ERR_CAPACITY,
+                                                span: empty,
+                                                next_pool_len: pool_len
+                                            },
+                                        true -> {
+                                            let after_prefix: u64 = pool_len + prefix.len;
+                                            let after_sep: u64 = after_prefix + 1u64;
+                                            transition after_sep <= pool.length {
+                                                false -> JoinPrefixOutcome {
+                                                        status: FS_ERR_CAPACITY,
+                                                        span: empty,
+                                                        next_pool_len: pool_len
+                                                    },
+                                                true -> {
+                                                    transition relative.len <= pool.length - after_sep {
+                                                        false -> JoinPrefixOutcome {
+                                                                status: FS_ERR_CAPACITY,
+                                                                span: empty,
+                                                                next_pool_len: pool_len
+                                                            },
+                                                        true -> finish_join(pool, pool_len, prefix, relative, after_prefix, after_sep)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_join(
+    pool: @mutable [u8],
+    pool_len: u64,
+    prefix: |core|::TextSpan,
+    relative: |core|::TextSpan,
+    after_prefix: u64,
+    after_sep: u64
+) -> JoinPrefixOutcome
+    requires pool_len <= after_sep
+    requires after_prefix < pool.length
+    requires after_sep <= pool.length
+    requires prefix.offset <= pool.length
+    requires prefix.len <= pool.length - prefix.offset
+    requires prefix.len <= pool.length - pool_len
+    requires relative.offset <= pool.length
+    requires relative.len <= pool.length - relative.offset
+    requires relative.len <= pool.length - after_sep
+    ensures result.next_pool_len <= pool.length
+{
+    let end_pos: u64 = after_sep + relative.len;
+    let total_len: u64 = end_pos - pool_len;
+    copy_bytes(pool, prefix.offset, pool_len, prefix.len, 0u64);
+    pool[after_prefix] = 47u8;
+    copy_bytes(pool, relative.offset, after_sep, relative.len, 0u64);
+    JoinPrefixOutcome {
+        status: FS_OK,
+        span: |core|::TextSpan { offset: pool_len, len: total_len },
+        next_pool_len: end_pos
+    }
+}
+
+machine copy_bytes(
+    pool: @mutable [u8],
+    src: u64,
+    dst: u64,
+    len: u64,
+    idx: u64
+)
+    requires src <= pool.length
+    requires len <= pool.length - src
+    requires dst <= pool.length
+    requires len <= pool.length - dst
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {
+        },
+        false -> {
+            pool[dst + idx] = pool[src + idx];
+            copy_bytes(pool, src, dst, len, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `SuccessorDirectory::freeze` captured-subtree filtering in `successor_directory.rs`:
+// - If `relative` is non-empty, requires an exact retained `ENTRY_KIND_DIRECTORY` entry for `relative`.
+// - Keeps only entries strictly under `relative + "/"` with `relative + "/"` stripped (or all entries if empty).
+public machine successor_select_captured_entries(
+    pool: @[u8],
+    entries: @[SuccessorSourceEntry],
+    entry_count: u64,
+    relative: |core|::TextSpan,
+    out_entries: @mutable [SuccessorSourceEntry]
+) -> SuccessorFreezeOutcome
+    requires entry_count <= entries.length
+{
+    transition !|core|::span_valid(relative, pool.length) {
+        true -> SuccessorFreezeOutcome { status: FS_ERR_INVALID_INPUT, selected_count: 0u64 },
+        false -> {
+            transition relative.len > 0u64 {
+                true -> {
+                    transition has_captured_directory(pool, entries, entry_count, relative, 0u64) {
+                        false -> SuccessorFreezeOutcome { status: FS_ERR_NOT_A_DIRECTORY, selected_count: 0u64 },
+                        true -> filter_successor_children(pool, entries, entry_count, relative, out_entries, 0u64, 0u64)
+                    }
+                },
+                false -> copy_all_successor_entries(entries, entry_count, out_entries, 0u64)
+            }
+        }
+    }
+}
+
+machine has_captured_directory(
+    pool: @[u8],
+    entries: @[SuccessorSourceEntry],
+    entry_count: u64,
+    relative: |core|::TextSpan,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx == entry_count {
+        true -> false,
+        false -> {
+            let row: SuccessorSourceEntry = entries[idx];
+            transition row.entry_kind == ENTRY_KIND_DIRECTORY && |core|::spans_equal(pool, row.name, relative) {
+                true -> true,
+                false -> has_captured_directory(pool, entries, entry_count, relative, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_all_successor_entries(
+    entries: @[SuccessorSourceEntry],
+    entry_count: u64,
+    out_entries: @mutable [SuccessorSourceEntry],
+    idx: u64
+) -> SuccessorFreezeOutcome
+    requires entry_count <= entries.length
+    requires idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx == entry_count {
+        true -> SuccessorFreezeOutcome { status: FS_OK, selected_count: entry_count },
+        false -> {
+            transition idx >= out_entries.length {
+                true -> SuccessorFreezeOutcome { status: FS_ERR_CAPACITY, selected_count: idx },
+                false -> {
+                    out_entries[idx] = entries[idx];
+                    copy_all_successor_entries(entries, entry_count, out_entries, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine filter_successor_children(
+    pool: @[u8],
+    entries: @[SuccessorSourceEntry],
+    entry_count: u64,
+    relative: |core|::TextSpan,
+    out_entries: @mutable [SuccessorSourceEntry],
+    idx: u64,
+    written: u64
+) -> SuccessorFreezeOutcome
+    requires entry_count <= entries.length
+    requires idx <= entry_count
+    requires written <= out_entries.length
+    terminates by entry_count - idx
+{
+    transition idx == entry_count {
+        true -> SuccessorFreezeOutcome { status: FS_OK, selected_count: written },
+        false -> {
+            let row: SuccessorSourceEntry = entries[idx];
+            transition row.name.offset <= pool.length {
+                false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, idx + 1u64, written),
+                true -> {
+                    let avail: u64 = pool.length - row.name.offset;
+                    transition row.name.len <= avail && relative.len < row.name.len {
+                        false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, idx + 1u64, written),
+                        true -> {
+                            let rem_after_prefix: u64 = row.name.len - relative.len;
+                            transition rem_after_prefix > 1u64 && |core|::span_starts_with(pool, row.name, relative) {
+                                false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, idx + 1u64, written),
+                                true -> {
+                                    let sep_pos: u64 = row.name.offset + relative.len;
+                                    transition pool[sep_pos] == 47u8 {
+                                        false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, idx + 1u64, written),
+                                        true -> {
+                                            transition written == out_entries.length {
+                                                true -> SuccessorFreezeOutcome { status: FS_ERR_CAPACITY, selected_count: written },
+                                                false -> {
+                                                    let end_pos: u64 = row.name.offset + row.name.len;
+                                                    let child_len: u64 = rem_after_prefix - 1u64;
+                                                    let stripped: |core|::TextSpan = |core|::TextSpan { offset: end_pos - child_len, len: child_len };
+                                                    out_entries[written] = SuccessorSourceEntry {
+                                                        name: stripped,
+                                                        entry_kind: row.entry_kind,
+                                                        payload: row.payload,
+                                                        executable: row.executable
+                                                    };
+                                                    filter_successor_children(pool, entries, entry_count, relative, out_entries, idx + 1u64, written + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
