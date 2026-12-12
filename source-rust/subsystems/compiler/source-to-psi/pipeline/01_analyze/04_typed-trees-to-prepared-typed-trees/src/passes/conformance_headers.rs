@@ -13,6 +13,7 @@ pub(crate) fn prepare_for_conformance(
         && conformance.lifetime_parameters.is_empty()
         && let Some(root) = AppliedTraitScope::from_conformance(program, conformance)
     {
+        requests.reserve(conformance.rows.len());
         for row in &conformance.rows {
             let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
                 continue;
@@ -130,26 +131,28 @@ pub(crate) fn prepare(
             roots.push(bound);
         }
     }
-    for bound in &roots {
-        bound.try_visit(program, &mut |scope| {
-            for required in program.trait_machine_signatures(scope.declaration) {
-                if scope.refines_requirement(program, required)
-                    && required.type_parameters.is_empty()
-                    && program.require_receiving_trait_operands(scope).is_ok()
-                {
-                    requests.push((
-                        scope.environment(),
-                        scope.argument_owner,
-                        required.symbol,
-                        required.name.clone(),
-                    ));
+    if !roots.is_empty() {
+        for bound in &roots {
+            bound.try_visit(program, &mut |scope| {
+                for required in program.trait_machine_signatures(scope.declaration) {
+                    if scope.refines_requirement(program, required)
+                        && required.type_parameters.is_empty()
+                        && program.require_receiving_trait_operands(scope).is_ok()
+                    {
+                        requests.push((
+                            scope.environment(),
+                            scope.argument_owner,
+                            required.symbol,
+                            required.name.clone(),
+                        ));
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+        }
+        let signatures = program.applied_callable_signature_requests(roots);
+        signatures.apply(program)?;
     }
-    let signatures = program.applied_callable_signature_requests(roots);
-    signatures.apply(program)?;
     instantiate_requests(program, requests).map_err(String::from)
 }
 
@@ -162,6 +165,9 @@ fn instantiate_requests(
         crate::source_state::name::Identifier,
     )>,
 ) -> Result<(), &'static str> {
+    if requests.is_empty() {
+        return Ok(());
+    }
     for (environment, supplying_owner, required, name) in requests {
         let receiver = environment
             .scope(program)

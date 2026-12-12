@@ -1,0 +1,8 @@
+use type_expression_sites_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_type_expression_sites" };
+    _ = builder.tests.group::<|test|::Stage04TypeExpressionSitesTests::run>();
+}
