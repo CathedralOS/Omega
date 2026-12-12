@@ -223,3 +223,33 @@ fn path_identification_and_forged_chords() {
     assert!(!diamond.check(&hole));
     assert!(diamond.check(&diamond.classify()));
 }
+
+#[test]
+fn predict_every_nonedge_of_small_chordal_graphs() {
+    // By relabeling we can fix the merged endpoints to 0 and 1.
+    let pairs: Vec<_> = (2..6)
+        .flat_map(|right| (0..right).map(move |left| (left, right)))
+        .collect();
+    for mask in 0..1usize << pairs.len() {
+        let edges: Vec<_> = pairs
+            .iter()
+            .enumerate()
+            .filter_map(|(bit, &pair)| (mask & (1 << bit) != 0).then_some(pair))
+            .collect();
+        let before = Graph::new((0..6).collect(), &edges);
+        if matches!(before.classify(), Certificate::Order(_)) {
+            let remap = |vertex: usize| vertex.saturating_sub(1);
+            let projected: Vec<_> = edges
+                .iter()
+                .map(|&(left, right)| (remap(left), remap(right)))
+                .collect();
+            let after = Graph::new((0..5).collect(), &projected);
+            let proof = after.classify();
+            assert!(after.check(&proof));
+            assert_eq!(
+                before.loses_chordality(0, 1),
+                matches!(proof, Certificate::Hole(_))
+            );
+        }
+    }
+}

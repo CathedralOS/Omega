@@ -1,4 +1,6 @@
 mod recolor;
+#[cfg(all(test, feature = "allocation-research"))]
+pub(super) use recolor::exchange::improve;
 
 use std::cmp::Reverse;
 
@@ -55,19 +57,8 @@ pub(crate) fn compute_function_with_avoided_views(
             assignments: Vec::new(),
         });
     }
-    let max_reg_id = legality
-        .virtual_registers
-        .iter()
-        .map(|register| register.virtual_register.0 as usize)
-        .max()
-        .unwrap_or(0);
-    let mut domain_of = vec![u32::MAX; max_reg_id + 1];
-    for (domain_index, domain) in domains.iter().enumerate() {
-        domain_of[domain.leader_member.virtual_register.0 as usize] = domain_index as u32;
-        for &member in &domain.extra_members {
-            domain_of[member.virtual_register.0 as usize] = domain_index as u32;
-        }
-    }
+    let domain_of = domain_indices(legality, &domains);
+    let max_reg_id = domain_of.len() - 1;
     let loop_topology =
         crate::allocation::assignment::runtime_spill::recovery::compute_loop_topology(
             ranges, selected,
@@ -188,6 +179,68 @@ pub(crate) fn compute_function_with_avoided_views(
     unplaced.resolve(function, &domains, &conflicts, &mut homes)?;
     recolor::coalesce(&domains, &conflicts, &mut homes, &affinities, &preference);
     Ok(assemble_homes(legality, &homes))
+}
+
+fn domain_indices(
+    legality: &FunctionAllocationLegality,
+    domains: &[AllocationDomain<'_>],
+) -> Vec<u32> {
+    let max_reg_id = legality
+        .virtual_registers
+        .iter()
+        .map(|register| register.virtual_register.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut domain_of = vec![u32::MAX; max_reg_id + 1];
+    for (domain_index, domain) in domains.iter().enumerate() {
+        domain_of[domain.leader_member.virtual_register.0 as usize] = domain_index as u32;
+        for &member in &domain.extra_members {
+            domain_of[member.virtual_register.0 as usize] = domain_index as u32;
+        }
+    }
+    domain_of
+}
+
+#[inline]
+pub(crate) fn exchanges_enabled() -> bool {
+    #[cfg(feature = "allocation-research")]
+    {
+        std::env::var_os("OMEGA_RESEARCH_NO_EXCHANGES").is_none()
+            && std::env::var_os("OMEGA_RESEARCH_BASELINE").is_none()
+    }
+    #[cfg(not(feature = "allocation-research"))]
+    true
+}
+
+/// A single-function recovery used conservative call clobbers. Revisit only
+/// singly occupied preserved views after finalized callees widen the lists.
+pub(crate) fn reuse_caller_scratch(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    physical: &ValidatedPhysicalRegisterModel,
+    homes: &mut FunctionRegisterHomes,
+) -> Result<(), RegisterHomeError> {
+    let domains = build_domains(function, legality, ranges)?;
+    if domains.is_empty() || domains.len() > recolor::exchange::MAX_DOMAINS {
+        return Ok(());
+    }
+    let domain_of = domain_indices(legality, &domains);
+    let mut assigned = vec![None; domain_of.len()];
+    for home in &homes.assignments {
+        assigned[home.virtual_register.0 as usize] = Some(home.view);
+    }
+    let copies = PreparedAffinities::new(domains.len(), &domain_of, &[]);
+    let conflicts =
+        PreparedConflicts::new(function, &domains, &domain_of, ranges, physical, &copies)?;
+    // A singly occupied view cannot be part of an inter-domain match.
+    // Leave every other domain alone, including every existing matched pair.
+    let preference = PreservationPreference::with_avoided_views(physical, 0, &[]);
+    recolor::exchange::improve(&domains, &conflicts, &mut assigned, &copies, &preference);
+    for home in &mut homes.assignments {
+        home.view = assigned[home.virtual_register.0 as usize].unwrap();
+    }
+    Ok(())
 }
 
 fn assemble_homes(

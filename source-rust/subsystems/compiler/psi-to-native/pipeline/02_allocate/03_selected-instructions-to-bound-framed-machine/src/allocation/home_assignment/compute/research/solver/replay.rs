@@ -1,5 +1,6 @@
 //! Offline audit of one capture at a time. Do not rely on line ordering across
 //! files. Refuse ambiguous body-local IDs instead of joining unrelated functions.
+mod production;
 mod structure;
 
 use super::{Problem, View, width};

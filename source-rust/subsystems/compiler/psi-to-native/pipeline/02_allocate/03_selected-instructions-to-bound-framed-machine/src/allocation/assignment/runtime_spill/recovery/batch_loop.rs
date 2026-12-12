@@ -403,7 +403,31 @@ fn recover_over_unsealed(
         let mut merged_plan = base_plan.clone();
         let mut fact_updates = Vec::with_capacity(recovered.len());
         for (_, item) in recovered {
-            let item = item?;
+            let mut item = item?;
+            // Recovery ran in isolation. Use only finalized direct callees.
+            // Do not change a function whose summary a caller may have used.
+            if let Some(context) = &ipra_ctx
+                && crate::allocation::home_assignment::compute::placement::exchanges_enabled()
+                && home_reuse.ipra().get(item.legality.machine).is_none()
+                && let std::borrow::Cow::Owned(refined) =
+                    crate::allocation::home_assignment::compute::ipra::refine_caller_legality(
+                        &item.function,
+                        &item.legality,
+                        &item.ranges,
+                        physical,
+                        context,
+                        home_reuse.ipra(),
+                    )
+            {
+                crate::allocation::home_assignment::compute::placement::reuse_caller_scratch(
+                    item.func_idx,
+                    &refined,
+                    &item.ranges,
+                    physical,
+                    &mut item.homes,
+                )
+                .map_err(RuntimeSpillAllocationError::Homes)?;
+            }
             merged_plan
                 .functions
                 .replace_shared(item.func_idx, item.function);
