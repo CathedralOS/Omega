@@ -85,9 +85,7 @@ public machine recognize_core_file_by_digest(
     source: @[u8],
     expected_len: u64,
     expected_digest: [u8; 32]
-) -> |bf|::BundledFileResult
-    terminates?
-{
+) -> |bf|::BundledFileResult {
     let matched: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(relative_path);
     match matched.found && source.length == expected_len {
         true ->
@@ -131,9 +129,7 @@ public machine classify_core_vocabulary_by_digest(
     source: @[u8],
     expected_len: u64,
     expected_digest: [u8; 32]
-) -> |cv|::CoreVocabularyResult
-    terminates?
-{
+) -> |cv|::CoreVocabularyResult {
     let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
     match bf_res.found {
         true -> {
@@ -209,9 +205,7 @@ public machine classify_sealed_intrinsic_by_digest(
     source: @[u8],
     expected_len: u64,
     expected_digest: [u8; 32]
-) -> |si|::SealedIntrinsicResult
-    terminates?
-{
+) -> |si|::SealedIntrinsicResult {
     let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
     match bf_res.found {
         true -> {

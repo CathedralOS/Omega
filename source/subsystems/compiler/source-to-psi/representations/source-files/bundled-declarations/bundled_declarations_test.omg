@@ -17,15 +17,13 @@ public trait BundledDeclarationsTests {
     machine run(
         bufs: @mutable BundledTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BundledTestFn = machine(bufs: @mutable BundledTestBufs) crashes? Trap terminates?;
+public data BundledTestFn = machine(bufs: @mutable BundledTestBufs) crashes? Trap;
 
 public machine with_bundled_bufs<const Test: BundledTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BundledTestBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ machine verify_service_vocab(
     v: |cv|::CoreVocabulary
 )
     crashes? Trap
-    terminates?
 {
     let coord: |cv|::BundledDeclarationCoord = |cv|::core_vocabulary_bundled_file(v);
     assert_true(coord.found);
@@ -79,7 +76,6 @@ public machine test_core_services_require_exact_bundled_declaration(
 )
     satisfies BundledDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     verify_fs_loop(0u8);
     verify_net_loop(0u8);
@@ -120,7 +116,7 @@ public machine test_core_services_require_exact_bundled_declaration(
     )
         requires i <= 6u8
         crashes? Trap
-        terminates?
+        terminates by 6u8 - i
     {
         transition i < 6u8 {
             true -> {
@@ -137,7 +133,7 @@ public machine test_core_services_require_exact_bundled_declaration(
     )
         requires i <= 6u8
         crashes? Trap
-        terminates?
+        terminates by 6u8 - i
     {
         transition i < 6u8 {
             true -> {
@@ -157,7 +153,6 @@ public machine test_core_vocabulary_rows_and_sources(
 )
     satisfies BundledDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let src: [u8; 16] = "// core source\n\0";
     let edited: [u8; 6] = "edited";
@@ -223,7 +218,6 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
 )
     satisfies BundledDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let src: [u8; 16] = "// sealed src!\n\0";
     let edited: [u8; 17] = "// sealed src!\n\0 ";

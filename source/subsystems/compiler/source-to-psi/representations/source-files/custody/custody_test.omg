@@ -16,15 +16,13 @@ public trait SourceAdmissionTests {
     machine run(
         bufs: @mutable CustodyTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CustodyTestFn = machine(bufs: @mutable CustodyTestBufs) crashes? Trap terminates?;
+public data CustodyTestFn = machine(bufs: @mutable CustodyTestBufs) crashes? Trap;
 
 public machine with_custody_bufs<const Test: CustodyTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CustodyTestBufs;
     Test(@mutable bufs);
@@ -48,9 +46,7 @@ machine assert_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -59,7 +55,7 @@ machine digest_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -75,9 +71,7 @@ machine digest_eq(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> cmp(a, b, 0u64),
         _ -> false
@@ -89,7 +83,7 @@ machine bytes_eq(
         i: u64
     ) -> bool
         requires i <= a.length && a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -108,7 +102,6 @@ machine append_bytes(
     src: @[u8]
 ) -> |cu|::TextSpan
     requires pos <= buf.length
-    terminates?
 {
     match buf.length - pos >= src.length {
         true -> {
@@ -125,7 +118,7 @@ machine append_bytes(
         i: u64
     )
         requires pos <= buf.length && i <= src.length && buf.length - pos >= src.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -144,7 +137,6 @@ public machine test_source_commitments_preserve_published_framing(
 )
     satisfies SourceAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let path_lit: [u8; 35] = "/compiler/core/identity/fixture.omg";
     let root_lit: [u8; 14] = "/compiler/core";
@@ -275,7 +267,6 @@ public machine test_generated_and_authored_directory_namespaces(
 )
     satisfies SourceAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let root: [u8; 17] = "workspace/package";
     let gen_path: [u8; 51] = "workspace/package/.omega/generated/audio/tables.omg";
@@ -360,7 +351,6 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
 )
     satisfies SourceAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let pre_root: [u8; 15] = "<build-prelude>";
     let pre_ok: [u8; 32] = "<build-prelude>/core_ops/mod.omg";

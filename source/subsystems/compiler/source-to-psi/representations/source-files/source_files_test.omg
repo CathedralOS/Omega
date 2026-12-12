@@ -10,15 +10,13 @@ public trait SourceFilesTests {
     machine run(
         bufs: @mutable SourceFilesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) crashes? Trap terminates?;
+public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) crashes? Trap;
 
 public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SourceFilesTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ public machine test_loaded_sources_and_origin_classification(
 )
     satisfies SourceFilesTests::run
     crashes? Trap
-    terminates?
 {
     // SourceOrigin::is_toolchain parity
     require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_NONE));

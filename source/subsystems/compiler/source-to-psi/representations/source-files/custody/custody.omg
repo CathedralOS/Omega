@@ -167,9 +167,7 @@ machine zero_digest(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -181,7 +179,7 @@ machine bytes_eq(
         i: u64
     ) -> bool
         requires i <= a.length && a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -199,9 +197,7 @@ machine text_span_eq(
     a_buf: @[u8],
     b_span: TextSpan,
     b_buf: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a_span.start <= MAX_BYTES_LEN && a_span.len <= MAX_BYTES_LEN && a_span.start + a_span.len <= a_buf.length {
         true ->
             match b_span.start <= MAX_BYTES_LEN && b_span.len <= MAX_BYTES_LEN && b_span.start + b_span.len <= b_buf.length {
@@ -240,7 +236,7 @@ machine trim_trailing_seps(
 ) -> u64
     requires len <= s.length
     ensures result <= len && result <= s.length
-    terminates?
+    terminates by len
 {
     transition len > 0u64 {
         true ->
@@ -258,7 +254,7 @@ machine skip_leading_seps(
 ) -> u64
     requires pos <= s.length
     ensures pos <= result && result <= s.length
-    terminates?
+    terminates by s.length - pos
 {
     transition pos < s.length {
         true ->
@@ -274,9 +270,7 @@ machine skip_leading_seps(
 public machine strip_path_prefix(
     path: @[u8],
     prefix: @[u8]
-) -> StripResult
-    terminates?
-{
+) -> StripResult {
     let plen: u64 = trim_trailing_seps(prefix, prefix.length);
     match plen == 0u64 {
         true ->
@@ -316,7 +310,7 @@ machine find_last_sep(
 ) -> u64
     requires i <= s.length && found <= s.length
     ensures result <= s.length
-    terminates?
+    terminates by s.length - i
 {
     transition i < s.length {
         true ->
@@ -334,7 +328,7 @@ machine find_next_sep(
 ) -> u64
     requires i <= s.length
     ensures i <= result && result <= s.length
-    terminates?
+    terminates by s.length - i
 {
     transition i < s.length {
         true ->
@@ -351,7 +345,7 @@ machine check_logical_dir_bytes(
     i: u64
 ) -> bool
     requires i <= s.length
-    terminates?
+    terminates by s.length - i
 {
     transition i < s.length {
         true ->
@@ -379,7 +373,6 @@ machine directory_namespace_from_relative(
 ) -> ComponentListResult
     requires out_starts.length == out_lens.length
     requires base_offset <= MAX_BYTES_LEN && relative.length <= MAX_BYTES_LEN
-    terminates?
 {
     let trimmed_len: u64 = trim_trailing_seps(relative, relative.length);
     let trimmed: @[u8] = @relative[0u64..trimmed_len];
@@ -401,7 +394,7 @@ machine directory_namespace_from_relative(
         requires out_starts.length == out_lens.length
         requires count <= out_starts.length
         requires base <= MAX_BYTES_LEN && parent.length <= MAX_BYTES_LEN
-        terminates?
+        terminates by out_starts.length - count
     {
         let start: u64 = skip_leading_seps(parent, pos);
         transition start < parent.length {
@@ -439,7 +432,6 @@ public machine directory_namespace(
 ) -> ComponentListResult
     requires out_starts.length == out_lens.length
     requires path.length <= MAX_BYTES_LEN
-    terminates?
 {
     let stripped: StripResult = strip_path_prefix(path, package_root);
     match stripped.ok && stripped.offset <= path.length {
@@ -458,7 +450,6 @@ public machine stratum_directory_namespace(
 ) -> ComponentListResult
     requires out_starts.length == out_lens.length
     requires path.length <= MAX_BYTES_LEN
-    terminates?
 {
     let stripped: StripResult = strip_path_prefix(path, package_root);
     match stripped.ok && stripped.offset <= path.length {
@@ -491,7 +482,6 @@ public machine canonical_path_components(
 ) -> ComponentListResult
     requires out_starts.length == out_lens.length
     requires base_offset <= MAX_BYTES_LEN && relative.length <= MAX_BYTES_LEN
-    terminates?
 {
     match relative.length == 0u64 {
         true -> ComponentListResult { status: CUSTODY_ERR_EMPTY_PATH, count: 0u64 },
@@ -514,7 +504,7 @@ public machine canonical_path_components(
         requires out_starts.length == out_lens.length
         requires count <= out_starts.length
         requires base <= MAX_BYTES_LEN && rel.length <= MAX_BYTES_LEN
-        terminates?
+        terminates by out_starts.length - count
     {
         let start: u64 = skip_leading_seps(rel, pos);
         transition start < rel.length {
@@ -550,9 +540,7 @@ public machine source_file_continues_capture_of(
     later_bytes: @[u8],
     earlier: SourceFile,
     earlier_bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let pkg_ok: bool = match earlier.has_package_identity {
         true -> later.has_package_identity && |sp|::package_key_eq(later.package_identity, earlier.package_identity),
         _ -> true
@@ -582,7 +570,6 @@ public machine logical_filename(
     scratch_lens: @mutable [u64]
 ) -> LogicalFilenameResult
     requires scratch_starts.length == scratch_lens.length
-    terminates?
 {
     match file.path.start <= MAX_BYTES_LEN && file.path.len <= MAX_BYTES_LEN && file.path.start + file.path.len <= bytes.length {
         true ->
@@ -622,7 +609,6 @@ public machine logical_filename(
         lens: @mutable [u64]
     ) -> LogicalFilenameResult
         requires starts.length == lens.length && rel.length <= MAX_BYTES_LEN
-        terminates?
     {
         let comps: ComponentListResult = canonical_path_components(rel, 0u64, starts, lens);
         match comps.status == CUSTODY_OK && comps.count <= starts.length {
@@ -633,19 +619,23 @@ public machine logical_filename(
 
     machine copy_slice(
         src: @[u8],
+        src_start: u64,
+        len: u64,
         dst: @mutable [u8],
         dst_pos: u64,
         i: u64
     ) -> bool
+        requires src_start <= MAX_BYTES_LEN && len <= MAX_BYTES_LEN && src_start + len <= src.length
         requires dst_pos <= dst.length
-        terminates?
+        requires i <= len
+        terminates by len - i
     {
-        transition i < src.length {
+        transition i < len {
             true ->
                 match dst_pos < dst.length {
                     true -> {
-                        dst[dst_pos] = src[i];
-                        copy_slice(src, dst, dst_pos + 1u64, i + 1u64)
+                        dst[dst_pos] = src[src_start + i];
+                        copy_slice(src, src_start, len, dst, dst_pos + 1u64, i + 1u64)
                     },
                     _ -> false
                 },
@@ -662,7 +652,7 @@ public machine logical_filename(
         pos: u64
     ) -> LogicalFilenameResult
         requires idx <= starts.length && starts.length == lens.length && pos <= out_buf.length
-        terminates?
+        terminates by starts.length - idx
     {
         transition idx < starts.length {
             true -> {
@@ -691,9 +681,7 @@ public machine logical_filename(
                         };
                         match sep_ok && after_sep <= out_buf.length && out_buf.length - after_sep >= l {
                             true -> {
-                                let e: u64 = s + l;
-                                let piece: @[u8] = @rel[s..e];
-                                _ = copy_slice(piece, out_buf, after_sep, 0u64);
+                                _ = copy_slice(rel, s, l, out_buf, after_sep, 0u64);
                                 write_joined(rel, starts, lens, idx + 1u64, out_buf, after_sep + l)
                             },
                             _ -> LogicalFilenameResult { status: CUSTODY_ERR_CAPACITY, written: 0u64 }
@@ -754,7 +742,7 @@ machine check_prelude_namespace(
     i: u64
 ) -> bool
     requires i <= s.length
-    terminates?
+    terminates by s.length - i
 {
     transition i < s.length {
         true ->
@@ -776,9 +764,7 @@ machine is_mod_omg(
 // Exact virtual source coordinates generated by the compiler for its Build vocabulary.
 public machine is_build_prelude_path(
     path: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let stripped: StripResult = strip_path_prefix(path, @BUILD_PRELUDE_ROOT[..]);
     match stripped.ok && stripped.offset <= path.length {
         true -> check_relative(@path[stripped.offset..path.length]),
@@ -787,9 +773,7 @@ public machine is_build_prelude_path(
 
     machine check_relative(
         rel: @[u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let trimmed_len: u64 = trim_trailing_seps(rel, rel.length);
         match trimmed_len == 0u64 {
             true -> true,
@@ -799,9 +783,7 @@ public machine is_build_prelude_path(
 
     machine check_trimmed(
         trimmed: @[u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let sep1: u64 = find_next_sep(trimmed, 0u64);
         match sep1 > 0u64 && sep1 < trimmed.length {
             true -> {
@@ -817,9 +799,7 @@ public machine is_build_prelude_path(
 
 public machine is_virtual_toolchain_path(
     path: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match is_build_prelude_path(path) {
         true -> true,
         _ -> {
@@ -839,9 +819,7 @@ public machine is_virtual_toolchain_path(
 // Returns the final path component (`file_name`) as a TextSpan relative to `s`.
 machine path_file_name(
     s: @[u8]
-) -> TextSpan
-    terminates?
-{
+) -> TextSpan {
     let trimmed_len: u64 = trim_trailing_seps(s, s.length);
     match trimmed_len == 0u64 {
         true -> TextSpan { start: 0u64, len: 0u64 },
@@ -878,7 +856,6 @@ public machine canonical_source_entry(
     scratch_lens: @mutable [u64]
 ) -> EncodeEntryResult
     requires scratch_starts.length == scratch_lens.length
-    terminates?
 {
     match file.path.start <= MAX_BYTES_LEN && file.path.len <= MAX_BYTES_LEN && file.path.start + file.path.len <= bytes.length {
         true ->
@@ -914,7 +891,6 @@ public machine canonical_source_entry(
     ) -> EncodeEntryResult
         requires scratch_starts.length == scratch_lens.length
         requires path.length <= MAX_BYTES_LEN && root.length <= MAX_BYTES_LEN
-        terminates?
     {
         let content_digest: [u8; 32] = |sp|::source_content_digest(enc, src);
         match file.origin == SOURCE_ORIGIN_USER {
@@ -1063,7 +1039,6 @@ public machine toolchain_source_identity_digest(
     scratch_lens: @mutable [u64]
 ) -> DigestResult
     requires scratch_starts.length == scratch_lens.length
-    terminates?
 {
     match source_origin_is_toolchain(file.origin) {
         true -> {

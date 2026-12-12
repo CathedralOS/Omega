@@ -39,9 +39,7 @@ public data KeywordMatch [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> scan(a, b, 0u64),
         _ -> false
@@ -53,7 +51,7 @@ machine bytes_eq(
         i: u64
     ) -> bool
         requires i <= a.length && a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -80,9 +78,7 @@ machine kw_miss(
 // Length-dispatched classification matching all 28 Omega keywords.
 public machine keyword_from_lexeme(
     lexeme: @[u8]
-) -> KeywordMatch
-    terminates?
-{
+) -> KeywordMatch {
     match lexeme.length {
         2u64 ->
             match bytes_eq(lexeme, "as") {
@@ -134,9 +130,7 @@ public machine keyword_from_lexeme(
 
     machine match_len4(
         lexeme: @[u8]
-    ) -> KeywordMatch
-        terminates?
-    {
+    ) -> KeywordMatch {
         match bytes_eq(lexeme, "data") {
             true -> kw_hit(KW_DATA),
             _ ->
@@ -173,9 +167,7 @@ public machine keyword_from_lexeme(
 
     machine match_len5(
         lexeme: @[u8]
-    ) -> KeywordMatch
-        terminates?
-    {
+    ) -> KeywordMatch {
         match bytes_eq(lexeme, "false") {
             true -> kw_hit(KW_FALSE),
             _ ->
@@ -196,9 +188,7 @@ public machine keyword_from_lexeme(
 
     machine match_len6(
         lexeme: @[u8]
-    ) -> KeywordMatch
-        terminates?
-    {
+    ) -> KeywordMatch {
         match bytes_eq(lexeme, "public") {
             true -> kw_hit(KW_PUBLIC),
             _ ->
@@ -219,9 +209,7 @@ public machine keyword_from_lexeme(
 
     machine match_len7(
         lexeme: @[u8]
-    ) -> KeywordMatch
-        terminates?
-    {
+    ) -> KeywordMatch {
         match bytes_eq(lexeme, "foreign") {
             true -> kw_hit(KW_FOREIGN),
             _ ->

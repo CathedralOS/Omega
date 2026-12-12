@@ -15,15 +15,13 @@ public trait TokensTests {
     machine run(
         bufs: @mutable TokensTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) crashes? Trap terminates?;
+public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) crashes? Trap;
 
 public machine with_tokens_bufs<const Test: TokensTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TokensTestBufs;
     Test(@mutable bufs);
@@ -53,7 +51,6 @@ public machine test_keywords_and_punctuation_longest_match(
 )
     satisfies TokensTests::run
     crashes? Trap
-    terminates?
 {
     check_all_keywords(0u8);
     require_true(!|kw|::keyword_from_lexeme("identifier").found);
@@ -80,7 +77,7 @@ public machine test_keywords_and_punctuation_longest_match(
     )
         requires i <= |kw|::KW_COUNT
         crashes? Trap
-        terminates?
+        terminates by |kw|::KW_COUNT - i
     {
         transition i < |kw|::KW_COUNT {
             true -> {
@@ -99,7 +96,7 @@ public machine test_keywords_and_punctuation_longest_match(
     )
         requires i <= |punct|::PUNCT_COUNT
         crashes? Trap
-        terminates?
+        terminates by |punct|::PUNCT_COUNT - i
     {
         transition i < |punct|::PUNCT_COUNT {
             true -> {
@@ -120,7 +117,6 @@ public machine test_token_stream_storage_and_equality(
 )
     satisfies TokensTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|ts|::stream_init(@mutable bufs.stream_a, "alpha beta"));
     let t0: |tk|::Token = |tk|::token_make_source(|tk|::TK_IDENTIFIER, 0u8, 0u8, |tk|::span_new(0u64, 5u64));
