@@ -102,10 +102,9 @@ impl PackagePolicySelectedProviders {
                 }
             } else {
                 for method in &plan.methods {
-                    let Ok(row_index) = plan
-                        .rows
-                        .binary_search_by(|row| row.requirement.cmp(&method.requirement))
-                    else {
+                    let Some(row_index) = lookup_sorted_by(&plan.rows, |row| {
+                        row.requirement.cmp(&method.requirement)
+                    }) else {
                         return Err("provider method does not have one exact realization row");
                     };
                     if plan.rows[row_index].method != method.name {
@@ -243,20 +242,18 @@ impl PackagePolicySelectedProviders {
                     || plan.provider_type_declaration.as_ref()
                         != Some(&family.provider_type_declaration)
                     || plan.schema_declaration != coordinate.operator_declaration
-                    || plan
-                        .rows
-                        .binary_search_by(|row| {
-                            row.requirement
-                                .owner
-                                .cmp(&coordinate.operator_declaration.owner)
-                                .then_with(|| {
-                                    row.requirement
-                                        .path
-                                        .as_str()
-                                        .cmp(coordinate.requirement_identity.as_str())
-                                })
-                        })
-                        .is_err()
+                    || lookup_sorted_by(&plan.rows, |row| {
+                        row.requirement
+                            .owner
+                            .cmp(&coordinate.operator_declaration.owner)
+                            .then_with(|| {
+                                row.requirement
+                                    .path
+                                    .as_str()
+                                    .cmp(coordinate.requirement_identity.as_str())
+                            })
+                    })
+                    .is_none()
                 {
                     return Err(
                         "internal compiler error: provider family ID is not linked to its selected plan",
@@ -284,7 +281,7 @@ impl PackagePolicySelectedProviders {
                     let mut coordinate_cursor = 0usize;
                     for row in &plan.rows {
                         let remaining = &family.coordinates[coordinate_cursor..];
-                        let Ok(offset) = remaining.binary_search_by(|coordinate| {
+                        let Some(offset) = lookup_sorted_by(remaining, |coordinate| {
                             coordinate.requirement_identity.cmp(&row.requirement.path)
                         }) else {
                             return Err(
@@ -301,16 +298,12 @@ impl PackagePolicySelectedProviders {
                     }
                 } else {
                     for row in &plan.rows {
-                        if !family
-                            .coordinates
-                            .binary_search_by(|coordinate| {
-                                coordinate.requirement_identity.cmp(&row.requirement.path)
-                            })
-                            .is_ok_and(|coordinate_index| {
-                                family.coordinates[coordinate_index].plan_index as usize
-                                    == plan_index
-                            })
-                        {
+                        if !lookup_sorted_by(&family.coordinates, |coordinate| {
+                            coordinate.requirement_identity.cmp(&row.requirement.path)
+                        })
+                        .is_some_and(|coordinate_index| {
+                            family.coordinates[coordinate_index].plan_index as usize == plan_index
+                        }) {
                             return Err(
                                 "internal compiler error: provider family is missing a selected declaration ID",
                             );
@@ -321,8 +314,9 @@ impl PackagePolicySelectedProviders {
             };
             if let Some(entries) = &indexed_plans {
                 let target_key = (&family.family_identity, &family.provider_type_declaration);
-                let start = entries
-                    .partition_point(|&(schema, provider, _)| (schema, provider) < target_key);
+                let start = first_sorted_index_by(entries, |&(schema, provider, _)| {
+                    (schema, provider) < target_key
+                });
                 for &(schema, provider, plan_index) in &entries[start..] {
                     if (schema, provider) != target_key {
                         break;
@@ -340,5 +334,53 @@ impl PackagePolicySelectedProviders {
             }
         }
         Ok(())
+    }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }

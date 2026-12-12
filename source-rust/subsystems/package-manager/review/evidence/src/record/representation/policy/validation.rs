@@ -25,7 +25,7 @@ impl PackagePolicyRepresentation {
     ) -> Result<(), &'static str> {
         opaque.validate_resolved()?;
         if opaque.owner == PackageReviewNominalOwner::Package(self.package)
-            && self.declarations.binary_search(opaque).is_err()
+            && lookup_sorted(&self.declarations, opaque).is_none()
         {
             return Err("representation policy omits its own opaque declaration");
         }
@@ -62,8 +62,8 @@ impl PackagePolicyRepresentation {
         for selection in &self.selected_availability {
             selection.opaque.validate_resolved()?;
             if selection.opaque.owner == PackageReviewNominalOwner::Package(self.package) {
-                let Ok(offset) =
-                    self.declarations[declaration_cursor..].binary_search(&selection.opaque)
+                let Some(offset) =
+                    lookup_sorted(&self.declarations[declaration_cursor..], &selection.opaque)
                 else {
                     return Err("representation policy omits its own opaque declaration");
                 };
@@ -83,9 +83,11 @@ impl PackagePolicyRepresentation {
                     "representation selection has an inconsistent owner or closed interface",
                 );
             }
-            if let Ok(producer_index) = self.producer_availability.binary_search_by(|candidate| {
-                candidate.conformance.identity.cmp(&application.declaration)
-            }) {
+            if let Some(producer_index) =
+                lookup_sorted_by(&self.producer_availability, |candidate| {
+                    candidate.conformance.identity.cmp(&application.declaration)
+                })
+            {
                 let candidate = &self.producer_availability[producer_index];
                 if candidate.opaque != selection.opaque
                     || candidate.carrier != selection.carrier
@@ -123,9 +125,11 @@ impl PackagePolicyRepresentation {
                         "representation demands disagree on their shared calling application",
                     );
                 }
-                let offset = self.selected_availability[selection_cursor..]
-                    .binary_search_by(|selection| selection.opaque.cmp(&demand.opaque))
-                    .map_err(|_| "representation demand has no selected availability")?;
+                let offset = lookup_sorted_by(
+                    &self.selected_availability[selection_cursor..],
+                    |selection| selection.opaque.cmp(&demand.opaque),
+                )
+                .ok_or("representation demand has no selected availability")?;
                 let selection_index = selection_cursor + offset;
                 selection_cursor = selection_index + 1;
                 let selection = &self.selected_availability[selection_index];
@@ -144,5 +148,58 @@ impl PackagePolicyRepresentation {
             remaining = &remaining[count..];
         }
         Ok(())
+    }
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }

@@ -110,25 +110,7 @@ impl PackagePolicyBoundaryApplications {
                     previous_row_index
                 } else {
                     let search_start = previous_row_index + 1;
-                    let offset = plan.rows()[search_start..]
-                        .binary_search_by(|row| {
-                            row.requirement()
-                                .owner()
-                                .cmp(&realization.operator_coordinate.identity().owner())
-                                .then_with(|| {
-                                    row.requirement()
-                                        .path()
-                                        .cmp(&realization.requirement_identity)
-                                })
-                        })
-                        .map_err(
-                            |_| "closed application has no unique exact selected requirement",
-                        )?;
-                    search_start + offset
-                }
-            } else {
-                plan.rows()
-                    .binary_search_by(|row| {
+                    let offset = lookup_sorted_by(&plan.rows()[search_start..], |row| {
                         row.requirement()
                             .owner()
                             .cmp(&realization.operator_coordinate.identity().owner())
@@ -138,7 +120,21 @@ impl PackagePolicyBoundaryApplications {
                                     .cmp(&realization.requirement_identity)
                             })
                     })
-                    .map_err(|_| "closed application has no unique exact selected requirement")?
+                    .ok_or("closed application has no unique exact selected requirement")?;
+                    search_start + offset
+                }
+            } else {
+                lookup_sorted_by(plan.rows(), |row| {
+                    row.requirement()
+                        .owner()
+                        .cmp(&realization.operator_coordinate.identity().owner())
+                        .then_with(|| {
+                            row.requirement()
+                                .path()
+                                .cmp(&realization.requirement_identity)
+                        })
+                })
+                .ok_or("closed application has no unique exact selected requirement")?
             };
             last_matched = Some((realization_index, row_index));
             let row = &plan.rows()[row_index];
@@ -247,4 +243,32 @@ fn validate_application(
         }
     }
     Ok(())
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }
