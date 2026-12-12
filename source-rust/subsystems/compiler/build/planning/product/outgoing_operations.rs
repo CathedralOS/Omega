@@ -164,8 +164,12 @@ impl<T> BoundaryTable<T> {
     }
 
     fn insert_if_absent(&mut self, id: BoundaryMachineId, value: T) {
-        if !self.contains(id) {
-            self.insert(id, value);
+        let index = Self::slot_index(id);
+        if index >= self.slots.len() {
+            self.slots.resize_with(index + 1, || None);
+        }
+        if self.slots[index].is_none() {
+            self.slots[index] = Some(value);
         }
     }
 
@@ -199,7 +203,9 @@ pub(super) fn query_checked_entry(
         .filter_map(|decl| Some((module.identities.text(decl.identity)?, decl.id)))
         .collect();
     if boundary_by_identity.len() > 1 {
-        boundary_by_identity.sort_by_key(|&(name, _)| name);
+        if !boundary_by_identity.is_sorted_by_key(|&(name, _)| name) {
+            boundary_by_identity.sort_by_key(|&(name, _)| name);
+        }
         boundary_by_identity.dedup_by_key(|entry| entry.0);
     }
     let lookup_boundary = |name: &str| -> Option<BoundaryMachineId> {
@@ -216,7 +222,9 @@ pub(super) fn query_checked_entry(
         .map(|(import_index, import)| (import.plan(), import_index))
         .collect();
     if imported_by_digest.len() > 1 {
-        imported_by_digest.sort_by_key(|&(digest, _)| digest);
+        if !imported_by_digest.is_sorted_by_key(|&(digest, _)| digest) {
+            imported_by_digest.sort_by_key(|&(digest, _)| digest);
+        }
         imported_by_digest.dedup_by_key(|entry| entry.0);
     }
 
@@ -270,7 +278,7 @@ pub(super) fn query_checked_entry(
                 .enumerate()
                 .map(|(candidate_index, candidate)| (candidate.boundary, candidate_index))
                 .collect();
-            if by_boundary.len() > 1 {
+            if by_boundary.len() > 1 && !by_boundary.is_sorted_by_key(|&(boundary, _)| boundary) {
                 by_boundary.sort_by_key(|&(boundary, _)| boundary);
             }
             by_boundary
@@ -323,7 +331,9 @@ pub(super) fn query_checked_entry(
             .enumerate()
             .map(|(candidate_index, candidate)| (candidate.provider_identity, candidate_index))
             .collect();
-        if candidates_by_provider.len() > 1 {
+        if candidates_by_provider.len() > 1
+            && !candidates_by_provider.is_sorted_by_key(|&(provider_identity, _)| provider_identity)
+        {
             candidates_by_provider.sort_by_key(|&(provider_identity, _)| provider_identity);
         }
         for selection in &module.interfaces.provider_selections {
@@ -367,7 +377,9 @@ pub(super) fn query_checked_entry(
         }
     }
     if implementations.len() > 1 {
-        implementations.sort_unstable_by_key(|row| (row.boundary, row.machine));
+        if !implementations.is_sorted_by_key(|row| (row.boundary, row.machine)) {
+            implementations.sort_unstable_by_key(|row| (row.boundary, row.machine));
+        }
         implementations.dedup_by_key(|row| (row.boundary, row.machine));
     }
 
@@ -418,10 +430,7 @@ pub(super) fn query_checked_entry(
             }
         }
     }
-    if roots.len() > 1 {
-        roots.sort_unstable();
-        roots.dedup();
-    }
+    sort_dedup_unstable(&mut roots);
 
     let values = analyses
         .bound_callable_values(&implementations)
@@ -495,8 +504,7 @@ pub(super) fn query_checked_entry(
                     collect_service_with_parents(verified_module, *service_id, &mut ceiling);
                 }
             }
-            ceiling.sort_unstable();
-            ceiling.dedup();
+            sort_dedup_unstable(&mut ceiling);
             assumptions.push(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
                 detail: AssumptionDetail::ReplaceableProvider(&plan.provider_type).to_string(),
@@ -522,8 +530,7 @@ pub(super) fn query_checked_entry(
             if let Some(owning) = boundary.owning_service {
                 collect_service_with_parents(module, owning, &mut services);
             }
-            services.sort_unstable();
-            services.dedup();
+            sort_dedup_unstable(&mut services);
             (
                 OutgoingOperationBinding::SelectedLocal {
                     provider: provider.clone(),
@@ -801,30 +808,12 @@ pub(super) fn query_checked_entry(
         .iter()
         .map(|&id| machine_label(module, id))
         .collect();
-    if reached_machines.len() > 1 {
-        reached_machines.sort();
-        reached_machines.dedup();
-    }
-    if all_services.len() > 1 {
-        all_services.sort_unstable();
-        all_services.dedup();
-    }
-    if port_writes.len() > 1 {
-        port_writes.sort_unstable();
-        port_writes.dedup();
-    }
-    if register_accesses.len() > 1 {
-        register_accesses.sort_unstable();
-        register_accesses.dedup();
-    }
-    if assumptions.len() > 1 {
-        assumptions.sort();
-        assumptions.dedup();
-    }
-    if gaps.len() > 1 {
-        gaps.sort();
-        gaps.dedup();
-    }
+    sort_dedup_unstable(&mut reached_machines);
+    sort_dedup_unstable(&mut all_services);
+    sort_dedup_unstable(&mut port_writes);
+    sort_dedup_unstable(&mut register_accesses);
+    sort_dedup_unstable(&mut assumptions);
+    sort_dedup_unstable(&mut gaps);
 
     let coverage = if gaps.is_empty() {
         OutgoingCoverage::Complete
@@ -1046,10 +1035,7 @@ fn collect_declared_boundary_services(
     if let Some(owning) = boundary.owning_service {
         collect_service_with_parents(module, owning, &mut services);
     }
-    if services.len() > 1 {
-        services.sort_unstable();
-        services.dedup();
-    }
+    sort_dedup_unstable(&mut services);
     services
 }
 
@@ -1070,11 +1056,18 @@ fn collect_replacement_ceiling(
             }
         }
     }
-    if ceiling.len() > 1 {
-        ceiling.sort_unstable();
-        ceiling.dedup();
-    }
+    sort_dedup_unstable(&mut ceiling);
     ceiling
+}
+
+#[inline]
+fn sort_dedup_unstable<T: Ord>(items: &mut Vec<T>) {
+    if items.len() > 1 {
+        if !items.is_sorted() {
+            items.sort_unstable();
+        }
+        items.dedup();
+    }
 }
 
 fn service_direct_name(module: &TerminalModule, id: ServiceId) -> String {
@@ -1094,6 +1087,19 @@ fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mu
     }
     if root_decl.parents.is_empty() {
         return;
+    }
+    if let [parent] = root_decl.parents.as_slice() {
+        if *parent == id {
+            return;
+        }
+        if let Some(parent_decl) = module.service(*parent)
+            && parent_decl.parents.is_empty()
+        {
+            if let Some(name) = module.identities.text(parent_decl.identity) {
+                out.push(name.to_owned());
+            }
+            return;
+        }
     }
     let mut stack: Vec<ServiceId> = root_decl.parents.clone();
     let mut visited: Vec<ServiceId> = vec![id];

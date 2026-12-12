@@ -210,3 +210,327 @@ public machine is_complete_empty_bound(
 ) -> bool {
     coverage_gap_count == 0u64 && operation_count == 0u64 && service_count == 0u64 && port_write_count == 0u64 && register_access_count == 0u64
 }
+
+public data ServiceParentsEntry [copy] {
+    parent_start: u64;
+    parent_len: u64;
+}
+
+const ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const ORDER_SORTED_WITH_DUP: u8 = 1u8;
+const ORDER_UNSORTED: u8 = 2u8;
+
+machine classify_u64_order_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64,
+    saw_dup: bool
+) -> u8
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false ->
+            match saw_dup {
+                true -> ORDER_SORTED_WITH_DUP,
+                false -> ORDER_STRICTLY_ASCENDING
+            },
+        true ->
+            match idx > 0u64 {
+                false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup),
+                true -> {
+                    let prev: u64 = values[idx - 1u64];
+                    let curr: u64 = values[idx];
+                    match prev > curr {
+                        true -> ORDER_UNSORTED,
+                        false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup || prev == curr)
+                    }
+                }
+            }
+    }
+}
+
+machine insert_u64_loop(
+    values: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < values.length
+    terminates by pos
+{
+    match pos > 0u64 {
+        false -> {
+            values[0u64] = key;
+        },
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: u64 = values[prev_idx];
+            match prev > key {
+                true -> {
+                    values[pos] = prev;
+                    insert_u64_loop(values, prev_idx, key)
+                },
+                false -> {
+                    values[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let key: u64 = values[idx];
+            insert_u64_loop(values, idx, key);
+            sort_u64_loop(values, count, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= values.length
+    requires read_idx <= count
+    requires write_idx <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_idx,
+        true -> {
+            let val: u64 = values[read_idx];
+            match write_idx == 0u64 {
+                true -> {
+                    values[0u64] = val;
+                    dedup_sorted_u64_loop(values, count, read_idx + 1u64, 1u64)
+                },
+                false ->
+                    match values[write_idx - 1u64] == val {
+                        true -> dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx),
+                        false -> {
+                            values[write_idx] = val;
+                            dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `sort_dedup_unstable` in `outgoing_operations.rs` with zero-write fast path
+// for strictly ascending inputs and sort-skip for sorted inputs with duplicates.
+public machine sort_dedup_u64(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= values.length
+    ensures result <= count
+{
+    match count > 1u64 {
+        false -> count,
+        true -> {
+            let order: u8 = classify_u64_order_loop(@values[..], count, 0u64, false);
+            match order == ORDER_STRICTLY_ASCENDING {
+                true -> count,
+                false ->
+                    match order == ORDER_SORTED_WITH_DUP {
+                        true -> dedup_sorted_u64_loop(values, count, 0u64, 0u64),
+                        false -> {
+                            sort_u64_loop(values, count, 1u64);
+                            dedup_sorted_u64_loop(values, count, 0u64, 0u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine visited_contains_u64(
+    visited: @[u64],
+    visited_len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires visited_len <= visited.length
+    requires idx <= visited_len
+    terminates by visited_len - idx
+{
+    match idx < visited_len {
+        false -> false,
+        true ->
+            match visited[idx] == target {
+                true -> true,
+                false -> visited_contains_u64(visited, visited_len, target, idx + 1u64)
+            }
+    }
+}
+
+machine push_parents_to_stack(
+    parent_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires offset <= len
+    requires sp <= stack.length
+    ensures result <= stack.length
+    terminates by len - offset
+{
+    match offset == len {
+        true -> sp,
+        false ->
+            match start <= parent_pool.length && offset < parent_pool.length - start && sp < stack.length {
+                true -> {
+                    stack[sp] = parent_pool[start + offset];
+                    push_parents_to_stack(parent_pool, start, len, offset + 1u64, stack, sp + 1u64)
+                },
+                false -> sp
+            }
+    }
+}
+
+machine collect_closure_dfs(
+    services: @[ServiceParentsEntry],
+    parent_pool: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    visited: @mutable [u64],
+    visited_len: u64,
+    out: @mutable [u64],
+    out_len: u64,
+    budget: u64
+) -> u64
+    requires sp <= stack.length
+    requires visited_len <= visited.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> out_len,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let current: u64 = stack[next_sp];
+            match visited_contains_u64(@visited[..], visited_len, current, 0u64) {
+                true -> collect_closure_dfs(services, parent_pool, stack, next_sp, visited, visited_len, out, out_len, budget - 1u64),
+                false -> {
+                    let next_visited: u64 = match visited_len < visited.length {
+                        true -> {
+                            visited[visited_len] = current;
+                            visited_len + 1u64
+                        },
+                        false -> visited_len
+                    };
+                    match current < services.length {
+                        false -> collect_closure_dfs(services, parent_pool, stack, next_sp, visited, next_visited, out, out_len, budget - 1u64),
+                        true -> {
+                            let next_out: u64 = match out_len < out.length {
+                                true -> {
+                                    out[out_len] = current;
+                                    out_len + 1u64
+                                },
+                                false -> out_len
+                            };
+                            let node: ServiceParentsEntry = services[current];
+                            let pushed_sp: u64 = push_parents_to_stack(parent_pool, node.parent_start, node.parent_len, 0u64, stack, next_sp);
+                            collect_closure_dfs(services, parent_pool, stack, pushed_sp, visited, next_visited, out, next_out, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `collect_service_with_parents` with parentless and single-leaf-parent
+// zero-scratch fast paths and cycle-safe DFS fallback.
+public machine collect_service_closure_ids(
+    services: @[ServiceParentsEntry],
+    parent_pool: @[u64],
+    root_id: u64,
+    stack: @mutable [u64],
+    visited: @mutable [u64],
+    out: @mutable [u64],
+    out_len: u64,
+    budget: u64
+) -> u64
+    requires out_len <= out.length
+    ensures result <= out.length
+{
+    match root_id < services.length {
+        false -> out_len,
+        true -> {
+            let after_root: u64 = match out_len < out.length {
+                true -> {
+                    out[out_len] = root_id;
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            let root: ServiceParentsEntry = services[root_id];
+            match root.parent_len == 0u64 {
+                true -> after_root,
+                false ->
+                    match root.parent_len == 1u64 && root.parent_start < parent_pool.length {
+                        true -> {
+                            let p: u64 = parent_pool[root.parent_start];
+                            match p == root_id {
+                                true -> after_root,
+                                false ->
+                                    match p < services.length && services[p].parent_len == 0u64 {
+                                        true ->
+                                            match after_root < out.length {
+                                                true -> {
+                                                    out[after_root] = p;
+                                                    after_root + 1u64
+                                                },
+                                                false -> after_root
+                                            },
+                                        false -> {
+                                            let init_vis: u64 = match visited.length > 0u64 {
+                                                true -> {
+                                                    visited[0u64] = root_id;
+                                                    1u64
+                                                },
+                                                false -> 0u64
+                                            };
+                                            let init_sp: u64 = push_parents_to_stack(parent_pool, root.parent_start, root.parent_len, 0u64, stack, 0u64);
+                                            collect_closure_dfs(services, parent_pool, stack, init_sp, visited, init_vis, out, after_root, budget)
+                                        }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let init_vis: u64 = match visited.length > 0u64 {
+                                true -> {
+                                    visited[0u64] = root_id;
+                                    1u64
+                                },
+                                false -> 0u64
+                            };
+                            let init_sp: u64 = push_parents_to_stack(parent_pool, root.parent_start, root.parent_len, 0u64, stack, 0u64);
+                            collect_closure_dfs(services, parent_pool, stack, init_sp, visited, init_vis, out, after_root, budget)
+                        }
+                    }
+            }
+        }
+    }
+}
