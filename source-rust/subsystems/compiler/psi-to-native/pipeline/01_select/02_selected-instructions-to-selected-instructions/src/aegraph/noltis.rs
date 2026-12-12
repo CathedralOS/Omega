@@ -1,0 +1,402 @@
+//! Paired extraction experiment. Every tile covers its root and at most
+//! one more operation, either a literal or a shift of a free input.
+//! See Koes and Goldstein, CGO 2008, section 4, listings 1–4.
+use super::byte_oracle::{Choice, Graph, solve, verify};
+use super::*;
+use register_environment::baseline_target_register_environment;
+use target::NativeTarget;
+
+struct Tiling {
+    costs: Vec<i64>,
+    plan: Vec<Option<usize>>,
+    covering: Vec<Vec<usize>>,
+}
+
+// Each class starts with the unfused source operation. Interior entries
+// name the source operation swallowed by each alternative. Class numbers
+// are in producer-first order. No choice can cut through two operations.
+struct Problem {
+    graph: Graph,
+    interior: Vec<Vec<Option<usize>>>,
+}
+
+impl Problem {
+    fn tile(&self, fixed: &[bool], reverse_ties: bool) -> Tiling {
+        let mut costs = Vec::new();
+        let mut best = Vec::new();
+        for (root, choices) in self.graph.classes.iter().enumerate() {
+            let (index, (cost, _)) = choices
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| self.interior[root][*index].is_none_or(|node| !fixed[node]))
+                .map(|(index, tile)| {
+                    let inputs = tile.children.iter().map(|&child| costs[child]).sum::<i64>();
+                    let priority = if reverse_ties {
+                        choices.len() - index
+                    } else {
+                        index
+                    };
+                    (index, (i64::from(tile.bytes.unwrap()) + inputs, priority))
+                })
+                .min_by_key(|&(_, key)| key)
+                .unwrap();
+            costs.push(cost);
+            best.push(index);
+        }
+        let mut plan = vec![None; best.len()];
+        let mut covering = vec![Vec::new(); best.len()];
+        let mut pending = self.graph.roots.clone();
+        while let Some(root) = pending.pop() {
+            if plan[root].is_some() {
+                continue;
+            }
+            let index = best[root];
+            plan[root] = Some(index);
+            covering[root].push(root);
+            if let Some(node) = self.interior[root][index] {
+                covering[node].push(root);
+            }
+            pending.extend_from_slice(&self.graph.classes[root][index].children);
+        }
+        Tiling {
+            costs,
+            plan,
+            covering,
+        }
+    }
+
+    fn noltis(&self, reverse_ties: bool) -> (Vec<Option<usize>>, Vec<bool>) {
+        let mut fixed = vec![false; self.graph.classes.len()];
+        let first = self.tile(&fixed, reverse_ties);
+        for (node, covers) in first.covering.iter().enumerate() {
+            if covers.len() < 2 {
+                continue;
+            }
+            // Listing 3 reduces to this sum. Descendants of an overlapped
+            // node are free inputs. Its own materialization, if selected,
+            // is already one of the covers and needs no cut.
+            let mut overlap = 0;
+            let mut separate = first.costs[node];
+            for &root in covers {
+                let choices = &self.graph.classes[root];
+                let selected = &choices[first.plan[root].unwrap()];
+                overlap += i64::from(selected.bytes.unwrap());
+                if root == node {
+                    continue;
+                }
+                // Listing 4. Signed differences allow the replacement
+                // to absorb an operand formerly paid for outside the cut.
+                let cut = choices
+                    .iter()
+                    .filter(|tile| tile.children.contains(&node))
+                    .map(|tile| {
+                        i64::from(tile.bytes.unwrap())
+                            + tile
+                                .children
+                                .iter()
+                                .filter(|&&child| child != node)
+                                .map(|&child| first.costs[child])
+                                .sum::<i64>()
+                    })
+                    .min()
+                    .unwrap();
+                let outside = selected
+                    .children
+                    .iter()
+                    .map(|&child| first.costs[child])
+                    .sum::<i64>();
+                separate += cut - outside;
+            }
+            fixed[node] = separate < overlap;
+        }
+        (self.tile(&fixed, reverse_ties).plan, fixed)
+    }
+}
+
+#[test]
+fn paper_figure_three_removes_the_shared_literal_overlap() {
+    let tile = |bytes, children: &[usize]| Choice {
+        name: String::new(),
+        bytes: Some(bytes),
+        children: children.to_vec(),
+    };
+    // x and y are folded into each add. Both alternatives absorb the corresponding register operand.
+    let problem = Problem {
+        graph: Graph {
+            roots: vec![3],
+            classes: vec![
+                vec![tile(5, &[])],
+                vec![tile(1, &[0]), tile(5, &[])],
+                vec![tile(1, &[0]), tile(5, &[])],
+                vec![tile(1, &[1, 2])],
+            ],
+        },
+        interior: vec![
+            vec![None],
+            vec![None, Some(0)],
+            vec![None, Some(0)],
+            vec![None],
+        ],
+    };
+    let first = problem.tile(&[false; 4], false);
+    assert_eq!(verify(&problem.graph, &first.plan), Ok(11));
+    let (plan, fixed) = problem.noltis(false);
+    assert_eq!(fixed, [true, false, false, false]);
+    assert_eq!(verify(&problem.graph, &plan), Ok(8));
+    assert_eq!(solve(&problem.graph, 100).unwrap().bytes, 8);
+}
+
+// A bit in position 2*shift_index + literal_index demands a sum.
+// An additional XOR can force a producer to be needed in a register.
+#[derive(Debug, Copy, Clone)]
+struct Case {
+    sums: u8,
+    forced: u8,
+    literals: [i32; 2],
+}
+
+impl Case {
+    fn build(self, rows: &EmitRows<'_>) -> (AeGraph, Vec<EClassId>, Problem) {
+        let mut graph = AeGraph::with_capacity(20);
+        let mut roots = Vec::new();
+        let inputs = [0, 1].map(|number| graph.add(ENode::External(VirtualRegisterId(number))));
+        let shifts = [1, 2];
+        let scaled = std::array::from_fn::<_, 2, _>(|index| {
+            graph.add(ENode::ShlImm(inputs[index], shifts[index]))
+        });
+        let constants = self
+            .literals
+            .map(|value| graph.add(ENode::Const(value as u64)));
+        let mut absorbed = Vec::new();
+        for (shift_index, &value) in scaled.iter().enumerate() {
+            for (literal_index, &constant) in constants.iter().enumerate() {
+                if self.sums & (1 << (2 * shift_index + literal_index)) == 0 {
+                    continue;
+                }
+                let sum = graph.add(ENode::Add(value, constant));
+                roots.push(sum);
+                let immediate = ENode::AddImm(value, self.literals[literal_index]);
+                let shifted = ENode::AddShiftedLeft {
+                    base: constant,
+                    index: inputs[shift_index],
+                    shift: shifts[shift_index],
+                };
+                for (alternative, interior) in [(immediate, constant), (shifted, value)] {
+                    assert!(graph.add_equivalent(sum, alternative));
+                    absorbed.push((sum, alternative, interior));
+                }
+            }
+        }
+        for (index, operand) in scaled.into_iter().chain(constants).enumerate() {
+            if self.forced & (1 << index) != 0 {
+                let input = graph.add(ENode::External(VirtualRegisterId(2 + index as u32)));
+                roots.push(graph.add(ENode::Xor(operand, input)));
+            }
+        }
+        let mut classes = Vec::new();
+        let mut interior = Vec::new();
+        for index in 0..graph.class_count() {
+            let class = EClassId(index as u32);
+            let mut choices = Vec::new();
+            let mut covered = Vec::new();
+            for &node_id in graph.class_nodes(class) {
+                let node = graph.node(node_id);
+                assert!(rows.can_emit_node(node, &[]));
+                let (children, arity) = node.children();
+                let children = children[..arity]
+                    .iter()
+                    .map(|child| child.0 as usize)
+                    .collect();
+                choices.push(Choice {
+                    name: format!("{node:?}"),
+                    bytes: Some(byte_cost::node_bytes(&graph, rows, node).unwrap()),
+                    children,
+                });
+                let swallowed = absorbed
+                    .iter()
+                    .find(|&&(root, tile, _)| root == class && tile == node)
+                    .map(|&(_, _, child)| child.0 as usize);
+                assert_eq!(swallowed.is_some(), choices.len() > 1);
+                covered.push(swallowed);
+            }
+            classes.push(choices);
+            interior.push(covered);
+        }
+        let problem = Problem {
+            graph: Graph {
+                roots: roots.iter().map(|root| root.0 as usize).collect(),
+                classes,
+            },
+            interior,
+        };
+        (graph, roots, problem)
+    }
+}
+
+fn compare(case: Case, rows: &EmitRows<'_>) -> [u64; 4] {
+    let (graph, roots, problem) = case.build(rows);
+    let model = TargetCostModel::for_architecture(rows.arch);
+    let selection = DpExtraction::solve_legal_roots(
+        &graph,
+        &model,
+        &roots,
+        |node| rows.can_emit_node(node, &[]),
+        |node| byte_cost::node_bytes(&graph, rows, node),
+    )
+    .unwrap();
+    let mut production = vec![None; graph.class_count()];
+    for class in selection.schedule_roots(&graph, &roots) {
+        let chosen = selection.class_cost(&graph, class).unwrap().best_node;
+        let position = graph
+            .class_nodes(class)
+            .iter()
+            .position(|&node| node == chosen)
+            .unwrap();
+        assert!(production[class.0 as usize].replace(position).is_none());
+    }
+    let exact = solve(&problem.graph, 100_000).unwrap();
+    let score = |plan: &[Option<usize>]| {
+        let bytes = verify(&problem.graph, plan).unwrap();
+        assert!(bytes >= exact.bytes);
+        // Only the output instructions and their producers have nonzero
+        // prices. Separate their contributions even if they offset.
+        let outputs = problem
+            .graph
+            .roots
+            .iter()
+            .map(|&root| {
+                u64::from(
+                    problem.graph.classes[root][plan[root].unwrap()]
+                        .bytes
+                        .unwrap(),
+                )
+            })
+            .sum::<u64>();
+        (bytes, bytes - outputs)
+    };
+    let (minimum, producers) = score(&exact.plan);
+    assert_eq!(minimum, exact.bytes);
+    let mut costs = [minimum; 4];
+    for (index, plan) in [production, problem.noltis(false).0, problem.noltis(true).0]
+        .iter()
+        .enumerate()
+    {
+        let (bytes, materialized) = score(plan);
+        costs[index + 1] = bytes;
+        if bytes > minimum {
+            let excess = bytes - minimum;
+            let extra_producers = materialized as i64 - producers as i64;
+            let extra_outputs = excess as i64 - extra_producers;
+            println!(
+                "{:?} {case:?} selector={index} excess={excess} producers={extra_producers} outputs={extra_outputs}",
+                rows.arch
+            );
+        }
+    }
+    costs
+}
+
+// Each row fixes the sum mask. Each hexadecimal digit records excess
+// bytes for one of the sixteen forced-use masks, from 0 through 15.
+// Preserve the individual cases so swaps cannot hide behind a total.
+const SUM_MASKS: [u8; 7] = [6, 7, 9, 11, 13, 14, 15];
+const X86_NOLTIS: [[&str; 7]; 3] = [
+    [
+        "0000000000000000",
+        "1000101060106060",
+        "0000000000000000",
+        "1000601010106060",
+        "2000220072007700",
+        "2000720022007700",
+        "300082108210d760",
+    ],
+    [
+        "0000000003030303",
+        "4000404093439393",
+        "0000000000330033",
+        "43219371437693c6",
+        "0000000000330033",
+        "0331033103360336",
+        "93219371937693c6",
+    ],
+    [
+        "0000003303030336",
+        "0331033606340639",
+        "0000030300330336",
+        "0331063403360639",
+        "0331033603640369",
+        "0331036403360369",
+        "066206670667066c",
+    ],
+];
+const ARM_OMEGA: [&str; 7] = [
+    "0000000000000000",
+    "0000000040004040",
+    "0000000000000000",
+    "0000400000004040",
+    "0000000040004400",
+    "0000400000004400",
+    "0000400040008440",
+];
+const ARM_NOLTIS: [&str; 7] = [
+    "0000000000000000",
+    "0044000000040000",
+    "0000000000000000",
+    "0044000400000000",
+    "0404000000040000",
+    "0404000400000000",
+    "0448000400040000",
+];
+
+#[test]
+fn paired_extraction() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let mut counts = [[0; 4]; 2];
+        let mut totals = [0; 4];
+        for (family, literals) in [[5, 11], [5, 511], [513, 515]].into_iter().enumerate() {
+            for (row, sums) in SUM_MASKS.into_iter().enumerate() {
+                for forced in 0..16 {
+                    let case = Case {
+                        sums,
+                        forced,
+                        literals,
+                    };
+                    let costs = compare(case, &rows);
+                    let [minimum, omega, forward, reverse] = costs;
+                    let gap = |table: &[&str; 7]| {
+                        let digit = char::from(table[row].as_bytes()[usize::from(forced)]);
+                        u64::from(digit.to_digit(16).unwrap())
+                    };
+                    let (omega_limit, expected, reversed) = if rows.arch == Architecture::X86_64 {
+                        let excess = gap(&X86_NOLTIS[family]);
+                        (0, excess, excess)
+                    } else {
+                        (gap(&ARM_OMEGA), gap(&ARM_NOLTIS), gap(&ARM_OMEGA))
+                    };
+                    // A production improvement is welcome. A changed reference
+                    // result needs investigation even when its total is unchanged.
+                    assert!(
+                        omega - minimum <= omega_limit,
+                        "{target:?} {case:?} {costs:?}"
+                    );
+                    assert_eq!(
+                        (forward - minimum, reverse - minimum),
+                        (expected, reversed),
+                        "{target:?} {case:?}"
+                    );
+                    for (total, bytes) in totals.iter_mut().zip(costs) {
+                        *total += bytes;
+                    }
+                    for (table, noltis) in counts.iter_mut().zip([forward, reverse]) {
+                        table[2 * usize::from(omega > minimum) + usize::from(noltis > minimum)] +=
+                            1;
+                    }
+                }
+            }
+        }
+        println!("{:?} counts={counts:?} totals={totals:?}", rows.arch);
+    }
+}
