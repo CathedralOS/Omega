@@ -133,7 +133,8 @@ impl Op {
 struct Pack {
     kind: Kind,
     key: RegisterConstraintKey,
-    inputs: Vec<VirtualRegisterId>,
+    inputs: [VirtualRegisterId; 2],
+    input_count: usize,
     scalar: usize,
     output: Option<VirtualRegisterId>,
     access: Option<SelectedMemoryAccess>,
@@ -176,7 +177,7 @@ struct Window<'a> {
     store: &'a SelectedMemoryAccess,
     dst: VirtualRegisterId,
     width: u32,
-    used: Vec<bool>,
+    used: [bool; 128],
 }
 
 impl Window<'_> {
@@ -243,7 +244,8 @@ impl Window<'_> {
                         byte_offset: offset,
                     },
                     key: self.constraints.keys.packed_load_128?,
-                    inputs: vec![base],
+                    inputs: [base, base],
+                    input_count: 1,
                     scalar: index,
                     output: Some(value),
                     access: Some(a.clone()),
@@ -287,7 +289,8 @@ impl Window<'_> {
             packs.push(Pack {
                 kind,
                 key,
-                inputs: vec![base, rhs],
+                inputs: [base, rhs],
+                input_count: 2,
                 scalar: index,
                 output: Some(value),
                 access: None,
@@ -337,7 +340,25 @@ fn candidate(
     let base = first.operands.first()?.virtual_register;
     let a = facts.memory(first)?;
     let width = size as u32;
+    for (lane, row) in stores.iter().enumerate() {
+        let displacement = lane as u32 * width;
+        let expected_offset = offset.checked_add(displacement)?;
+        let access = facts.memory(row)?;
+        if !matches!(row.kind, Kind::Store { .. })
+            || row.kind.pointer_access() != Some((true, expected_offset, size))
+            || row.operands.len() != 2
+            || row.operands[0].virtual_register != base
+            || access.role != SelectedMemoryAccessRole::WritePlace
+            || access.place != a.place
+            || access.origin != a.origin
+            || access.byte_offset != expected_offset
+            || access.byte_count != width
+        {
+            return None;
+        }
+    }
     let lower = store.saturating_sub(128);
+    let window_length = store - lower;
     let mut window = Window {
         function,
         rows: &rows[lower..store],
@@ -347,29 +368,15 @@ fn candidate(
         store: a,
         dst: base,
         width,
-        used: vec![false; store - lower],
+        used: [false; 128],
     };
     let mut packs = Vec::new();
     let mut pattern = None;
-    for (lane, r) in stores.iter().enumerate() {
+    for (lane, row) in stores.iter().enumerate() {
         let displacement = lane as u32 * width;
-        let off = offset.checked_add(displacement)?;
-        let access = facts.memory(r)?;
-        if !matches!(r.kind, Kind::Store { .. })
-            || r.kind.pointer_access() != Some((true, off, size))
-            || r.operands.len() != 2
-            || r.operands[0].virtual_register != base
-            || access.role != SelectedMemoryAccessRole::WritePlace
-            || access.place != a.place
-            || access.origin != a.origin
-            || access.byte_offset != off
-            || access.byte_count != width
-        {
-            return None;
-        }
         let tree = window.trace(
-            r.operands[1].virtual_register,
-            store - lower,
+            row.operands[1].virtual_register,
+            window_length,
             0,
             lane == 0,
             &mut packs,
@@ -385,8 +392,9 @@ fn candidate(
             pattern = Some(tree);
         }
     }
-    let start = window.used.iter().position(|v| *v)?;
-    if window.used[start..].contains(&false) {
+    let used_slice = &window.used[..window_length];
+    let start = used_slice.iter().position(|v| *v)?;
+    if used_slice[start..].contains(&false) {
         return None;
     }
     let end = store + lanes;
@@ -452,7 +460,8 @@ fn candidate(
             byte_offset: offset,
         },
         key: constraints.keys.packed_store_128?,
-        inputs: vec![base, first.operands[1].virtual_register],
+        inputs: [base, first.operands[1].virtual_register],
+        input_count: 2,
         scalar: store,
         output: None,
         access: Some(a.clone()),
@@ -468,8 +477,19 @@ pub(crate) fn vectorize(
 ) -> Result<(), SelectedInstructionError> {
     if !function.blocks.iter().any(|b| {
         b.instructions.windows(2).any(|r| {
-            matches!(r[0].kind, Kind::Store { .. }) && matches!(r[1].kind, Kind::Store { .. })
+            matches!(r[0].kind, Kind::Store { .. })
+                && matches!(r[1].kind, Kind::Store { .. })
+                && matches!(r[0].kind.pointer_access(), Some((true, _, 2 | 4 | 8)))
         })
+    }) {
+        return Ok(());
+    }
+    if function.blocks.iter().any(|block| {
+        terminator_successors(&block.terminator)
+            .into_iter()
+            .any(|successor| {
+                !successor.structural_bindings.is_empty() || successor.structural_case.is_some()
+            })
     }) {
         return Ok(());
     }
@@ -487,9 +507,6 @@ pub(crate) fn vectorize(
     }
     for b in function.blocks.iter() {
         for s in terminator_successors(&b.terminator) {
-            if !s.structural_bindings.is_empty() || s.structural_case.is_some() {
-                return Ok(());
-            }
             for binding in &s.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
@@ -503,14 +520,18 @@ pub(crate) fn vectorize(
         }
     }
     let mut memory: Vec<_> = function.memory_accesses.iter().collect();
-    memory.sort_unstable_by_key(|a| a.instruction.0);
+    if !memory.is_sorted_by_key(|access| access.instruction.0) {
+        memory.sort_unstable_by_key(|access| access.instruction.0);
+    }
     let mut anchors: Vec<_> = function
         .virtual_registers
         .iter()
         .filter(|r| occurrences[r.id.0 as usize] != 0)
         .filter_map(|r| Some((r.origin.origin_instruction()?.0, r.id)))
         .collect();
-    anchors.sort_unstable_by_key(|(id, _)| *id);
+    if !anchors.is_sorted_by_key(|(instruction_id, _)| *instruction_id) {
+        anchors.sort_unstable_by_key(|(instruction_id, _)| *instruction_id);
+    }
     let facts = Facts {
         occurrences,
         memory,
@@ -556,8 +577,8 @@ fn apply(
         IntegerType::new(IntegerSign::Unsigned, 128)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
-    let mut regs = Vec::new();
-    let mut output = Vec::new();
+    let mut regs = Vec::with_capacity(plan.packs.len());
+    let mut output = Vec::with_capacity(plan.packs.len());
     let mut memory = Vec::new();
     let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
     for r in &function.blocks[block].instructions[plan.start..plan.end] {
@@ -575,15 +596,18 @@ fn apply(
     for p in plan.packs {
         let r = &function.blocks[block].instructions[p.scalar];
         let id = r.id;
-        let mut inputs = p.inputs;
-        for v in &mut inputs {
-            if let Some((_, packed)) = regs.iter().find(|(old, _)| old == v) {
-                *v = *packed;
+        let mut inputs = [VirtualRegisterId(0); 3];
+        let mut input_count = p.input_count;
+        for slot_index in 0..input_count {
+            let mut register = p.inputs[slot_index];
+            if let Some((_, packed)) = regs.iter().find(|(old, _)| *old == register) {
+                register = *packed;
             }
+            inputs[slot_index] = register;
         }
         let store = matches!(p.kind, Kind::PackedStore128 { .. });
         if let Some(old) = p.output {
-            let operand = inputs.len();
+            let operand = input_count;
             let reg = VirtualRegisterId(
                 u32::try_from(function.virtual_registers.len())
                     .map_err(|_| SelectedInstructionError::custody())?,
@@ -602,16 +626,17 @@ fn apply(
                 definition_site: None,
                 entry_fixed_view: None,
             });
-            inputs.push(reg);
+            inputs[input_count] = reg;
+            input_count += 1;
             regs.push((old, reg));
         }
         output.push(instruction(
             id,
             p.kind,
             p.key,
-            &inputs,
+            &inputs[..input_count],
             if store {
-                provenance.clone()
+                std::mem::take(&mut provenance)
             } else {
                 Default::default()
             },
@@ -623,10 +648,18 @@ fn apply(
         }
     }
     let rows = &function.blocks[block].instructions[plan.start..plan.end];
-    let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+    let mut replaced_ids = [selected_instructions::SelectedInstructionId(0); 136];
+    let replaced_count = rows.len();
+    for (slot, row) in replaced_ids[..replaced_count].iter_mut().zip(rows) {
+        *slot = row.id;
+    }
+    let replaced_ids = &mut replaced_ids[..replaced_count];
+    if !replaced_ids.is_sorted() {
+        replaced_ids.sort_unstable();
+    }
     function
         .memory_accesses
-        .retain(|a| !ids.contains(&a.instruction));
+        .retain(|access| replaced_ids.binary_search(&access.instruction).is_err());
     function.memory_accesses.extend(memory);
     function.blocks[block]
         .instructions

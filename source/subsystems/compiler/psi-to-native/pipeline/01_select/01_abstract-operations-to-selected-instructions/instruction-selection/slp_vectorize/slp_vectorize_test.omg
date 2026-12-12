@@ -1,0 +1,207 @@
+use slp_vectorize.omg as slp;
+
+public trait SlpVectorizeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_load(
+    id: u32,
+    width: u32,
+    byte_offset: u32,
+    base_reg: u32,
+    res_reg: u32
+) -> |slp|::SlpInstructionRow {
+    |slp|::SlpInstructionRow {
+        instruction_id: id,
+        kind: |slp|::INSN_LOAD,
+        access_width: width,
+        byte_offset: byte_offset,
+        place_id: 1u32,
+        access_origin: 1u32,
+        is_write_place: false,
+        is_read_place: true,
+        operand_count: 2u8,
+        operand0: base_reg,
+        operand1: 0u32,
+        result_register: res_reg,
+        has_provenance_barrier: false,
+        has_implicit_barrier: false,
+        distinct_place_disjoint: false
+    }
+}
+
+machine make_binop(
+    id: u32,
+    kind: u8,
+    lhs: u32,
+    rhs: u32,
+    res_reg: u32
+) -> |slp|::SlpInstructionRow {
+    |slp|::SlpInstructionRow {
+        instruction_id: id,
+        kind: kind,
+        access_width: 0u32,
+        byte_offset: 0u32,
+        place_id: 0u32,
+        access_origin: 0u32,
+        is_write_place: false,
+        is_read_place: false,
+        operand_count: 3u8,
+        operand0: lhs,
+        operand1: rhs,
+        result_register: res_reg,
+        has_provenance_barrier: false,
+        has_implicit_barrier: false,
+        distinct_place_disjoint: false
+    }
+}
+
+machine make_store(
+    id: u32,
+    width: u32,
+    byte_offset: u32,
+    base_reg: u32,
+    val_reg: u32
+) -> |slp|::SlpInstructionRow {
+    |slp|::SlpInstructionRow {
+        instruction_id: id,
+        kind: |slp|::INSN_STORE,
+        access_width: width,
+        byte_offset: byte_offset,
+        place_id: 1u32,
+        access_origin: 1u32,
+        is_write_place: true,
+        is_read_place: false,
+        operand_count: 2u8,
+        operand0: base_reg,
+        operand1: val_reg,
+        result_register: 0u32,
+        has_provenance_barrier: false,
+        has_implicit_barrier: false,
+        distinct_place_disjoint: false
+    }
+}
+
+public machine test_slp_op_classification_and_offset_rules()
+    satisfies SlpVectorizeTests::run
+    crashes? Trap
+{
+    require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_ADD));
+    require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_MUL));
+    require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_XOR));
+    // IEEE float ops are NOT commutative (NaN payload order must be preserved).
+    require_true(!|slp|::slp_op_is_commutative(|slp|::SLP_OP_FLOAT_ADD));
+    require_true(!|slp|::slp_op_is_commutative(|slp|::SLP_OP_SUB));
+
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 2u32) == |slp|::PACKED_ADD_I16X8);
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 4u32) == |slp|::PACKED_ADD_U32X4);
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 8u32) == |slp|::PACKED_ADD_U64X2);
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_MUL, 8u32) == |slp|::PACKED_NONE);
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_FLOAT_MUL, 4u32) == |slp|::PACKED_MUL_F32X4);
+
+    require_true(|slp|::slp_encodable_offset(0u32));
+    require_true(|slp|::slp_encodable_offset(255u32));
+    require_true(!|slp|::slp_encodable_offset(257u32));
+    require_true(|slp|::slp_encodable_offset(272u32));
+    require_true(|slp|::slp_encodable_offset(65520u32));
+    require_true(!|slp|::slp_encodable_offset(65536u32));
+}
+
+public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
+    satisfies SlpVectorizeTests::run
+    crashes? Trap
+{
+    // 2-lane u64x2 add: dst[32..48] = src[0..16] + src[16..32], with lane 1 operands swapped (commutative!).
+    // reg 0 = base; reg 1,2 = lane 0 loads; reg 3 = lane 0 sum; reg 4,5 = lane 1 loads; reg 6 = lane 1 sum.
+    let rows: [|slp|::SlpInstructionRow; 8] = [
+        make_load(0u32, 8u32, 0u32, 0u32, 1u32),
+        make_load(1u32, 8u32, 16u32, 0u32, 2u32),
+        make_binop(2u32, |slp|::INSN_WRAP_ADD_I64, 1u32, 2u32, 3u32),
+        make_load(3u32, 8u32, 8u32, 0u32, 4u32),
+        make_load(4u32, 8u32, 24u32, 0u32, 5u32),
+        make_binop(5u32, |slp|::INSN_WRAP_ADD_I64, 5u32, 4u32, 6u32),
+        make_store(6u32, 8u32, 32u32, 0u32, 3u32),
+        make_store(7u32, 8u32, 40u32, 0u32, 6u32)
+    ];
+    let occurrences: [u32; 8] = [6u32, 2u32, 2u32, 2u32, 2u32, 2u32, 2u32, 0u32];
+    mutable used: [bool; 128];
+    mutable tree_pool: [|slp|::SlpTreeNode; 32];
+    mutable packs: [|slp|::SlpPackStep; 16];
+
+    let res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+        @rows[..],
+        6u64,
+        @occurrences[..],
+        @mutable used[..],
+        @mutable tree_pool[..],
+        @mutable packs[..]
+    );
+    require_true(res.matched && res.window_start == 0u64 && res.window_end == 8u64 && res.pack_count == 4u64);
+    require_true(packs[0u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[0u64].byte_offset == 0u32);
+    require_true(packs[1u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[1u64].byte_offset == 16u32);
+    require_true(packs[2u64].packed_kind == |slp|::PACKED_ADD_U64X2);
+    require_true(packs[3u64].packed_kind == |slp|::PACKED_STORE_128 && packs[3u64].byte_offset == 32u32);
+
+    // Non-commutative SUB with swapped lane 1 operands MUST be rejected.
+    let sub_rows: [|slp|::SlpInstructionRow; 8] = [
+        make_load(0u32, 8u32, 0u32, 0u32, 1u32),
+        make_load(1u32, 8u32, 16u32, 0u32, 2u32),
+        make_binop(2u32, |slp|::INSN_WRAP_SUB_I64, 1u32, 2u32, 3u32),
+        make_load(3u32, 8u32, 8u32, 0u32, 4u32),
+        make_load(4u32, 8u32, 24u32, 0u32, 5u32),
+        make_binop(5u32, |slp|::INSN_WRAP_SUB_I64, 5u32, 4u32, 6u32),
+        make_store(6u32, 8u32, 32u32, 0u32, 3u32),
+        make_store(7u32, 8u32, 40u32, 0u32, 6u32)
+    ];
+    let sub_res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+        @sub_rows[..],
+        6u64,
+        @occurrences[..],
+        @mutable used[..],
+        @mutable tree_pool[..],
+        @mutable packs[..]
+    );
+    require_true(!sub_res.matched);
+
+    // Overlapping load/store on shared base (store at offset 8 overlaps load [0..16]) MUST be rejected.
+    let overlap_rows: [|slp|::SlpInstructionRow; 8] = [
+        make_load(0u32, 8u32, 0u32, 0u32, 1u32),
+        make_load(1u32, 8u32, 16u32, 0u32, 2u32),
+        make_binop(2u32, |slp|::INSN_WRAP_ADD_I64, 1u32, 2u32, 3u32),
+        make_load(3u32, 8u32, 8u32, 0u32, 4u32),
+        make_load(4u32, 8u32, 24u32, 0u32, 5u32),
+        make_binop(5u32, |slp|::INSN_WRAP_ADD_I64, 4u32, 5u32, 6u32),
+        make_store(6u32, 8u32, 8u32, 0u32, 3u32),
+        make_store(7u32, 8u32, 16u32, 0u32, 6u32)
+    ];
+    let ov_res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+        @overlap_rows[..],
+        6u64,
+        @occurrences[..],
+        @mutable used[..],
+        @mutable tree_pool[..],
+        @mutable packs[..]
+    );
+    require_true(!ov_res.matched);
+}
