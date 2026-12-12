@@ -208,13 +208,17 @@ public machine test_scalar_fields_borrowed_completion_and_ref_result()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
 {
-    let type_table: [|sfbc|::TypeRequirementEntry; 2] = [
+    let type_table: [|sfbc|::TypeRequirementEntry; 3] = [
         |sfbc|::TypeRequirementEntry { structural_type_id: 10u64, requires_contents: false },
+        |sfbc|::TypeRequirementEntry { structural_type_id: 11u64, requires_contents: false },
         |sfbc|::TypeRequirementEntry { structural_type_id: 20u64, requires_contents: true }
     ];
-    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 2u64, 10u64, 1024u64));
-    require_true(|sfbc|::fixed_array_requires_element_walk(@type_table[..], 2u64, 20u64, 4u64));
-    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 2u64, 20u64, 0u64));
+    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 3u64, 10u64, 1024u64));
+    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 3u64, 11u64, 1024u64));
+    require_true(|sfbc|::fixed_array_requires_element_walk(@type_table[..], 3u64, 20u64, 4u64));
+    require_true(|sfbc|::fixed_array_requires_element_walk(@type_table[..], 3u64, 5u64, 4u64));
+    require_true(|sfbc|::fixed_array_requires_element_walk(@type_table[..], 3u64, 99u64, 4u64));
+    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 3u64, 20u64, 0u64));
 
     let valid_header: |sfbc|::BorrowedCompletionHeader = |sfbc|::BorrowedCompletionHeader {
         identity_matches: true,
@@ -279,8 +283,13 @@ public machine test_scalar_fields_borrowed_completion_and_ref_result()
     require_true(extracted[0u64] == 65u8 && extracted[1u64] == 66u8 && extracted[2u64] == 67u8);
 
     mutable single_byte: [u8; 1] = [0u8];
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 1u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_OK
+        && single_byte[0u64] == 9u8);
     require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 9u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_BYTE_OUT_OF_RANGE);
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 0u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_MISSING_BYTE_ELEMENT);
     require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 7u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_MISSING_BYTE_ELEMENT);
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 99u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_MISSING_BYTE_ELEMENT);
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 99u64, 0u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_OK);
 
     let captures: [|sfbc|::ReferenceCaptureSummary; 2] = [
         |sfbc|::ReferenceCaptureSummary { argument_index: 0u64, access: |sfbc|::ACCESS_OWNED },

@@ -159,11 +159,13 @@ impl TerminalExecution<'_> {
                 "scalar/case contents cannot establish opaque or reference backing",
             ));
         }
-        visible.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         if visible.len() != values.len() {
             return Err(invalid(
                 "contents must supply every active scalar and case exactly once",
             ));
+        }
+        if !visible.is_sorted_by(|left, right| left.path <= right.path) {
+            visible.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         }
         for (leaf, value) in visible.into_iter().zip(values) {
             let plain_root;

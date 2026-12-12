@@ -204,15 +204,88 @@ pub(crate) mod entry {
         false
     }
 
+    fn lookup_type_requirement(
+        contents_requirement_by_type: &[(StructuralTypeId, bool)],
+        target: StructuralTypeId,
+    ) -> Option<bool> {
+        let first = contents_requirement_by_type.first()?;
+        if target < first.0 {
+            return None;
+        }
+        if target == first.0 {
+            return Some(first.1);
+        }
+        let last = contents_requirement_by_type.last()?;
+        if target > last.0 {
+            return None;
+        }
+        if target == last.0 {
+            return Some(last.1);
+        }
+        if let Ok(offset) = usize::try_from(target.get() - first.0.get())
+            && let Some(&(candidate_id, candidate_required)) =
+                contents_requirement_by_type.get(offset)
+            && candidate_id == target
+        {
+            return Some(candidate_required);
+        }
+        contents_requirement_by_type
+            .binary_search_by_key(&target, |(id, _)| *id)
+            .ok()
+            .map(|entry_index| contents_requirement_by_type[entry_index].1)
+    }
+
     fn record_single_type_requirement(
         contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
         structural_type: StructuralTypeId,
         required: bool,
     ) {
+        if let Some(&(last, _)) = contents_requirement_by_type.last() {
+            if last < structural_type {
+                contents_requirement_by_type.push((structural_type, required));
+                return;
+            }
+            if last == structural_type {
+                return;
+            }
+        } else {
+            contents_requirement_by_type.push((structural_type, required));
+            return;
+        }
         if let Err(insert_index) =
             contents_requirement_by_type.binary_search_by_key(&structural_type, |(id, _)| *id)
         {
             contents_requirement_by_type.insert(insert_index, (structural_type, required));
+        }
+    }
+
+    fn insert_visited_type(visited: &mut Vec<StructuralTypeId>, current: StructuralTypeId) -> bool {
+        if let Some(&last) = visited.last() {
+            if last < current {
+                visited.push(current);
+                return true;
+            }
+            if last == current {
+                return false;
+            }
+            let first = visited[0];
+            if current < first {
+                visited.insert(0, current);
+                return true;
+            }
+            if current == first {
+                return false;
+            }
+        } else {
+            visited.push(current);
+            return true;
+        }
+        match visited.binary_search(&current) {
+            Ok(_) => false,
+            Err(insert_index) => {
+                visited.insert(insert_index, current);
+                true
+            }
         }
     }
 
@@ -262,10 +335,8 @@ pub(crate) mod entry {
         root: StructuralTypeId,
         contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
     ) -> bool {
-        if let Ok(entry_index) =
-            contents_requirement_by_type.binary_search_by_key(&root, |(id, _)| *id)
-        {
-            return contents_requirement_by_type[entry_index].1;
+        if let Some(required) = lookup_type_requirement(contents_requirement_by_type, root) {
+            return required;
         }
         let mut pending = Vec::new();
         if inspect_type_contents_requirement(types, root, &mut pending) {
@@ -279,18 +350,15 @@ pub(crate) mod entry {
         let mut visited = vec![root];
         let mut required = false;
         while let Some(current) = pending.pop() {
-            if let Ok(entry_index) =
-                contents_requirement_by_type.binary_search_by_key(&current, |(id, _)| *id)
-            {
-                if contents_requirement_by_type[entry_index].1 {
+            if let Some(cached) = lookup_type_requirement(contents_requirement_by_type, current) {
+                if cached {
                     required = true;
                     break;
                 }
                 continue;
             }
-            match visited.binary_search(&current) {
-                Ok(_) => continue,
-                Err(insert_index) => visited.insert(insert_index, current),
+            if !insert_visited_type(&mut visited, current) {
+                continue;
             }
             if inspect_type_contents_requirement(types, current, &mut pending) {
                 required = true;

@@ -178,6 +178,63 @@ machine binary_search_u64_index_loop(
     }
 }
 
+machine probe_u64_index_at(
+    sorted_keys: @[u64],
+    count: u64,
+    probe_index: u64,
+    target_key: u64
+) -> u64
+    requires count <= sorted_keys.length
+    requires probe_index < count
+    ensures result <= count
+{
+    match sorted_keys[probe_index] == target_key {
+        true -> probe_index,
+        false -> binary_search_u64_index_loop(sorted_keys, count, target_key, 0u64, count)
+    }
+}
+
+machine lookup_sorted_u64_index(
+    sorted_keys: @[u64],
+    count: u64,
+    target_key: u64
+) -> u64
+    requires count <= sorted_keys.length
+    ensures result <= count
+{
+    match count == 0u64 {
+        true -> count,
+        false -> {
+            let first_key: u64 = sorted_keys[0u64];
+            match target_key < first_key {
+                true -> count,
+                false ->
+                    match target_key == first_key {
+                        true -> 0u64,
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            let last_key: u64 = sorted_keys[last_index];
+                            match target_key > last_key {
+                                true -> count,
+                                false ->
+                                    match target_key == last_key {
+                                        true -> last_index,
+                                        false -> {
+                                            let offset: u64 = target_key - first_key;
+                                            match offset < count {
+                                                true -> probe_u64_index_at(sorted_keys, count, offset, target_key),
+                                                false -> binary_search_u64_index_loop(sorted_keys, count, target_key, 0u64, count)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine validate_establishment_keys_loop(
     sorted_expected_keys: @[u64],
     expected_count: u64,
@@ -202,7 +259,7 @@ machine validate_establishment_keys_loop(
             },
         true -> {
             let row: AccessViewEstablishmentRow = establishments[establishment_index];
-            let matched_index: u64 = binary_search_u64_index_loop(sorted_expected_keys, expected_count, row.input_key, 0u64, expected_count);
+            let matched_index: u64 = lookup_sorted_u64_index(sorted_expected_keys, expected_count, row.input_key);
             match matched_index < expected_count {
                 false -> ACCESS_VIEW_STATUS_UNEXPECTED,
                 true ->
