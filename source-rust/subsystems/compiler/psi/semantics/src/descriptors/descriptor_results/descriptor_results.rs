@@ -451,6 +451,38 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         Some(self.0.remove(index).1)
     }
 
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn entry_or_default(&mut self, key: K) -> &mut V
+    where
+        V: Default,
+    {
+        if let Some((last_key, _)) = self.0.last() {
+            match last_key.cmp(&key) {
+                std::cmp::Ordering::Equal => {
+                    return &mut self.0.last_mut().expect("non-empty").1;
+                }
+                std::cmp::Ordering::Less => {
+                    self.0.push((key, V::default()));
+                    return &mut self.0.last_mut().expect("non-empty").1;
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.0.push((key, V::default()));
+            return &mut self.0.last_mut().expect("non-empty").1;
+        }
+        match self.0.binary_search_by(|(entry, _)| entry.cmp(&key)) {
+            Ok(index) => &mut self.0[index].1,
+            Err(index) => {
+                self.0.insert(index, (key, V::default()));
+                &mut self.0[index].1
+            }
+        }
+    }
+
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         self.0.iter_mut().map(|(_, value)| value)
     }
@@ -637,7 +669,7 @@ impl<T: Ord, const N: usize> From<[T; N]> for FlatIdSet<T> {
 
 #[cfg(test)]
 mod flat_id_set_tests {
-    use super::FlatIdSet;
+    use super::{FlatIdMap, FlatIdSet};
 
     #[test]
     fn flat_id_set_maintains_sorted_uniqueness_and_removal() {
@@ -651,6 +683,22 @@ mod flat_id_set_tests {
         assert!(set.remove(&2));
         assert!(!set.remove(&2));
         assert_eq!(set.into_iter().collect::<Vec<_>>(), vec![1, 3, 4, 5, 9]);
+    }
+
+    #[test]
+    fn flat_id_map_entry_or_default_and_clear_preserve_sorted_order() {
+        let mut map: FlatIdMap<u32, Vec<u32>> = FlatIdMap::new();
+        map.entry_or_default(2).push(20);
+        map.entry_or_default(5).push(50);
+        map.entry_or_default(5).push(51);
+        map.entry_or_default(1).push(10);
+        map.entry_or_default(2).push(21);
+        assert_eq!(
+            map.iter().map(|(&k, v)| (k, v.clone())).collect::<Vec<_>>(),
+            vec![(1, vec![10]), (2, vec![20, 21]), (5, vec![50, 51])]
+        );
+        map.clear();
+        assert!(map.is_empty());
     }
 }
 
@@ -678,14 +726,14 @@ pub struct DescriptorMachine {
     /// Only literal definitions have rows. Their value IDs are sorted and
     /// unique within this machine. Their ordinals survive calls.
     pub unsigned_index_literals: Vec<(ValueId, u64)>,
-    pub payload_scalar_definitions: BTreeMap<DescriptorPosition, Vec<ValueId>>,
-    pub payload_scalar_postconditions: BTreeMap<DescriptorPosition, Vec<Proposition>>,
+    pub payload_scalar_definitions: FlatIdMap<DescriptorPosition, Vec<ValueId>>,
+    pub payload_scalar_postconditions: FlatIdMap<DescriptorPosition, Vec<Proposition>>,
     pub payload_scalar_parameters: FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
-    pub scalar_payload_reads: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
-    pub payload_edge_predicates: BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    pub payload_scalar_bindings: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
-    pub scalar_payload_writes: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
-    pub payload_invalidations: BTreeMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
+    pub scalar_payload_reads: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
+    pub payload_edge_predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
+    pub payload_scalar_bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    pub scalar_payload_writes: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
+    pub payload_invalidations: FlatIdMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
     /// Private caller inputs and inline tags that a checked call cannot reach through its arguments.
     pub private_storage: PrivateStorage,
     pub unresolved_contents_writes: FlatIdSet<DescriptorPosition>,

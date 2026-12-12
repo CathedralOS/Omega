@@ -163,8 +163,7 @@ impl FlowAdapter<'_> {
                 if !postconditions.stored.is_empty() {
                     self.graph
                         .scalar_payload_writes
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .extend(postconditions.stored);
                 }
             }
@@ -195,8 +194,7 @@ impl FlowAdapter<'_> {
                     {
                         self.graph
                             .scalar_payload_writes
-                            .entry(position)
-                            .or_default()
+                            .entry_or_default(position)
                             .push((destination, value));
                     }
                 }
@@ -215,8 +213,7 @@ impl FlowAdapter<'_> {
                     {
                         self.graph
                             .scalar_payload_writes
-                            .entry(position)
-                            .or_default()
+                            .entry_or_default(position)
                             .push((destination, value));
                     }
                 }
@@ -244,8 +241,7 @@ impl FlowAdapter<'_> {
                 {
                     self.graph
                         .scalar_payload_reads
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .push((location, ScalarTerm::value(result.id, result.scalar_type)));
                 }
             }
@@ -255,8 +251,7 @@ impl FlowAdapter<'_> {
                 {
                     self.graph
                         .scalar_payload_reads
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .push((location, ScalarTerm::value(result.id, result.scalar_type)));
                 }
             }

@@ -414,8 +414,7 @@ impl FlowAdapter<'_> {
                 {
                     self.graph
                         .scalar_payload_writes
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .push((destination, value));
                 }
             }
@@ -440,8 +439,7 @@ impl FlowAdapter<'_> {
                         {
                             self.graph
                                 .scalar_payload_writes
-                                .entry(position)
-                                .or_default()
+                                .entry_or_default(position)
                                 .push((destination, value));
                         }
                     }
@@ -1051,8 +1049,7 @@ impl FlowAdapter<'_> {
                 {
                     self.graph
                         .scalar_payload_writes
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .push((destination.clone(), value));
                 }
             }
