@@ -74,6 +74,9 @@ fn expression(
         return Ok(Some(Affine::constant(value)));
     }
     if let Some(payload) = name.strip_prefix("AddShiftedLeft{") {
+        if choice.bytes != Some(4) {
+            return Err("invalid scaled add price");
+        }
         let Some(amount) = payload
             .strip_prefix("base:_,index:_,shift:")
             .and_then(|fields| fields.strip_suffix('}'))
@@ -93,16 +96,41 @@ fn expression(
         });
     }
     if let Some(payload) = name.strip_prefix("ShiftedAlu{") {
-        let Some((_, amount)) = payload
+        let Some((operation, rest)) = payload
+            .strip_prefix("op:")
+            .and_then(|fields| fields.split_once(",dir:"))
+        else {
+            return Err("missing shifted opcode");
+        };
+        let Some((direction, amount)) = rest
             .strip_suffix('}')
-            .and_then(|fields| fields.rsplit_once("shift:"))
+            .and_then(|fields| fields.split_once(",lhs:_,rhs:_,shift:"))
         else {
             return Err("missing shift");
         };
-        if arch != "arm64" || children.len() != 2 {
+        let [left, right] = children else {
+            return Err("invalid shifted operands");
+        };
+        if arch != "arm64"
+            || choice.bytes != Some(4)
+            || !matches!(
+                operation,
+                "Add" | "Subtract" | "BitwiseAnd" | "BitwiseOr" | "BitwiseXor"
+            )
+            || !matches!(direction, "Left" | "RightSigned" | "RightUnsigned")
+        {
             return Err("invalid shifted operation");
         }
-        shift(amount, 63)?;
+        let count = shift(amount, 63)?;
+        if direction == "Left" && left == right {
+            let scale = 1u64 << count;
+            let coefficient = match operation {
+                "Add" => 1 + scale,
+                "Subtract" => 1u64.wrapping_sub(scale),
+                _ => return Ok(None),
+            };
+            return Ok(Some(Affine::new(constants, *left, coefficient, 0)));
+        }
         return Ok(None);
     }
     if matches!(name, "Add(_,_)" | "Sub(_,_)" | "Mul(_,_)") {
@@ -259,6 +287,23 @@ mod tests {
         let scaled = graph("0 AddShiftedLeft{base:_,index:_,shift:4}~1@4,1,2|input~0@0|input~0@0");
         assert!(check(&scaled, "x86_64").is_err());
         assert!(check(&scaled, "arm64").is_ok());
+    }
+
+    #[test]
+    fn check_shifted_operation_shape_price_and_product_coefficient() {
+        let correct = "0 Mul(_,_)~3@4,1,2;ShiftedAlu{op:Subtract,dir:Left,lhs:_,rhs:_,shift:3}~1@4,1,1|input~0@0|Const(18446744073709551609)~1@4";
+        assert_eq!(check(&graph(correct), "arm64"), Ok(1));
+        assert!(check(&graph(correct), "x86_64").is_err());
+        for (field, wrong) in [
+            ("Subtract", "Add"),
+            ("Subtract", "Unknown"),
+            ("Left", "Unknown"),
+            ("shift:3", "shift:4"),
+            ("@4,1,1", "@3,1,1"),
+        ] {
+            let altered = correct.replace(field, wrong);
+            assert!(check(&graph(&altered), "arm64").is_err(), "{altered}");
+        }
     }
 
     #[test]
