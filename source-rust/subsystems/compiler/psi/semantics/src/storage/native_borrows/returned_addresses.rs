@@ -62,7 +62,9 @@ impl AddressReturnBody {
             };
             definitions.push((value, step));
         }
-        definitions.sort_unstable_by_key(|&(id, _)| id);
+        if definitions.len() > 1 && !definitions.is_sorted_by_key(|&(id, _)| id) {
+            definitions.sort_unstable_by_key(|&(id, _)| id);
+        }
         Self {
             formals,
             results,
@@ -114,7 +116,9 @@ impl AddressReturnBody {
             for formal in origin.parameters {
                 match self.formals.iter().position(|&id| id == formal) {
                     Some(index) => {
-                        if let Err(pos) = parameters.binary_search(&index) {
+                        if parameters.last().is_some_and(|&last| last < index) {
+                            parameters.push(index);
+                        } else if let Err(pos) = parameters.binary_search(&index) {
                             parameters.insert(pos, index);
                         }
                     }
@@ -229,9 +233,13 @@ impl ReturnSources {
                 }
                 bodies.push((id, machine));
             }
-            bodies.sort_unstable_by_key(|&(id, _)| id);
-            edges.sort_unstable();
-            edges.dedup();
+            if bodies.len() > 1 && !bodies.is_sorted_by_key(|&(id, _)| id) {
+                bodies.sort_unstable_by_key(|&(id, _)| id);
+            }
+            if edges.len() > 1 && !edges.windows(2).all(|pair| pair[0] < pair[1]) {
+                edges.sort_unstable();
+                edges.dedup();
+            }
             // Revisit callers when a return reveals another formal. Recursive
             // components start with an opaque alternative and retain every
             // known input they can contribute, including permuted arguments.
@@ -241,10 +249,14 @@ impl ReturnSources {
                 in_work[row] = false;
                 let (id, machine) = &bodies[row];
                 let summary = machine.inputs(self);
-                match self.summaries.binary_search_by_key(id, |&(key, _)| key) {
-                    Ok(i) if self.summaries[i].1 == summary => continue,
-                    Ok(i) => self.summaries[i].1 = summary,
-                    Err(i) => self.summaries.insert(i, (*id, summary)),
+                if self.summaries.last().is_some_and(|(key, _)| key < id) {
+                    self.summaries.push((*id, summary));
+                } else {
+                    match self.summaries.binary_search_by_key(id, |&(key, _)| key) {
+                        Ok(i) if self.summaries[i].1 == summary => continue,
+                        Ok(i) => self.summaries[i].1 = summary,
+                        Err(i) => self.summaries.insert(i, (*id, summary)),
+                    }
                 }
                 let first = edges.partition_point(|(target, _)| target < id);
                 for (_, caller) in edges[first..].iter().take_while(|(target, _)| target == id) {

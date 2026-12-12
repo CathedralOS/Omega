@@ -152,7 +152,9 @@ fn trace_local<S: PartialEq>(
     }
     let mut independent = IdSet::<ValueId>::new();
     if !opaque.is_empty() {
-        dependents.sort_unstable();
+        if dependents.len() > 1 && !dependents.is_sorted() {
+            dependents.sort_unstable();
+        }
         while let Some(operand) = opaque.pop() {
             if !independent.insert(operand) {
                 continue;
@@ -168,7 +170,7 @@ fn trace_local<S: PartialEq>(
             }
         }
     }
-    if parameters.len() > 1 {
+    if parameters.len() > 1 && !parameters.is_sorted() {
         parameters.sort_unstable();
     }
     NativeAddressOrigin {
@@ -427,8 +429,10 @@ pub fn required_services(
             services.push(source.id);
             services.extend_from_slice(&source.parents);
         }
-        services.sort_unstable();
-        services.dedup();
+        if services.len() > 1 && !services.windows(2).all(|pair| pair[0] < pair[1]) {
+            services.sort_unstable();
+            services.dedup();
+        }
     }
     Ok(services)
 }
