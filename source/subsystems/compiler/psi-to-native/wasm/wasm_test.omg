@@ -1,6 +1,7 @@
 use atomics_and_memory64.omg as am;
 use cabi_realloc.omg as cr;
 use cfg_stackifier.omg as cfg;
+use component_model.omg as cm;
 use leb128.omg as leb;
 use memory_arena_and_validator.omg as mav;
 use memory_layout.omg as mlay;
@@ -829,4 +830,115 @@ public machine test_wasm_module_binary_encoding_and_cabi_realloc_emit(
     let ce_res: |leb|::EncodeResult = |mc|::encode_wasm_const_expr(@mutable bufs.bytes_buf[..], 0u64, @const_ops[..], 1u64);
     require_ok(ce_res.status == |leb|::CODEC_OK && ce_res.next_cursor == 5u64);
     require_ok(bufs.bytes_buf[0u64] == 0x41u8 && bufs.bytes_buf[4u64] == 0x0Bu8);
+}
+
+public machine test_wasm_component_model_binary_encoding(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Verify Component Model primitive byte range [0x73..=0x7F].
+    require_ok(|cm|::component_prim_is_valid(|cm|::COMP_PRIM_BOOL));
+    require_ok(|cm|::component_prim_is_valid(|cm|::COMP_PRIM_STRING));
+    require_ok(!|cm|::component_prim_is_valid(0x72u8));
+    require_ok(!|cm|::component_prim_is_valid(0x80u8));
+
+    // Verify independent component/core index-space allocations.
+    let s0: |cm|::ComponentIndexSpaces = |cm|::component_index_spaces_new();
+    let r_mod: |cm|::IndexAllocResult = |cm|::alloc_core_module_index(s0);
+    require_ok(r_mod.ok && r_mod.allocated_index == 0u32);
+    let r_inst: |cm|::IndexAllocResult = |cm|::alloc_core_instance_index(r_mod.spaces);
+    require_ok(r_inst.ok && r_inst.allocated_index == 0u32);
+    let r_mem: |cm|::IndexAllocResult = |cm|::alloc_alias_index(
+        r_inst.spaces,
+        |cm|::ComponentSort {
+            sort_kind: |cm|::COMP_SORT_CORE,
+            core_sort: |cm|::CORE_SORT_MEMORY
+        }
+    );
+    require_ok(r_mem.ok && r_mem.allocated_index == 0u32 && r_mem.spaces.next_core_memory == 1u32);
+    let r_cfn: |cm|::IndexAllocResult = |cm|::alloc_alias_index(
+        r_mem.spaces,
+        |cm|::ComponentSort {
+            sort_kind: |cm|::COMP_SORT_CORE,
+            core_sort: |cm|::CORE_SORT_FUNC
+        }
+    );
+    require_ok(r_cfn.ok && r_cfn.allocated_index == 0u32 && r_cfn.spaces.next_core_func == 1u32);
+    let r_ty: |cm|::IndexAllocResult = |cm|::alloc_type_index(r_cfn.spaces);
+    require_ok(r_ty.ok && r_ty.allocated_index == 0u32);
+    let r_lift: |cm|::IndexAllocResult = |cm|::alloc_func_index(r_ty.spaces);
+    require_ok(r_lift.ok && r_lift.allocated_index == 0u32);
+    let r_exp: |cm|::IndexAllocResult = |cm|::alloc_func_index(r_lift.spaces);
+    require_ok(r_exp.ok && r_exp.allocated_index == 1u32 && r_exp.spaces.next_func == 2u32);
+
+    // Encode a minimal valid core Wasm header into `body_scratch[0..8]` and wrap it in a Component binary.
+    let core_h: |leb|::EncodeResult = |mc|::encode_wasm_header(@mutable bufs.body_scratch[..], 0u64);
+    require_ok(core_h.status == |leb|::CODEC_OK && core_h.next_cursor == 8u64);
+
+    let comp_h: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.module_bytes[..], 0u64);
+    require_ok(comp_h.status == |leb|::CODEC_OK && comp_h.next_cursor == 8u64);
+    require_ok(bufs.module_bytes[0u64] == 0x00u8 && bufs.module_bytes[4u64] == 0x0Du8 && bufs.module_bytes[6u64] == 0x01u8);
+
+    let mod_sec: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.module_bytes[..], comp_h.next_cursor, @bufs.body_scratch[..], 8u64);
+    require_ok(mod_sec.status == |leb|::CODEC_OK && mod_sec.next_cursor == 18u64);
+    require_ok(bufs.module_bytes[8u64] == |cm|::COMP_SECTION_CORE_MODULE && bufs.module_bytes[9u64] == 8u8);
+
+    // Encode core-export alias, canon lift with Memory + Realloc options, canon lower, and component export.
+    let echo_name: [u8; 4] = [0x65u8, 0x63u8, 0x68u8, 0x6Fu8]; // "echo"
+    let alias_res: |leb|::EncodeResult = |cm|::encode_component_alias_export(
+        @mutable bufs.section_scratch[..],
+        0u64,
+        |cm|::ComponentSort {
+            sort_kind: |cm|::COMP_SORT_CORE,
+            core_sort: |cm|::CORE_SORT_FUNC
+        },
+        |cm|::ALIAS_TARGET_CORE_EXPORT,
+        0u32,
+        @echo_name[..]
+    );
+    // 0x00, 0x00 (Core::Func), 0x01 (CoreExport), 0x00 (inst 0), 0x04, "echo" -> 9 bytes.
+    require_ok(alias_res.status == |leb|::CODEC_OK && alias_res.next_cursor == 9u64);
+    require_ok(bufs.section_scratch[0u64] == 0x00u8 && bufs.section_scratch[1u64] == 0x00u8 && bufs.section_scratch[2u64] == 0x01u8);
+
+    let lift_opts: [|cm|::ComponentCanonOpt; 2] = [
+        |cm|::ComponentCanonOpt { opt_kind: |cm|::CANON_OPT_MEMORY, item_index: 0u32 },
+        |cm|::ComponentCanonOpt { opt_kind: |cm|::CANON_OPT_REALLOC, item_index: 1u32 }
+    ];
+    let lift_res: |leb|::EncodeResult = |cm|::encode_canon_lift(@mutable bufs.bytes_buf[..], 0u64, 0u32, @lift_opts[..], 2u64, 0u32);
+    // 0x00, 0x00, 0x00 (fn), 0x02 (opts), 0x03 0x00 (mem 0), 0x04 0x01 (realloc 1), 0x00 (type 0) -> 9 bytes.
+    require_ok(lift_res.status == |leb|::CODEC_OK && lift_res.next_cursor == 9u64);
+    require_ok(bufs.bytes_buf[4u64] == |cm|::CANON_OPT_MEMORY && bufs.bytes_buf[6u64] == |cm|::CANON_OPT_REALLOC);
+
+    let lower_res: |leb|::EncodeResult = |cm|::encode_canon_lower(@mutable bufs.bytes_buf[..], lift_res.next_cursor, 0u32, @lift_opts[..], 1u64);
+    // 0x01, 0x00, 0x00 (fn), 0x01 (opts), 0x03 0x00 (mem 0) -> 6 bytes (cursor 15).
+    require_ok(lower_res.status == |leb|::CODEC_OK && lower_res.next_cursor == 15u64);
+
+    let export_res: |leb|::EncodeResult = |cm|::encode_component_export(
+        @mutable bufs.bytes_buf[..],
+        lower_res.next_cursor,
+        |cm|::EXTERN_NAME_KEBAB,
+        @echo_name[..],
+        |cm|::ComponentSort { sort_kind: |cm|::COMP_SORT_FUNC, core_sort: 0u8 },
+        0u32,
+        false,
+        |cm|::ComponentExternDesc { desc_kind: 0u8, target_index: 0u32, type_bound_kind: 0u8 }
+    );
+    // 0x00 (kebab), 0x04, "echo", 0x01 (Func), 0x00 (idx), 0x00 (no ty) -> 9 bytes (cursor 24).
+    require_ok(export_res.status == |leb|::CODEC_OK && export_res.next_cursor == 24u64);
+
+    // Append direct custom section `"meta"` with `[0xCA, 0xFE]` to the component binary.
+    let meta_name: [u8; 4] = [0x6Du8, 0x65u8, 0x74u8, 0x61u8];
+    let meta_payload: [u8; 2] = [0xCAu8, 0xFEu8];
+    let custom_res: |leb|::EncodeResult = |cm|::encode_component_custom_section_direct(
+        @mutable bufs.module_bytes[..],
+        mod_sec.next_cursor,
+        @meta_name[..],
+        @meta_payload[..]
+    );
+    // 1 (id=0) + 1 (len=7) + 1 (name_len=4) + 4 ("meta") + 2 (payload) = 9 bytes -> cursor 27.
+    require_ok(custom_res.status == |leb|::CODEC_OK && custom_res.next_cursor == 27u64);
+    require_ok(bufs.module_bytes[18u64] == |cm|::COMP_SECTION_CUSTOM && bufs.module_bytes[19u64] == 7u8);
+    require_ok(bufs.module_bytes[25u64] == 0xCAu8 && bufs.module_bytes[26u64] == 0xFEu8);
 }

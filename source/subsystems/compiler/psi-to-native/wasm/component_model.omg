@@ -1,0 +1,778 @@
+// WebAssembly Component Model binary encoder (`\0asm\x0d\x00\x01\x00`),
+// index-space counters, primitive value types, extern names/descriptors,
+// component/core sorts, aliases, canonical lift/lower/resource options,
+// core module section wrapping, and zero-copy custom section framing.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/component/model.rs`
+// 1:1 with zero heap allocation and proved totality.
+
+use leb128.omg as leb;
+use module_codec.omg as mc;
+
+public const COMPONENT_MAGIC_0: u8 = 0x00u8;
+public const COMPONENT_MAGIC_1: u8 = 0x61u8;
+public const COMPONENT_MAGIC_2: u8 = 0x73u8;
+public const COMPONENT_MAGIC_3: u8 = 0x6Du8;
+
+public const COMPONENT_VERSION_0: u8 = 0x0Du8;
+public const COMPONENT_VERSION_1: u8 = 0x00u8;
+public const COMPONENT_VERSION_2: u8 = 0x01u8;
+public const COMPONENT_VERSION_3: u8 = 0x00u8;
+
+public const COMP_SECTION_CUSTOM: u8 = 0u8;
+public const COMP_SECTION_CORE_MODULE: u8 = 1u8;
+public const COMP_SECTION_CORE_INSTANCE: u8 = 2u8;
+public const COMP_SECTION_CORE_TYPE: u8 = 3u8;
+public const COMP_SECTION_COMPONENT: u8 = 4u8;
+public const COMP_SECTION_COMPONENT_INSTANCE: u8 = 5u8;
+public const COMP_SECTION_ALIAS: u8 = 6u8;
+public const COMP_SECTION_COMPONENT_TYPE: u8 = 7u8;
+public const COMP_SECTION_CANONICAL: u8 = 8u8;
+public const COMP_SECTION_START: u8 = 9u8;
+public const COMP_SECTION_IMPORT: u8 = 10u8;
+public const COMP_SECTION_EXPORT: u8 = 11u8;
+
+public const EXTERN_NAME_KEBAB: u8 = 0x00u8;
+public const EXTERN_NAME_INTERFACE: u8 = 0x01u8;
+
+public const COMP_PRIM_BOOL: u8 = 0x7Fu8;
+public const COMP_PRIM_S8: u8 = 0x7Eu8;
+public const COMP_PRIM_U8: u8 = 0x7Du8;
+public const COMP_PRIM_S16: u8 = 0x7Cu8;
+public const COMP_PRIM_U16: u8 = 0x7Bu8;
+public const COMP_PRIM_S32: u8 = 0x7Au8;
+public const COMP_PRIM_U32: u8 = 0x79u8;
+public const COMP_PRIM_S64: u8 = 0x78u8;
+public const COMP_PRIM_U64: u8 = 0x77u8;
+public const COMP_PRIM_F32: u8 = 0x76u8;
+public const COMP_PRIM_F64: u8 = 0x75u8;
+public const COMP_PRIM_CHAR: u8 = 0x74u8;
+public const COMP_PRIM_STRING: u8 = 0x73u8;
+
+public const CORE_SORT_FUNC: u8 = 0x00u8;
+public const CORE_SORT_TABLE: u8 = 0x01u8;
+public const CORE_SORT_MEMORY: u8 = 0x02u8;
+public const CORE_SORT_GLOBAL: u8 = 0x03u8;
+public const CORE_SORT_TYPE: u8 = 0x10u8;
+public const CORE_SORT_MODULE: u8 = 0x11u8;
+public const CORE_SORT_INSTANCE: u8 = 0x12u8;
+
+public const COMP_SORT_CORE: u8 = 0x00u8;
+public const COMP_SORT_FUNC: u8 = 0x01u8;
+public const COMP_SORT_VALUE: u8 = 0x02u8;
+public const COMP_SORT_TYPE: u8 = 0x03u8;
+public const COMP_SORT_COMPONENT: u8 = 0x04u8;
+public const COMP_SORT_INSTANCE: u8 = 0x05u8;
+
+public const TYPE_BOUND_EQ: u8 = 0x00u8;
+public const TYPE_BOUND_SUB_RESOURCE: u8 = 0x01u8;
+
+public const EXTERN_DESC_CORE_MODULE: u8 = 0x00u8;
+public const EXTERN_DESC_FUNC: u8 = 0x01u8;
+public const EXTERN_DESC_TYPE: u8 = 0x03u8;
+public const EXTERN_DESC_COMPONENT: u8 = 0x04u8;
+public const EXTERN_DESC_INSTANCE: u8 = 0x05u8;
+
+public const CANON_OPT_STRING_UTF8: u8 = 0x00u8;
+public const CANON_OPT_STRING_UTF16: u8 = 0x01u8;
+public const CANON_OPT_STRING_LATIN1_UTF16: u8 = 0x02u8;
+public const CANON_OPT_MEMORY: u8 = 0x03u8;
+public const CANON_OPT_REALLOC: u8 = 0x04u8;
+public const CANON_OPT_POST_RETURN: u8 = 0x05u8;
+
+public const ALIAS_TARGET_EXPORT: u8 = 0x00u8;
+public const ALIAS_TARGET_CORE_EXPORT: u8 = 0x01u8;
+public const ALIAS_TARGET_OUTER: u8 = 0x02u8;
+
+public data ComponentValType [copy] {
+    is_primitive: bool;
+    prim_byte: u8;
+    type_index: u32;
+}
+
+public data ComponentSort [copy] {
+    sort_kind: u8;
+    core_sort: u8;
+}
+
+public data ComponentExternDesc [copy] {
+    desc_kind: u8;
+    target_index: u32;
+    type_bound_kind: u8;
+}
+
+public data ComponentCanonOpt [copy] {
+    opt_kind: u8;
+    item_index: u32;
+}
+
+public data ComponentIndexSpaces [copy] {
+    next_core_module: u32;
+    next_core_instance: u32;
+    next_core_func: u32;
+    next_core_table: u32;
+    next_core_memory: u32;
+    next_core_global: u32;
+    next_type: u32;
+    next_func: u32;
+    next_instance: u32;
+}
+
+public data IndexAllocResult [copy] {
+    ok: bool;
+    allocated_index: u32;
+    spaces: ComponentIndexSpaces;
+}
+
+public machine component_index_spaces_new(
+) -> ComponentIndexSpaces {
+    ComponentIndexSpaces {
+        next_core_module: 0u32,
+        next_core_instance: 0u32,
+        next_core_func: 0u32,
+        next_core_table: 0u32,
+        next_core_memory: 0u32,
+        next_core_global: 0u32,
+        next_type: 0u32,
+        next_func: 0u32,
+        next_instance: 0u32
+    }
+}
+
+public machine component_prim_is_valid(
+    byte_value: u8
+) -> bool {
+    (byte_value >= COMP_PRIM_STRING) && (byte_value <= COMP_PRIM_BOOL)
+}
+
+public machine alloc_core_module_index(
+    spaces: ComponentIndexSpaces
+) -> IndexAllocResult {
+    match spaces.next_core_module == 0xFFFFFFFFu32 {
+        true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: spaces },
+        _ ->
+            IndexAllocResult {
+                ok: true,
+                allocated_index: spaces.next_core_module,
+                spaces: ComponentIndexSpaces {
+                    next_core_module: spaces.next_core_module + 1u32,
+                    next_core_instance: spaces.next_core_instance,
+                    next_core_func: spaces.next_core_func,
+                    next_core_table: spaces.next_core_table,
+                    next_core_memory: spaces.next_core_memory,
+                    next_core_global: spaces.next_core_global,
+                    next_type: spaces.next_type,
+                    next_func: spaces.next_func,
+                    next_instance: spaces.next_instance
+                }
+            }
+    }
+}
+
+public machine alloc_core_instance_index(
+    spaces: ComponentIndexSpaces
+) -> IndexAllocResult {
+    match spaces.next_core_instance == 0xFFFFFFFFu32 {
+        true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: spaces },
+        _ ->
+            IndexAllocResult {
+                ok: true,
+                allocated_index: spaces.next_core_instance,
+                spaces: ComponentIndexSpaces {
+                    next_core_module: spaces.next_core_module,
+                    next_core_instance: spaces.next_core_instance + 1u32,
+                    next_core_func: spaces.next_core_func,
+                    next_core_table: spaces.next_core_table,
+                    next_core_memory: spaces.next_core_memory,
+                    next_core_global: spaces.next_core_global,
+                    next_type: spaces.next_type,
+                    next_func: spaces.next_func,
+                    next_instance: spaces.next_instance
+                }
+            }
+    }
+}
+
+public machine alloc_type_index(
+    spaces: ComponentIndexSpaces
+) -> IndexAllocResult {
+    match spaces.next_type == 0xFFFFFFFFu32 {
+        true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: spaces },
+        _ ->
+            IndexAllocResult {
+                ok: true,
+                allocated_index: spaces.next_type,
+                spaces: ComponentIndexSpaces {
+                    next_core_module: spaces.next_core_module,
+                    next_core_instance: spaces.next_core_instance,
+                    next_core_func: spaces.next_core_func,
+                    next_core_table: spaces.next_core_table,
+                    next_core_memory: spaces.next_core_memory,
+                    next_core_global: spaces.next_core_global,
+                    next_type: spaces.next_type + 1u32,
+                    next_func: spaces.next_func,
+                    next_instance: spaces.next_instance
+                }
+            }
+    }
+}
+
+public machine alloc_func_index(
+    spaces: ComponentIndexSpaces
+) -> IndexAllocResult {
+    match spaces.next_func == 0xFFFFFFFFu32 {
+        true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: spaces },
+        _ ->
+            IndexAllocResult {
+                ok: true,
+                allocated_index: spaces.next_func,
+                spaces: ComponentIndexSpaces {
+                    next_core_module: spaces.next_core_module,
+                    next_core_instance: spaces.next_core_instance,
+                    next_core_func: spaces.next_core_func,
+                    next_core_table: spaces.next_core_table,
+                    next_core_memory: spaces.next_core_memory,
+                    next_core_global: spaces.next_core_global,
+                    next_type: spaces.next_type,
+                    next_func: spaces.next_func + 1u32,
+                    next_instance: spaces.next_instance
+                }
+            }
+    }
+}
+
+public machine alloc_alias_index(
+    spaces: ComponentIndexSpaces,
+    sort: ComponentSort
+) -> IndexAllocResult {
+    match sort.sort_kind == COMP_SORT_FUNC {
+        true -> alloc_func_index(spaces),
+        _ ->
+            match sort.sort_kind == COMP_SORT_TYPE {
+                true -> alloc_type_index(spaces),
+                _ ->
+                    match sort.sort_kind == COMP_SORT_INSTANCE {
+                        true ->
+                            match spaces.next_instance == 0xFFFFFFFFu32 {
+                                true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: spaces },
+                                _ ->
+                                    IndexAllocResult {
+                                        ok: true,
+                                        allocated_index: spaces.next_instance,
+                                        spaces: ComponentIndexSpaces {
+                                            next_core_module: spaces.next_core_module,
+                                            next_core_instance: spaces.next_core_instance,
+                                            next_core_func: spaces.next_core_func,
+                                            next_core_table: spaces.next_core_table,
+                                            next_core_memory: spaces.next_core_memory,
+                                            next_core_global: spaces.next_core_global,
+                                            next_type: spaces.next_type,
+                                            next_func: spaces.next_func,
+                                            next_instance: spaces.next_instance + 1u32
+                                        }
+                                    }
+                            },
+                        _ ->
+                            match sort.sort_kind == COMP_SORT_CORE {
+                                true -> alloc_core_sort_index(spaces, sort.core_sort),
+                                _ -> IndexAllocResult { ok: true, allocated_index: 0u32, spaces: spaces }
+                            }
+                    }
+            }
+    }
+
+    machine alloc_core_sort_index(
+        cur_spaces: ComponentIndexSpaces,
+        core_sort: u8
+    ) -> IndexAllocResult {
+        match core_sort == CORE_SORT_FUNC {
+            true ->
+                match cur_spaces.next_core_func == 0xFFFFFFFFu32 {
+                    true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: cur_spaces },
+                    _ ->
+                        IndexAllocResult {
+                            ok: true,
+                            allocated_index: cur_spaces.next_core_func,
+                            spaces: ComponentIndexSpaces {
+                                next_core_module: cur_spaces.next_core_module,
+                                next_core_instance: cur_spaces.next_core_instance,
+                                next_core_func: cur_spaces.next_core_func + 1u32,
+                                next_core_table: cur_spaces.next_core_table,
+                                next_core_memory: cur_spaces.next_core_memory,
+                                next_core_global: cur_spaces.next_core_global,
+                                next_type: cur_spaces.next_type,
+                                next_func: cur_spaces.next_func,
+                                next_instance: cur_spaces.next_instance
+                            }
+                        }
+                },
+            _ ->
+                match core_sort == CORE_SORT_MEMORY {
+                    true ->
+                        match cur_spaces.next_core_memory == 0xFFFFFFFFu32 {
+                            true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: cur_spaces },
+                            _ ->
+                                IndexAllocResult {
+                                    ok: true,
+                                    allocated_index: cur_spaces.next_core_memory,
+                                    spaces: ComponentIndexSpaces {
+                                        next_core_module: cur_spaces.next_core_module,
+                                        next_core_instance: cur_spaces.next_core_instance,
+                                        next_core_func: cur_spaces.next_core_func,
+                                        next_core_table: cur_spaces.next_core_table,
+                                        next_core_memory: cur_spaces.next_core_memory + 1u32,
+                                        next_core_global: cur_spaces.next_core_global,
+                                        next_type: cur_spaces.next_type,
+                                        next_func: cur_spaces.next_func,
+                                        next_instance: cur_spaces.next_instance
+                                    }
+                                }
+                        },
+                    _ ->
+                        match core_sort == CORE_SORT_TABLE {
+                            true ->
+                                match cur_spaces.next_core_table == 0xFFFFFFFFu32 {
+                                    true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: cur_spaces },
+                                    _ ->
+                                        IndexAllocResult {
+                                            ok: true,
+                                            allocated_index: cur_spaces.next_core_table,
+                                            spaces: ComponentIndexSpaces {
+                                                next_core_module: cur_spaces.next_core_module,
+                                                next_core_instance: cur_spaces.next_core_instance,
+                                                next_core_func: cur_spaces.next_core_func,
+                                                next_core_table: cur_spaces.next_core_table + 1u32,
+                                                next_core_memory: cur_spaces.next_core_memory,
+                                                next_core_global: cur_spaces.next_core_global,
+                                                next_type: cur_spaces.next_type,
+                                                next_func: cur_spaces.next_func,
+                                                next_instance: cur_spaces.next_instance
+                                            }
+                                        }
+                                },
+                            _ ->
+                                match core_sort == CORE_SORT_GLOBAL {
+                                    true ->
+                                        match cur_spaces.next_core_global == 0xFFFFFFFFu32 {
+                                            true -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: cur_spaces },
+                                            _ ->
+                                                IndexAllocResult {
+                                                    ok: true,
+                                                    allocated_index: cur_spaces.next_core_global,
+                                                    spaces: ComponentIndexSpaces {
+                                                        next_core_module: cur_spaces.next_core_module,
+                                                        next_core_instance: cur_spaces.next_core_instance,
+                                                        next_core_func: cur_spaces.next_core_func,
+                                                        next_core_table: cur_spaces.next_core_table,
+                                                        next_core_memory: cur_spaces.next_core_memory,
+                                                        next_core_global: cur_spaces.next_core_global + 1u32,
+                                                        next_type: cur_spaces.next_type,
+                                                        next_func: cur_spaces.next_func,
+                                                        next_instance: cur_spaces.next_instance
+                                                    }
+                                                }
+                                        },
+                                    _ ->
+                                        match core_sort == CORE_SORT_MODULE {
+                                            true -> alloc_core_module_index(cur_spaces),
+                                            _ ->
+                                                match core_sort == CORE_SORT_INSTANCE {
+                                                    true -> alloc_core_instance_index(cur_spaces),
+                                                    _ -> IndexAllocResult { ok: true, allocated_index: 0u32, spaces: cur_spaces }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine push_byte(
+    out_bytes: @mutable [u8],
+    cursor: u64,
+    byte_value: u8
+) -> |leb|::EncodeResult {
+    match cursor < out_bytes.length {
+        true -> {
+            out_bytes[cursor] = byte_value;
+            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor + 1u64 }
+        },
+        _ -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: cursor
+            }
+    }
+}
+
+machine copy_bytes_range(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    source_bytes: @[u8],
+    source_start: u64,
+    byte_count: u64
+) -> |leb|::EncodeResult {
+    match (source_start <= source_bytes.length) && (byte_count <= source_bytes.length - source_start) {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: start_cursor
+            },
+        _ ->
+            match (start_cursor <= out_bytes.length) && (byte_count <= out_bytes.length - start_cursor) {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: start_cursor
+                    },
+                _ -> step(out_bytes, source_bytes, start_cursor, source_start, byte_count)
+            }
+    }
+
+    machine step(
+        dst_buf: @mutable [u8],
+        src_buf: @[u8],
+        dst_cursor: u64,
+        src_cursor: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_cursor },
+            _ ->
+                match (dst_cursor < dst_buf.length) && (src_cursor < src_buf.length) {
+                    true -> {
+                        dst_buf[dst_cursor] = src_buf[src_cursor];
+                        step(dst_buf, src_buf, dst_cursor + 1u64, src_cursor + 1u64, remaining - 1u64)
+                    },
+                    _ -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: dst_cursor
+                        }
+                }
+        }
+    }
+}
+
+public machine encode_component_header(
+    out_bytes: @mutable [u8],
+    start_cursor: u64
+) -> |leb|::EncodeResult {
+    let header_bytes: [u8; 8] = [
+        COMPONENT_MAGIC_0,
+        COMPONENT_MAGIC_1,
+        COMPONENT_MAGIC_2,
+        COMPONENT_MAGIC_3,
+        COMPONENT_VERSION_0,
+        COMPONENT_VERSION_1,
+        COMPONENT_VERSION_2,
+        COMPONENT_VERSION_3
+    ];
+    copy_bytes_range(out_bytes, start_cursor, @header_bytes[..], 0u64, 8u64)
+}
+
+public machine encode_extern_name(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    name_kind: u8,
+    name_bytes: @[u8]
+) -> |leb|::EncodeResult {
+    let kind_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, name_kind);
+    match kind_res.status != |leb|::CODEC_OK {
+        true -> kind_res,
+        _ -> |leb|::encode_name_bytes(out_bytes, kind_res.next_cursor, name_bytes)
+    }
+}
+
+public machine encode_component_val_type(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    val_type: ComponentValType
+) -> |leb|::EncodeResult {
+    match val_type.is_primitive {
+        true -> push_byte(out_bytes, start_cursor, val_type.prim_byte),
+        _ -> |leb|::encode_i64_bits(out_bytes, start_cursor, val_type.type_index as u64)
+    }
+}
+
+public machine encode_component_sort(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    sort: ComponentSort
+) -> |leb|::EncodeResult {
+    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, sort.sort_kind);
+    match (tag_res.status != |leb|::CODEC_OK) || (sort.sort_kind != COMP_SORT_CORE) {
+        true -> tag_res,
+        _ -> push_byte(out_bytes, tag_res.next_cursor, sort.core_sort)
+    }
+}
+
+public machine encode_extern_desc(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    desc: ComponentExternDesc
+) -> |leb|::EncodeResult {
+    match desc.desc_kind == EXTERN_DESC_CORE_MODULE {
+        true -> {
+            let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x00u8);
+            match b0.status != |leb|::CODEC_OK {
+                true -> b0,
+                _ -> {
+                    let b1: |leb|::EncodeResult = push_byte(out_bytes, b0.next_cursor, 0x11u8);
+                    match b1.status != |leb|::CODEC_OK {
+                        true -> b1,
+                        _ -> |leb|::encode_u32(out_bytes, b1.next_cursor, desc.target_index)
+                    }
+                }
+            }
+        },
+        _ ->
+            match desc.desc_kind == EXTERN_DESC_TYPE {
+                true -> {
+                    let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x03u8);
+                    match b0.status != |leb|::CODEC_OK {
+                        true -> b0,
+                        _ -> {
+                            let b1: |leb|::EncodeResult = push_byte(out_bytes, b0.next_cursor, desc.type_bound_kind);
+                            match (b1.status != |leb|::CODEC_OK) || (desc.type_bound_kind != TYPE_BOUND_EQ) {
+                                true -> b1,
+                                _ -> |leb|::encode_u32(out_bytes, b1.next_cursor, desc.target_index)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, desc.desc_kind);
+                    match b0.status != |leb|::CODEC_OK {
+                        true -> b0,
+                        _ -> |leb|::encode_u32(out_bytes, b0.next_cursor, desc.target_index)
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_canon_opt(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    opt: ComponentCanonOpt
+) -> |leb|::EncodeResult {
+    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, opt.opt_kind);
+    match tag_res.status != |leb|::CODEC_OK {
+        true -> tag_res,
+        _ ->
+            match opt.opt_kind >= CANON_OPT_MEMORY {
+                true -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, opt.item_index),
+                _ -> tag_res
+            }
+    }
+}
+
+machine encode_canon_opt_list(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    opts: @[ComponentCanonOpt],
+    opt_count: u64
+) -> |leb|::EncodeResult {
+    match opt_count > 0xFFFFFFFFu64 {
+        true -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let count_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor, opt_count as u32);
+            match count_res.status != |leb|::CODEC_OK {
+                true -> count_res,
+                _ -> step(out_bytes, count_res.next_cursor, opts, 0u64, opt_count)
+            }
+        }
+    }
+
+    machine step(
+        buf: @mutable [u8],
+        cursor: u64,
+        opt_slice: @[ComponentCanonOpt],
+        opt_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
+            _ ->
+                match opt_index < opt_slice.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: cursor
+                        },
+                    _ -> {
+                        let write_res: |leb|::EncodeResult = encode_canon_opt(buf, cursor, opt_slice[opt_index]);
+                        match write_res.status != |leb|::CODEC_OK {
+                            true -> write_res,
+                            _ -> step(buf, write_res.next_cursor, opt_slice, opt_index + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_canon_lift(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    core_func_index: u32,
+    opts: @[ComponentCanonOpt],
+    opt_count: u64,
+    type_index: u32
+) -> |leb|::EncodeResult {
+    let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x00u8);
+    match b0.status != |leb|::CODEC_OK {
+        true -> b0,
+        _ -> {
+            let b1: |leb|::EncodeResult = push_byte(out_bytes, b0.next_cursor, 0x00u8);
+            match b1.status != |leb|::CODEC_OK {
+                true -> b1,
+                _ -> {
+                    let fn_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, b1.next_cursor, core_func_index);
+                    match fn_res.status != |leb|::CODEC_OK {
+                        true -> fn_res,
+                        _ -> {
+                            let opts_res: |leb|::EncodeResult = encode_canon_opt_list(out_bytes, fn_res.next_cursor, opts, opt_count);
+                            match opts_res.status != |leb|::CODEC_OK {
+                                true -> opts_res,
+                                _ -> |leb|::encode_u32(out_bytes, opts_res.next_cursor, type_index)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_canon_lower(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    func_index: u32,
+    opts: @[ComponentCanonOpt],
+    opt_count: u64
+) -> |leb|::EncodeResult {
+    let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x01u8);
+    match b0.status != |leb|::CODEC_OK {
+        true -> b0,
+        _ -> {
+            let b1: |leb|::EncodeResult = push_byte(out_bytes, b0.next_cursor, 0x00u8);
+            match b1.status != |leb|::CODEC_OK {
+                true -> b1,
+                _ -> {
+                    let fn_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, b1.next_cursor, func_index);
+                    match fn_res.status != |leb|::CODEC_OK {
+                        true -> fn_res,
+                        _ -> encode_canon_opt_list(out_bytes, fn_res.next_cursor, opts, opt_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_component_alias_export(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    sort: ComponentSort,
+    target_kind: u8,
+    instance_index: u32,
+    export_name: @[u8]
+) -> |leb|::EncodeResult {
+    let sort_res: |leb|::EncodeResult = encode_component_sort(out_bytes, start_cursor, sort);
+    match sort_res.status != |leb|::CODEC_OK {
+        true -> sort_res,
+        _ -> {
+            let kind_res: |leb|::EncodeResult = push_byte(out_bytes, sort_res.next_cursor, target_kind);
+            match kind_res.status != |leb|::CODEC_OK {
+                true -> kind_res,
+                _ -> {
+                    let inst_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, kind_res.next_cursor, instance_index);
+                    match inst_res.status != |leb|::CODEC_OK {
+                        true -> inst_res,
+                        _ -> |leb|::encode_name_bytes(out_bytes, inst_res.next_cursor, export_name)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_component_export(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    name_kind: u8,
+    export_name: @[u8],
+    sort: ComponentSort,
+    item_index: u32,
+    has_type_ascription: bool,
+    type_ascription: ComponentExternDesc
+) -> |leb|::EncodeResult {
+    let name_res: |leb|::EncodeResult = encode_extern_name(out_bytes, start_cursor, name_kind, export_name);
+    match name_res.status != |leb|::CODEC_OK {
+        true -> name_res,
+        _ -> {
+            let sort_res: |leb|::EncodeResult = encode_component_sort(out_bytes, name_res.next_cursor, sort);
+            match sort_res.status != |leb|::CODEC_OK {
+                true -> sort_res,
+                _ -> {
+                    let idx_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, sort_res.next_cursor, item_index);
+                    match idx_res.status != |leb|::CODEC_OK {
+                        true -> idx_res,
+                        _ ->
+                            match has_type_ascription {
+                                false -> push_byte(out_bytes, idx_res.next_cursor, 0x00u8),
+                                _ -> {
+                                    let opt_res: |leb|::EncodeResult = push_byte(out_bytes, idx_res.next_cursor, 0x01u8);
+                                    match opt_res.status != |leb|::CODEC_OK {
+                                        true -> opt_res,
+                                        _ -> encode_extern_desc(out_bytes, opt_res.next_cursor, type_ascription)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_core_module_section(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    core_module_bytes: @[u8],
+    core_module_len: u64
+) -> |leb|::EncodeResult {
+    match (core_module_len <= core_module_bytes.length) && (core_module_len <= 0xFFFFFFFFu64) {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let id_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, COMP_SECTION_CORE_MODULE);
+            match id_res.status != |leb|::CODEC_OK {
+                true -> id_res,
+                _ -> {
+                    let len_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, id_res.next_cursor, core_module_len as u32);
+                    match len_res.status != |leb|::CODEC_OK {
+                        true -> len_res,
+                        _ -> copy_bytes_range(out_bytes, len_res.next_cursor, core_module_bytes, 0u64, core_module_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_component_custom_section_direct(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    name_bytes: @[u8],
+    payload_bytes: @[u8]
+) -> |leb|::EncodeResult {
+    // Component custom sections share exact binary framing (section ID 0) with core modules.
+    |mc|::encode_custom_section_direct(out_bytes, out_cursor, name_bytes, payload_bytes)
+}
