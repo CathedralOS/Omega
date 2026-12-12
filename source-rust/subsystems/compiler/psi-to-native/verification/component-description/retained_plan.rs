@@ -55,12 +55,13 @@ impl<'a> ProviderPlanInput<'a> {
             reader.string()?;
             reader.nonempty_string()?;
             reader.package()?;
-            reader.strings()?;
-            reader.strings()?;
-            reader.strings()?;
+            reader.skip_strings()?;
+            reader.skip_strings()?;
+            reader.skip_strings()?;
         }
-        let mut methods = Vec::new();
-        for _ in 0..reader.count()? {
+        let method_count = reader.count()?;
+        let mut methods = Vec::with_capacity(method_count);
+        for _ in 0..method_count {
             let name = reader.nonempty_string()?;
             reader.nonempty_string()?;
             reader.package()?;
@@ -72,7 +73,7 @@ impl<'a> ProviderPlanInput<'a> {
                 return Err("provider plan schema repeats or reorders a method");
             }
             methods.push(key);
-            let parameter_count = reader.strings()?.len();
+            let parameter_count = reader.skip_strings()?;
             let mut previous_claim = None;
             for _ in 0..reader.count()? {
                 let position = reader.number()?;
@@ -102,7 +103,7 @@ impl<'a> ProviderPlanInput<'a> {
                 reader.carry()?;
             }
             reader.domain_memberships(parameter_count, has_result)?;
-            reader.strings()?;
+            reader.skip_strings()?;
             reader.synchronous_invocations(parameter_count)?;
             reader.tag(1)?;
             reader.tag(1)?;
@@ -140,9 +141,12 @@ impl<'a> ProviderPlanInput<'a> {
         // after the complete method roster. The digest above authenticates
         // these signatures before this reader recovers the provider rows.
         reader.take(methods.len() * 32)?;
-        let mut rows = Vec::new();
-        let mut row_keys = Vec::new();
-        for _ in 0..reader.count()? {
+        let row_count = reader.count()?;
+        let mut rows = Vec::with_capacity(row_count);
+        let mut previous_row_key = None;
+        let mut covered = vec![false; methods.len()];
+        let mut covered_count = 0usize;
+        for _ in 0..row_count {
             let name = reader.nonempty_string()?;
             let requirement = reader.nonempty_string()?;
             let declared_requirement = reader.nonempty_string()?;
@@ -154,20 +158,26 @@ impl<'a> ProviderPlanInput<'a> {
                 ),
                 _ => unreachable!(),
             };
-            let mut partition = Vec::new();
-            for _ in 0..reader.count()? {
+            let partition_count = reader.count()?;
+            let mut partition = Vec::with_capacity(partition_count);
+            for _ in 0..partition_count {
                 partition.push(reader.number()?);
             }
             let key = (name, requirement, partition);
-            if row_keys.last().is_some_and(|previous| *previous >= key)
+            let method_index = if previous_row_key
+                .as_ref()
+                .is_some_and(|previous| *previous >= key)
                 || rows
                     .iter()
                     .any(|previous: &ProviderPlanInputRow<'_>| previous.requirement == requirement)
-                || !methods.contains(&(name, declared_requirement))
             {
                 return Err("provider plan rows repeat, reorder, or escape the schema");
-            }
-            row_keys.push(key);
+            } else if let Ok(index) = methods.binary_search(&(name, declared_requirement)) {
+                index
+            } else {
+                return Err("provider plan rows repeat, reorder, or escape the schema");
+            };
+            previous_row_key = Some(key);
             reader.number()?;
             let binding_tag = reader.tag(7)?;
             let checked_adapter = match binding_tag {
@@ -222,6 +232,10 @@ impl<'a> ProviderPlanInput<'a> {
             {
                 return Err("closed provider row lost its exact native calling application");
             }
+            if !covered[method_index] {
+                covered[method_index] = true;
+                covered_count += 1;
+            }
             rows.push(ProviderPlanInputRow {
                 requirement,
                 declared_requirement,
@@ -229,11 +243,7 @@ impl<'a> ProviderPlanInput<'a> {
                 checked_adapter,
             });
         }
-        if methods.iter().any(|(_, requirement)| {
-            !rows
-                .iter()
-                .any(|row| row.declared_requirement == *requirement)
-        }) {
+        if covered_count != methods.len() {
             return Err("provider plan input does not cover its complete schema");
         }
         let origin_package = reader.package()?;
@@ -298,7 +308,19 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
     fn strings(&mut self) -> Result<Vec<&'a str>, &'static str> {
-        (0..self.count()?).map(|_| self.string()).collect()
+        let count = self.count()?;
+        let mut values = Vec::with_capacity(count);
+        for _ in 0..count {
+            values.push(self.string()?);
+        }
+        Ok(values)
+    }
+    fn skip_strings(&mut self) -> Result<usize, &'static str> {
+        let count = self.count()?;
+        for _ in 0..count {
+            self.string()?;
+        }
+        Ok(count)
     }
     fn tag(&mut self, maximum: u8) -> Result<u8, &'static str> {
         let tag = self.take(1)?[0];
@@ -332,8 +354,9 @@ impl<'a> Reader<'a> {
         let mut previous = None;
         for _ in 0..self.count()? {
             let mut subject = service_surface::ServiceMembershipSubject::NormalResult;
-            let mut path = Vec::new();
-            for ordinal in 0..self.count()? {
+            let selector_count = self.count()?;
+            let mut path = Vec::with_capacity(selector_count);
+            for ordinal in 0..selector_count {
                 path.push(match self.tag(5)? {
                     1 => ServiceMembershipProjection::Field(self.nonempty_string()?.to_owned()),
                     2 => ServiceMembershipProjection::Case(self.nonempty_string()?.to_owned()),
@@ -371,8 +394,9 @@ impl<'a> Reader<'a> {
     }
 
     fn synchronous_invocations(&mut self, parameter_count: usize) -> Result<(), &'static str> {
-        let mut entries = Vec::new();
-        for _ in 0..self.count()? {
+        let entry_count = self.count()?;
+        let mut entries = Vec::with_capacity(entry_count);
+        for _ in 0..entry_count {
             entries.push(match self.tag(3)? {
                 1 => ServiceSynchronousInvocation::Parameter(u32::from_le_bytes(
                     self.take(4)?
@@ -387,8 +411,9 @@ impl<'a> Reader<'a> {
                             .try_into()
                             .map_err(|_| "provider invocation position width")?,
                     );
-                    let mut path = Vec::new();
-                    for _ in 0..self.count()? {
+                    let path_count = self.count()?;
+                    let mut path = Vec::with_capacity(path_count);
+                    for _ in 0..path_count {
                         path.push(match self.tag(4)? {
                             1 => Step::Field(self.nonempty_string()?.to_owned()),
                             2 => Step::FixedIndex(u64::from_le_bytes(
@@ -417,9 +442,10 @@ impl<'a> Reader<'a> {
                 return Err("provider calling application differs from its method requirement");
             }
             let declaring_application = self.nonempty_string()?;
-            let mut operands = Vec::new();
+            let operand_count = self.count()?;
+            let mut operands = Vec::with_capacity(operand_count);
             let mut previous_ordinal = None;
-            for _ in 0..self.count()? {
+            for _ in 0..operand_count {
                 let ordinal = u32::try_from(self.number()?)
                     .map_err(|_| "provider calling operand ordinal exceeds u32")?;
                 if previous_ordinal.is_some_and(|previous| previous >= ordinal) {
