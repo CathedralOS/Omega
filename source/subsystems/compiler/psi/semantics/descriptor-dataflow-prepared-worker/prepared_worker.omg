@@ -7,12 +7,6 @@ psi/semantics/descriptor-dataflow-prepared-worker/prepared_worker.omg:
 - Full worker-result slot coverage, origin filtering, and non-empty result validation.
 */
 
-public const ORIGIN_KIND_INCOMING_SLOT: u8 = 0u8;
-public const ORIGIN_KIND_LITERAL: u8 = 1u8;
-public const ORIGIN_KIND_EMPTY: u8 = 2u8;
-public const ORIGIN_KIND_PRODUCED_CONTENTS: u8 = 3u8;
-public const ORIGIN_KIND_OTHER: u8 = 4u8;
-
 public const WORKER_SUMMARY_ACCEPTED: u8 = 0u8;
 public const WORKER_SUMMARY_UNKNOWN_RESULT: u8 = 1u8;
 public const WORKER_SUMMARY_NO_ACTIVATION_BACKING: u8 = 2u8;
@@ -26,9 +20,13 @@ public data ActivationBackingCoordinate [copy] {
     origin_index: u64;
 }
 
+// The default case is never evidence of an entry loan.
 public data BodyOriginEntry [copy] {
-    origin_kind: u8;
-    incoming_position: u32;
+    case Other;
+    case IncomingSlot(position: u32);
+    case Literal;
+    case Empty;
+    case ProducedContents(has_activation_backing: bool);
 }
 
 public data BodyResultSlot [copy] {
@@ -39,53 +37,86 @@ public data BodyResultSlot [copy] {
 
 // Only the entry argument, literals and empty storage survive preparation.
 public machine origin_allowed_in_prepared_worker(
-    origin_kind: u8,
-    incoming_position: u32
+    origin: BodyOriginEntry
 ) -> bool
     reaches none
 {
-    (origin_kind == ORIGIN_KIND_INCOMING_SLOT && incoming_position == 0u32) || origin_kind == ORIGIN_KIND_LITERAL || origin_kind == ORIGIN_KIND_EMPTY
+    match origin {
+        BodyOriginEntry::IncomingSlot { position as incoming_position } -> incoming_position == 0u32,
+        BodyOriginEntry::Literal -> true,
+        BodyOriginEntry::Empty -> true,
+        _ -> false
+    }
 }
 
-// Locate the first `ProducedContents` origin carrying `activation_backing`,
-// recording its exact `(slot_index, origin_index)` coordinate.
+machine carries_activation_backing(
+    origin: BodyOriginEntry
+) -> bool
+    reaches none
+{
+    match origin {
+        BodyOriginEntry::ProducedContents { has_activation_backing as present } -> present,
+        _ -> false
+    }
+}
+
+// Search the same origin spans used by the result validator. The coordinate
+// is local to its slot even when the origins share one backing table.
 public machine find_activation_backing_coordinate(
-    slot_indices: @[u64],
-    origin_indices: @[u64],
-    origin_kinds: @[u8],
-    has_activation_backing: @[bool]
+    slots: @[BodyResultSlot],
+    origins: @[BodyOriginEntry]
 ) -> ActivationBackingCoordinate
     reaches none
-    requires slot_indices.length == origin_indices.length
-    requires slot_indices.length == origin_kinds.length
-    requires slot_indices.length == has_activation_backing.length
 {
-    walk(slot_indices, origin_indices, origin_kinds, has_activation_backing, 0u64)
+    walk(slots, origins, 0u64)
 
     machine walk(
-        slot_indices: @[u64],
-        origin_indices: @[u64],
-        origin_kinds: @[u8],
-        has_activation_backing: @[bool],
-        entry_index: u64
+        slots: @[BodyResultSlot],
+        origins: @[BodyOriginEntry],
+        slot_index: u64
     ) -> ActivationBackingCoordinate
         reaches none
-        requires slot_indices.length == origin_indices.length
-        requires slot_indices.length == origin_kinds.length
-        requires slot_indices.length == has_activation_backing.length
-        requires entry_index <= slot_indices.length
-        terminates by slot_indices.length - entry_index
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
     {
-        transition entry_index < slot_indices.length {
-            false -> ActivationBackingCoordinate { found: false, slot_index: 0u64, origin_index: 0u64 },
+        let missing: ActivationBackingCoordinate = ActivationBackingCoordinate { found: false, slot_index: 0u64, origin_index: 0u64 };
+        transition slot_index < slots.length {
+            false -> missing,
+            true -> {
+                let slot: BodyResultSlot = slots[slot_index];
+                transition slot.origin_start <= origins.length && slot.origin_count <= origins.length - slot.origin_start {
+                    false -> missing,
+                    true -> {
+                        let end: u64 = slot.origin_start + slot.origin_count;
+                        let origin_index: u64 = find_backing(@origins[slot.origin_start..end], 0u64);
+                        match origin_index < slot.origin_count {
+                            true -> ActivationBackingCoordinate {
+                                    found: true,
+                                    slot_index: slot_index,
+                                    origin_index: origin_index
+                                },
+                            false -> walk(slots, origins, slot_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_backing(
+        origins: @[BodyOriginEntry],
+        index: u64
+    ) -> u64
+        reaches none
+        requires index <= origins.length
+        terminates by origins.length - index
+    {
+        transition index < origins.length {
+            false -> origins.length,
             true ->
-                match origin_kinds[entry_index] == ORIGIN_KIND_PRODUCED_CONTENTS && has_activation_backing[entry_index] {
-                    true -> ActivationBackingCoordinate {
-                            found: true,
-                            slot_index: slot_indices[entry_index],
-                            origin_index: origin_indices[entry_index]
-                        },
-                    _ -> walk(slot_indices, origin_indices, origin_kinds, has_activation_backing, entry_index + 1u64)
+                match carries_activation_backing(origins[index]) {
+                    true -> index,
+                    false -> find_backing(origins, index + 1u64)
                 }
         }
     }
@@ -214,38 +245,20 @@ public machine build_sorted_worker_result_paths(
 }
 
 machine all_slot_origins_allowed(
-    body_origins: @[BodyOriginEntry],
-    origin_start: u64,
-    origin_count: u64
+    origins: @[BodyOriginEntry],
+    index: u64
 ) -> bool
     reaches none
-    requires origin_start <= body_origins.length
-    requires origin_count <= body_origins.length - origin_start
+    requires index <= origins.length
+    terminates by origins.length - index
 {
-    walk(body_origins, origin_start, origin_count, 0u64)
-
-    machine walk(
-        body_origins: @[BodyOriginEntry],
-        origin_start: u64,
-        origin_count: u64,
-        offset_index: u64
-    ) -> bool
-        reaches none
-        requires origin_start <= body_origins.length
-        requires origin_count <= body_origins.length - origin_start
-        requires offset_index <= origin_count
-        terminates by origin_count - offset_index
-    {
-        transition offset_index < origin_count {
-            false -> true,
-            true -> {
-                let entry: BodyOriginEntry = body_origins[origin_start + offset_index];
-                match origin_allowed_in_prepared_worker(entry.origin_kind, entry.incoming_position) {
-                    false -> false,
-                    _ -> walk(body_origins, origin_start, origin_count, offset_index + 1u64)
-                }
+    transition index < origins.length {
+        false -> true,
+        true ->
+            match origin_allowed_in_prepared_worker(origins[index]) {
+                false -> false,
+                true -> all_slot_origins_allowed(origins, index + 1u64)
             }
-        }
     }
 }
 
@@ -298,7 +311,7 @@ machine copy_coverage(
 // scratch coverage only when every path and origin has been validated.
 public machine validate_prepared_worker_summary(
     body_has_unknown: bool,
-    has_activation_backing: bool,
+    backing: ActivationBackingCoordinate,
     worker_result_paths: @[u64],
     worker_result_non_empty: @mutable [bool],
     body_slots: @[BodyResultSlot],
@@ -312,7 +325,7 @@ public machine validate_prepared_worker_summary(
     transition body_has_unknown {
         true -> WORKER_SUMMARY_UNKNOWN_RESULT,
         false -> {
-            transition has_activation_backing {
+            transition backing.found {
                 false -> WORKER_SUMMARY_NO_ACTIVATION_BACKING,
                 true -> {
                     _ = copy_coverage(@worker_result_non_empty[..], coverage, 0u64);
@@ -355,7 +368,7 @@ public machine validate_prepared_worker_summary(
                     _ -> {
                         let range_valid: bool = slot.origin_start <= body_origins.length && slot.origin_count <= body_origins.length - slot.origin_start;
                         let origins_valid: bool = match range_valid {
-                            true -> all_slot_origins_allowed(body_origins, slot.origin_start, slot.origin_count),
+                            true -> all_slot_origins_allowed(@body_origins[slot.origin_start..slot.origin_start + slot.origin_count], 0u64),
                             _ -> false
                         };
                         match origins_valid {
