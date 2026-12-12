@@ -1,4 +1,5 @@
 use licm.omg;
+use write_and_pointer_analysis.omg as wpa;
 
 public trait LicmTests {
     machine run()
@@ -103,4 +104,132 @@ public machine test_load_safety_and_bitset_liveness()
     require_true(peak == 6u64);
     require_true(live_in[0u64] == ((1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 4u64) | (1u64 << 5u64)));
     require_true(live_out[0u64] == ((1u64 << 0u64) | (1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 3u64) | (1u64 << 4u64) | (1u64 << 5u64)));
+}
+
+public machine test_rpo_backedge_dag_fast_path()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // Pure diamond DAG: 0 -> {1, 2}, 1 -> 3, 2 -> 3, plus unreachable cycle 4 <-> 4.
+    // From entry 0, there is NO reachable backedge!
+    mutable dag_succs: [u64; 16];
+    dag_succs[0u64] = (1u64 << 1u64) | (1u64 << 2u64);
+    dag_succs[1u64] = 1u64 << 3u64;
+    dag_succs[2u64] = 1u64 << 3u64;
+    dag_succs[4u64] = 1u64 << 4u64;
+    require_true(!|wpa|::has_rpo_backedge_in_cfg(@dag_succs, 5u64, 0u64));
+
+    // Adding backedge 3 -> 1 creates a reachable loop!
+    dag_succs[3u64] = 1u64 << 1u64;
+    require_true(|wpa|::has_rpo_backedge_in_cfg(@dag_succs, 5u64, 0u64));
+
+    // Self-loop on entry 0 -> 0.
+    mutable self_loop: [u64; 16];
+    self_loop[0u64] = 1u64;
+    require_true(|wpa|::has_rpo_backedge_in_cfg(@self_loop, 1u64, 0u64));
+}
+
+public machine test_pointer_origins_escapes_and_loop_write_summary()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // Initial origins: v0 = Owned StructuralParam(place=1), v1 = Shared StructuralParam(place=2).
+    mutable init_origs: [|wpa|::PtrOrigin; 32];
+    init_origs[0u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_STRUCTURAL_OWNED,
+        root_id: 1u32,
+        byte_offset: 0u32
+    };
+    init_origs[1u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_STRUCTURAL_SHARED,
+        root_id: 2u32,
+        byte_offset: 0u32
+    };
+
+    // Instructions:
+    // [0] (preheader, in_loop=false) FrameAddress(Local 3, off=8) -> v2
+    // [1] (preheader, in_loop=false) AddressOffset(v2, +16) -> v3 (origin = Local 3, off=24)
+    // [2] (loop, id=10) CopyI64(v3) -> v4 (origin = Local 3, off=24)
+    // [3] (loop, id=11) PtrLoad(v1) -> safe use, Shared place 2 does NOT escape
+    // [4] (loop, id=12) CopyBytes(src=v1, dst=v4) -> writes Local 3!
+    // [5] (loop, id=13) EscapingUse(v0) -> Owned place 1 escapes!
+    // [6] (outside loop, id=14) UnrosteredStore -> ignored by analyze_loop_writes!
+    mutable insts: [|wpa|::PtrAnalysisInst; 16];
+    insts[0u64].instruction_id = 1u32;
+    insts[0u64].in_loop = false;
+    insts[0u64].kind_tag = |wpa|::OP_FRAME_ADDRESS_LOCAL;
+    insts[0u64].slot_or_place_id = 3u32;
+    insts[0u64].byte_offset = 8u32;
+    insts[0u64].has_dst = true;
+    insts[0u64].dst_vreg = 2u32;
+
+    insts[1u64].instruction_id = 2u32;
+    insts[1u64].in_loop = false;
+    insts[1u64].kind_tag = |wpa|::OP_ADDRESS_OFFSET;
+    insts[1u64].byte_offset = 16u32;
+    insts[1u64].has_operand_0 = true;
+    insts[1u64].operand_0 = 2u32;
+    insts[1u64].has_dst = true;
+    insts[1u64].dst_vreg = 3u32;
+
+    insts[2u64].instruction_id = 10u32;
+    insts[2u64].in_loop = true;
+    insts[2u64].kind_tag = |wpa|::OP_COPY_I64;
+    insts[2u64].has_operand_0 = true;
+    insts[2u64].operand_0 = 3u32;
+    insts[2u64].has_dst = true;
+    insts[2u64].dst_vreg = 4u32;
+
+    insts[3u64].instruction_id = 11u32;
+    insts[3u64].in_loop = true;
+    insts[3u64].kind_tag = |wpa|::OP_PTR_LOAD;
+    insts[3u64].has_operand_0 = true;
+    insts[3u64].operand_0 = 1u32;
+
+    insts[4u64].instruction_id = 12u32;
+    insts[4u64].in_loop = true;
+    insts[4u64].kind_tag = |wpa|::OP_COPY_BYTES;
+    insts[4u64].has_operand_0 = true;
+    insts[4u64].operand_0 = 1u32;
+    insts[4u64].has_operand_1 = true;
+    insts[4u64].operand_1 = 4u32;
+
+    insts[5u64].instruction_id = 13u32;
+    insts[5u64].in_loop = true;
+    insts[5u64].kind_tag = |wpa|::OP_ESCAPING_USE;
+    insts[5u64].has_operand_0 = true;
+    insts[5u64].operand_0 = 0u32;
+
+    insts[6u64].instruction_id = 14u32;
+    insts[6u64].in_loop = false;
+    insts[6u64].kind_tag = |wpa|::OP_UNROSTERED_STORE;
+
+    let ptr_summary: |wpa|::PtrOriginSummary = |wpa|::build_pointer_origins(@init_origs, @insts, 7u64, 0u64);
+    require_true(ptr_summary.origins[4u64].root_kind == |wpa|::PTR_LOCAL && ptr_summary.origins[4u64].root_id == 3u32 && ptr_summary.origins[4u64].byte_offset == 24u32
+        && ptr_summary.escaped_locals_mask == 0u64 && ptr_summary.escaped_owned_places_mask == (1u64 << 1u64));
+
+    // Memory accesses: inst 12 writes backing of place 5 (written_places only, NOT descriptor_places!),
+    // inst 11 is a Read of place 2 (ignored), inst 14 (outside loop) WritePlace of place 6 (ignored!).
+    mutable accesses: [|wpa|::MemoryAccessEntry; 16];
+    accesses[0u64] = |wpa|::MemoryAccessEntry {
+        instruction_id: 12u32,
+        role: |wpa|::MEM_ROLE_WRITE_BACKING,
+        slot_id: 0u32,
+        place_id: 5u32
+    };
+    accesses[1u64] = |wpa|::MemoryAccessEntry {
+        instruction_id: 11u32,
+        role: |wpa|::MEM_ROLE_READ,
+        slot_id: 0u32,
+        place_id: 2u32
+    };
+    accesses[2u64] = |wpa|::MemoryAccessEntry {
+        instruction_id: 14u32,
+        role: |wpa|::MEM_ROLE_WRITE_PLACE,
+        slot_id: 0u32,
+        place_id: 6u32
+    };
+    let writes: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@insts, 7u64, @ptr_summary.origins, @accesses, 3u64);
+    require_true(writes.has_any_write && !writes.has_unknown_write && writes.written_locals_mask == (1u64 << 3u64) && writes.written_places_mask == (1u64 << 5u64)
+        && writes.written_descriptor_places_mask == 0u64);
 }
