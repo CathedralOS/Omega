@@ -36,23 +36,18 @@ use crate::source_resolved::statement::Statement;
 fn spelled_receiver_chain(
     expression_table: &ExpressionTable,
     receiver: ExpressionHandle,
-) -> Option<Vec<String>> {
+) -> Option<Vec<&str>> {
     if !receiver.is_valid() {
         return None;
     }
     match expression_table.expression(receiver) {
         ExpressionNode::Name(path) if !path.static_application.is_valid() => {
             let members = expression_table.name_path_members(path.members);
-            (!members.is_empty()).then(|| {
-                members
-                    .iter()
-                    .map(|member| member.as_str().to_string())
-                    .collect()
-            })
+            (!members.is_empty()).then(|| members.iter().map(DiagnosticName::as_str).collect())
         }
         ExpressionNode::Member(member) => {
             let mut chain = spelled_receiver_chain(expression_table, member.receiver)?;
-            chain.push(member.member.as_str().to_string());
+            chain.push(member.member.as_str());
             Some(chain)
         }
         ExpressionNode::Borrow(inner) => spelled_receiver_chain(expression_table, inner.target),
@@ -71,14 +66,13 @@ fn spelled_receiver_chain(
 fn nested_receiver_leaf_field_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
-    chain: &[String],
+    chain: &[&str],
 ) -> SymbolHandle {
     if chain.len() < 3 {
         return SymbolHandle::invalid();
     }
-    let borrowed: Vec<&str> = chain.iter().map(String::as_str).collect();
-    let leaf = borrowed[borrowed.len() - 1];
-    let Some(owner_type) = machine.nested_self_chain_type(&borrowed[..borrowed.len() - 1]) else {
+    let leaf = chain[chain.len() - 1];
+    let Some(owner_type) = machine.nested_self_chain_type(&chain[..chain.len() - 1]) else {
         return SymbolHandle::invalid();
     };
     let owner_data = owner_type;
@@ -102,14 +96,13 @@ fn nested_receiver_leaf_field_symbol(
 fn nested_receiver_call_target_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
-    receiver_chain: &[String],
+    receiver_chain: &[&str],
     target: &DiagnosticName,
 ) -> SymbolHandle {
     if receiver_chain.len() < 3 {
         return SymbolHandle::invalid();
     }
-    let borrowed: Vec<&str> = receiver_chain.iter().map(String::as_str).collect();
-    let Some(leaf_type) = machine.nested_self_chain_type(&borrowed) else {
+    let Some(leaf_type) = machine.nested_self_chain_type(receiver_chain) else {
         return SymbolHandle::invalid();
     };
     machine.attached_call_target(symbols, leaf_type, target)
@@ -124,7 +117,6 @@ pub(in crate::names) fn assign_call_symbol(
     expression_table: &mut ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     receiver: ExpressionHandle,
-    call: &TableCallExpression,
     expression: ExpressionHandle,
 ) {
     let (head_symbol, symbol) = resolve_expression_table_receiver_path_symbols(
@@ -138,13 +130,18 @@ pub(in crate::names) fn assign_call_symbol(
         stamp_receiver_path_symbols_in_table(expression_table, receiver, head_symbol, symbol);
     }
 
-    let callback_relation = crate::names::expression_paths::resolve_callback_result_relation(
-        machine,
-        state_symbol,
-        call,
-        expression_table,
-        symbols,
-    );
+    let callback_relation =
+        if let ExpressionNode::Call(call) = expression_table.expression(expression) {
+            crate::names::expression_paths::resolve_callback_result_relation(
+                machine,
+                state_symbol,
+                call,
+                expression_table,
+                symbols,
+            )
+        } else {
+            None
+        };
     let normalized = callback_relation.or_else(|| {
         crate::names::targets::normalize_expression_module_call(
             symbols,
@@ -154,20 +151,25 @@ pub(in crate::names) fn assign_call_symbol(
         )
     });
     let mut target_symbol = normalized.unwrap_or_else(|| {
-        resolve_expression_table_call_target_symbol(
-            machine,
-            parameters,
-            state_symbol,
-            call,
-            expression_table,
-            child_type_references,
-            symbols,
-        )
+        if let ExpressionNode::Call(call) = expression_table.expression(expression) {
+            resolve_expression_table_call_target_symbol(
+                machine,
+                parameters,
+                state_symbol,
+                call,
+                expression_table,
+                child_type_references,
+                symbols,
+            )
+        } else {
+            SymbolHandle::invalid()
+        }
     });
     if normalized.is_none()
         && !target_symbol.is_valid()
         && !needs_declared_projection(expression_table, receiver)
         && let Some(receiver_chain) = spelled_receiver_chain(expression_table, receiver)
+        && let ExpressionNode::Call(call) = expression_table.expression(expression)
     {
         target_symbol =
             nested_receiver_call_target_symbol(symbols, machine, &receiver_chain, &call.target);
@@ -197,15 +199,20 @@ pub(in crate::names) fn assign_call_symbol(
             }
         }
     }
-    retain_unresolved_call(
-        symbols,
-        machine,
-        parameters,
-        expression_table,
-        call,
-        target_symbol,
-        expression,
-    );
+    if target_symbol.is_valid() {
+        expression_table.set_unresolved_name(expression, Default::default());
+    } else if let ExpressionNode::Call(call) = expression_table.expression(expression) {
+        let call = call.clone();
+        retain_unresolved_call(
+            symbols,
+            machine,
+            parameters,
+            expression_table,
+            &call,
+            target_symbol,
+            expression,
+        );
+    }
 }
 
 /// Signature clauses and bodies retain the same occurrence-level lookup evidence.
@@ -285,7 +292,7 @@ pub(in crate::names) fn assign_member_symbol(
     if !member_symbol.is_valid()
         && let Some(mut chain) = spelled_receiver_chain(expression_table, receiver)
     {
-        chain.push(member_name.as_str().to_string());
+        chain.push(member_name.as_str());
         member_symbol = nested_receiver_leaf_field_symbol(symbols, machine, &chain);
     }
     let case_variant =
