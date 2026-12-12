@@ -682,7 +682,7 @@ pub fn encode_aarch64_selected_memory_form(
             byte_offset,
             byte_size,
             scale,
-            signed: false,
+            ..
         }
         | Kind::StoreIndexed {
             byte_offset,
@@ -697,6 +697,10 @@ pub fn encode_aarch64_selected_memory_form(
                 return Err(Error::EncodedFormMismatch);
             }
             let is_store = matches!(kind, Kind::StoreIndexed { .. });
+            let sign_extend = matches!(kind, Kind::LoadIndexed { signed: true, .. });
+            if sign_extend && byte_size == 8 {
+                return Err(Error::EncodedFormMismatch);
+            }
             let family = if is_store {
                 Fam::StoreIndexed
             } else {
@@ -715,13 +719,21 @@ pub fn encode_aarch64_selected_memory_form(
                 4 => 0x8000_0000_u32,
                 _ => 0xc000_0000_u32,
             };
-            let load_bit = if is_store { 0 } else { 0x0040_0000_u32 };
+            // Register offset opc=10 sign-extends a byte, halfword or word
+            // into an X register. The index scale and fault behavior stay put.
+            let operation_bits = if is_store {
+                0
+            } else if sign_extend {
+                0x0080_0000_u32
+            } else {
+                0x0040_0000_u32
+            };
             let scale_bit = if byte_size > 1 && scale == byte_size {
                 0x0000_1000_u32
             } else {
                 0
             };
-            let opcode = 0x3820_6800_u32 | size_bits | load_bit | scale_bit;
+            let opcode = 0x3820_6800_u32 | size_bits | operation_bits | scale_bit;
             let (uses, defs, mem) = if is_store {
                 (
                     vec![0, 1, 2],

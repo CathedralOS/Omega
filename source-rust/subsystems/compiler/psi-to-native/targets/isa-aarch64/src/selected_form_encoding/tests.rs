@@ -4195,6 +4195,44 @@ fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
         });
     }
 
+    // LDRSB, LDRSH and LDRSW X2, [X0, X1{, LSL #shift}].
+    for (byte_size, scale, family, expected) in [
+        (1, 1, Fam::LoadIndexed8, 0x38a1_6802_u32),
+        (2, 1, Fam::LoadIndexed16, 0x78a1_6802),
+        (2, 2, Fam::LoadIndexed16, 0x78a1_7802),
+        (4, 1, Fam::LoadIndexed32, 0xb8a1_6802),
+        (4, 4, Fam::LoadIndexed32, 0xb8a1_7802),
+    ] {
+        let kind = Kind::LoadIndexed {
+            byte_offset: 0,
+            byte_size,
+            scale,
+            signed: true,
+        };
+        let encoded = encode_aarch64_selected_memory_form(p, kind, key(family), &ops, 0).unwrap();
+        assert_eq!(encoded.bytes(), expected.to_le_bytes());
+        reject_every_bit_flip(encoded.bytes(), "aarch64 signed indexed load", |bytes| {
+            validate_aarch64_selected_memory_form(p, kind, key(family), &ops, 0, bytes).is_err()
+        });
+    }
+    for (byte_size, scale, byte_offset, family) in [
+        (8, 8, 0, Fam::LoadIndexed64),
+        (4, 2, 0, Fam::LoadIndexed32),
+        (2, 1, 2, Fam::LoadIndexed16),
+        (1, 1, 0, Fam::LoadIndexed32),
+    ] {
+        let kind = Kind::LoadIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+            signed: true,
+        };
+        assert!(
+            encode_aarch64_selected_memory_form(p, kind, key(family), &ops, i64::from(byte_offset))
+                .is_err()
+        );
+    }
+
     let store_cases = [
         (1u8, 1u8, 0x3821_6802_u32),
         (2, 1, 0x7821_6802),
