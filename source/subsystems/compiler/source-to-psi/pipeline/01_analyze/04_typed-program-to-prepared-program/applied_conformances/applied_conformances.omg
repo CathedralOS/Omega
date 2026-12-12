@@ -268,3 +268,82 @@ public machine count_applied_impl_target_candidates(
 {
     scan_applied_impl_headers_loop(headers, 0u64, 0u64, 0u64)
 }
+
+public data ConformanceTemplateRow [copy] {
+    type_parameter_count: u64;
+    lifetime_parameter_count: u64;
+}
+
+machine scan_closeable_generic_conformance(
+    conformances: @[ConformanceTemplateRow],
+    conformance_index: u64
+) -> bool
+    requires conformance_index <= conformances.length
+    terminates by conformances.length - conformance_index
+{
+    transition conformance_index < conformances.length {
+        false -> false,
+        true -> {
+            let row: ConformanceTemplateRow = conformances[conformance_index];
+            match row.type_parameter_count > 0u64 && row.lifetime_parameter_count == 0u64 {
+                true -> true,
+                false -> scan_closeable_generic_conformance(conformances, conformance_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `close_declared_applications` early exit when no lifetime-free
+// generic conformance exists in the program.
+public machine has_closeable_generic_conformance(
+    conformances: @[ConformanceTemplateRow]
+) -> bool {
+    scan_closeable_generic_conformance(conformances, 0u64)
+}
+
+public machine collect_declared_application_roots_gated(
+    conformances: @[ConformanceTemplateRow],
+    spans: @[OwnerArgumentSpan],
+    argument_indices: @[u64],
+    type_refs: @[TypeRefSummary],
+    output_roots: @mutable [CandidateConformanceRoot]
+) -> u64
+    ensures result <= output_roots.length
+{
+    match has_closeable_generic_conformance(conformances) {
+        false -> 0u64,
+        true -> collect_declared_application_roots(spans, argument_indices, type_refs, output_roots)
+    }
+}
+
+public const RECEIVER_KIND_OTHER: u8 = 0u8;
+public const RECEIVER_KIND_CONFORMANCE: u8 = 1u8;
+public const RECEIVER_KIND_TRAIT: u8 = 2u8;
+public const RECEIVER_KIND_CONST: u8 = 3u8;
+
+public const RECEIVER_ROUTE_SKIP: u8 = 0u8;
+public const RECEIVER_ROUTE_DIRECT_CONFORMANCE: u8 = 1u8;
+public const RECEIVER_ROUTE_BOUNDARY_TRAIT: u8 = 2u8;
+public const RECEIVER_ROUTE_NAMED_CONST: u8 = 3u8;
+
+// Mirrors `copied_record_receivers` single SymbolKind dispatch before table lookups.
+public machine classify_record_receiver_symbol_kind(
+    symbol_valid: bool,
+    symbol_kind: u8,
+    trait_is_boundary: bool
+) -> u8 {
+    match symbol_valid {
+        false -> RECEIVER_ROUTE_SKIP,
+        true ->
+            match symbol_kind {
+                1u8 -> RECEIVER_ROUTE_DIRECT_CONFORMANCE,
+                2u8 ->
+                    match trait_is_boundary {
+                        true -> RECEIVER_ROUTE_BOUNDARY_TRAIT,
+                        false -> RECEIVER_ROUTE_SKIP
+                    },
+                3u8 -> RECEIVER_ROUTE_NAMED_CONST,
+                _ -> RECEIVER_ROUTE_SKIP
+            }
+    }
+}

@@ -24,6 +24,12 @@ use super::GeneratedMachines;
 use super::copy::{copied_symbol, copy_declarations};
 use super::substitution::{substitute_widths, substituted_const_aggregate, substituted_const_int};
 
+fn has_closeable_generic_conformance(program: &TypedTrees) -> bool {
+    program.conformances().iter().any(|conformance| {
+        !conformance.type_parameters.is_empty() && conformance.lifetime_parameters.is_empty()
+    })
+}
+
 fn is_candidate_conformance_occurrence(
     program: &TypedTrees,
     occurrence: TypeReferenceHandle,
@@ -38,7 +44,13 @@ fn is_candidate_conformance_occurrence(
         TypeReferenceNode::Generic { base_symbol, .. } => {
             base_symbol.is_valid()
                 && program.symbols.symbols().nodes().is_valid(*base_symbol)
-                && program.conformance_by_symbol(*base_symbol).is_some()
+                && program.symbols.get(*base_symbol).kind == SymbolKind::Conformance
+                && program
+                    .conformance_by_symbol(*base_symbol)
+                    .is_some_and(|conformance| {
+                        !conformance.type_parameters.is_empty()
+                            && conformance.lifetime_parameters.is_empty()
+                    })
         }
         TypeReferenceNode::ConstExpression(expression) => {
             program.expression_table.expression_is_valid(*expression)
@@ -59,6 +71,9 @@ pub(super) fn close_declared_applications(
     program: &mut TypedTrees,
     generated: &mut GeneratedMachines,
 ) -> Served<()> {
+    if !has_closeable_generic_conformance(program) {
+        return Ok(());
+    }
     let mut roots = Vec::new();
     for trait_def in program.traits() {
         let owner = trait_def.symbol;
@@ -127,6 +142,7 @@ fn close_type_reference(
                 // data type's identity from occurrences outside trait headers.
                 if !base_symbol.is_valid()
                     || !program.symbols.symbols().nodes().is_valid(base_symbol)
+                    || program.symbols.get(base_symbol).kind != SymbolKind::Conformance
                     || program.conformance_by_symbol(base_symbol).is_none()
                 {
                     return Ok(());

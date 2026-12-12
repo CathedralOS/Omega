@@ -205,3 +205,52 @@ public machine test_applied_impl_header_empty_span_skip_and_filtering()
     assert_true(summary.skipped_empty_spans == 2u64);
     assert_true(summary.selected_targets == 1u64);
 }
+
+public machine test_declared_application_gate_and_receiver_kind_dispatch()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap
+{
+    let non_generic_conformances: [|ac|::ConformanceTemplateRow; 2] = [
+        |ac|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
+        |ac|::ConformanceTemplateRow { type_parameter_count: 1u64, lifetime_parameter_count: 1u64 }
+    ];
+    let generic_conformances: [|ac|::ConformanceTemplateRow; 2] = [
+        |ac|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
+        |ac|::ConformanceTemplateRow { type_parameter_count: 2u64, lifetime_parameter_count: 0u64 }
+    ];
+    let type_refs: [|ac|::TypeRefSummary; 1] = [|ac|::TypeRefSummary { kind: |ac|::TYPE_REF_GENERIC, base_symbol_valid: true, is_conformance_symbol: true, const_expr_is_name_with_static_app: false }];
+    let arg_indices: [u64; 1] = [0u64];
+    let spans: [|ac|::OwnerArgumentSpan; 1] = [|ac|::OwnerArgumentSpan { owner_symbol: 77u64, argument_start: 0u64, argument_count: 1u64 }];
+    mutable roots: [|ac|::CandidateConformanceRoot; 2] = [
+        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
+        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 }
+    ];
+
+    // Without a lifetime-free generic conformance, gated root collection returns 0 immediately.
+    let gated_skip: u64 = |ac|::collect_declared_application_roots_gated(
+        @non_generic_conformances[..],
+        @spans[..],
+        @arg_indices[..],
+        @type_refs[..],
+        @mutable roots[..]
+    );
+    assert_true(gated_skip == 0u64);
+
+    // With a lifetime-free generic conformance, gated root collection collects matching roots.
+    let gated_found: u64 = |ac|::collect_declared_application_roots_gated(
+        @generic_conformances[..],
+        @spans[..],
+        @arg_indices[..],
+        @type_refs[..],
+        @mutable roots[..]
+    );
+    assert_true(gated_found == 1u64 && roots[0u64].owner_symbol == 77u64);
+
+    // Single SymbolKind dispatch for record receivers.
+    assert_true(|ac|::classify_record_receiver_symbol_kind(false, |ac|::RECEIVER_KIND_CONFORMANCE, false) == |ac|::RECEIVER_ROUTE_SKIP);
+    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_CONFORMANCE, false) == |ac|::RECEIVER_ROUTE_DIRECT_CONFORMANCE);
+    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_TRAIT, true) == |ac|::RECEIVER_ROUTE_BOUNDARY_TRAIT);
+    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_TRAIT, false) == |ac|::RECEIVER_ROUTE_SKIP);
+    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_CONST, false) == |ac|::RECEIVER_ROUTE_NAMED_CONST);
+    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_OTHER, false) == |ac|::RECEIVER_ROUTE_SKIP);
+}

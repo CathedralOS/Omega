@@ -56,10 +56,10 @@ pub(super) fn substitute_widths(
             else {
                 return None;
             };
-            let sign = program.symbols.integer_family(*base_symbol)?;
             let [argument] = table.type_reference_handles(*arguments) else {
                 return None;
             };
+            let sign = program.symbols.integer_family(*base_symbol)?;
             let argument_symbol = match table.type_reference(*argument) {
                 TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
                 _ => None,
@@ -703,6 +703,12 @@ pub(super) fn select_requirements(
         return;
     }
     let selected_index = |target: SymbolHandle| {
+        if !target.is_valid() {
+            return None;
+        }
+        if selections.len() == 1 {
+            return (selections[0].placeholder == target).then_some(0);
+        }
         selections
             .iter()
             .position(|selection| selection.placeholder == target)
@@ -767,26 +773,35 @@ pub(super) fn copied_record_receivers<'a>(
                 })
                 .unwrap_or(raw_reference);
             let symbol = operand.argument.symbol;
-            let resolved = if program.conformance_by_symbol(symbol).is_some()
-                || program
-                    .trait_definition_by_symbol(symbol)
-                    .is_some_and(|trait_| trait_.is_boundary)
-            {
-                Some(symbol)
-            } else if program.const_declaration_by_symbol(symbol).is_some()
-                && let Ok(selected) = program.named_record_selection(symbol)
-            {
-                match selected.target {
-                    crate::source_state::trait_definition::StaticRecordTarget::Implementation(
-                        conformance,
-                    ) => Some(conformance),
-                    crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
-                        slot,
-                        ..
-                    } => Some(slot),
+            if !symbol.is_valid() {
+                return None;
+            }
+            let resolved = match program.symbols.get(symbol).kind {
+                symbols::SymbolKind::Conformance => {
+                    program.conformance_by_symbol(symbol).map(|_| symbol)
                 }
-            } else {
-                None
+                symbols::SymbolKind::Trait => program
+                    .trait_definition_by_symbol(symbol)
+                    .filter(|trait_| trait_.is_boundary)
+                    .map(|_| symbol),
+                symbols::SymbolKind::Const => {
+                    if program.const_declaration_by_symbol(symbol).is_some()
+                        && let Ok(selected) = program.named_record_selection(symbol)
+                    {
+                        match selected.target {
+                            crate::source_state::trait_definition::StaticRecordTarget::Implementation(
+                                conformance,
+                            ) => Some(conformance),
+                            crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                                slot,
+                                ..
+                            } => Some(slot),
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
             };
             resolved.map(|selected| (operand.parameter, selected, reference))
         })
@@ -1117,25 +1132,27 @@ fn replace_static_arguments(
         if let Some(application) = &mut argument.application {
             replace_static_arguments(program, &mut application.arguments, operands, substitutions)?;
             if application.member.is_valid() {
-                let mut member = program
-                    .expression_table
-                    .static_member(application.member)
-                    .ok_or(Stop::Defect(
-                        "qualified static member has no owning expression record",
-                    ))?
-                    .clone();
-                replace_static_arguments(
+                let mut member = std::mem::take(
+                    program
+                        .expression_table
+                        .static_member_mut(application.member)
+                        .ok_or(Stop::Defect(
+                            "qualified static member has no owning expression record",
+                        ))?,
+                );
+                let result = replace_static_arguments(
                     program,
                     std::slice::from_mut(&mut member),
                     operands,
                     substitutions,
-                )?;
+                );
                 *program
                     .expression_table
                     .static_member_mut(application.member)
                     .ok_or(Stop::Defect(
                         "qualified static member lost its owning expression record",
                     ))? = member;
+                result?;
             } else if argument.type_reference.is_valid()
                 && argument.symbol.is_valid()
                 && program.conformance_by_symbol(argument.symbol).is_some()
@@ -1212,9 +1229,13 @@ pub(super) fn substitute_arguments(
         } else {
             None
         };
-        let target = program
-            .closed_requirement_application(orig_target)
-            .map_or(orig_target, |closed| closed.template);
+        let target = if orig_target.is_valid() {
+            program
+                .closed_requirement_application(orig_target)
+                .map_or(orig_target, |closed| closed.template)
+        } else {
+            orig_target
+        };
         let mut interrupt = if has_interrupt {
             match site {
                 Site::Expression(handle) => match program.expression_table.expression(handle) {
