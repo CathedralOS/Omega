@@ -2,6 +2,83 @@
 //! recovers the inner reference and its own backing.
 use super::{Program, READ, UPGRADE};
 
+const INDEXED_LABEL: &str = r#"
+public data Name { bytes: [u8; 4]; length: u64; }
+public data Row { case Named(name: Name); case Empty; }
+public data Table { rows: [Row; 2]; }
+
+machine label(row: @Row) -> @[u8] {
+    transition row {
+        Row::Named { name } -> as_bytes(@name),
+        Row::Empty -> ("")
+    }
+    machine as_bytes(name: @Name) -> @[u8] {
+        transition name.length <= 4 {
+            true -> (@name.bytes[0..name.length]),
+            false -> (@name.bytes[0..4])
+        }
+    }
+}
+
+machine first(bytes: @[u8]) -> u8 {
+    transition bytes.length > 0 {
+        true -> (bytes[0]),
+        false -> (0)
+    }
+}
+"#;
+
+#[test]
+fn a_returned_literal_or_field_view_preserves_the_selected_row() {
+    let select = r#"
+machine select(table: @Table, index: u64) -> u8 {
+    transition index < 2 {
+        true -> first(label(@table.rows[index])),
+        false -> (0)
+    }
+}
+
+machine main() crashes? Trap {
+    mutable table: Table;
+    table.rows[0] = Row::Empty;
+    table.rows[1] = Row::Named { name: Name { bytes: [71, 29, 0, 0], length: 2 } };
+    transition select(@table, 1) == 71 && select(@table, 0) == 0 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#;
+    let program = Program::new(&[INDEXED_LABEL, select].concat(), &[]);
+    program.assert_psi_returns();
+    program.assert_native_returns();
+}
+
+#[test]
+fn a_literal_alternative_does_not_release_the_borrowed_row() {
+    let replace = r#"
+machine check(index: u64) crashes? Trap
+    requires index < 2
+{
+    mutable table: Table;
+    table.rows[1] = Row::Named { name: Name { bytes: [71, 29, 0, 0], length: 2 } };
+    let window: @[u8] = label(@table.rows[index]);
+    table.rows[1] = Row::Empty;
+    transition first(window) == 71 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine main() crashes? Trap {
+    check(1)
+}"#;
+    let refused = Program::new(&[INDEXED_LABEL, replace].concat(), &[]).check();
+    let diagnostic = super::report(&refused);
+    assert!(
+        !refused.status.success() && diagnostic.contains("conflicting loans"),
+        "{diagnostic}"
+    );
+}
+
 #[test]
 fn a_view_returned_through_a_selected_row_keeps_its_backing() {
     let program = Program::new(
