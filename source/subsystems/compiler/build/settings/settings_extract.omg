@@ -10,6 +10,7 @@ public const SETTING_FIELD_X86_DEPLOYMENT_FEATURES: u8 = 4u8;
 public const SETTING_FIELD_ELF_INTERPRETER: u8 = 5u8;
 public const SETTING_FIELD_TESTS: u8 = 6u8;
 public const SETTING_FIELD_PROOF: u8 = 7u8;
+public const SETTING_FIELD_CPU_FEATURES: u8 = 8u8;
 
 // Settings extraction validation errors (`settings.rs`).
 public const SETTINGS_OK: u8 = 0u8;
@@ -96,9 +97,14 @@ public machine classify_plain_setting_field(
                                             transition bytes_eq(name, "tests") {
                                                 true -> SETTING_FIELD_TESTS,
                                                 _ -> {
-                                                    match bytes_eq(name, "proof") {
+                                                    transition bytes_eq(name, "proof") {
                                                         true -> SETTING_FIELD_PROOF,
-                                                        _ -> SETTING_FIELD_IGNORED
+                                                        _ -> {
+                                                            match bytes_eq(name, "cpu_features") {
+                                                                true -> SETTING_FIELD_CPU_FEATURES,
+                                                                _ -> SETTING_FIELD_IGNORED
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

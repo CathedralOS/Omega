@@ -1,0 +1,210 @@
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/x86_features.omg as xf;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_target}/cpu_feature_policies.omg as cfp;
+use {compiler_foundation}/optimization-selections/catalog.omg as cat;
+use {compiler_foundation}/optimization-selections/selections.omg as osel;
+use {compiler_build_settings}/normalized_settings.omg as ns;
+use {compiler_build_settings}/optimization_requests.omg as oreq;
+use cpu_features.omg as cf;
+use optimization.omg as opt;
+use configuration.omg as cfg;
+
+public trait BuildValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> ok_branch(),
+        _ -> fail_branch()
+    }
+
+    machine ok_branch() {
+    }
+
+    machine fail_branch()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_cpu_features_preserves_legacy_presets()
+    satisfies BuildValueTests::run
+    crashes? Trap
+{
+    // Mirrors `cpu_features.rs::build_decodes_per_profile_feature_policies_and_preserves_legacy_presets`.
+    let s_avx2_g: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2u64, "Avx2", false, "Guaranteed", false);
+    let s_unset: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(
+        |cfp|::CPU_ARCH_X86_64,
+        "CpuFeatureSetting::Unset",
+        0u64,
+        "",
+        false,
+        "",
+        false
+    );
+    let linux_settings: [|cf|::DecodedCpuFeatureSetting; 2] = [s_unset, s_avx2_g];
+    let linux_row: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_x86_64", |ns|::X86_CLAIM_AVX_FMA3, @linux_settings[..]);
+    require_true(linux_row.status == |cf|::CPU_EXTRACT_OK);
+    require_true(linux_row.has_overrides && linux_row.override_count == 1u64);
+    let avx2: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX2);
+    let fma: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_FMA3);
+    let pclmul: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_PCLMULQDQ);
+    require_true(|cfp|::target_cpu_feature_policy(linux_row.policies, avx2) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(linux_row.policies, fma) == |cfp|::CPU_POLICY_GUARANTEED);
+
+    let s_avx2_d: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(
+        |cfp|::CPU_ARCH_X86_64,
+        "Set",
+        2u64,
+        "X86CpuFeature::Avx2",
+        false,
+        "CpuFeaturePolicy::Disabled",
+        false
+    );
+    let s_pclmul_r: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2u64, "Pclmulqdq", false, "Runtime", false);
+    let win_settings: [|cf|::DecodedCpuFeatureSetting; 2] = [s_avx2_d, s_pclmul_r];
+    let win_row: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("windows_x86_64", |ns|::X86_CLAIM_AVX_FMA3, @win_settings[..]);
+    require_true(win_row.status == |cf|::CPU_EXTRACT_OK);
+    require_true(|cfp|::target_cpu_feature_policy(win_row.policies, avx2) == |cfp|::CPU_POLICY_DISABLED);
+    require_true(|cfp|::target_cpu_feature_policy(win_row.policies, fma) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(win_row.policies, pclmul) == |cfp|::CPU_POLICY_RUNTIME);
+
+    // Schema counts match x86 (19), aarch64 (5), and wasm (0).
+    require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_LINUX_X64) == |xf|::X86_FEATURE_COUNT);
+    require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_MACOS_ARM64) == |af|::AARCH64_FEATURE_COUNT);
+    require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_WASM32_WASI) == 0u64);
+    require_true(|cf|::initial_cpu_feature_profile_count() == 7u64);
+}
+
+machine test_cpu_features_refuses_mismatch_and_contradiction()
+    satisfies BuildValueTests::run
+    crashes? Trap
+{
+    // Mirrors `cpu_features.rs::build_refuses_an_architecture_mismatch_and_a_contradiction`.
+    let bad_arch: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_AARCH64, "Set", 2u64, "Avx2", false, "Runtime", false);
+    require_true(bad_arch.status == |cf|::CPU_EXTRACT_ERR_INVALID_FEATURE);
+    let bad_arch_arr: [|cf|::DecodedCpuFeatureSetting; 1] = [bad_arch];
+    let bad_arch_row: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_arm64", |ns|::X86_CLAIM_BASELINE, @bad_arch_arr[..]);
+    require_true(bad_arch_row.status == |cf|::CPU_EXTRACT_ERR_INVALID_FEATURE);
+
+    let avx_dis: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2u64, "Avx", false, "Disabled", false);
+    let contra_arr: [|cf|::DecodedCpuFeatureSetting; 1] = [avx_dis];
+    let contra_row: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_x86_64", |ns|::X86_CLAIM_AVX_FMA3, @contra_arr[..]);
+    require_true(contra_row.status == |cf|::CPU_EXTRACT_ERR_CONFLICT);
+    require_true(contra_row.conflict_feature.tag == |xf|::X86_FEAT_AVX);
+
+    let unk_target: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("unknown_target", |ns|::X86_CLAIM_BASELINE, @contra_arr[..]);
+    require_true(unk_target.status == |cf|::CPU_EXTRACT_ERR_UNKNOWN_TARGET);
+}
+
+machine test_optimization_counters_extract_and_reject()
+    satisfies BuildValueTests::run
+    crashes? Trap
+{
+    mutable init: |opt|::OptimizationCounters = |opt|::initial_optimization_counters();
+    let empty_res: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(init.human_report, @init.selected[..]);
+    require_true(empty_res.status == |opt|::OPT_EXTRACT_OK);
+    require_true(|osel|::opt_selections_is_empty(empty_res.selections));
+    require_true(empty_res.report_request == |oreq|::OPT_REPORT_SUPPRESSED);
+
+    init.human_report = 1i64;
+    init.selected[0u64] = 1i64; // OPT_CONTROL_FLOW_CLEANUP (tag 1)
+    init.selected[59u64] = 1i64; // OPT_X86_ELIDE_FALLTHROUGH_JUMPS (tag 60)
+    let ok_res: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(init.human_report, @init.selected[..]);
+    require_true(ok_res.status == |opt|::OPT_EXTRACT_OK);
+    require_true(ok_res.report_request == |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT);
+    require_true(|osel|::opt_selections_contains(ok_res.selections, |cat|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|osel|::opt_selections_contains(ok_res.selections, |cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS));
+    require_true(!|osel|::opt_selections_contains(ok_res.selections, |cat|::OPT_COPY_PROPAGATION));
+
+    let dup_rep: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(2i64, @init.selected[..]);
+    require_true(dup_rep.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT);
+
+    let neg_rep: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(-1i64, @init.selected[..]);
+    require_true(neg_rep.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_REPORT);
+
+    init.selected[2u64] = 2i64;
+    let dup_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @init.selected[..]);
+    require_true(dup_rule.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_RULE && dup_rule.bad_opt_tag == 3u8);
+
+    init.selected[2u64] = -1i64;
+    let neg_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @init.selected[..]);
+    require_true(neg_rule.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_RULE && neg_rule.bad_opt_tag == 3u8);
+
+    let short_arr: [i64; 3] = [0i64, 0i64, 0i64];
+    let bad_len: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @short_arr[..]);
+    require_true(bad_len.status == |opt|::OPT_EXTRACT_ERR_COUNTER_LEN);
+}
+
+machine test_configuration_decodes_claims_subsystems_and_facets()
+    satisfies BuildValueTests::run
+    crashes? Trap
+{
+    let full_admission: |cfg|::BuildValueAdmission = |cfg|::BuildValueAdmission {
+        identifier: true,
+        log: true,
+        declarations: true,
+        elf_interpreter: true,
+        cpu_features: true,
+        tests: true,
+        proof: true
+    };
+    require_true(|cfg|::initial_build_field_count(full_admission) == 13u64);
+
+    let min_admission: |cfg|::BuildValueAdmission = |cfg|::BuildValueAdmission {
+        identifier: false,
+        log: false,
+        declarations: false,
+        elf_interpreter: false,
+        cpu_features: false,
+        tests: false,
+        proof: false
+    };
+    require_true(|cfg|::initial_build_field_count(min_admission) == 6u64);
+
+    let c1: |cfg|::X86ClaimDecodeResult = |cfg|::decode_x86_deployment_claim("X86DeploymentFeatures::Avx512Vnni", false);
+    require_true(c1.status == |cfg|::CONFIG_OK && c1.claim == |ns|::X86_CLAIM_AVX512_VNNI);
+    let c2: |cfg|::X86ClaimDecodeResult = |cfg|::decode_x86_deployment_claim("AesNiShaNi", false);
+    require_true(c2.status == |cfg|::CONFIG_OK && c2.claim == |ns|::X86_CLAIM_AES_NI_SHA_NI);
+    let c3: |cfg|::X86ClaimDecodeResult = |cfg|::decode_x86_deployment_claim("CompareExchange16Bytes", false);
+    require_true(c3.status == |cfg|::CONFIG_OK && c3.claim == |ns|::X86_CLAIM_COMPARE_EXCHANGE_16_BYTES);
+    let c_bad: |cfg|::X86ClaimDecodeResult = |cfg|::decode_x86_deployment_claim("Baseline", true);
+    require_true(c_bad.status == |cfg|::CONFIG_ERR_X86_CLAIM_PAYLOAD);
+    let c_unk: |cfg|::X86ClaimDecodeResult = |cfg|::decode_x86_deployment_claim("Avx10", false);
+    require_true(c_unk.status == |cfg|::CONFIG_ERR_UNKNOWN_X86_CLAIM);
+
+    // Subsystem decoding.
+    let s_con: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("Subsystem::Console", false, 0i64);
+    require_true(s_con.status == |cfg|::CONFIG_OK && s_con.application_intent == |tp|::INTENT_CONSOLE && s_con.subsystem == 3u16);
+    let s_gui: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("Gui", false, 0i64);
+    require_true(s_gui.status == |cfg|::CONFIG_OK && s_gui.application_intent == |tp|::INTENT_GUI && s_gui.subsystem == 2u16);
+    let s_efi: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("EfiApplication", false, 0i64);
+    require_true(s_efi.status == |cfg|::CONFIG_OK && s_efi.application_intent == |tp|::INTENT_NONE && s_efi.subsystem == 10u16);
+    let s_unspec: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("Unspecified", true, 16i64);
+    require_true(s_unspec.status == |cfg|::CONFIG_OK && s_unspec.subsystem == 16u16);
+    let s_ovf: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("Unspecified", true, 70000i64);
+    require_true(s_ovf.status == |cfg|::CONFIG_ERR_SUBSYSTEM_RANGE);
+
+    // Proof work policy: omitted -> 64, 0 -> rejected, positive -> accepted.
+    let p_def: |cfg|::ProofWorkDecodeResult = |cfg|::decode_proof_work_policy(false, 0i64);
+    require_true(p_def.status == |cfg|::CONFIG_OK && p_def.index_expansion_terms == 64u64);
+    let p_zero: |cfg|::ProofWorkDecodeResult = |cfg|::decode_proof_work_policy(true, 0i64);
+    require_true(p_zero.status == |cfg|::CONFIG_ERR_INVALID_PROOF_TERMS);
+    let p_ok: |cfg|::ProofWorkDecodeResult = |cfg|::decode_proof_work_policy(true, 128i64);
+    require_true(p_ok.status == |cfg|::CONFIG_OK && p_ok.index_expansion_terms == 128u64);
+
+    // ELF interpreter selection decoding.
+    let elf_ok: |cfg|::ElfInterpreterDecodeResult = |cfg|::decode_elf_interpreters("", "/runtime/ld-omega.so");
+    require_true(elf_ok.status == |cfg|::CONFIG_OK);
+    require_true(|ns|::elf_selections_count(elf_ok.selections) == 1u64);
+    require_true(|ns|::elf_selections_explicit(elf_ok.selections, |tp|::PROFILE_LINUX_X64).some);
+    require_true(!|ns|::elf_selections_explicit(elf_ok.selections, |tp|::PROFILE_LINUX_ARM64).some);
+}

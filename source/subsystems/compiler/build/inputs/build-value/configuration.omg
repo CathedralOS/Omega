@@ -1,0 +1,325 @@
+// BuildValueAdmission, initial BuildPlan field inventory, and normalized Build settings extraction.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/build_value/{build_value,initial,configuration}.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/elf_loader.omg as el;
+use {compiler_build_settings}/normalized_settings.omg as ns;
+use cpu_features.omg as cf;
+
+// Configuration decoding status codes (`configuration.rs`).
+public const CONFIG_OK: u8 = 0u8;
+public const CONFIG_ERR_X86_CLAIM_PAYLOAD: u8 = 1u8;
+public const CONFIG_ERR_UNKNOWN_X86_CLAIM: u8 = 2u8;
+public const CONFIG_ERR_UNKNOWN_SUBSYSTEM: u8 = 3u8;
+public const CONFIG_ERR_SUBSYSTEM_RANGE: u8 = 4u8;
+public const CONFIG_ERR_SUBSYSTEM_MISSING_VALUE: u8 = 5u8;
+public const CONFIG_ERR_INVALID_IDENTIFIER: u8 = 6u8;
+public const CONFIG_ERR_INVALID_PROOF_TERMS: u8 = 7u8;
+public const CONFIG_ERR_INVALID_ELF_INTERPRETER: u8 = 8u8;
+
+public const BUILD_BASE_FIELD_COUNT: u64 = 6u64; // product, package_root, seal, x86_deployment_features, subsystem, optimizations
+
+public data BuildValueAdmission [copy] {
+    identifier: bool;
+    log: bool;
+    declarations: bool;
+    elf_interpreter: bool;
+    cpu_features: bool;
+    tests: bool;
+    proof: bool;
+}
+
+public data X86ClaimDecodeResult [copy] {
+    status: u8;
+    claim: u8;
+}
+
+public data SubsystemDecodeResult [copy] {
+    status: u8;
+    application_intent: u8;
+    subsystem: u16;
+}
+
+public data ProofWorkDecodeResult [copy] {
+    status: u8;
+    index_expansion_terms: u64;
+}
+
+public data IdentifierDecodeResult [copy] {
+    status: u8;
+    has_identifier: bool;
+    len: u64;
+}
+
+public data ElfInterpreterDecodeResult [copy] {
+    status: u8;
+    selections: |ns|::ElfInterpreterSelections;
+}
+
+// Computes the exact number of fields populated by `initial::initial_value` for an admitted Build vocabulary.
+public machine initial_build_field_count(
+    admission: BuildValueAdmission
+) -> u64
+    ensures result >= BUILD_BASE_FIELD_COUNT && result <= BUILD_BASE_FIELD_COUNT + 7u64
+{
+    let f1: u64 = match admission.identifier {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let f2: u64 = match admission.cpu_features {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let f3: u64 = match admission.log {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let f4: u64 = match admission.declarations {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let f5: u64 = match admission.elf_interpreter {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let f6: u64 = match admission.tests {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let f7: u64 = match admission.
+    proof {
+        true -> 1u64, _ -> 0u64
+    }
+    ;
+    BUILD_BASE_FIELD_COUNT + f1 + f2 + f3 + f4 + f5 + f6 + f7
+}
+
+// Decodes `Build.x86_deployment_features` across all 10 `X86DeploymentClaim` cases
+// (`configuration.rs:39-67`).
+public machine decode_x86_deployment_claim(
+    variant: @[u8],
+    has_payload: bool
+) -> X86ClaimDecodeResult {
+    transition has_payload {
+        true -> X86ClaimDecodeResult {
+                status: CONFIG_ERR_X86_CLAIM_PAYLOAD,
+                claim: |ns|::X86_CLAIM_BASELINE
+            },
+        _ -> {
+            let start: u64 = |cf|::strip_case_qualifier(variant);
+            let tail: @[u8] = @variant[start..variant.length];
+            transition |tp|::bytes_eq(tail, "Baseline") {
+                true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_BASELINE },
+                _ -> {
+                    transition |tp|::bytes_eq(tail, "AvxFma3") {
+                        true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3 },
+                        _ -> {
+                            transition |tp|::bytes_eq(tail, "Avx512Vnni") {
+                                true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512_VNNI },
+                                _ -> {
+                                    transition |tp|::bytes_eq(tail, "Avx512F") {
+                                        true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512F },
+                                        _ -> {
+                                            transition |tp|::bytes_eq(tail, "AvxVnni") {
+                                                true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_VNNI },
+                                                _ -> {
+                                                    transition |tp|::bytes_eq(tail, "AvxFma3AvxVnni") {
+                                                        true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3_AVX_VNNI },
+                                                        _ -> {
+                                                            transition |tp|::bytes_eq(tail, "AesNi") {
+                                                                true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI },
+                                                                _ -> {
+                                                                    transition |tp|::bytes_eq(tail, "ShaNi") {
+                                                                        true -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_SHA_NI },
+                                                                        _ -> {
+                                                                            transition |tp|::bytes_eq(tail, "AesNiShaNi") {
+                                                                                true ->
+                                                                                    X86ClaimDecodeResult {
+                                                                                        status: CONFIG_OK,
+                                                                                        claim: |ns|::X86_CLAIM_AES_NI_SHA_NI
+                                                                                    },
+                                                                                _ -> {
+                                                                                    match |tp|::bytes_eq(tail, "CompareExchange16Bytes") {
+                                                                                        true ->
+                                                                                            X86ClaimDecodeResult {
+                                                                                                status: CONFIG_OK,
+                                                                                                claim: |ns|::X86_CLAIM_COMPARE_EXCHANGE_16_BYTES
+                                                                                            },
+                                                                                        _ ->
+                                                                                            X86ClaimDecodeResult {
+                                                                                                status: CONFIG_ERR_UNKNOWN_X86_CLAIM,
+                                                                                                claim: |ns|::X86_CLAIM_BASELINE
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes `Build.subsystem` into `(HostedApplicationIntent, PE subsystem word)`
+// (`configuration.rs:69-96`).
+public machine decode_subsystem(
+    variant: @[u8],
+    has_unspec_value: bool,
+    unspec_value: i64
+) -> SubsystemDecodeResult {
+    let start: u64 = |cf|::strip_case_qualifier(variant);
+    let tail: @[u8] = @variant[start..variant.length];
+    transition |tp|::bytes_eq(tail, "Console") {
+        true -> SubsystemDecodeResult {
+                status: CONFIG_OK,
+                application_intent: |tp|::INTENT_CONSOLE,
+                subsystem: 3u16
+            },
+        _ -> {
+            transition |tp|::bytes_eq(tail, "Gui") {
+                true -> SubsystemDecodeResult {
+                        status: CONFIG_OK,
+                        application_intent: |tp|::INTENT_GUI,
+                        subsystem: 2u16
+                    },
+                _ -> {
+                    transition |tp|::bytes_eq(tail, "EfiApplication") {
+                        true -> SubsystemDecodeResult {
+                                status: CONFIG_OK,
+                                application_intent: |tp|::INTENT_NONE,
+                                subsystem: 10u16
+                            },
+                        _ -> {
+                            transition |tp|::bytes_eq(tail, "Unspecified") {
+                                true -> {
+                                    transition !has_unspec_value {
+                                        true ->
+                                            SubsystemDecodeResult {
+                                                status: CONFIG_ERR_SUBSYSTEM_MISSING_VALUE,
+                                                application_intent: |tp|::INTENT_NONE,
+                                                subsystem: 0u16
+                                            },
+                                        _ -> {
+                                            transition unspec_value < 0i64 || unspec_value > 65535i64 {
+                                                true ->
+                                                    SubsystemDecodeResult {
+                                                        status: CONFIG_ERR_SUBSYSTEM_RANGE,
+                                                        application_intent: |tp|::INTENT_NONE,
+                                                        subsystem: 0u16
+                                                    },
+                                                _ ->
+                                                    SubsystemDecodeResult {
+                                                        status: CONFIG_OK,
+                                                        application_intent: |tp|::INTENT_NONE,
+                                                        subsystem: unspec_value as u16
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> SubsystemDecodeResult {
+                                        status: CONFIG_ERR_UNKNOWN_SUBSYSTEM,
+                                        application_intent: |tp|::INTENT_NONE,
+                                        subsystem: 0u16
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates optional `Build.identifier` bytes (`configuration.rs:98-110`).
+public machine decode_application_identifier(
+    present: bool,
+    bytes: @[u8]
+) -> IdentifierDecodeResult {
+    transition !present || bytes.length == 0u64 {
+        true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: false, len: 0u64 },
+        _ -> {
+            match |tp|::validate_application_identifier(bytes) == |tp|::APP_ID_OK {
+                true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: true, len: bytes.length },
+                _ -> IdentifierDecodeResult {
+                        status: CONFIG_ERR_INVALID_IDENTIFIER,
+                        has_identifier: false,
+                        len: 0u64
+                    }
+            }
+        }
+    }
+}
+
+// Validates `Build.proof.index_expansion_terms` (positive integer, default 64; 0 is rejected)
+// (`configuration.rs:146-173`).
+public machine decode_proof_work_policy(
+    present: bool,
+    value: i64
+) -> ProofWorkDecodeResult {
+    transition !present {
+        true -> ProofWorkDecodeResult {
+                status: CONFIG_OK,
+                index_expansion_terms: |ns|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+            },
+        _ -> {
+            transition value <= 0i64 {
+                true -> ProofWorkDecodeResult {
+                        status: CONFIG_ERR_INVALID_PROOF_TERMS,
+                        index_expansion_terms: 0u64
+                    },
+                _ -> ProofWorkDecodeResult { status: CONFIG_OK, index_expansion_terms: value as u64 }
+            }
+        }
+    }
+}
+
+// Normalizes optional `Build.elf_interpreter` rows for `linux_arm64` and `linux_x86_64`
+// (`configuration.rs:196-218`).
+public machine decode_elf_interpreters(
+    linux_arm64_path: @[u8],
+    linux_x64_path: @[u8]
+) -> ElfInterpreterDecodeResult {
+    let empty: |ns|::ElfInterpreterSelections = |ns|::elf_selections_empty();
+    let step1: ElfInterpreterDecodeResult = apply_one(empty, |tp|::PROFILE_LINUX_ARM64, linux_arm64_path);
+    transition step1.status != CONFIG_OK {
+        true -> step1,
+        _ -> apply_one(step1.selections, |tp|::PROFILE_LINUX_X64, linux_x64_path)
+    }
+
+    machine apply_one(
+        selections: |ns|::ElfInterpreterSelections,
+        target: u8,
+        bytes: @[u8]
+    ) -> ElfInterpreterDecodeResult {
+        transition bytes.length == 0u64 {
+            true -> ElfInterpreterDecodeResult { status: CONFIG_OK, selections: selections },
+            _ -> {
+                let plan: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(bytes, target);
+                match plan.error == |el|::ELF_LOADER_OK {
+                    true -> ElfInterpreterDecodeResult {
+                            status: CONFIG_OK,
+                            selections: |ns|::elf_selections_set_explicit(selections, plan)
+                        },
+                    _ -> ElfInterpreterDecodeResult {
+                            status: CONFIG_ERR_INVALID_ELF_INTERPRETER,
+                            selections: selections
+                        }
+                }
+            }
+        }
+    }
+}

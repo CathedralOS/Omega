@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use build_value_test.omg as bvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build_inputs_build_value" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../settings" }));
+    _ = builder.tests.group::<|bvtest|::BuildValueTests::run>();
+}
