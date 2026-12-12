@@ -253,13 +253,37 @@ impl FileImportAdvisories {
     }
 
     pub fn extend(&mut self, other: &Self) {
+        if other.0.is_empty() {
+            return;
+        }
         if self.0.is_empty() {
             self.0.clone_from(&other.0);
             return;
         }
-        for (key, (alias, used)) in &other.0 {
-            upsert_import_ref(&mut self.0, &key.0, key.1, &key.2, || alias.clone()).1 |= used;
+        let left = std::mem::take(&mut self.0);
+        let mut merged = Vec::with_capacity(left.len() + other.0.len());
+        let mut left_iter = left.into_iter().peekable();
+        let mut right_iter = other.0.iter().peekable();
+        while let (Some(left_entry), Some(right_entry)) = (left_iter.peek(), right_iter.peek()) {
+            match compare_import_identity(
+                &left_entry.0,
+                &right_entry.0.0,
+                right_entry.0.1,
+                right_entry.0.2.as_ref(),
+            ) {
+                Ordering::Less => merged.push(left_iter.next().expect("peeked")),
+                Ordering::Greater => merged.push(right_iter.next().expect("peeked").clone()),
+                Ordering::Equal => {
+                    let mut combined = left_iter.next().expect("peeked");
+                    let right_row = right_iter.next().expect("peeked");
+                    combined.1.1 |= right_row.1.1;
+                    merged.push(combined);
+                }
+            }
         }
+        merged.extend(left_iter);
+        merged.extend(right_iter.cloned());
+        self.0 = merged;
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {

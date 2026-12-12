@@ -1,0 +1,364 @@
+/*
+source-to-psi/driver/parse_source_batch/import_advisories.omg:
+1:1 Omega port of sorted file-import advisory tracking, partition-point
+queried-file marking, linear O(N+M) advisory merging, and unused-import
+counting from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/import_advisories.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAX_IMPORT_ADVISORIES: u64 = 16u64;
+
+public data ImportIdentityKey [copy] {
+    path_id: u64;
+    offset: u64;
+    source_id: u64;
+}
+
+public data ImportAdvisoryRow [copy] {
+    key: ImportIdentityKey;
+    alias_id: u64;
+    used: bool;
+}
+
+public data FileImportAdvisoryTable [copy] {
+    count: u64;
+    rows: [ImportAdvisoryRow; 16];
+}
+
+machine import_key_equals(
+    left: ImportIdentityKey,
+    right: ImportIdentityKey
+) -> bool
+    reaches none
+{
+    left.path_id == right.path_id && left.offset == right.offset && left.source_id == right.source_id
+}
+
+machine import_key_less_than(
+    left: ImportIdentityKey,
+    right: ImportIdentityKey
+) -> bool
+    reaches none
+{
+    left.path_id < right.path_id || (left.path_id == right.path_id && (left.offset < right.offset || (left.offset == right.offset && left.source_id < right.source_id)))
+}
+
+// Mirrors `upsert_import_ref`: maintains sorted table by `(path, offset, source)`
+// and ORs the `used` flag on duplicates.
+public machine upsert_import_advisory(
+    table: @mutable FileImportAdvisoryTable,
+    key: ImportIdentityKey,
+    alias_id: u64,
+    used: bool
+)
+    reaches none
+{
+    let bounded_count: u64 = match table.count <= MAX_IMPORT_ADVISORIES {
+        true -> table.count,
+        false -> MAX_IMPORT_ADVISORIES
+    };
+    let pos: u64 = lower_bound_key(table, 0u64, bounded_count, key);
+    match pos < bounded_count && import_key_equals(table.rows[pos].key, key) {
+        true -> {
+            table.rows[pos].used = table.rows[pos].used || used;
+        },
+        false ->
+            match bounded_count < MAX_IMPORT_ADVISORIES && pos <= bounded_count {
+                true -> {
+                    shift_right(table, pos, bounded_count);
+                    table.rows[pos] = ImportAdvisoryRow { key: key, alias_id: alias_id, used: used };
+                    table.count = bounded_count + 1u64;
+                },
+                false -> {
+                }
+            }
+    }
+
+    machine lower_bound_key(
+        table: @FileImportAdvisoryTable,
+        low_index: u64,
+        high_index: u64,
+        key: ImportIdentityKey
+    ) -> u64
+        reaches none
+        requires low_index <= high_index && high_index <= MAX_IMPORT_ADVISORIES
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match import_key_less_than(table.rows[midpoint].key, key) {
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> lower_bound_key(table, next_low, high_index, key),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> lower_bound_key(table, low_index, midpoint, key),
+                            false -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        table: @mutable FileImportAdvisoryTable,
+        insert_pos: u64,
+        write_pos: u64
+    )
+        reaches none
+        requires insert_pos <= write_pos && write_pos < MAX_IMPORT_ADVISORIES
+        terminates by write_pos - insert_pos
+    {
+        match write_pos == insert_pos {
+            true -> {
+            },
+            false -> {
+                let prev_pos: u64 = write_pos - 1u64;
+                table.rows[write_pos] = table.rows[prev_pos];
+                shift_right(table, insert_pos, prev_pos)
+            }
+        }
+    }
+}
+
+// Mirrors `FileImportAdvisories::use_queried_file`: binary-searches to the
+// first row for `path_id`, then scans contiguous rows for that path.
+public machine use_queried_file(
+    table: @mutable FileImportAdvisoryTable,
+    path_id: u64,
+    source_id: u64,
+    alias_id: u64
+)
+    reaches none
+{
+    let bounded_count: u64 = match table.count <= MAX_IMPORT_ADVISORIES {
+        true -> table.count,
+        false -> MAX_IMPORT_ADVISORIES
+    };
+    let start: u64 = partition_point_path(table, 0u64, bounded_count, path_id);
+    match start <= bounded_count {
+        true -> mark_matching(table, start, bounded_count, path_id, source_id, alias_id),
+        false -> {
+        }
+    }
+
+    machine partition_point_path(
+        table: @FileImportAdvisoryTable,
+        low_index: u64,
+        high_index: u64,
+        path_id: u64
+    ) -> u64
+        reaches none
+        requires low_index <= high_index && high_index <= MAX_IMPORT_ADVISORIES
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match table.rows[midpoint].key.path_id < path_id {
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> partition_point_path(table, next_low, high_index, path_id),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> partition_point_path(table, low_index, midpoint, path_id),
+                            false -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine mark_matching(
+        table: @mutable FileImportAdvisoryTable,
+        row_index: u64,
+        total_count: u64,
+        path_id: u64,
+        source_id: u64,
+        alias_id: u64
+    )
+        reaches none
+        requires row_index <= total_count && total_count <= MAX_IMPORT_ADVISORIES
+        terminates by total_count - row_index
+    {
+        match row_index == total_count {
+            true -> {
+            },
+            false ->
+                match table.rows[row_index].key.path_id != path_id {
+                    true -> {
+                    },
+                    false -> {
+                        match table.rows[row_index].alias_id == alias_id && table.rows[row_index].key.source_id == source_id {
+                            true -> {
+                                table.rows[row_index].used = true;
+                            },
+                            false -> {
+                            }
+                        };
+                        mark_matching(table, row_index + 1u64, total_count, path_id, source_id, alias_id)
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors linear O(N+M) sorted merge in `FileImportAdvisories::extend`.
+public machine merge_import_advisories(
+    left: @FileImportAdvisoryTable,
+    right: @FileImportAdvisoryTable,
+    output: @mutable FileImportAdvisoryTable
+)
+    reaches none
+{
+    let left_count: u64 = match left.count <= MAX_IMPORT_ADVISORIES {
+        true -> left.count,
+        false -> MAX_IMPORT_ADVISORIES
+    };
+    let right_count: u64 = match right.count <= MAX_IMPORT_ADVISORIES {
+        true -> right.count,
+        false -> MAX_IMPORT_ADVISORIES
+    };
+    output.count = 0u64;
+    merge_step(left, left_count, 0u64, right, right_count, 0u64, left_count + right_count, output)
+
+    machine push_row(
+        output: @mutable FileImportAdvisoryTable,
+        row: ImportAdvisoryRow
+    )
+        reaches none
+    {
+        match output.count < MAX_IMPORT_ADVISORIES {
+            true -> {
+                let write_index: u64 = output.count;
+                output.rows[write_index] = row;
+                output.count = write_index + 1u64;
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine merge_step(
+        left: @FileImportAdvisoryTable,
+        left_count: u64,
+        left_index: u64,
+        right: @FileImportAdvisoryTable,
+        right_count: u64,
+        right_index: u64,
+        remaining_steps: u64,
+        output: @mutable FileImportAdvisoryTable
+    )
+        reaches none
+        requires left_index <= left_count && left_count <= MAX_IMPORT_ADVISORIES
+        requires right_index <= right_count && right_count <= MAX_IMPORT_ADVISORIES
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 {
+            true -> {
+            },
+            false ->
+                match left_index == left_count {
+                    true ->
+                        match right_index == right_count {
+                            true -> {
+                            },
+                            false -> {
+                                push_row(output, right.rows[right_index]);
+                                merge_step(left, left_count, left_index, right, right_count, right_index + 1u64, remaining_steps - 1u64, output)
+                            }
+                        },
+                    false ->
+                        match right_index == right_count {
+                            true -> {
+                                push_row(output, left.rows[left_index]);
+                                merge_step(left, left_count, left_index + 1u64, right, right_count, right_index, remaining_steps - 1u64, output)
+                            },
+                            false -> {
+                                let left_row: ImportAdvisoryRow = left.rows[left_index];
+                                let right_row: ImportAdvisoryRow = right.rows[right_index];
+                                match import_key_less_than(left_row.key, right_row.key) {
+                                    true -> {
+                                        push_row(output, left_row);
+                                        merge_step(left, left_count, left_index + 1u64, right, right_count, right_index, remaining_steps - 1u64, output)
+                                    },
+                                    false ->
+                                        match import_key_equals(left_row.key, right_row.key) {
+                                            true -> {
+                                                let combined: ImportAdvisoryRow = ImportAdvisoryRow {
+                                                    key: left_row.key,
+                                                    alias_id: left_row.alias_id,
+                                                    used: left_row.used || right_row.used
+                                                };
+                                                push_row(output, combined);
+                                                merge_step(
+                                                    left,
+                                                    left_count,
+                                                    left_index + 1u64,
+                                                    right,
+                                                    right_count,
+                                                    right_index + 1u64,
+                                                    remaining_steps - 1u64,
+                                                    output
+                                                )
+                                            },
+                                            false -> {
+                                                push_row(output, right_row);
+                                                merge_step(left, left_count, left_index, right, right_count, right_index + 1u64, remaining_steps - 1u64, output)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine count_unused_imports(
+    table: @FileImportAdvisoryTable
+) -> u64
+    reaches none
+{
+    let bounded_count: u64 = match table.count <= MAX_IMPORT_ADVISORIES {
+        true -> table.count,
+        false -> MAX_IMPORT_ADVISORIES
+    };
+    scan(table, bounded_count, 0u64)
+
+    machine scan(
+        table: @FileImportAdvisoryTable,
+        remaining: u64,
+        unused_count: u64
+    ) -> u64
+        reaches none
+        requires remaining <= MAX_IMPORT_ADVISORIES
+        requires unused_count <= MAX_IMPORT_ADVISORIES
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> unused_count,
+            false -> {
+                let row_index: u64 = remaining - 1u64;
+                let next_unused: u64 = match !table.rows[row_index].used && unused_count < MAX_IMPORT_ADVISORIES {
+                    true -> unused_count + 1u64,
+                    false -> unused_count
+                };
+                scan(table, row_index, next_unused)
+            }
+        }
+    }
+}

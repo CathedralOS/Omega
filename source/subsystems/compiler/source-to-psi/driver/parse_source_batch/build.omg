@@ -1,0 +1,8 @@
+use parse_source_batch_test.omg as batch_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_parse_source_batch" };
+    _ = builder.tests.group::<|batch_tests|::CompilerDriverParseSourceBatchTests::run>();
+}

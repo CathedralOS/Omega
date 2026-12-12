@@ -1,0 +1,141 @@
+use batch_paging.omg as paging_mod;
+use import_advisories.omg as advisories_mod;
+
+public trait CompilerDriverParseSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_batch_page_planning_precedence_and_sorted_store()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    // 5 files: fresh, fresh, retained, fresh, fresh; files_per_page = 2
+    // Expected exclusive ends: [2, 3, 5]
+    let flags: [bool; 5] = [false, false, true, false, false];
+    mutable reuse_plan: |paging_mod|::PagePlanResult;
+    |paging_mod|::plan_page_ends(|paging_mod|::LAYOUT_REUSE, flags[0u64..5u64], 2u64, @mutable reuse_plan);
+    require_true(reuse_plan.page_count == 3u64);
+    require_true(reuse_plan.page_ends[0u64] == 2u64);
+    require_true(reuse_plan.page_ends[1u64] == 3u64);
+    require_true(reuse_plan.page_ends[2u64] == 5u64);
+
+    // Independent layout produces 1-file pages: [1, 2, 3]
+    mutable indep_plan: |paging_mod|::PagePlanResult;
+    |paging_mod|::plan_page_ends(|paging_mod|::LAYOUT_INDEPENDENT, flags[0u64..3u64], 2u64, @mutable indep_plan);
+    require_true(indep_plan.page_count == 3u64);
+    require_true(indep_plan.page_ends[0u64] == 1u64);
+    require_true(indep_plan.page_ends[1u64] == 2u64);
+    require_true(indep_plan.page_ends[2u64] == 3u64);
+
+    // Page directory overflow checks
+    require_true(!|paging_mod|::page_directory_fits(0u64, 1u64));
+    require_true(|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 1u64));
+    require_true(!|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 2u64));
+
+    // Lexical error takes precedence over parse and reuse errors across pages
+    let page_flags: [|paging_mod|::PageErrorFlags; 2] = [
+        |paging_mod|::PageErrorFlags {
+            has_lexical_error: false,
+            has_parse_error: true,
+            has_reuse_error: true
+        },
+        |paging_mod|::PageErrorFlags {
+            has_lexical_error: true,
+            has_parse_error: false,
+            has_reuse_error: false
+        }
+    ];
+    require_true(|paging_mod|::select_page_error_stage(page_flags[0u64..2u64]) == |paging_mod|::ERROR_STAGE_LEXICAL);
+    require_true(|paging_mod|::select_page_error_stage(page_flags[0u64..1u64]) == |paging_mod|::ERROR_STAGE_PARSE);
+
+    // Sorted toolchain store lookup and insertion
+    mutable store: |paging_mod|::RetainedParseStore;
+    store.count = 0u64;
+    |paging_mod|::insert_retained_parse_sorted(@mutable store, |paging_mod|::RetainedParseSlot { key_digest: 300u64, source_digest: 3000u64, unit_id: 3u64 });
+    |paging_mod|::insert_retained_parse_sorted(@mutable store, |paging_mod|::RetainedParseSlot { key_digest: 100u64, source_digest: 1000u64, unit_id: 1u64 });
+    |paging_mod|::insert_retained_parse_sorted(@mutable store, |paging_mod|::RetainedParseSlot { key_digest: 200u64, source_digest: 2000u64, unit_id: 2u64 });
+    require_true(store.count == 3u64);
+    let hit: |paging_mod|::StoreLookupResult = |paging_mod|::lookup_retained_parse(@store, 200u64, 2000u64);
+    let bad_source: |paging_mod|::StoreLookupResult = |paging_mod|::lookup_retained_parse(@store, 200u64, 9999u64);
+    let miss: |paging_mod|::StoreLookupResult = |paging_mod|::lookup_retained_parse(@store, 250u64, 2500u64);
+    require_true(hit.found && hit.unit_id == 2u64);
+    require_true(!bad_source.found);
+    require_true(!miss.found);
+}
+
+public machine test_import_advisories_queried_file_and_linear_merge()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable stage_one: |advisories_mod|::FileImportAdvisoryTable;
+    stage_one.count = 0u64;
+    |advisories_mod|::upsert_import_advisory(
+        @mutable stage_one,
+        |advisories_mod|::ImportIdentityKey { path_id: 3u64, offset: 0u64, source_id: 30u64 },
+        300u64,
+        false
+    );
+    |advisories_mod|::upsert_import_advisory(
+        @mutable stage_one,
+        |advisories_mod|::ImportIdentityKey { path_id: 2u64, offset: 16u64, source_id: 20u64 },
+        202u64,
+        false
+    );
+    |advisories_mod|::upsert_import_advisory(
+        @mutable stage_one,
+        |advisories_mod|::ImportIdentityKey { path_id: 1u64, offset: 0u64, source_id: 10u64 },
+        100u64,
+        false
+    );
+    |advisories_mod|::upsert_import_advisory(
+        @mutable stage_one,
+        |advisories_mod|::ImportIdentityKey { path_id: 2u64, offset: 0u64, source_id: 20u64 },
+        201u64,
+        false
+    );
+
+    |advisories_mod|::use_queried_file(@mutable stage_one, 2u64, 20u64, 202u64);
+    require_true(stage_one.count == 4u64);
+    require_true(!stage_one.rows[0u64].used);
+    require_true(!stage_one.rows[1u64].used);
+    require_true(stage_one.rows[2u64].used);
+    require_true(!stage_one.rows[3u64].used);
+
+    mutable stage_two: |advisories_mod|::FileImportAdvisoryTable;
+    stage_two.count = 0u64;
+    |advisories_mod|::upsert_import_advisory(
+        @mutable stage_two,
+        |advisories_mod|::ImportIdentityKey { path_id: 1u64, offset: 0u64, source_id: 10u64 },
+        100u64,
+        true
+    );
+    |advisories_mod|::upsert_import_advisory(
+        @mutable stage_two,
+        |advisories_mod|::ImportIdentityKey { path_id: 4u64, offset: 0u64, source_id: 40u64 },
+        400u64,
+        false
+    );
+
+    mutable merged: |advisories_mod|::FileImportAdvisoryTable;
+    |advisories_mod|::merge_import_advisories(@stage_one, @stage_two, @mutable merged);
+    require_true(merged.count == 5u64);
+    require_true(merged.rows[0u64].used);
+    require_true(merged.rows[2u64].used);
+    require_true(|advisories_mod|::count_unused_imports(@merged) == 3u64);
+}
