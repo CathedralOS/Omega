@@ -99,7 +99,7 @@ machine push_arms_loop(
     requires cur <= end && end <= arms.length
     requires sp <= stack.length && stack.length <= 64u64
     ensures result <= stack.length
-    terminates?
+    terminates by end - cur
 {
     match cur >= end || sp >= stack.length {
         true -> sp,
@@ -118,7 +118,7 @@ machine math_stack_loop(
     steps_left: u64
 ) -> bool
     requires sp <= stack.length && stack.length <= 64u64
-    terminates?
+    terminates by steps_left
 {
     match sp == 0u64 || steps_left == 0u64 {
         true -> false,
@@ -171,7 +171,7 @@ machine math_unary_fast_loop(
     cur: u64,
     steps_left: u64
 ) -> ClassifyResult
-    terminates?
+    terminates by steps_left
 {
     match cur >= nodes.length || steps_left == 0u64 {
         true -> ClassifyResult { matched: false, used_stack: false },
@@ -249,9 +249,7 @@ public machine classify_mathematical_expr(
     nodes: @[ClauseExprRow],
     arms: @[u64],
     root_idx: u64
-) -> ClassifyResult
-    terminates?
-{
+) -> ClassifyResult {
     math_unary_fast_loop(nodes, arms, root_idx, 64u64)
 }
 
@@ -263,7 +261,7 @@ machine rational_stack_loop(
     steps_left: u64
 ) -> bool
     requires sp <= stack.length && stack.length <= 64u64
-    terminates?
+    terminates by steps_left
 {
     match sp == 0u64 || steps_left == 0u64 {
         true -> false,
@@ -316,7 +314,7 @@ machine rational_unary_fast_loop(
     cur: u64,
     steps_left: u64
 ) -> ClassifyResult
-    terminates?
+    terminates by steps_left
 {
     match cur >= nodes.length || steps_left == 0u64 {
         true -> ClassifyResult { matched: false, used_stack: false },
@@ -394,9 +392,7 @@ public machine classify_rational_expr(
     nodes: @[ClauseExprRow],
     arms: @[u64],
     root_idx: u64
-) -> ClassifyResult
-    terminates?
-{
+) -> ClassifyResult {
     rational_unary_fast_loop(nodes, arms, root_idx, 64u64)
 }
 

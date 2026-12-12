@@ -47,7 +47,7 @@ machine scan_service_providers(
     found_reach: u64
 ) -> ServiceResolveResult
     requires idx <= traits.length
-    terminates?
+    terminates by traits.length - idx
 {
     match idx < traits.length {
         false ->
@@ -106,7 +106,7 @@ machine ceiling_contains(
     idx: u64
 ) -> bool
     requires idx <= ceiling.length
-    terminates?
+    terminates by ceiling.length - idx
 {
     match idx < ceiling.length {
         false -> false,
@@ -126,9 +126,7 @@ public machine resolve_service_authority(
     machine_scope: u64,
     has_written_ceiling: bool,
     written_ceiling: @[u64]
-) -> ServiceResolveResult
-    terminates?
-{
+) -> ServiceResolveResult {
     match authority {
         0u64 -> ServiceResolveResult { status: ASM_OK, has_service: false, service_reach_id: 0u64 },
         1u64 -> {
@@ -176,7 +174,7 @@ machine widths_match_loop(
 ) -> bool
     requires actual_bits.length == expected_bits.length
     requires idx <= actual_bits.length
-    terminates?
+    terminates by actual_bits.length - idx
 {
     match idx < actual_bits.length {
         false -> true,
@@ -196,9 +194,7 @@ public machine validate_register_operation(
     expected_bits: @[u64],
     resolved_has_service: bool,
     op_requires_service: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     match !admitted_by_catalog || !has_contract {
         true -> ASM_FOREIGN,
         false ->

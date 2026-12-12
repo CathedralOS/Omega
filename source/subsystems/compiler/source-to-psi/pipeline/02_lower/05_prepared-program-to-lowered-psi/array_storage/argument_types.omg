@@ -72,7 +72,7 @@ machine forwarded_pair_loop(
 ) -> bool
     requires idx <= req_vals.length
     requires idx <= sup_vals.length
-    terminates?
+    terminates by req_vals.length - idx
 {
     match idx < req_vals.length && idx < sup_vals.length {
         false -> false,
@@ -94,9 +94,7 @@ public machine forwarded_extent_matches(
     expected: ArrayExtentDesc,
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot]
-) -> bool
-    terminates?
-{
+) -> bool {
     match actual.kind == EXTENT_PARAMETER && expected.kind == EXTENT_PARAMETER && actual.owner == caller && expected.owner == callee {
         false -> false,
         true -> forwarded_pair_loop(req_vals, sup_vals, actual.value_or_len, expected.value_or_len, 0u64)
@@ -125,7 +123,7 @@ machine match_record_fields_loop(
     requires count <= fields.length - e_start
     requires idx <= count
     requires depth <= 16u64
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> matched_descendant,
@@ -193,7 +191,7 @@ machine match_array_dimensions_loop(
     step: u64
 ) -> bool
     requires step <= 32u64
-    terminates?
+    terminates by 32u64 - step
 {
     match actual == expected {
         true -> true,
@@ -235,9 +233,7 @@ public machine array_argument_storage_matches(
     callee: u64,
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot]
-) -> bool
-    terminates?
-{
+) -> bool {
     match actual == expected {
         true -> true,
         false ->
@@ -292,7 +288,7 @@ machine has_differing_record_pair_loop(
 ) -> bool
     requires idx <= required.length
     requires idx <= supplied.length
-    terminates?
+    terminates by required.length - idx
 {
     match idx < required.length && idx < supplied.length {
         false -> false,
@@ -322,7 +318,7 @@ machine apply_forwarded_loop(
     requires idx <= required.length
     requires idx <= supplied.length
     requires updated <= idx
-    terminates?
+    terminates by required.length - idx
 {
     match idx < required.length && idx < supplied.length {
         false -> updated,
@@ -354,9 +350,7 @@ public machine apply_forwarded_array_lengths(
     sup_vals: @[FormalValueSlot],
     required: @[ParamTypeSlot],
     supplied: @mutable [ParamTypeSlot]
-) -> ForwardResult
-    terminates?
-{
+) -> ForwardResult {
     match !rigid || !has_differing_record_pair_loop(required, @supplied[..], 0u64) {
         true -> ForwardResult { updated_count: 0u64, computed_formal_values: false },
         false -> {

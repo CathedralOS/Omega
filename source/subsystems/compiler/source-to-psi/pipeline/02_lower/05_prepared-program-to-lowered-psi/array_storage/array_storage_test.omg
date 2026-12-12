@@ -3,8 +3,7 @@ use extents.omg as ex;
 
 public trait Stage05ArrayStorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_array_storage_matching_and_phantom_records()
     satisfies Stage05ArrayStorageTests::run
     crashes? Trap
-    terminates?
 {
     // Records:
     // 0: scalar u8 leaf
@@ -231,7 +229,6 @@ public machine test_array_storage_matching_and_phantom_records()
 public machine test_extent_carrier_and_template_validation()
     satisfies Stage05ArrayStorageTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ex|::extent_carrier_valid(false, true, true, 64u64));
     assert_true(|ex|::extent_carrier_valid(false, true, true, 32u64));
@@ -249,7 +246,6 @@ public machine test_extent_carrier_and_template_validation()
 public machine test_open_extent_and_width_identity_collection()
     satisfies Stage05ArrayStorageTests::run
     crashes? Trap
-    terminates?
 {
     // Type graph:
     // 0: plain leaf
@@ -326,7 +322,6 @@ public machine test_open_extent_and_width_identity_collection()
 public machine test_resolve_array_extent_cases()
     satisfies Stage05ArrayStorageTests::run
     crashes? Trap
-    terminates?
 {
     let open_table: [|ex|::OpenExtentEntry; 1] = [|ex|::OpenExtentEntry { identity_hash: 777u64, owner: 3u64, value_id: 5u64 }];
 

@@ -46,7 +46,7 @@ machine in_scope_or_bindings_loop(
     sym: u64
 ) -> bool
     requires idx <= scope_syms.length
-    terminates?
+    terminates by scope_syms.length - idx
 {
     match idx >= scope_syms.length {
         true -> false,
@@ -64,7 +64,7 @@ machine in_type_bindings_loop(
     sym: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates?
+    terminates by bindings.length - idx
 {
     match idx >= bindings.length {
         true -> false,
@@ -88,14 +88,19 @@ machine push_rev_args_loop(
     requires start <= arg_refs.length && rem <= arg_refs.length - start
     requires sp <= stack.length && stack.length <= 64u64
     ensures result <= stack.length
-    terminates?
+    terminates by rem
 {
     match rem == 0u64 || sp >= stack.length {
         true -> sp,
         false -> {
             let arg_idx: u64 = start + (rem - 1u64);
-            stack[sp] = arg_refs[arg_idx];
-            push_rev_args_loop(arg_refs, start, rem - 1u64, stack, sp + 1u64)
+            match arg_idx < arg_refs.length {
+                false -> sp,
+                true -> {
+                    stack[sp] = arg_refs[arg_idx];
+                    push_rev_args_loop(arg_refs, start, rem - 1u64, stack, sp + 1u64)
+                }
+            }
         }
     }
 }
@@ -116,7 +121,7 @@ machine check_nested_loop(
 ) -> IdentityTypeCheckResult
     requires sel_idx <= selections.length
     requires sp <= stack.length && stack.length <= 64u64
-    terminates?
+    terminates by steps_left
 {
     match sp == 0u64 {
         true ->
@@ -331,9 +336,7 @@ public machine check_identity_type_application(
     call_end: u64,
     head_end: u64,
     selections: @[SelectionSpanRow]
-) -> IdentityTypeCheckResult
-    terminates?
-{
+) -> IdentityTypeCheckResult {
     match root_idx >= refs.length {
         true -> IdentityTypeCheckResult {
                 status: |bc|::STATUS_FOREIGN,
@@ -445,9 +448,7 @@ public machine identity_template_should_substitute(
     authored_is_named: bool,
     authored_symbol: u64,
     bindings: @[BindingRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     match applied {
         true -> true,
         false -> authored_is_named && in_type_bindings_loop(bindings, 0u64, authored_symbol)

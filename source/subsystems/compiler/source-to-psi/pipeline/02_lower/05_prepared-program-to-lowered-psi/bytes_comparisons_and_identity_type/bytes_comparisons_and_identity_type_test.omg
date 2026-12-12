@@ -3,8 +3,7 @@ use identity_type.omg as it;
 
 public trait Stage05BytesComparisonsAndIdentityTypeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -24,7 +23,6 @@ machine require_ok(
 public machine test_byte_predicate_subject_and_float_cmp()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
     crashes? Trap
-    terminates?
 {
     let shared_view: |bc|::ByteSubjectInput = |bc|::ByteSubjectInput {
         is_borrow_expr: false,
@@ -88,7 +86,6 @@ public machine test_byte_predicate_subject_and_float_cmp()
 public machine test_mathematical_and_rational_classifiers()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
     crashes? Trap
-    terminates?
 {
     let nodes: [|bc|::ClauseExprRow; 6] = [
         |bc|::ClauseExprRow {
@@ -156,7 +153,6 @@ public machine test_mathematical_and_rational_classifiers()
 public machine test_identity_type_application_checks()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
     crashes? Trap
-    terminates?
 {
     // 0: Box<Item>, 1: Item, 2: T (type param), 3: Slice (unsupported), 4: Box<T>, 5: Box<Slice>
     let refs: [|it|::TypeRefRow; 6] = [
@@ -285,7 +281,6 @@ public machine test_identity_type_application_checks()
 public machine test_identity_template_substitution_gate()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
     crashes? Trap
-    terminates?
 {
     let bindings: [|it|::BindingRow; 2] = [
         |it|::BindingRow { parameter: 50u64, is_type_binding: true },

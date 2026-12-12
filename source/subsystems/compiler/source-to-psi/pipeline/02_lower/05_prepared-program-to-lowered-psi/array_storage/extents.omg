@@ -91,7 +91,7 @@ machine u64_list_contains(
 ) -> bool
     requires count <= list.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -116,16 +116,17 @@ machine push_fields_rev_loop(
     requires remaining <= field_refs.length - start
     requires sp <= work.length
     ensures result <= work.length
-    terminates?
+    terminates by remaining
 {
-    match remaining == 0u64 {
+    match remaining == 0u64 || sp >= work.length {
         true -> sp,
         false -> {
             let next_rem: u64 = remaining - 1u64;
-            match sp < work.length {
+            let field_idx: u64 = start + next_rem;
+            match field_idx < field_refs.length {
                 false -> sp,
                 true -> {
-                    work[sp] = field_refs[start + next_rem];
+                    work[sp] = field_refs[field_idx];
                     push_fields_rev_loop(field_refs, start, next_rem, work, sp + 1u64)
                 }
             }
@@ -155,7 +156,7 @@ machine collect_open_loop(
     requires out_len <= out_ids.length
     requires step <= 256u64
     ensures result <= out_ids.length
-    terminates?
+    terminates by 256u64 - step
 {
     match step == 256u64 {
         true -> out_len,
@@ -276,7 +277,6 @@ public machine collect_open_identities(
     out_ids: @mutable [u64]
 ) -> u64
     ensures result <= out_ids.length
-    terminates?
 {
     let sp: u64 = push_fields_rev_loop(roots, 0u64, roots.length, work, 0u64);
     collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, 0u64, out_ids, 0u64, 0u64)
@@ -289,7 +289,7 @@ machine find_open_extent_loop(
 ) -> u64
     requires idx <= open_extents.length
     ensures result <= open_extents.length
-    terminates?
+    terminates by open_extents.length - idx
 {
     match idx < open_extents.length {
         false -> open_extents.length,
@@ -304,9 +304,7 @@ machine find_open_extent_loop(
 public machine resolve_array_extent(
     input: ExtentResolveInput,
     open_extents: @[OpenExtentEntry]
-) -> ExtentResolveResult
-    terminates?
-{
+) -> ExtentResolveResult {
     match input.is_const_param_not_const {
         true -> ExtentResolveResult {
                 status: EXT_OK,

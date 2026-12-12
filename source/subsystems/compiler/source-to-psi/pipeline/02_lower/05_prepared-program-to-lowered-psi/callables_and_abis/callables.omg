@@ -111,7 +111,7 @@ machine find_contract_by_identity_loop(
     requires count <= contracts.length
     requires idx <= count
     ensures result <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -129,7 +129,6 @@ public machine resolve_callable_type(
     contract_count: u64
 ) -> CallableTypeResult
     requires contract_count <= contracts.length
-    terminates?
 {
     match !input.source_valid {
         true -> CallableTypeResult {
@@ -256,7 +255,7 @@ machine find_selection_loop(
     requires count <= descriptors.length
     requires idx <= count
     ensures result <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -279,7 +278,6 @@ public machine lower_machine_value(
     descriptor_count: u64
 ) -> MachineValueResult
     requires descriptor_count <= descriptors.length
-    terminates?
 {
     let invalid_basic: bool = !input.type_ref_valid || !input.is_callable_type || !input.selected_valid || input.has_const_literal || input.has_evidence_projection
         || (input.has_selected_app && !input.value_app_valid) || (input.conformance_valid && !input.requirement_valid);
