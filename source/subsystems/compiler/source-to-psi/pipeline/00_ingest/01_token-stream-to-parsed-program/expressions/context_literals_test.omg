@@ -11,15 +11,13 @@ public trait ContextLiteralsTests {
     machine run(
         bufs: @mutable ContextLiteralsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ContextLiteralsTestFn = machine(bufs: @mutable ContextLiteralsTestBufs) crashes? Trap terminates?;
+public data ContextLiteralsTestFn = machine(bufs: @mutable ContextLiteralsTestBufs) crashes? Trap;
 
 public machine with_context_literals_bufs<const Test: ContextLiteralsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ContextLiteralsTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_expression_context_transitions(
 )
     satisfies ContextLiteralsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.buf[0u64] = 0u8;
     require_true(|ctx|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
@@ -77,7 +74,6 @@ public machine test_parser_literal_suffix_validation(
 )
     satisfies ContextLiteralsTests::run
     crashes? Trap
-    terminates?
 {
     // "3.0real" -> retired real suffix
     bufs.buf[0u64] = 51u8;

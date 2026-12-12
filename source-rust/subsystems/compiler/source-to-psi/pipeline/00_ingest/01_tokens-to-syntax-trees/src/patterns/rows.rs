@@ -71,16 +71,10 @@ impl Decomposition {
                     }
                 }
             } else {
-                let mut names: Vec<&str> = Vec::with_capacity(fields.len());
+                let mut names = FlatBindingSubjectSet::new();
                 for field in fields {
                     let name = field.binding.as_str(trees);
-                    let duplicate = match names.binary_search(&name) {
-                        Ok(_) => true,
-                        Err(slot) => {
-                            names.insert(slot, name);
-                            false
-                        }
-                    };
+                    let duplicate = names.record(name, 0).is_some();
                     if duplicate
                         || selectors
                             .iter()

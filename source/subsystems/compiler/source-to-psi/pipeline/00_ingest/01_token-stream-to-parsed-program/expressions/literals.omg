@@ -82,9 +82,7 @@ public machine validate_float_literal(
 public machine strip_integer_suffix(
     text: @[u8; 32],
     len: u64
-) -> IntSuffixResult
-    terminates?
-{
+) -> IntSuffixResult {
     let clamped: u64 = match len <= LIT_MAX_BYTES {
         true -> len,
         _ -> LIT_MAX_BYTES
@@ -134,15 +132,15 @@ public machine strip_integer_suffix(
     ) -> u64
         requires cursor <= LIT_MAX_BYTES
         ensures result <= LIT_MAX_BYTES
-        terminates?
+        terminates by cursor
     {
         transition cursor > 0u64 {
             true -> {
-                let idx: u64 = cursor - 1u64;
-                let b: u8 = text[idx];
-                transition b == 105u8 || b == 117u8 {
-                    true -> idx,
-                    _ -> rfind_sign(text, idx)
+                let byte_index: u64 = cursor - 1u64;
+                let byte_val: u8 = text[byte_index];
+                transition byte_val == 105u8 || byte_val == 117u8 {
+                    true -> byte_index,
+                    _ -> rfind_sign(text, byte_index)
                 }
             },
             _ -> LIT_MAX_BYTES
@@ -151,22 +149,22 @@ public machine strip_integer_suffix(
 
     machine parse_width(
         text: @[u8; 32],
-        i: u64,
+        byte_index: u64,
         limit: u64,
         sign_pos: u64,
         is_signed: bool,
         acc: u64
     ) -> IntSuffixResult
-        requires limit <= LIT_MAX_BYTES && acc <= 1000000u64
-        terminates?
+        requires byte_index <= limit && limit <= LIT_MAX_BYTES && acc <= 1000000u64
+        terminates by limit - byte_index
     {
-        transition i < limit {
+        transition byte_index < limit {
             true -> {
-                let b: u8 = text[i];
-                transition b >= 48u8 && b <= 57u8 && acc <= 99999u64 {
+                let byte_val: u8 = text[byte_index];
+                transition byte_val >= 48u8 && byte_val <= 57u8 && acc <= 99999u64 {
                     true -> {
-                        let d: u64 = (b - 48u8) as u64;
-                        parse_width(text, i + 1u64, limit, sign_pos, is_signed, acc * 10u64 + d)
+                        let digit: u64 = (byte_val - 48u8) as u64;
+                        parse_width(text, byte_index + 1u64, limit, sign_pos, is_signed, acc * 10u64 + digit)
                     },
                     _ -> IntSuffixResult {
                             status: LIT_ERR_UNKNOWN_INT_SUFFIX,
