@@ -1119,8 +1119,22 @@ public machine test_linux_static_elf_stack_and_owned_provider_lookup()
     ];
     let unique_hit: |lsa|::BoundaryLookupResult = |lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 100u64, 2u64);
     require_true(unique_hit.status == |lsa|::BOUNDARY_LOOKUP_UNIQUE && unique_hit.boundary_id == 8u64);
+    require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 50u64, 1u64).status == |lsa|::BOUNDARY_LOOKUP_ABSENT);
     require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 200u64, 5u64).status == |lsa|::BOUNDARY_LOOKUP_AMBIGUOUS);
     require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 300u64, 1u64).status == |lsa|::BOUNDARY_LOOKUP_ABSENT);
+
+    // 3. OwnedPsiProvider member lookup: dense base-offset probe, endpoints, and sparse fallback.
+    let dense_members: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
+    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 9u64) == 4u64);
+    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 10u64) == 0u64);
+    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 12u64) == 2u64);
+    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 13u64) == 3u64);
+    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 14u64) == 4u64);
+
+    let sparse_members: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    require_true(|lsa|::lookup_owned_provider_member(@sparse_members[..], 20u64) == 1u64);
+    require_true(|lsa|::lookup_owned_provider_member(@sparse_members[..], 25u64) == 4u64);
+    require_true(|lsa|::lookup_owned_provider_member(@sparse_members[..], 30u64) == 2u64);
 }
 
 public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()

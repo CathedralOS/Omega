@@ -149,14 +149,42 @@ impl<'owner> PsiProviderRecord<'owner> {
     }
 
     pub fn member(&self, requirement: BoundaryMachineId) -> Option<PsiProviderMember<'owner>> {
-        let i = self
-            .owner
-            .members
+        let members = &self.owner.members;
+        let first = members.first()?;
+        if requirement < first.receiving {
+            return None;
+        }
+        if requirement == first.receiving {
+            return Some(PsiProviderMember {
+                owner: self.owner,
+                member: first,
+            });
+        }
+        let last = members.last()?;
+        if requirement > last.receiving {
+            return None;
+        }
+        if requirement == last.receiving {
+            return Some(PsiProviderMember {
+                owner: self.owner,
+                member: last,
+            });
+        }
+        if let Ok(delta) = usize::try_from(requirement.get() - first.receiving.get())
+            && let Some(candidate) = members.get(delta)
+            && candidate.receiving == requirement
+        {
+            return Some(PsiProviderMember {
+                owner: self.owner,
+                member: candidate,
+            });
+        }
+        let i = members
             .binary_search_by_key(&requirement, |m| m.receiving)
             .ok()?;
         Some(PsiProviderMember {
             owner: self.owner,
-            member: &self.owner.members[i],
+            member: &members[i],
         })
     }
 
@@ -322,8 +350,23 @@ impl OwnedPsiProvider {
             else {
                 return Err("internal compiler error: receiver has no unique exported requirement for this export".into());
             };
-            let bucket_start = left_boundaries_by_identity
-                .partition_point(|&(identity_text, _)| identity_text < boundary_identity_text);
+            let bucket_start = match (
+                left_boundaries_by_identity.first(),
+                left_boundaries_by_identity.last(),
+            ) {
+                (Some(&(first, _)), Some(&(last, _)))
+                    if boundary_identity_text >= first && boundary_identity_text <= last =>
+                {
+                    if boundary_identity_text == first {
+                        0
+                    } else {
+                        left_boundaries_by_identity.partition_point(|&(identity_text, _)| {
+                            identity_text < boundary_identity_text
+                        })
+                    }
+                }
+                _ => left_boundaries_by_identity.len(),
+            };
             let mut receiving = left_boundaries_by_identity[bucket_start..]
                 .iter()
                 .take_while(|&&(identity_text, _)| identity_text == boundary_identity_text)

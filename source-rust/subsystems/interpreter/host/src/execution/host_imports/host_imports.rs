@@ -76,6 +76,28 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for SortedStructuralType
         &self,
         id: semantic_vocabulary::StructuralTypeId,
     ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let first = self.0.first()?;
+        if id < first.id {
+            return None;
+        }
+        if id == first.id {
+            return Some(first);
+        }
+        let last = self.0.last()?;
+        if id > last.id {
+            return None;
+        }
+        if id == last.id {
+            return Some(last);
+        }
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+            && let Some(row) = self.0.get(slot)
+            && row.id == id
+        {
+            return Some(row);
+        }
         let declaration_index = self.0.binary_search_by_key(&id, |row| row.id).ok()?;
         Some(&self.0[declaration_index])
     }

@@ -413,10 +413,14 @@ fn execute_installed_with_analysis_mode<'program>(
                 .iter()
                 .map(|component| component.selection().receiving_boundary())
                 .collect::<Vec<_>>();
-            if !component_slots.is_sorted() {
-                component_slots.sort_unstable();
+            if component_slots.len() > 1
+                && !component_slots.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                if !component_slots.is_sorted() {
+                    component_slots.sort_unstable();
+                }
+                component_slots.dedup();
             }
-            component_slots.dedup();
             let mut filtered = Vec::with_capacity(requirements.imports.len());
             if requirements.imports.is_sorted() {
                 let mut slot_index = 0usize;

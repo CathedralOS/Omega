@@ -428,6 +428,111 @@ public machine lookup_unique_boundary_by_identity_sorted(
     target_identity_hash: u64,
     target_owner_hash: u64
 ) -> BoundaryLookupResult {
-    let start_index: u64 = lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length);
-    scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, start_index, 0u64, 0u64)
+    transition entries.length == 0u64 {
+        true -> BoundaryLookupResult { status: BOUNDARY_LOOKUP_ABSENT, boundary_id: 0u64 },
+        false -> {
+            let first: u64 = entries[0u64].identity_hash;
+            transition target_identity_hash < first {
+                true -> BoundaryLookupResult { status: BOUNDARY_LOOKUP_ABSENT, boundary_id: 0u64 },
+                false -> {
+                    let last: u64 = entries[entries.length - 1u64].identity_hash;
+                    transition target_identity_hash > last {
+                        true -> BoundaryLookupResult { status: BOUNDARY_LOOKUP_ABSENT, boundary_id: 0u64 },
+                        false -> {
+                            let start_index: u64 = match target_identity_hash == first {
+                                true -> 0u64,
+                                false -> lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length)
+                            };
+                            scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, start_index, 0u64, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_member_loop(
+    receiving_ids: @[u64],
+    target: u64,
+    low: u64,
+    span: u64
+) -> u64
+    requires low <= receiving_ids.length
+    requires span <= receiving_ids.length - low
+    ensures result <= receiving_ids.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> receiving_ids.length,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_minus_one && half < receiving_ids.length - low {
+                false -> receiving_ids.length,
+                true -> {
+                    let middle: u64 = low + half;
+                    let key: u64 = receiving_ids[middle];
+                    transition key == target {
+                        true -> middle,
+                        false -> {
+                            transition key < target {
+                                true -> binary_search_member_loop(receiving_ids, target, middle + 1u64, span_minus_one - half),
+                                false -> binary_search_member_loop(receiving_ids, target, low, half)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `owned_provider.rs::PsiProviderMembers::member` with O(1) range
+// rejection, endpoint hits, dense base-offset probe, and O(log M) fallback.
+// Returns `receiving_ids.length` when absent.
+public machine lookup_owned_provider_member(
+    receiving_ids: @[u64],
+    requirement: u64
+) -> u64
+    ensures result <= receiving_ids.length
+{
+    transition receiving_ids.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = receiving_ids[0u64];
+            transition requirement < first {
+                true -> receiving_ids.length,
+                false -> {
+                    transition requirement == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = receiving_ids.length - 1u64;
+                            let last: u64 = receiving_ids[last_idx];
+                            transition requirement > last {
+                                true -> receiving_ids.length,
+                                false -> {
+                                    transition requirement == last {
+                                        true -> last_idx,
+                                        false -> {
+                                            let delta: u64 = requirement - first;
+                                            transition delta < receiving_ids.length {
+                                                true -> {
+                                                    transition receiving_ids[delta] == requirement {
+                                                        true -> delta,
+                                                        false -> binary_search_member_loop(receiving_ids, requirement, 0u64, receiving_ids.length)
+                                                    }
+                                                },
+                                                false -> binary_search_member_loop(receiving_ids, requirement, 0u64, receiving_ids.length)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
