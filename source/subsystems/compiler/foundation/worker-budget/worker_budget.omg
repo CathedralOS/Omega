@@ -349,3 +349,192 @@ public machine scope_finish_one(
         _ -> false
     }
 }
+
+public data WorkerContextState [copy] {
+    on_budget_worker: bool;
+    pool_workers: u64;
+}
+
+public data JoinDispatchPlan [copy] {
+    runs_inline: bool;
+    spawns_right_helper: bool;
+}
+
+public data JoinPanicOutcome [copy] {
+    panicked: bool;
+    from_left: bool;
+    panic_code: u32;
+}
+
+public data BatchExecutionState [copy] {
+    next_item_index: u64;
+    item_count: u64;
+    items_per_claim: u64;
+    remaining_helpers: u64;
+    has_caller_panic: bool;
+    caller_panic_code: u32;
+    has_helper_panic: bool;
+    helper_panic_code: u32;
+    done: bool;
+}
+
+public data BatchPanicOutcome [copy] {
+    panicked: bool;
+    from_caller: bool;
+    panic_code: u32;
+}
+
+public machine context_current_workers(
+    context: @WorkerContextState
+) -> u64 {
+    match context.on_budget_worker && context.pool_workers > 0u64 {
+        true -> context.pool_workers,
+        _ -> 1u64
+    }
+}
+
+public machine context_needs_worker_entry(
+    context: @WorkerContextState
+) -> bool {
+    !context.on_budget_worker
+}
+
+public machine plan_join_dispatch(
+    pool_workers: u64
+) -> JoinDispatchPlan {
+    match pool_workers <= 1u64 {
+        true -> JoinDispatchPlan { runs_inline: true, spawns_right_helper: false },
+        _ -> JoinDispatchPlan { runs_inline: false, spawns_right_helper: true }
+    }
+}
+
+public machine resolve_join_panic(
+    left_panicked: bool,
+    left_panic_code: u32,
+    right_panicked: bool,
+    right_panic_code: u32
+) -> JoinPanicOutcome {
+    match left_panicked {
+        true -> JoinPanicOutcome { panicked: true, from_left: true, panic_code: left_panic_code },
+        _ ->
+            match right_panicked {
+                true -> JoinPanicOutcome {
+                        panicked: true,
+                        from_left: false,
+                        panic_code: right_panic_code
+                    },
+                _ -> JoinPanicOutcome { panicked: false, from_left: false, panic_code: 0u32 }
+            }
+    }
+}
+
+public machine batch_execution_init(
+    state: @mutable BatchExecutionState,
+    item_count: u64,
+    items_per_claim: u64,
+    pool_workers: u64
+) {
+    let plan: BatchPlan = plan_indexed_batch(item_count, items_per_claim, pool_workers);
+    state.next_item_index = 0u64;
+    state.item_count = plan.len;
+    state.items_per_claim = plan.step;
+    state.remaining_helpers = plan.helpers;
+    state.has_caller_panic = false;
+    state.caller_panic_code = 0u32;
+    state.has_helper_panic = false;
+    state.helper_panic_code = 0u32;
+    state.done = plan.helpers == 0u64;
+}
+
+public machine batch_claim_next_chunk(
+    state: @mutable BatchExecutionState
+) -> ChunkClaim {
+    let start_index: u64 = state.next_item_index;
+    match start_index >= state.item_count {
+        true -> ChunkClaim {
+                has_work: false,
+                start: state.item_count,
+                end: state.item_count
+            },
+        _ -> {
+            let effective_step: u64 = match
+            state.items_per_claim == 0u64 {
+                true -> 1u64, _ -> state.items_per_claim
+            }
+            ;
+            let remaining_items: u64 = state.item_count - start_index;
+            let take_count: u64 = match effective_step < remaining_items {
+                true -> effective_step,
+                _ -> remaining_items
+            };
+            let end_index: u64 = start_index + take_count;
+            state.next_item_index = end_index;
+            ChunkClaim { has_work: true, start: start_index, end: end_index }
+        }
+    }
+}
+
+public machine batch_record_helper_panic(
+    state: @mutable BatchExecutionState,
+    panic_code: u32
+) {
+    match !state.has_helper_panic {
+        true -> {
+            state.has_helper_panic = true;
+            state.helper_panic_code = panic_code;
+        },
+        _ -> {
+        }
+    };
+    state.next_item_index = state.item_count;
+}
+
+public machine batch_record_caller_panic(
+    state: @mutable BatchExecutionState,
+    panic_code: u32
+) {
+    state.has_caller_panic = true;
+    state.caller_panic_code = panic_code;
+    state.next_item_index = state.item_count;
+}
+
+public machine batch_finish_helper(
+    state: @mutable BatchExecutionState
+) -> bool {
+    match state.remaining_helpers > 0u64 {
+        true -> {
+            let next_remaining: u64 = state.remaining_helpers - 1u64;
+            state.remaining_helpers = next_remaining;
+            match next_remaining == 0u64 {
+                true -> {
+                    state.done = true;
+                },
+                _ -> {
+                }
+            };
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine batch_resolve_panic(
+    state: @BatchExecutionState
+) -> BatchPanicOutcome {
+    match state.has_caller_panic {
+        true -> BatchPanicOutcome {
+                panicked: true,
+                from_caller: true,
+                panic_code: state.caller_panic_code
+            },
+        _ ->
+            match state.has_helper_panic {
+                true -> BatchPanicOutcome {
+                        panicked: true,
+                        from_caller: false,
+                        panic_code: state.helper_panic_code
+                    },
+                _ -> BatchPanicOutcome { panicked: false, from_caller: false, panic_code: 0u32 }
+            }
+    }
+}

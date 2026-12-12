@@ -8,7 +8,8 @@ use std::cell::UnsafeCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::execute_indexed;
 
@@ -204,9 +205,12 @@ pub trait ParallelIterator: Sized {
     {
         let items = self.collect_vec();
         let collected_item_count = items.len();
+        if collected_item_count == 0 {
+            return Ok(());
+        }
         let item_slots = SlotVec::from_vec(items);
         let cancelled = AtomicBool::new(false);
-        let error_slots: SlotVec<Option<E>> = SlotVec::empty(collected_item_count);
+        let earliest_error: Mutex<Option<(usize, E)>> = Mutex::new(None);
         execute_indexed(
             collected_item_count,
             1,
@@ -226,24 +230,30 @@ pub trait ParallelIterator: Sized {
                         }
                         // SAFETY: `item_index` is uniquely claimed by this worker.
                         let item = unsafe { item_slots.take(item_index) };
-                        match operation(item) {
-                            Ok(()) => unsafe { error_slots.write(item_index, None) },
-                            Err(item_error) => {
-                                cancelled.store(true, Ordering::Relaxed);
-                                unsafe { error_slots.write(item_index, Some(item_error)) };
-                                return;
+                        if let Err(item_error) = operation(item) {
+                            cancelled.store(true, Ordering::Relaxed);
+                            let mut slot = earliest_error
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            if slot
+                                .as_ref()
+                                .is_none_or(|(earliest_index, _)| item_index < *earliest_index)
+                            {
+                                *slot = Some((item_index, item_error));
                             }
+                            return;
                         }
                     }
                 }
             },
         );
-        for error_slot in error_slots.slots {
-            if let Some(Some(item_error)) = error_slot.into_inner() {
-                return Err(item_error);
-            }
+        match earliest_error
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        {
+            Some((_, item_error)) => Err(item_error),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn collect<C>(self) -> C
@@ -304,8 +314,8 @@ pub trait ParallelIterator: Sized {
             return None;
         }
         let item_slots = SlotVec::from_vec(items);
-        let match_slots: SlotVec<Option<R>> = SlotVec::empty(collected_item_count);
-        let earliest_match_index = std::sync::atomic::AtomicUsize::new(usize::MAX);
+        let earliest_match_index = AtomicUsize::new(usize::MAX);
+        let earliest_match: Mutex<Option<(usize, R)>> = Mutex::new(None);
         execute_indexed(
             collected_item_count,
             1,
@@ -325,25 +335,29 @@ pub trait ParallelIterator: Sized {
                         // SAFETY: `item_index` is uniquely claimed.
                         let item = unsafe { item_slots.take(item_index) };
                         if let Some(found) = find_match(item) {
-                            earliest_match_index.fetch_min(item_index, Ordering::Relaxed);
-                            // SAFETY: `item_index` is uniquely claimed.
-                            unsafe { match_slots.write(item_index, Some(found)) };
+                            let previous_index =
+                                earliest_match_index.fetch_min(item_index, Ordering::Relaxed);
+                            if item_index < previous_index {
+                                let mut slot = earliest_match
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                if slot
+                                    .as_ref()
+                                    .is_none_or(|(best_index, _)| item_index < *best_index)
+                                {
+                                    *slot = Some((item_index, found));
+                                }
+                            }
                             return;
                         }
                     }
                 }
             },
         );
-        let matched_item_index = earliest_match_index.load(Ordering::Relaxed);
-        if matched_item_index < collected_item_count {
-            match_slots
-                .slots
-                .into_iter()
-                .nth(matched_item_index)
-                .and_then(|match_slot| match_slot.into_inner().flatten())
-        } else {
-            None
-        }
+        earliest_match
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .map(|(_, matched_value)| matched_value)
     }
 
     fn find_first<P>(self, predicate: P) -> Option<Self::Item>
@@ -1078,6 +1092,10 @@ impl<A: IndexedParallelIterator, B: IndexedParallelIterator> IndexedParallelIter
         self.left.len().min(self.right.len())
     }
 
+    fn chunk_step(&self) -> usize {
+        self.left.chunk_step().max(self.right.chunk_step())
+    }
+
     fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
@@ -1259,6 +1277,21 @@ where
         );
         out.into_flattened_options()
     }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(I::Item) + Sync,
+    {
+        let predicate = &self.predicate;
+        self.base.drive_with_init(
+            || (),
+            |(), _, item| {
+                if predicate(&item) {
+                    consumer(item);
+                }
+            },
+        );
+    }
 }
 
 pub struct FilterMap<I, F> {
@@ -1289,6 +1322,21 @@ where
             },
         );
         out.into_flattened_options()
+    }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(R) + Sync,
+    {
+        let f = &self.f;
+        self.base.drive_with_init(
+            || (),
+            |(), _, item| {
+                if let Some(mapped_item) = f(item) {
+                    consumer(mapped_item);
+                }
+            },
+        );
     }
 }
 
@@ -1322,6 +1370,20 @@ where
         );
         out.into_flattened_vecs()
     }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(Sub::Item) + Sync,
+    {
+        let f = &self.f;
+        let consumer = &consumer;
+        self.base.drive_with_init(
+            || (),
+            |(), _, item| {
+                f(item).into_par_iter().for_each(consumer);
+            },
+        );
+    }
 }
 
 pub struct Cloned<I> {
@@ -1338,6 +1400,38 @@ where
     fn collect_vec(self) -> Vec<T> {
         self.base.collect_vec().into_iter().cloned().collect()
     }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(T) + Sync,
+    {
+        self.base.for_each(|item| consumer(item.clone()));
+    }
+}
+
+impl<'a, I, T> IndexedParallelIterator for Cloned<I>
+where
+    I: IndexedParallelIterator<Item = &'a T>,
+    T: 'a + Clone + Send,
+{
+    fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn chunk_step(&self) -> usize {
+        self.base.chunk_step()
+    }
+
+    fn drive_with_step<S, Init, C>(self, step: usize, init: Init, consumer: C)
+    where
+        Init: Fn() -> S + Sync,
+        C: Fn(&mut S, usize, T) + Sync,
+    {
+        self.base
+            .drive_with_step(step, init, |state, item_index, item| {
+                consumer(state, item_index, item.clone());
+            });
+    }
 }
 
 pub struct Copied<I> {
@@ -1353,5 +1447,37 @@ where
 
     fn collect_vec(self) -> Vec<T> {
         self.base.collect_vec().into_iter().copied().collect()
+    }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(T) + Sync,
+    {
+        self.base.for_each(|item| consumer(*item));
+    }
+}
+
+impl<'a, I, T> IndexedParallelIterator for Copied<I>
+where
+    I: IndexedParallelIterator<Item = &'a T>,
+    T: 'a + Copy + Send,
+{
+    fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn chunk_step(&self) -> usize {
+        self.base.chunk_step()
+    }
+
+    fn drive_with_step<S, Init, C>(self, step: usize, init: Init, consumer: C)
+    where
+        Init: Fn() -> S + Sync,
+        C: Fn(&mut S, usize, T) + Sync,
+    {
+        self.base
+            .drive_with_step(step, init, |state, item_index, item| {
+                consumer(state, item_index, *item);
+            });
     }
 }
