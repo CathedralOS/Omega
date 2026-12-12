@@ -306,7 +306,15 @@ fn check_all_targets(
         WindowsX64,
         WindowsArm64,
     ] {
-        let (_, _, _, admitted) = admit_fixture(artifact, false, profile);
+        let (_, _, _, mut admitted) = admit_fixture(artifact, false, profile);
+        // Direct test admission bypasses deployment selection. Retain the
+        // original authorized seals just as published execution does.
+        if let Some(evidence) = artifact.published_evidence() {
+            admitted
+                .input
+                .attach_shared_evidence(evidence.clone())
+                .unwrap();
+        }
         // The checked source fixture stages its bundled functions too.
         let validation_limit = if artifact.publication_metadata().is_some() {
             50000
@@ -321,7 +329,7 @@ fn check_all_targets(
             &optimization_core::PostTerminalOptimizationSelections::default(),
             validation_limit,
             |target| {
-                accepted.set(difference.map(|operation| operation.fact(target)));
+                accepted.set(difference.map(|operation| operation.fact(artifact, target)));
             },
             |physical| {
                 let program = &physical.stage.program().frame.instructions;

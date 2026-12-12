@@ -20,7 +20,7 @@ pub(super) struct Difference {
     result: ValueDeclaration,
     edge: EdgeId,
     obligation: ObligationId,
-    fingerprint: Option<[u8; 32]>,
+    fingerprint: [u8; 32],
 }
 
 impl Difference {
@@ -65,17 +65,17 @@ impl Difference {
         };
         assert_eq!(value, result.id);
         assert!(cleanup_actions.is_empty());
-        // An accepted source obligation may lack a separate operation seal.
-        // Preserve its absence explicitly. A zero fingerprint is not a proof.
-        let seals = artifact
+        let seals = &artifact
             .published_evidence()
-            .map_or(&[][..], |evidence| evidence.seals.as_slice());
+            .expect("missing source evidence")
+            .seals;
         let validator =
             terminal_codec::EvidenceSealValidator::new(artifact.semantic_module(), seals);
-        let fingerprint = validator
+        let (_, fingerprint) = validator
             .fingerprint(machine.id, operation.id, obligation)
             .unwrap()
-            .map(|(_, fingerprint)| fingerprint);
+            .expect("missing proof seal for checked subtraction");
+        assert_ne!(fingerprint, [0; 32]);
         Self {
             machine: machine.id,
             block: block.id,
@@ -90,6 +90,7 @@ impl Difference {
 
     pub(super) fn fact(
         &self,
+        artifact: &CanonicalTerminalArtifact,
         target: &target_lowering::TargetLoweringOutput,
     ) -> AcceptedObligationFactIdentity {
         let replay = target.replay.as_ref().unwrap().target_for_correspondence();
@@ -101,12 +102,13 @@ impl Difference {
         });
         let fact = matching.next().expect("missing accepted fact");
         assert!(matching.next().is_none());
+        assert_eq!(fact.psi, artifact.manifest().semantic());
         assert_eq!(fact.psi, unit.psi);
-        assert_eq!(
-            fact.proof_bundle_fingerprint,
-            self.fingerprint.unwrap_or([0; 32])
-        );
+        assert_eq!(fact.proof_bundle_fingerprint, self.fingerprint);
         assert!(fact.has_canonical_identity());
+        let mut unsealed = fact.clone();
+        unsealed.proof_bundle_fingerprint = [0; 32];
+        assert!(!unsealed.has_canonical_identity());
         fact.identity
     }
 
@@ -318,14 +320,14 @@ impl Difference {
         self.verify(profile, program, selected, binding, accepted_fact)
             .unwrap();
         eprintln!(
-            "difference {profile:?} machine={:?} operation={:?} arguments={:?} result={:?} obligation={:?} fact={:?} sealed={} views={:?}",
+            "difference {profile:?} machine={:?} operation={:?} arguments={:?} result={:?} obligation={:?} fact={:?} fingerprint={:02x?} views={:?}",
             self.machine,
             self.operation,
             self.parameters,
             self.result.id,
             self.obligation,
             accepted_fact,
-            self.fingerprint.is_some(),
+            self.fingerprint,
             binding[0]
                 .operands
                 .iter()
