@@ -1,7 +1,9 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "check_optimization" };
-    Optimizations::enable(@mutable builder.optimizations, Optimization::StateSpecialization);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::StateSpecialisation);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

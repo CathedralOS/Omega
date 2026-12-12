@@ -311,6 +311,7 @@ public data CfgStates {
     slot_used: [u8; 16]; // 1 iff pool slot s (1..=15) is assigned to a pending future block
     place_flags: [u8; 2048]; // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bit3=unest, bits4..5=place_state, bit6=recast_uninit, bit7=inv_open)
     place_loan_id: [u8; 2048]; // slot * 128 + pid
+    field_loan_id: [u8; 2048]; // snapshot * 128 + field check slot
     place_val: [u16; 2048]; // slot * 128 + p
     slice_len_val: [u16; 2048]; // slot * 128 + pid
     place_le_val: [u16; 2048]; // slot * 128 + p (ValId rhs where place[p] <= rhs)
@@ -431,6 +432,9 @@ public data CheckState {
     place_linear_mask: [u64; 128]; // bit f == 1 iff field f holds an undischarged [linear] obligation
     place_rest_mask: [u64; 128]; // bit f == 1 iff @mutable borrow has open restoration window on field f
     place_loan_id: [u8; 128]; // LoanId (1..=31) currently held by this borrow-typed Place, else 0
+    // Field slots and owning places have independent indices. The first
+    // field can share a number with the borrow used to write the record.
+    field_loan_id: [u8; 128]; // Loan carried by the value stored in a field slot.
     place_recast_uninit: [u8; 128]; // 1 if deferred recast borrow is write-only until target initialized
     place_recast_dirty: [u8; 128]; // 1 if partial write occurred on deferred recast borrow while uninit
     place_inv_open: [u8; 128]; // 1 if parent Data invariant window opened by field recast
@@ -698,6 +702,7 @@ public data CheckState {
     tb_up_id: [u8; 128];
     tb_up_fl: [u8; 128];
     tb_up_val: [u16; 128];
+    tb_up_field_loan_id: [u8; 128];
     tb_up_slv: [u16; 128];
     tb_up_lo: [u64; 128];
     tb_up_hi: [u64; 128];

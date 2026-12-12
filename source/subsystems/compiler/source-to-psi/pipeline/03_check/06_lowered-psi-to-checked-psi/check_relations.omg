@@ -1566,7 +1566,71 @@ machine same_sum_operand(
 ) -> bool {
     let same_snapshot: bool = left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
         && ir.vals[left].type_id == ir.vals[right].type_id && cs.val_key[left] != 0 && cs.val_key[left] == cs.val_key[right];
-    same_snapshot || same_val_source(ir, cs, left, right)
+    transition {
+        same_snapshot -> true,
+        left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && ir.vals[left].type_id != ir.vals[right].type_id && unsigned_width(ir.vals[left].type_id) > 0 && unsigned_width(ir.vals[right].type_id) > 0 ->
+            same_widened_term(ir, cs, left, right),
+        _ -> same_val_source(ir, cs, left, right)
+    }
+}
+
+// Index lowering can widen the operands of a sum before doing arithmetic.
+// A bound on the narrow sum still applies when both terms have the same
+// mathematical value. Only strip lossless casts, and retain the read-version
+// check on every leaf so a write cannot resurrect an old bound.
+machine unsigned_width(
+    ty: u16
+) -> u64 {
+    transition ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U64 || |psi|::is_uint_width(ty) {
+        true -> |psi|::int_bit_width(ty),
+        _ -> 0
+    }
+}
+
+machine before_widening(
+    ir: @|psi|::TerminalMachine,
+    value: u64
+) -> u64 {
+    let def: u64 = match value > 0 && value < |psi|::MAX_VALS {
+        true -> ir.vals[value].def_inst,
+        _ -> 0
+    };
+    transition def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_CAST {
+        true -> {
+            let source: u64 = ir.insts[def].arg0;
+            let width: u64 = match source > 0 && source < |psi|::MAX_VALS {
+                true -> unsigned_width(ir.vals[source].type_id),
+                _ -> 0
+            };
+            match width > 0 && width < unsigned_width(ir.insts[def].type_id) {
+                true -> source,
+                _ -> value
+            }
+        },
+        _ -> value
+    }
+}
+
+machine same_widened_term(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64
+) -> bool
+    requires left < |psi|::MAX_VALS, right < |psi|::MAX_VALS
+{
+    let a: u64 = ir.vals[left].def_inst;
+    let b: u64 = ir.vals[right].def_inst;
+    transition {
+        a > 0 && a < |psi|::MAX_INSTS && b > 0 && b < |psi|::MAX_INSTS && ir.insts[a].op == |psi|::OP_MUL_TRAP && ir.insts[b].op == |psi|::OP_MUL_TRAP && ir.insts[a].imm == |psi|::ARITH_EXACT && ir.insts[b].imm == |psi|::ARITH_EXACT -> {
+            let x: u64 = before_widening(ir, ir.insts[a].arg0);
+            let y: u64 = before_widening(ir, ir.insts[a].arg1);
+            let u: u64 = before_widening(ir, ir.insts[b].arg0);
+            let v: u64 = before_widening(ir, ir.insts[b].arg1);
+            (same_leaf_source(ir, cs, x, u) && same_leaf_source(ir, cs, y, v)) || (same_leaf_source(ir, cs, x, v) && same_leaf_source(ir, cs, y, u))
+        },
+        _ -> same_leaf_source(ir, cs, before_widening(ir, left), before_widening(ir, right))
+    }
 }
 
 public machine record_rel_lt(

@@ -1,3 +1,5 @@
 # Selecting a Psi optimization
 
-Both Builds bind the same empty program. One selects `ControlFlowCleanup`, so the compiler can check the product again and publish it even when the pass has nothing to rewrite. The other selects `StateSpecialization`. This compiler must report that it cannot run the requested pass. Silently publishing the unoptimized product would misrepresent the Build selection. [Optimization selection](../../../../wiki/spec/terminal-psi/product.md) · [Accepted Build](positive/build.omg) · [Refused Build](invalid_selection/build.omg)
+Both Builds bind the same empty program. The [accepted Build](positive/build.omg) selects `ControlFlowCleanup`, which can run even when it has nothing to rewrite. The [refused Build](invalid_selection/build.omg) deliberately spells `StateSpecialization` with an **s** in place of the **z**. [Exact selection](../../../../wiki/spec/build/optimizations.md#exact-selection) requires the compiler to reject the unknown name and identify it in the diagnostic.
+
+The Rust compiler implements `StateSpecialization`. The self-hosted compiler still rejects that correctly spelled selection. Its Build policy tests cover that refusal separately.

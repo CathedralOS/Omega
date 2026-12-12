@@ -699,6 +699,117 @@ machine has_product(
     }
 }
 
+// A three-byte field at a nonzero offset has both halves of the write
+// immediate populated. Exercise each destination independently on failure.
+machine array_field_writes_x64_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    let layout: u16 = register_layout_type(prog, 3, 24, 8);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 10;
+    ir.ret_type = |psi|::TY_UNIT;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+
+    let borrowed: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: 0,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: layout,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        8,
+        8,
+        0
+    );
+    let bytes: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 3
+        },
+        3,
+        1,
+        0
+    );
+    let local: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: layout,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 3
+        },
+        24,
+        8,
+        0
+    );
+    let value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_ARRAY, def_inst: 1, src_tok: 0 }, 0);
+    let packed: u64 = (3u64 << 32) | 8u64;
+    let wrong_size: u64 = (4u64 << 32) | 8u64;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_ARRAY, dst: value, arg0: bytes, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_ARRAY, dst: local, arg0: value, arg1: 1, imm: packed, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_DEREF_FIELD_WRITE,
+            type_id: |psi|::TY_ARRAY,
+            dst: borrowed,
+            arg0: value,
+            arg1: 1,
+            imm: packed,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    require_true(|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0);
+    require_true(|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0);
+    ir.insts[2].imm = wrong_size;
+    require_true(!|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out));
+    ir.insts[2].imm = 8;
+    ir.insts[3].imm = wrong_size;
+    require_true(!|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out));
+    ir.insts[3].imm = 8;
+    require_true(|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0);
+}
+
 // G3: Scalar OP_IO_CALL (`Console::write_byte`, IO_CONSOLE_WRITE with i32 arg0) emits cleanly on SysV64 and Win64.
 machine g3_console_write_byte_x64_emit(
     prog: @mutable |pops|::ProgramArena,

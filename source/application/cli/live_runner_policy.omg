@@ -1691,22 +1691,10 @@ public machine os_exec_psi_module_with_host(
         mutable env: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable mem);
         |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
+        env.stream_output = true;
         let started: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, @mutable exec_st, @mutable mem, @mutable env);
-        let res: |phost|::PsiHostRunResult = match pm.has_native_provider_calls && (plan.target == |cli|::TGT_NONE || plan.target == |cli|::TGT_LINUX_X86_64) {
-            true -> |native_provider|::resume_native_calls(pm, started, @mutable exec_st, @mutable mem, @mutable env),
-            _ -> started
-        };
+        let res: |phost|::PsiHostRunResult = |native_provider|::resume_host_calls(pm, started, @mutable exec_st, @mutable mem, @mutable env);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
-        match env.stdout_len > 0 && env.stdout_len <= 2048 {
-            true -> |console|::Console::write(@env.stdout_buf[0..env.stdout_len]),
-            _ -> {
-            }
-        };
-        match env.stderr_len > 0 && env.stderr_len <= 1024 {
-            true -> |stderr_svc|::ErrorConsole::write(@env.stderr_buf[0..env.stderr_len]),
-            _ -> {
-            }
-        };
         match plan.timings || plan.verbose {
             true -> {
                 |stderr_svc|::ErrorConsole::write("timings: stage=psi_run steps=");

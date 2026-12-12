@@ -150,6 +150,7 @@ public machine store_cfg_state(
                 };
                 cs.cfg.place_flags[idx] = (cs.place_live[i] & 1) | ((cs.place_lo_neg[i] & 1) << 1) | ((cs.place_hi_neg[i] & 1) << 2) | un_bit | ((cs.place_state[i] & 3) << 4) | ru_bit | io_bit;
                 cs.cfg.place_loan_id[idx] = cs.place_loan_id[i];
+                cs.cfg.field_loan_id[idx] = cs.field_loan_id[i];
                 cs.cfg.place_val[idx] = (cs.place_val[i] & 65535) as u16;
                 cs.cfg.place_init_mask[idx] = cs.place_init_mask[i];
                 cs.cfg.place_linear_mask[idx] = cs.place_linear_mask[i];
@@ -509,6 +510,7 @@ public machine load_cfg_state(
                 cs.place_recast_uninit[i] = (pf >> 6) & 1;
                 cs.place_inv_open[i] = (pf >> 7) & 1;
                 cs.place_loan_id[i] = cs.cfg.place_loan_id[idx];
+                cs.field_loan_id[i] = cs.cfg.field_loan_id[idx];
                 cs.place_init_mask[i] = cs.cfg.place_init_mask[idx];
                 cs.place_linear_mask[i] = cs.cfg.place_linear_mask[idx];
                 cs.place_rest_mask[i] = cs.cfg.place_rest_mask[idx];
@@ -1514,9 +1516,9 @@ machine merge_cfg_state(
                 let pfw_same: bool = i >= 32 || pfw_idx >= 512 || cs.cfg.param_field_written[pfw_idx] == cs.param_field_written[i];
                 let unchanged: bool = cs.cfg.place_flags[idx] == cur_pf && cs.cfg.place_lo[idx] == cs.place_lo[i] && cs.cfg.place_hi[idx] == cs.place_hi[i]
                     && (d_pv as u64) == cs.place_val[i] && cs.cfg.place_init_mask[idx] == cs.place_init_mask[i] && cs.cfg.place_loan_id[idx] == cs.place_loan_id[i]
-                    && cs.cfg.place_case[idx].mask == cs.place_case[i].mask && (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i] && d_ple == cs.place_le_val[i]
-                    && cs.cfg.place_ge_val[idx] == cs.place_ge_val[i] && cs.cfg.place_key[idx] == cs.place_key[i] && cs.cfg.place_agg_key[idx] == cs.place_agg_key[i]
-                    && pfw_same && !(d_ple == 0 && d_pv > 0 && cs.place_hi_neg[i] == 0 && cs.place_hi[i] == 0);
+                    && cs.cfg.field_loan_id[idx] == cs.field_loan_id[i] && cs.cfg.place_case[idx].mask == cs.place_case[i].mask && (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i]
+                    && d_ple == cs.place_le_val[i] && cs.cfg.place_ge_val[idx] == cs.place_ge_val[i] && cs.cfg.place_key[idx] == cs.place_key[i]
+                    && cs.cfg.place_agg_key[idx] == cs.place_agg_key[i] && pfw_same && !(d_ple == 0 && d_pv > 0 && cs.place_hi_neg[i] == 0 && cs.place_hi[i] == 0);
                 transition {
                     is_real_p && d_lin != i_lin -> |cint|::reject(cs, |cst|::CHK_LINEAR_JOIN_MISMATCH, 0, 0),
                     is_real_p && d_rst != i_rst -> |cint|::reject(cs, |cst|::CHK_RESTORE_JOIN_MISMATCH, 0, 0),
@@ -1969,6 +1971,10 @@ machine merge_cfg_state(
         let i_pl: u8 = cs.place_loan_id[i];
         cs.cfg.place_loan_id[idx] = match d_pl > 0 && i_pl > 0 {
             true -> d_pl,
+            _ -> 0
+        };
+        cs.cfg.field_loan_id[idx] = match both_live && cs.cfg.field_loan_id[idx] == cs.field_loan_id[i] {
+            true -> cs.field_loan_id[i],
             _ -> 0
         };
         let same_pk: bool = both_live && cs.cfg.place_key[idx] != 0 && cs.cfg.place_key[idx] == cs.place_key[i];

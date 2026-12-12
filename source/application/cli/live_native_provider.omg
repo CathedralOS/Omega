@@ -1,4 +1,7 @@
 use {omega}/language/core/memory/unsafe.omg as authority;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+use {system}/stderr.omg as stderr_svc;
 use {omega_interpreter}/native_provider_abi.omg as abi;
 use {omega_interpreter}/psi_wire_codec.omg as wire;
 use {omega_interpreter}/psi_wire.omg as interpreter;
@@ -332,20 +335,57 @@ machine integer_type(
     }
 }
 
-public machine resume_native_calls(
+// Keep one provider session alive across intervening console writes.
+public machine resume_host_calls(
     module: @|wire|::PsiModule,
     suspended: |psi_host|::PsiHostRunResult,
     state: @mutable |wire|::PsiExecState,
     storage: @mutable |memory|::PsiMemArena,
     environment: @mutable |psi_host|::PsiHostEnv
 ) -> |psi_host|::PsiHostRunResult
-    reaches |authority|::ForeignCodeExecution
+    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
     mutable session: NativeProviderSession;
     let finished: |psi_host|::PsiHostRunResult = resume_with_session(module, suspended, state, storage, environment, @mutable session);
-    NativeProviderExecution::finish(@mutable session);
+    match module.has_native_provider_calls {
+        true -> NativeProviderExecution::finish(@mutable session),
+        _ -> {
+        }
+    };
     finished
+}
+
+machine forward_output(
+    state: @|wire|::PsiExecState,
+    environment: @|psi_host|::PsiHostEnv
+)
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    terminates?
+{
+    let start: u64 = environment.output_start;
+    let count: u64 = environment.output_length;
+    match count > 0 && start <= |wire|::PSI_MAX_MEM && count <= |wire|::PSI_MAX_MEM - start {
+        true -> {
+            match environment.output_is_error {
+                true -> |stderr_svc|::ErrorConsole::write(@state.mem[start..start + count]),
+                _ -> |console|::Console::write(@state.mem[start..start + count])
+            };
+        },
+        _ -> {
+        }
+    };
+    // A line ending follows the guest payload. A byte write has no payload.
+    match environment.stdout_len > 0 && environment.stdout_len <= 2048 {
+        true -> |console|::Console::write(@environment.stdout_buf[0..environment.stdout_len]),
+        _ -> {
+        }
+    };
+    match environment.stderr_len > 0 && environment.stderr_len <= 1024 {
+        true -> |stderr_svc|::ErrorConsole::write(@environment.stderr_buf[0..environment.stderr_len]),
+        _ -> {
+        }
+    };
 }
 
 machine resume_with_session(
@@ -356,11 +396,18 @@ machine resume_with_session(
     environment: @mutable |psi_host|::PsiHostEnv,
     session: @mutable NativeProviderSession
 ) -> |psi_host|::PsiHostRunResult
-    reaches |authority|::ForeignCodeExecution
+    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
-    transition suspended.host_err == |psi_host|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE {
-        true -> {
+    transition {
+        suspended.outcome == |wire|::PSI_OUTCOME_PAUSED && |psi_host|::output_pending(environment) -> {
+            forward_output(state, environment);
+            let resumed: |psi_host|::PsiHostRunResult = |psi_host|::psi_resume_after_output(module, suspended, state, storage, environment);
+            transition {
+                _ -> resume_with_session(module, resumed, state, storage, environment, session)
+            }
+        },
+        module.has_native_provider_calls && suspended.host_err == |psi_host|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE -> {
             let request: |wire|::PsiHostStep = |interpreter|::psi_exec_step_or_host(module, state);
             let pending: |psi_host|::PendingNativeProviderSignature = |psi_host|::pending_native_provider_signature(
                 module,

@@ -2041,6 +2041,26 @@ machine lower_qualified_integer_operands(
     require_true(!|chk|::check_machine(program, ir, @mutable checker) && checker.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine lower_numeric_policy_before_arm_list(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let matching: [u8; 211] = "use {omega}/language/core/numeric/numeric_policy.omg; machine before(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> bool { match left < right { true -> true, _ -> false } }";
+    let mixed: [u8; 213] = "use {omega}/language/core/numeric/numeric_policy.omg; machine before(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Saturating) -> bool { match left < right { true -> true, _ -> false } }";
+    require_true(|index|::scan_file(@matching[..], ts, prog));
+    let matching_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@matching[..], prog, mono, matching_id, ts, ir) && ir.ok);
+    require_true(|index|::scan_file(@mixed[..], ts, prog));
+    let mixed_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(@mixed[..], prog, mono, mixed_id, ts, ir) && !ir.ok);
+}
+
 machine lower_qualified_guard_before_arms(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

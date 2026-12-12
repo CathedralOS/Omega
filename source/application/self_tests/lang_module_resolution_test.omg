@@ -707,9 +707,12 @@ machine g5_uses_and_omega_rel(
         naturals.length
     );
 
+    let math_path: @[u8] = "language/core/math/math.omg";
+    let runtime_math: bool = write_pool_src(@mutable pool, math_path) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, math_path.length);
     let full_source_fits: bool = pool.buf.length == |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1 && |pl_pool|::DIRECT_SOURCE_CAP == 262144
         && |pl_pool|::STREAM_WIN_CAP == 229376;
     full_source_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk && proof_declarations
+        && runtime_math
 
     machine slice_eq(
         a: @[u8],
@@ -1032,6 +1035,32 @@ machine modres_g5_uses_and_omega_rel(
     terminates?
 {
     |fix|::require_true(g5_uses_and_omega_rel(ts));
+}
+
+machine bundled_index_releases_only_the_trailing_source(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    let first: u64 = |pl_pool|::META_CAP;
+    pool.len = first + 120;
+    pool.total_source_bytes = 120;
+    pool.file_src_start[0] = first;
+    pool.file_src_len[0] = 20;
+    pool.file_src_start[1] = first + 20;
+    pool.file_src_len[1] = 100;
+    |pl_pool|::mark_bundled_index(@mutable pool, 0);
+    |fix|::require_true(pool.len == first + 120 && pool.file_src_len[0] == 20);
+    |pl_pool|::mark_bundled_index(@mutable pool, 1);
+    |fix|::require_true(pool.len == first + 20 && pool.total_source_bytes == 120);
+    |fix|::require_true(pool.file_src_len[1] == 0 && pool.file_src_start[1] == 0 && pool.file_scanned[1] == 4);
+    pool.streaming_mode = true;
+    |pl_pool|::mark_bundled_index(@mutable pool, 0);
+    |fix|::require_true(pool.len == first + 20 && pool.file_src_len[0] == 20);
 }
 
 machine modres_g5_build_parsing(

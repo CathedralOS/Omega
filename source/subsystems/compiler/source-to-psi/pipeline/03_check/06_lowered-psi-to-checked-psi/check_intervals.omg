@@ -62,6 +62,7 @@ public machine tb_log_place(
                 cs.tb_up_id[k] = p as u8;
                 cs.tb_up_fl[k] = (cs.place_live[p] & 1) | ((cs.place_lo_neg[p] & 1) << 1) | ((cs.place_hi_neg[p] & 1) << 2);
                 cs.tb_up_val[k] = (cs.place_val[p] & 65535) as u16;
+                cs.tb_up_field_loan_id[k] = cs.field_loan_id[p];
                 cs.tb_up_slv[k] = (cs.slice_len_val[p] & 65535) as u16;
                 cs.tb_up_lo[k] = cs.place_lo[p];
                 cs.tb_up_hi[k] = cs.place_hi[p];
@@ -191,6 +192,7 @@ public machine tb_undo_replay(
                         cs.place_lo_neg[p] = (fl >> 1) & 1;
                         cs.place_hi_neg[p] = (fl >> 2) & 1;
                         cs.place_val[p] = cs.tb_up_val[k] as u64;
+                        cs.field_loan_id[p] = cs.tb_up_field_loan_id[k];
                         cs.slice_len_val[p] = cs.tb_up_slv[k] as u64;
                         cs.place_lo[p] = cs.tb_up_lo[k];
                         cs.place_hi[p] = cs.tb_up_hi[k];
@@ -593,6 +595,7 @@ public machine reset_check_state(
         cs.place_linear_mask[i] = 0;
         cs.place_rest_mask[i] = 0;
         cs.place_loan_id[i] = 0;
+        cs.field_loan_id[i] = 0;
         cs.place_recast_uninit[i] = 0;
         cs.place_recast_dirty[i] = 0;
         cs.place_inv_open[i] = 0;
@@ -620,6 +623,7 @@ public machine reset_check_state(
         cs.place_linear_mask[i + 1] = 0;
         cs.place_rest_mask[i + 1] = 0;
         cs.place_loan_id[i + 1] = 0;
+        cs.field_loan_id[i + 1] = 0;
         cs.place_recast_uninit[i + 1] = 0;
         cs.place_recast_dirty[i + 1] = 0;
         cs.place_inv_open[i + 1] = 0;
@@ -647,6 +651,7 @@ public machine reset_check_state(
         cs.place_linear_mask[i + 2] = 0;
         cs.place_rest_mask[i + 2] = 0;
         cs.place_loan_id[i + 2] = 0;
+        cs.field_loan_id[i + 2] = 0;
         cs.place_recast_uninit[i + 2] = 0;
         cs.place_recast_dirty[i + 2] = 0;
         cs.place_inv_open[i + 2] = 0;
@@ -674,6 +679,7 @@ public machine reset_check_state(
         cs.place_linear_mask[i + 3] = 0;
         cs.place_rest_mask[i + 3] = 0;
         cs.place_loan_id[i + 3] = 0;
+        cs.field_loan_id[i + 3] = 0;
         cs.place_recast_uninit[i + 3] = 0;
         cs.place_recast_dirty[i + 3] = 0;
         cs.place_inv_open[i + 3] = 0;
@@ -708,6 +714,7 @@ public machine reset_check_state(
         cs.place_linear_mask[i] = 0;
         cs.place_rest_mask[i] = 0;
         cs.place_loan_id[i] = 0;
+        cs.field_loan_id[i] = 0;
         cs.place_recast_uninit[i] = 0;
         cs.place_recast_dirty[i] = 0;
         cs.place_inv_open[i] = 0;

@@ -203,9 +203,22 @@ machine run_host_io_check(
     |phost|::reset_psi_host_env(@mutable env, cap_mask);
     let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(10000);
     let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    let captured: bool = env.stdout_len == 1 && env.stdout_buf[0] == expect_byte;
+    |phost|::reset_psi_host_env(@mutable env, cap_mask);
+    env.stream_output = true;
+    let suspended: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
     match cap_mask == |phost|::HOST_CAP_STDOUT {
-        true -> res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && env.stdout_len == 1 && env.stdout_buf[0] == expect_byte,
-        _ -> res.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && res.host_err == |phost|::CHK_HOST_DENIED
+        true -> {
+            let ready: bool = suspended.outcome == |pw_cod|::PSI_OUTCOME_PAUSED && |phost|::output_pending(@env) && env.stdout_len == 1 && env.stdout_buf[0] == expect_byte;
+            let resumed: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, suspended, st, @mutable mem, @mutable env);
+            let replay: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, suspended, st, @mutable mem, @mutable env);
+            captured && ready && res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && resumed.outcome == res.outcome && resumed.steps_used == res.steps_used
+                && resumed.host_calls == res.host_calls && !|phost|::output_pending(@env) && replay.host_err == |phost|::CHK_HOST_DENIED
+        },
+        _ ->
+            res.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && res.host_err == |phost|::CHK_HOST_DENIED && suspended.outcome == res.outcome && suspended.host_err == res.host_err
+                && !|phost|::output_pending(@env)
     }
 }
 

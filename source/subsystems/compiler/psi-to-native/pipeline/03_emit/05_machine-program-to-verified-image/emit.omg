@@ -42,14 +42,16 @@ machine emit_deref_field_write(
     vb: u64,
     borrow_p: u64,
     src_v: u64,
-    f_off: u64,
+    immediate: u64,
     ty: u16
 ) -> bool {
-    transition vb <= 16777216 && src_v > 0 && src_v <= |psi|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |psi|::MAX_PLACES
+    let field: |xpln|::FieldStore = |xpln|::field_store(prog, ir, src_v, immediate, ty);
+    let f_off: u64 = field.offset;
+    transition field.valid && vb <= 16777216 && src_v > 0 && src_v <= |psi|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |psi|::MAX_PLACES
             && f_off <= 33554432 {
         true ->
             match |xops|::is_record_or_layout(ty) || ty == |psi|::TY_ARRAY || ty == |psi|::TY_SLICE {
-                true -> do_dfw_agg(prog, ir, out, plan, vb, borrow_p, src_v, f_off as u32, ty),
+                true -> do_dfw_agg(prog, ir, out, plan, vb, borrow_p, src_v, f_off as u32, field.array_bytes, ty),
                 _ -> do_dfw(ir, plan, out, vb, borrow_p, src_v, f_off as u32, ty)
             },
         _ -> false
@@ -63,6 +65,7 @@ machine emit_deref_field_write(
         borrow_p: u64,
         src_v: u64,
         f_off: u32,
+        array_bytes: u64,
         ty: u16
     ) -> bool
         requires vb <= 16777216, src_v <= |psi|::MAX_VALS, borrow_p < |psi|::MAX_PLACES
@@ -76,13 +79,7 @@ machine emit_deref_field_write(
         let fsz: u64 = match {
             |xops|::is_record_or_layout(ty) -> |xops|::type_byte_size(prog, ty),
             ty == |psi|::TY_SLICE -> 16,
-            ty == |psi|::TY_ARRAY -> {
-                let avs: u64 = |xpln|::arr_val_byte_size(prog, ir, src_v);
-                match avs > 0 {
-                    true -> avs,
-                    _ -> |xops|::place_arr_bytes(prog, ir, borrow_p)
-                }
-            },
+            ty == |psi|::TY_ARRAY -> array_bytes,
             _ -> 0
         };
         transition is_pk_v {
