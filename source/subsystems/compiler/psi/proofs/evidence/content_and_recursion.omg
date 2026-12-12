@@ -176,18 +176,18 @@ machine lookup_place_map_loop(
     keys: @[u64],
     vals: @[u64],
     root: u64,
-    idx: u64,
-    fuel: u64
+    idx: u64
 ) -> u64
+    requires idx <= keys.length
     reaches none
-    terminates by fuel
+    terminates by keys.length - idx
 {
-    match fuel == 0u64 || idx >= keys.length || idx >= vals.length {
+    match idx >= keys.length || idx >= vals.length {
         true -> root,
         _ ->
             match keys[idx] == root {
                 true -> vals[idx],
-                _ -> lookup_place_map_loop(keys, vals, root, idx +% 1u64, fuel - 1u64)
+                _ -> lookup_place_map_loop(keys, vals, root, idx + 1u64)
             }
     }
 }
@@ -197,32 +197,31 @@ machine map_projections_loop(
     len: u32,
     keys: @[u64],
     vals: @[u64],
-    idx: u32,
-    fuel: u32
+    idx: u32
 )
+    requires idx <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - idx
 {
-    match fuel == 0u32 || idx >= len || idx >= 16u32 {
+    match idx >= len || idx >= 16u32 {
         true -> {
         },
         _ -> {
             let old_root: u64 = projs[idx as u64].place_root;
-            projs[idx as u64].place_root = lookup_place_map_loop(keys, vals, old_root, 0u64, keys.length);
-            map_projections_loop(projs, len, keys, vals, idx +% 1u32, fuel - 1u32)
+            projs[idx as u64].place_root = lookup_place_map_loop(keys, vals, old_root, 0u64);
+            map_projections_loop(projs, len, keys, vals, idx + 1u32)
         }
     }
 }
 
 machine sort_projs_inner(
     projs: @mutable [ContentClaimProjection; 16],
-    j: u32,
-    fuel: u32
+    j: u32
 )
     reaches none
-    terminates by fuel
+    terminates by j
 {
-    match fuel == 0u32 || j == 0u32 || j >= 16u32 {
+    match j == 0u32 || j >= 16u32 {
         true -> {
         },
         _ -> {
@@ -232,7 +231,7 @@ machine sort_projs_inner(
                     let tmp: ContentClaimProjection = projs[prev as u64];
                     projs[prev as u64] = projs[j as u64];
                     projs[j as u64] = tmp;
-                    sort_projs_inner(projs, prev, fuel - 1u32)
+                    sort_projs_inner(projs, prev)
                 },
                 _ -> {
                 }
@@ -244,18 +243,18 @@ machine sort_projs_inner(
 machine sort_projs_outer(
     projs: @mutable [ContentClaimProjection; 16],
     len: u32,
-    i: u32,
-    fuel: u32
+    i: u32
 )
+    requires i <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - i
 {
-    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
+    match i == 0u32 || i >= len || i >= 16u32 {
         true -> {
         },
         _ -> {
-            sort_projs_inner(projs, i, 16u32);
-            sort_projs_outer(projs, len, i +% 1u32, fuel - 1u32)
+            sort_projs_inner(projs, i);
+            sort_projs_outer(projs, len, i + 1u32)
         }
     }
 }
@@ -265,34 +264,33 @@ machine map_addrs_loop(
     len: u32,
     keys: @[u64],
     vals: @[u64],
-    idx: u32,
-    fuel: u32
+    idx: u32
 )
+    requires idx <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - idx
 {
-    match fuel == 0u32 || idx >= len || idx >= 16u32 {
+    match idx >= len || idx >= 16u32 {
         true -> {
         },
         _ -> {
             let in_r: u64 = addrs[idx as u64].in_place_root;
             let out_r: u64 = addrs[idx as u64].out_place_root;
-            addrs[idx as u64].in_place_root = lookup_place_map_loop(keys, vals, in_r, 0u64, keys.length);
-            addrs[idx as u64].out_place_root = lookup_place_map_loop(keys, vals, out_r, 0u64, keys.length);
-            map_addrs_loop(addrs, len, keys, vals, idx +% 1u32, fuel - 1u32)
+            addrs[idx as u64].in_place_root = lookup_place_map_loop(keys, vals, in_r, 0u64);
+            addrs[idx as u64].out_place_root = lookup_place_map_loop(keys, vals, out_r, 0u64);
+            map_addrs_loop(addrs, len, keys, vals, idx + 1u32)
         }
     }
 }
 
 machine sort_addrs_inner(
     addrs: @mutable [ContentBackingAddressTransport; 16],
-    j: u32,
-    fuel: u32
+    j: u32
 )
     reaches none
-    terminates by fuel
+    terminates by j
 {
-    match fuel == 0u32 || j == 0u32 || j >= 16u32 {
+    match j == 0u32 || j >= 16u32 {
         true -> {
         },
         _ -> {
@@ -302,7 +300,7 @@ machine sort_addrs_inner(
                     let tmp: ContentBackingAddressTransport = addrs[prev as u64];
                     addrs[prev as u64] = addrs[j as u64];
                     addrs[j as u64] = tmp;
-                    sort_addrs_inner(addrs, prev, fuel - 1u32)
+                    sort_addrs_inner(addrs, prev)
                 },
                 _ -> {
                 }
@@ -314,18 +312,18 @@ machine sort_addrs_inner(
 machine sort_addrs_outer(
     addrs: @mutable [ContentBackingAddressTransport; 16],
     len: u32,
-    i: u32,
-    fuel: u32
+    i: u32
 )
+    requires i <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - i
 {
-    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
+    match i == 0u32 || i >= len || i >= 16u32 {
         true -> {
         },
         _ -> {
-            sort_addrs_inner(addrs, i, 16u32);
-            sort_addrs_outer(addrs, len, i +% 1u32, fuel - 1u32)
+            sort_addrs_inner(addrs, i);
+            sort_addrs_outer(addrs, len, i + 1u32)
         }
     }
 }
@@ -333,18 +331,18 @@ machine sort_addrs_outer(
 machine projs_is_sorted(
     projs: @[ContentClaimProjection; 16],
     len: u32,
-    i: u32,
-    fuel: u32
+    i: u32
 ) -> bool
+    requires i <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - i
 {
-    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
+    match i == 0u32 || i >= len || i >= 16u32 {
         true -> true,
         _ ->
             match claim_projection_cmp(projs[(i - 1u32) as u64], projs[i as u64]) > 0i8 {
                 true -> false,
-                _ -> projs_is_sorted(projs, len, i +% 1u32, fuel - 1u32)
+                _ -> projs_is_sorted(projs, len, i + 1u32)
             }
     }
 }
@@ -352,18 +350,18 @@ machine projs_is_sorted(
 machine addrs_is_sorted(
     addrs: @[ContentBackingAddressTransport; 16],
     len: u32,
-    i: u32,
-    fuel: u32
+    i: u32
 ) -> bool
+    requires i <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - i
 {
-    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
+    match i == 0u32 || i >= len || i >= 16u32 {
         true -> true,
         _ ->
             match address_transport_cmp(addrs[(i - 1u32) as u64], addrs[i as u64]) > 0i8 {
                 true -> false,
-                _ -> addrs_is_sorted(addrs, len, i +% 1u32, fuel - 1u32)
+                _ -> addrs_is_sorted(addrs, len, i + 1u32)
             }
     }
 }
@@ -378,29 +376,29 @@ public machine content_derivation_map_places(
 {
     let old_l: u64 = st.conservation.left_root;
     let old_r: u64 = st.conservation.right_root;
-    st.conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64, keys.length);
-    st.conservation.right_root = lookup_place_map_loop(keys, vals, old_r, 0u64, keys.length);
+    st.conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64);
+    st.conservation.right_root = lookup_place_map_loop(keys, vals, old_r, 0u64);
     st.conservation = canonicalize_conservation(st.conservation);
     let in_len: u32 = st.input_len;
     let out_len: u32 = st.output_len;
-    map_projections_loop(@mutable st.inputs, in_len, keys, vals, 0u32, 16u32);
-    map_projections_loop(@mutable st.outputs, out_len, keys, vals, 0u32, 16u32);
-    match in_len > 1u32 && !projs_is_sorted(@st.inputs, in_len, 1u32, 16u32) {
-        true -> sort_projs_outer(@mutable st.inputs, in_len, 1u32, 16u32),
+    map_projections_loop(@mutable st.inputs, in_len, keys, vals, 0u32);
+    map_projections_loop(@mutable st.outputs, out_len, keys, vals, 0u32);
+    match in_len > 1u32 && !projs_is_sorted(@st.inputs, in_len, 1u32) {
+        true -> sort_projs_outer(@mutable st.inputs, in_len, 1u32),
         _ -> {
         }
     };
-    match out_len > 1u32 && !projs_is_sorted(@st.outputs, out_len, 1u32, 16u32) {
-        true -> sort_projs_outer(@mutable st.outputs, out_len, 1u32, 16u32),
+    match out_len > 1u32 && !projs_is_sorted(@st.outputs, out_len, 1u32) {
+        true -> sort_projs_outer(@mutable st.outputs, out_len, 1u32),
         _ -> {
         }
     };
     match st.custody_kind == 1u8 {
         true -> {
             let addr_len: u32 = st.address_len;
-            map_addrs_loop(@mutable st.addresses, addr_len, keys, vals, 0u32, 16u32);
-            match addr_len > 1u32 && !addrs_is_sorted(@st.addresses, addr_len, 1u32, 16u32) {
-                true -> sort_addrs_outer(@mutable st.addresses, addr_len, 1u32, 16u32),
+            map_addrs_loop(@mutable st.addresses, addr_len, keys, vals, 0u32);
+            match addr_len > 1u32 && !addrs_is_sorted(@st.addresses, addr_len, 1u32) {
+                true -> sort_addrs_outer(@mutable st.addresses, addr_len, 1u32),
                 _ -> {
                 }
             };
