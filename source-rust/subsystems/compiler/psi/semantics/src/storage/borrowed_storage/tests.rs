@@ -174,6 +174,26 @@ fn captured_address_prefix_keeps_field_extensions_and_each_selector_capture() {
     );
     assert!(!nested.captured_address_is_prefix_of(&recaptured));
     assert!(!recaptured.captured_address_is_prefix_of(&nested_child));
+
+    let window = Projection::window(ValueId::new(3).unwrap(), ValueId::new(4).unwrap(), later);
+    let erased = window.clone().without_runtime_coordinates();
+    for bounds in [window, erased] {
+        let view = nested_child.then(&bounds);
+        let backing = view.captured_indexed_window_backing(|_| true).unwrap();
+        assert_eq!(backing, nested_child);
+        assert!(!recaptured.captured_address_is_prefix_of(&backing));
+        assert!(
+            view.captured_indexed_window_backing(|at| at != second)
+                .is_none()
+        );
+        let through = view.then(&Projection::new(&[StructuralPathSegment::FixedIndex(0)]));
+        assert!(through.captured_indexed_window_backing(|_| true).is_none());
+    }
+    assert!(
+        nested_child
+            .captured_indexed_window_backing(|_| true)
+            .is_none()
+    );
 }
 
 #[test]

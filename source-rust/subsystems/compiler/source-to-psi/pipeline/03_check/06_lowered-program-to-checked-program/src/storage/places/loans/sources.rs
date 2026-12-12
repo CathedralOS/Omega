@@ -437,6 +437,26 @@ impl<'a> super::super::Storage<'a> {
                         Some(path) => path,
                         None => {
                             exact = false;
+                            // The alias bound may end before the selected row.
+                            // Replay the captured inline field to check ancestry,
+                            // keeping the original window for overlap checks.
+                            if let Some(backing) =
+                                projection.captured_indexed_window_backing(|(block, position)| {
+                                    self.block(block).is_ok_and(|body| {
+                                        (position as usize) < body.operations.len()
+                                    })
+                                })
+                                && !self.is_borrowed_arrival(*source, concerns)?
+                            {
+                                let address = DescriptorCallOrigin::Argument {
+                                    source: *source,
+                                    projection: backing,
+                                };
+                                let region =
+                                    self.captured_backing(raw, &[], vec![address], None, concerns)?;
+                                parts.push(region.with_window_projection(projection.clone()));
+                                continue;
+                            }
                             projection
                                 .enclosing_storage()
                                 .ok_or_else(|| {

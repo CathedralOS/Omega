@@ -1347,6 +1347,39 @@ impl Projection {
         Some(path)
     }
 
+    /// A window into an indexed inline field is still backed by that
+    /// particular field. Preserve each selector's original capture point
+    /// when removing the trailing windows, including callee-erased bounds.
+    /// This describes the array holding the view, never its byte coverage.
+    pub fn captured_indexed_window_backing(
+        &self,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<Self> {
+        let steps = self.address.as_ref()?;
+        let depth = steps
+            .iter()
+            .position(|step| !matches!(step, AddressStep::Path(..)))?;
+        let (_, first) = self.index_captures().next()?;
+        let path = self.captured_window_or_storage_address(position_exists)?;
+        if !path.iter().all(|segment| {
+            matches!(
+                segment,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::RuntimeIndex { .. }
+            )
+        }) {
+            return None;
+        }
+        Some(Self {
+            address: Some(steps[..depth].to_vec()),
+            captured_at: Some(first),
+            upgraded_mutability: self.upgraded_mutability,
+            ..Self::new(&path)
+        })
+    }
+
     /// Reference completeness must inspect every captured crossing. The
     /// overlap-oriented `indirect` flag intentionally skips a leading
     /// Referent and cannot authenticate that descriptor's entry identity.
