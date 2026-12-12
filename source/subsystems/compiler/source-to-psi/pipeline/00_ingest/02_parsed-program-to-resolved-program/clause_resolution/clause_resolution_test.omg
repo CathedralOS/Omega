@@ -1,6 +1,7 @@
 use domain_zero_gates.omg;
 use mathematical_binders_and_clauses.omg;
 use contract_and_case_guards.omg;
+use proposition_and_math_scope.omg;
 
 public trait Stage02ClauseResolutionTests {
     machine run()
@@ -521,4 +522,405 @@ public machine test_lexical_subject_and_contract_result_rules()
 
     assert_equal_bool(|contract_and_case_guards|::callable_needs_value_symbol_pass(0u64, 0u64, 0u64, false, 0u64), false);
     assert_equal_bool(|contract_and_case_guards|::callable_needs_value_symbol_pass(0u64, 0u64, 0u64, false, 1u64), true);
+}
+
+// 7. Proposition match resolution distinguishes PatternHead from Value roles and honors lexical shadowing.
+public machine test_proposition_match_roles_and_shadowing()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
+    let empty_node: |proposition_and_math_scope|::PropExprNode = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_LITERAL,
+        name_hash: 0u64,
+        is_single_segment: true,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    // Node 0: Match(subject=1, arms=[0..1])
+    // Node 1: Name("value", single) -> local param 100 (shadows owner param 50)
+    // Node 2: Pattern head Name("Choice::First", multi) -> PatternHead resolves variant 200 directly
+    // Node 3: Pattern condition Name("result", single, reserved_result=true) -> unresolved NOT marked
+    // Node 4: Arm value Name("Choice::First", multi) -> Value normalizes qualified case value
+    // Node 5: Arm guard Name("missing", single) -> unresolved IS marked
+    mutable nodes: [|proposition_and_math_scope|::PropExprNode; 6] = [
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node
+    ];
+    nodes[0u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_MATCH,
+        name_hash: 0u64,
+        is_single_segment: false,
+        has_reserved_result: false,
+        left_or_receiver: 1u32,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 1u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[1u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_NAME,
+        name_hash: 10u64,
+        is_single_segment: true,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[2u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_NAME,
+        name_hash: 20u64,
+        is_single_segment: false,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[3u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_NAME,
+        name_hash: 30u64,
+        is_single_segment: true,
+        has_reserved_result: true,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[4u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_NAME,
+        name_hash: 20u64,
+        is_single_segment: false,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[5u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_NAME,
+        name_hash: 40u64,
+        is_single_segment: true,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    let locals: [|proposition_and_math_scope|::BinderEntry; 2] = [
+        |proposition_and_math_scope|::BinderEntry {
+            name_hash: 10u64,
+            symbol: 99u32,
+            symbol_kind: |proposition_and_math_scope|::PROP_SYM_PARAMETER
+        },
+        |proposition_and_math_scope|::BinderEntry {
+            name_hash: 10u64,
+            symbol: 100u32,
+            symbol_kind: |proposition_and_math_scope|::PROP_SYM_LOCAL
+        }
+    ];
+    let owner_children: [|proposition_and_math_scope|::BinderEntry; 1] = [|proposition_and_math_scope|::BinderEntry { name_hash: 10u64, symbol: 50u32, symbol_kind: |proposition_and_math_scope|::PROP_SYM_PARAMETER }];
+    let free_targets: [|proposition_and_math_scope|::FreeTargetRow; 1] = [|proposition_and_math_scope|::FreeTargetRow { name_hash: 20u64, symbol: 200u32, symbol_kind: |proposition_and_math_scope|::PROP_SYM_VARIANT, head_symbol_kind: |proposition_and_math_scope|::PROP_SYM_DATA }];
+    let child_handles: [u32; 1] = [absent];
+    let match_arms: [|proposition_and_math_scope|::PropMatchArmRow; 1] = [|proposition_and_math_scope|::PropMatchArmRow { pattern_start: 0u32, pattern_count: 1u32, guard_expr: 5u32, value_expr: 4u32 }];
+    let match_patterns: [|proposition_and_math_scope|::PropMatchPatternRow; 1] = [|proposition_and_math_scope|::PropMatchPatternRow { is_destructure: true, head_expr: 2u32, condition_expr: 3u32 }];
+    mutable worklist: [|proposition_and_math_scope|::PropWorkItem; 16];
+
+    let visited: u64 = |proposition_and_math_scope|::resolve_proposition_expression_tree(
+        0u32,
+        false,
+        @locals[..],
+        2u64,
+        @owner_children[..],
+        @free_targets[..],
+        @child_handles[..],
+        @match_arms[..],
+        @match_patterns[..],
+        @mutable nodes[..],
+        @mutable worklist[..],
+        32u64
+    );
+    assert_equal_bool(visited == 6u64, true);
+    assert_equal_u32(nodes[1u64].resolved_symbol, 100u32);
+    assert_equal_u32(nodes[2u64].resolved_symbol, 200u32);
+    assert_equal_bool(nodes[2u64].normalized_case_value, false);
+    assert_equal_bool(nodes[3u64].unresolved_marked, false);
+    assert_equal_u32(nodes[4u64].resolved_symbol, 200u32);
+    assert_equal_bool(nodes[4u64].normalized_case_value, true);
+    assert_equal_bool(nodes[5u64].unresolved_marked, true);
+}
+
+// 8. Proposition Call trait-state resolution and Foundation Box/Squash argument traversal.
+public machine test_proposition_call_trait_state_and_foundation_app()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
+    let empty_node: |proposition_and_math_scope|::PropExprNode = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_LITERAL,
+        name_hash: 0u64,
+        is_single_segment: true,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    // Node 0: FoundationApp("|logic|::Box", args=[1])
+    // Node 1: Call("ready", args=[2]) -> resolves State child 77 when owner_is_trait == true
+    // Node 2: Name("x", single) -> resolves owner param 88
+    mutable nodes: [|proposition_and_math_scope|::PropExprNode; 3] = [empty_node, empty_node, empty_node];
+    nodes[0u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_FOUNDATION_APP,
+        name_hash: 700u64,
+        is_single_segment: false,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 1u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[1u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_CALL,
+        name_hash: 701u64,
+        is_single_segment: true,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 1u32,
+        span_count: 1u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    nodes[2u64] = |proposition_and_math_scope|::PropExprNode {
+        kind: |proposition_and_math_scope|::PROP_EXPR_NAME,
+        name_hash: 702u64,
+        is_single_segment: true,
+        has_reserved_result: false,
+        left_or_receiver: absent,
+        right_or_secondary: absent,
+        span_start: 0u32,
+        span_count: 0u32,
+        resolved_symbol: absent,
+        resolved_head_symbol: absent,
+        normalized_case_value: false,
+        unresolved_marked: false
+    };
+    let locals: [|proposition_and_math_scope|::BinderEntry; 1] = [|proposition_and_math_scope|::BinderEntry { name_hash: 0u64, symbol: absent, symbol_kind: |proposition_and_math_scope|::PROP_SYM_LOCAL }];
+    let owner_children: [|proposition_and_math_scope|::BinderEntry; 2] = [
+        |proposition_and_math_scope|::BinderEntry {
+            name_hash: 701u64,
+            symbol: 77u32,
+            symbol_kind: |proposition_and_math_scope|::PROP_SYM_STATE
+        },
+        |proposition_and_math_scope|::BinderEntry {
+            name_hash: 702u64,
+            symbol: 88u32,
+            symbol_kind: |proposition_and_math_scope|::PROP_SYM_PARAMETER
+        }
+    ];
+    let free_targets: [|proposition_and_math_scope|::FreeTargetRow; 1] = [|proposition_and_math_scope|::FreeTargetRow { name_hash: 700u64, symbol: 900u32, symbol_kind: |proposition_and_math_scope|::PROP_SYM_FOUNDATION_BOX, head_symbol_kind: |proposition_and_math_scope|::PROP_SYM_MODULE }];
+    let child_handles: [u32; 2] = [1u32, 2u32];
+    let match_arms: [|proposition_and_math_scope|::PropMatchArmRow; 1] = [|proposition_and_math_scope|::PropMatchArmRow { pattern_start: 0u32, pattern_count: 0u32, guard_expr: absent, value_expr: absent }];
+    let match_patterns: [|proposition_and_math_scope|::PropMatchPatternRow; 1] = [|proposition_and_math_scope|::PropMatchPatternRow { is_destructure: false, head_expr: absent, condition_expr: absent }];
+    mutable worklist: [|proposition_and_math_scope|::PropWorkItem; 8];
+
+    let visited: u64 = |proposition_and_math_scope|::resolve_proposition_expression_tree(
+        0u32,
+        true,
+        @locals[..],
+        0u64,
+        @owner_children[..],
+        @free_targets[..],
+        @child_handles[..],
+        @match_arms[..],
+        @match_patterns[..],
+        @mutable nodes[..],
+        @mutable worklist[..],
+        16u64
+    );
+    assert_equal_bool(visited == 3u64, true);
+    assert_equal_u32(nodes[0u64].resolved_symbol, 900u32);
+    assert_equal_u32(nodes[1u64].resolved_symbol, 77u32);
+    assert_equal_u32(nodes[2u64].resolved_symbol, 88u32);
+}
+
+// 9. Mathematical arrow Enter/Leave scoping isolates domain from arrow binder and restores outer scope.
+public machine test_mathematical_type_enter_leave_arrow_scoping()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
+    // Outer scope has x -> 10.
+    // Type 0: Arrow (no binder): domain = Type 1, codomain = Type 4
+    //   Type 1: Arrow (binder x -> 20): domain = Type 2 ("x"), codomain = Type 3 ("x")
+    //   Type 2: Ordinary("x") -> MUST see outer x (10), NOT inner x (20)!
+    //   Type 3: Ordinary("x") -> MUST see inner x (20)!
+    //   Type 4: Arrow (no binder): domain = Type 5 ("x"), codomain = Type 6 ("Pred")
+    //   Type 5: Ordinary("x") -> after Leave, MUST see outer x (10) again!
+    //   Type 6: Ordinary("Pred") -> falls back to MathematicalDefinition 300!
+    mutable types: [|proposition_and_math_scope|::MathScopeTypeNode; 7] = [
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ARROW,
+            name_hash: 0u64,
+            has_binder: false,
+            binder_name_hash: 0u64,
+            binder_symbol: absent,
+            domain_type: 1u32,
+            codomain_type: 4u32,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        },
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ARROW,
+            name_hash: 0u64,
+            has_binder: true,
+            binder_name_hash: 500u64,
+            binder_symbol: 20u32,
+            domain_type: 2u32,
+            codomain_type: 3u32,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        },
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ORDINARY,
+            name_hash: 500u64,
+            has_binder: false,
+            binder_name_hash: 0u64,
+            binder_symbol: absent,
+            domain_type: absent,
+            codomain_type: absent,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        },
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ORDINARY,
+            name_hash: 500u64,
+            has_binder: false,
+            binder_name_hash: 0u64,
+            binder_symbol: absent,
+            domain_type: absent,
+            codomain_type: absent,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        },
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ARROW,
+            name_hash: 0u64,
+            has_binder: false,
+            binder_name_hash: 0u64,
+            binder_symbol: absent,
+            domain_type: 5u32,
+            codomain_type: 6u32,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        },
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ORDINARY,
+            name_hash: 500u64,
+            has_binder: false,
+            binder_name_hash: 0u64,
+            binder_symbol: absent,
+            domain_type: absent,
+            codomain_type: absent,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        },
+        |proposition_and_math_scope|::MathScopeTypeNode {
+            kind: |proposition_and_math_scope|::MATH_KIND_ORDINARY,
+            name_hash: 600u64,
+            has_binder: false,
+            binder_name_hash: 0u64,
+            binder_symbol: absent,
+            domain_type: absent,
+            codomain_type: absent,
+            callee_type: absent,
+            arg_expr_start: 0u32,
+            arg_expr_count: 0u32,
+            resolved_symbol: absent
+        }
+    ];
+    let free_targets: [|proposition_and_math_scope|::FreeTargetRow; 1] = [|proposition_and_math_scope|::FreeTargetRow { name_hash: 600u64, symbol: 300u32, symbol_kind: |proposition_and_math_scope|::PROP_SYM_MATH_DEF, head_symbol_kind: |proposition_and_math_scope|::PROP_SYM_MATH_DEF }];
+    mutable scope: [|proposition_and_math_scope|::BinderEntry; 8];
+    scope[0u64] = |proposition_and_math_scope|::BinderEntry {
+        name_hash: 500u64,
+        symbol: 10u32,
+        symbol_kind: |proposition_and_math_scope|::PROP_SYM_TYPE_PARAMETER
+    };
+    mutable worklist: [|proposition_and_math_scope|::MathWorkStep; 16];
+
+    let resolved: u64 = |proposition_and_math_scope|::resolve_mathematical_type_scope(
+        0u32,
+        @free_targets[..],
+        @mutable types[..],
+        @mutable scope[..],
+        1u64,
+        @mutable worklist[..],
+        32u64
+    );
+    assert_equal_bool(resolved == 4u64, true);
+    assert_equal_u32(types[2u64].resolved_symbol, 10u32);
+    assert_equal_u32(types[3u64].resolved_symbol, 20u32);
+    assert_equal_u32(types[5u64].resolved_symbol, 10u32);
+    assert_equal_u32(types[6u64].resolved_symbol, 300u32);
 }

@@ -1,0 +1,847 @@
+// Stage 02 proof-surface proposition expression resolution and binder-scoped
+// mathematical type traversal.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/clauses/{propositions.rs,mathematical.rs}.
+
+public const PROP_ABSENT: u32 = 4294967295u32;
+
+public const PROP_ROLE_VALUE: u32 = 0u32;
+public const PROP_ROLE_PATTERN_HEAD: u32 = 1u32;
+
+public const PROP_SYM_LOCAL: u32 = 0u32;
+public const PROP_SYM_PARAMETER: u32 = 1u32;
+public const PROP_SYM_TYPE_PARAMETER: u32 = 2u32;
+public const PROP_SYM_PROPOSITION_PARAMETER: u32 = 3u32;
+public const PROP_SYM_MACHINE_PARAMETER: u32 = 4u32;
+public const PROP_SYM_STATE: u32 = 5u32;
+public const PROP_SYM_DATA: u32 = 6u32;
+public const PROP_SYM_MODULE: u32 = 7u32;
+public const PROP_SYM_VARIANT: u32 = 8u32;
+public const PROP_SYM_MATH_DEF: u32 = 9u32;
+public const PROP_SYM_FOUNDATION_BOX: u32 = 10u32;
+public const PROP_SYM_FOUNDATION_SQUASH: u32 = 11u32;
+
+public const PROP_EXPR_LITERAL: u32 = 0u32;
+public const PROP_EXPR_NAME: u32 = 1u32;
+public const PROP_EXPR_CALL: u32 = 2u32;
+public const PROP_EXPR_BINARY: u32 = 3u32;
+public const PROP_EXPR_MATCH: u32 = 4u32;
+public const PROP_EXPR_MEMBER: u32 = 5u32;
+public const PROP_EXPR_STRUCT_LITERAL: u32 = 6u32;
+public const PROP_EXPR_FOUNDATION_APP: u32 = 7u32;
+
+public const MATH_STEP_TYPE: u32 = 0u32;
+public const MATH_STEP_ENTER: u32 = 1u32;
+public const MATH_STEP_LEAVE: u32 = 2u32;
+
+public const MATH_KIND_ORDINARY: u32 = 0u32;
+public const MATH_KIND_ARROW: u32 = 1u32;
+public const MATH_KIND_APPLICATION: u32 = 2u32;
+
+public data BinderEntry [copy] {
+    name_hash: u64;
+    symbol: u32;
+    symbol_kind: u32;
+}
+
+public data FreeTargetRow [copy] {
+    name_hash: u64;
+    symbol: u32;
+    symbol_kind: u32;
+    head_symbol_kind: u32;
+}
+
+public data PropMatchPatternRow [copy] {
+    is_destructure: bool;
+    head_expr: u32;
+    condition_expr: u32;
+}
+
+public data PropMatchArmRow [copy] {
+    pattern_start: u32;
+    pattern_count: u32;
+    guard_expr: u32;
+    value_expr: u32;
+}
+
+public data PropExprNode [copy] {
+    kind: u32;
+    name_hash: u64;
+    is_single_segment: bool;
+    has_reserved_result: bool;
+    left_or_receiver: u32;
+    right_or_secondary: u32;
+    span_start: u32;
+    span_count: u32;
+    resolved_symbol: u32;
+    resolved_head_symbol: u32;
+    normalized_case_value: bool;
+    unresolved_marked: bool;
+}
+
+public data PropWorkItem [copy] {
+    expr_index: u32;
+    role: u32;
+}
+
+public data MathScopeTypeNode [copy] {
+    kind: u32;
+    name_hash: u64;
+    has_binder: bool;
+    binder_name_hash: u64;
+    binder_symbol: u32;
+    domain_type: u32;
+    codomain_type: u32;
+    callee_type: u32;
+    arg_expr_start: u32;
+    arg_expr_count: u32;
+    resolved_symbol: u32;
+}
+
+public data MathWorkStep [copy] {
+    step_kind: u32;
+    type_index: u32;
+    binder_name_hash: u64;
+    binder_symbol: u32;
+}
+
+machine lookup_innermost_local(
+    binders: @[BinderEntry],
+    binder_len: u64,
+    name_hash: u64
+) -> u32
+    requires binder_len <= binders.length
+{
+    lookup_step(binders, binder_len, name_hash)
+
+    machine lookup_step(
+        binders: @[BinderEntry],
+        remaining: u64,
+        name_hash: u64
+    ) -> u32
+        requires remaining <= binders.length
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> PROP_ABSENT,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let entry: BinderEntry = binders[idx];
+                let is_local: bool = entry.symbol_kind == PROP_SYM_LOCAL || entry.symbol_kind == PROP_SYM_PARAMETER;
+                match is_local && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
+                    true -> entry.symbol,
+                    false -> lookup_step(binders, idx, name_hash)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_innermost_any_binder(
+    binders: @[BinderEntry],
+    binder_len: u64,
+    name_hash: u64
+) -> u32
+    requires binder_len <= binders.length
+{
+    lookup_step(binders, binder_len, name_hash)
+
+    machine lookup_step(
+        binders: @[BinderEntry],
+        remaining: u64,
+        name_hash: u64
+    ) -> u32
+        requires remaining <= binders.length
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> PROP_ABSENT,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let entry: BinderEntry = binders[idx];
+                match entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
+                    true -> entry.symbol,
+                    false -> lookup_step(binders, idx, name_hash)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_owner_child_for_name(
+    owner_children: @[BinderEntry],
+    name_hash: u64
+) -> u32 {
+    scan(owner_children, 0u64, name_hash)
+
+    machine scan(
+        owner_children: @[BinderEntry],
+        idx: u64,
+        name_hash: u64
+    ) -> u32
+        requires idx <= owner_children.length
+        terminates by owner_children.length - idx
+    {
+        match idx == owner_children.length {
+            true -> PROP_ABSENT,
+            false -> {
+                let entry: BinderEntry = owner_children[idx];
+                let allowed: bool = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_TYPE_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER;
+                match allowed && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
+                    true -> entry.symbol,
+                    false -> scan(owner_children, idx + 1u64, name_hash)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_owner_child_for_call(
+    owner_children: @[BinderEntry],
+    owner_is_trait: bool,
+    name_hash: u64
+) -> u32 {
+    scan(owner_children, owner_is_trait, 0u64, name_hash)
+
+    machine scan(
+        owner_children: @[BinderEntry],
+        owner_is_trait: bool,
+        idx: u64,
+        name_hash: u64
+    ) -> u32
+        requires idx <= owner_children.length
+        terminates by owner_children.length - idx
+    {
+        match idx == owner_children.length {
+            true -> PROP_ABSENT,
+            false -> {
+                let entry: BinderEntry = owner_children[idx];
+                let allowed: bool = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER || entry.symbol_kind == PROP_SYM_MACHINE_PARAMETER
+                    || (owner_is_trait && entry.symbol_kind == PROP_SYM_STATE);
+                match allowed && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
+                    true -> entry.symbol,
+                    false -> scan(owner_children, owner_is_trait, idx + 1u64, name_hash)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_free_target(
+    free_targets: @[FreeTargetRow],
+    name_hash: u64
+) -> FreeTargetRow {
+    scan(free_targets, 0u64, name_hash)
+
+    machine scan(
+        free_targets: @[FreeTargetRow],
+        idx: u64,
+        name_hash: u64
+    ) -> FreeTargetRow
+        requires idx <= free_targets.length
+        terminates by free_targets.length - idx
+    {
+        match idx == free_targets.length {
+            true -> FreeTargetRow {
+                    name_hash: 0u64,
+                    symbol: PROP_ABSENT,
+                    symbol_kind: PROP_ABSENT,
+                    head_symbol_kind: PROP_ABSENT
+                },
+            false -> {
+                let row: FreeTargetRow = free_targets[idx];
+                match row.name_hash == name_hash {
+                    true -> row,
+                    false -> scan(free_targets, idx + 1u64, name_hash)
+                }
+            }
+        }
+    }
+}
+
+machine push_prop_item(
+    worklist: @mutable [PropWorkItem],
+    work_len: u64,
+    expr_index: u32,
+    role: u32
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    match expr_index != PROP_ABSENT && work_len < worklist.length {
+        true -> {
+            worklist[work_len] = PropWorkItem { expr_index: expr_index, role: role };
+            work_len + 1u64
+        },
+        false -> work_len
+    }
+}
+
+machine push_expr_span_items(
+    child_handles: @[u32],
+    span_start: u32,
+    span_count: u32,
+    role: u32,
+    worklist: @mutable [PropWorkItem],
+    work_len: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    let start: u64 = span_start as u64;
+    let count: u64 = span_count as u64;
+    push_step(child_handles, start, count, 0u64, role, worklist, work_len)
+
+    machine push_step(
+        child_handles: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64,
+        role: u32,
+        worklist: @mutable [PropWorkItem],
+        work_len: u64
+    ) -> u64
+        requires offset <= count && work_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> work_len,
+            false -> {
+                let idx: u64 = start +% offset;
+                let next_len: u64 = match idx < child_handles.length {
+                    true -> push_prop_item(worklist, work_len, child_handles[idx], role),
+                    false -> work_len
+                };
+                push_step(child_handles, start, count, offset + 1u64, role, worklist, next_len)
+            }
+        }
+    }
+}
+
+machine push_match_patterns(
+    patterns: @[PropMatchPatternRow],
+    start: u64,
+    count: u64,
+    worklist: @mutable [PropWorkItem],
+    work_len: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    push_pat_step(patterns, start, count, 0u64, worklist, work_len)
+
+    machine push_pat_step(
+        patterns: @[PropMatchPatternRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        worklist: @mutable [PropWorkItem],
+        work_len: u64
+    ) -> u64
+        requires offset <= count && work_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> work_len,
+            false -> {
+                let idx: u64 = start +% offset;
+                let next_len: u64 = match idx < patterns.length {
+                    true -> {
+                        let pat: PropMatchPatternRow = patterns[idx];
+                        let len1: u64 = push_prop_item(worklist, work_len, pat.head_expr, PROP_ROLE_PATTERN_HEAD);
+                        match pat.is_destructure {
+                            true -> push_prop_item(worklist, len1, pat.condition_expr, PROP_ROLE_VALUE),
+                            false -> len1
+                        }
+                    },
+                    false -> work_len
+                };
+                push_pat_step(patterns, start, count, offset + 1u64, worklist, next_len)
+            }
+        }
+    }
+}
+
+machine push_match_arms(
+    arms: @[PropMatchArmRow],
+    patterns: @[PropMatchPatternRow],
+    start: u64,
+    count: u64,
+    worklist: @mutable [PropWorkItem],
+    work_len: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    push_arm_step(arms, patterns, start, count, 0u64, worklist, work_len)
+
+    machine push_arm_step(
+        arms: @[PropMatchArmRow],
+        patterns: @[PropMatchPatternRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        worklist: @mutable [PropWorkItem],
+        work_len: u64
+    ) -> u64
+        requires offset <= count && work_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> work_len,
+            false -> {
+                let idx: u64 = start +% offset;
+                let next_len: u64 = match idx < arms.length {
+                    true -> {
+                        let arm: PropMatchArmRow = arms[idx];
+                        let len1: u64 = push_prop_item(worklist, work_len, arm.value_expr, PROP_ROLE_VALUE);
+                        let len2: u64 = push_prop_item(worklist, len1, arm.guard_expr, PROP_ROLE_VALUE);
+                        push_match_patterns(patterns, arm.pattern_start as u64, arm.pattern_count as u64, worklist, len2)
+                    },
+                    false -> work_len
+                };
+                push_arm_step(arms, patterns, start, count, offset + 1u64, worklist, next_len)
+            }
+        }
+    }
+}
+
+// Resolve proposition expressions in place using a caller-owned worklist,
+// zero-allocation span indexing, exact NameRole disambiguation (Value vs PatternHead),
+// and foundation Box/Squash static application recursion.
+public machine resolve_proposition_expression_tree(
+    root_expr: u32,
+    owner_is_trait: bool,
+    local_binders: @[BinderEntry],
+    local_binder_len: u64,
+    owner_children: @[BinderEntry],
+    free_targets: @[FreeTargetRow],
+    child_handles: @[u32],
+    match_arms: @[PropMatchArmRow],
+    match_patterns: @[PropMatchPatternRow],
+    nodes: @mutable [PropExprNode],
+    worklist: @mutable [PropWorkItem],
+    step_budget: u64
+) -> u64
+    requires local_binder_len <= local_binders.length
+{
+    let seeded: u64 = push_prop_item(worklist, 0u64, root_expr, PROP_ROLE_VALUE);
+    drain(
+        owner_is_trait,
+        local_binders,
+        local_binder_len,
+        owner_children,
+        free_targets,
+        child_handles,
+        match_arms,
+        match_patterns,
+        nodes,
+        worklist,
+        seeded,
+        0u64,
+        step_budget
+    )
+
+    machine drain(
+        owner_is_trait: bool,
+        local_binders: @[BinderEntry],
+        local_binder_len: u64,
+        owner_children: @[BinderEntry],
+        free_targets: @[FreeTargetRow],
+        child_handles: @[u32],
+        match_arms: @[PropMatchArmRow],
+        match_patterns: @[PropMatchPatternRow],
+        nodes: @mutable [PropExprNode],
+        worklist: @mutable [PropWorkItem],
+        work_len: u64,
+        visited: u64,
+        budget: u64
+    ) -> u64
+        requires local_binder_len <= local_binders.length && work_len <= worklist.length
+        terminates by budget
+    {
+        match work_len == 0u64 || budget == 0u64 {
+            true -> visited,
+            false -> {
+                let top_idx: u64 = work_len - 1u64;
+                let item: PropWorkItem = worklist[top_idx];
+                let expr_idx: u64 = item.expr_index as u64;
+                let next_work: u64 = match expr_idx < nodes.length {
+                    true -> {
+                        let node: PropExprNode = nodes[expr_idx];
+                        match node.kind {
+                            1u32 -> {
+                                // Name
+                                let param: u32 = match node.is_single_segment {
+                                    true -> {
+                                        let loc: u32 = lookup_innermost_local(local_binders, local_binder_len, node.name_hash);
+                                        match loc != PROP_ABSENT {
+                                            true -> loc,
+                                            false -> lookup_owner_child_for_name(owner_children, node.name_hash)
+                                        }
+                                    },
+                                    false -> PROP_ABSENT
+                                };
+                                let free_row: FreeTargetRow = lookup_free_target(free_targets, node.name_hash);
+                                let use_param_only: bool = param != PROP_ABSENT || (node.is_single_segment && item.role == PROP_ROLE_VALUE);
+                                let head_sym: u32 = match use_param_only {
+                                    true -> param,
+                                    false -> free_row.symbol
+                                };
+                                let resolved_sym: u32 = head_sym;
+                                let head_is_namespace: bool = head_sym == PROP_ABSENT || free_row.head_symbol_kind == PROP_SYM_DATA || free_row.head_symbol_kind == PROP_SYM_MODULE;
+                                let is_qualified_case: bool = item.role == PROP_ROLE_VALUE && !node.is_single_segment && head_is_namespace && free_row.symbol_kind == PROP_SYM_VARIANT;
+                                match is_qualified_case {
+                                    true -> {
+                                        nodes[expr_idx] = PropExprNode {
+                                            kind: node.kind,
+                                            name_hash: node.name_hash,
+                                            is_single_segment: node.is_single_segment,
+                                            has_reserved_result: node.has_reserved_result,
+                                            left_or_receiver: node.left_or_receiver,
+                                            right_or_secondary: node.right_or_secondary,
+                                            span_start: node.span_start,
+                                            span_count: node.span_count,
+                                            resolved_symbol: free_row.symbol,
+                                            resolved_head_symbol: free_row.symbol,
+                                            normalized_case_value: true,
+                                            unresolved_marked: false
+                                        };
+                                        top_idx
+                                    },
+                                    false -> {
+                                        let mark_unresolved: bool = resolved_sym == PROP_ABSENT && !node.has_reserved_result;
+                                        nodes[expr_idx] = PropExprNode {
+                                            kind: node.kind,
+                                            name_hash: node.name_hash,
+                                            is_single_segment: node.is_single_segment,
+                                            has_reserved_result: node.has_reserved_result,
+                                            left_or_receiver: node.left_or_receiver,
+                                            right_or_secondary: node.right_or_secondary,
+                                            span_start: node.span_start,
+                                            span_count: node.span_count,
+                                            resolved_symbol: resolved_sym,
+                                            resolved_head_symbol: head_sym,
+                                            normalized_case_value: false,
+                                            unresolved_marked: mark_unresolved
+                                        };
+                                        top_idx
+                                    }
+                                }
+                            },
+                            2u32 -> {
+                                // Call
+                                let has_receiver: bool = node.left_or_receiver != PROP_ABSENT;
+                                let target_sym: u32 = match has_receiver {
+                                    true -> PROP_ABSENT,
+                                    false -> {
+                                        let loc: u32 = lookup_innermost_local(local_binders, local_binder_len, node.name_hash);
+                                        match loc != PROP_ABSENT {
+                                            true -> loc,
+                                            false -> {
+                                                let owner_hit: u32 = lookup_owner_child_for_call(owner_children, owner_is_trait, node.name_hash);
+                                                match owner_hit != PROP_ABSENT {
+                                                    true -> owner_hit,
+                                                    false -> lookup_free_target(free_targets, node.name_hash).symbol
+                                                }
+                                            }
+                                        }
+                                    }
+                                };
+                                let mark_unresolved: bool = target_sym == PROP_ABSENT && !has_receiver;
+                                nodes[expr_idx] = PropExprNode {
+                                    kind: node.kind,
+                                    name_hash: node.name_hash,
+                                    is_single_segment: node.is_single_segment,
+                                    has_reserved_result: node.has_reserved_result,
+                                    left_or_receiver: node.left_or_receiver,
+                                    right_or_secondary: node.right_or_secondary,
+                                    span_start: node.span_start,
+                                    span_count: node.span_count,
+                                    resolved_symbol: target_sym,
+                                    resolved_head_symbol: target_sym,
+                                    normalized_case_value: false,
+                                    unresolved_marked: mark_unresolved
+                                };
+                                let len1: u64 = push_expr_span_items(child_handles, node.span_start, node.span_count, PROP_ROLE_VALUE, worklist, top_idx);
+                                push_prop_item(worklist, len1, node.left_or_receiver, PROP_ROLE_VALUE)
+                            },
+                            3u32 -> {
+                                // Binary
+                                let len1: u64 = push_prop_item(worklist, top_idx, node.right_or_secondary, PROP_ROLE_VALUE);
+                                push_prop_item(worklist, len1, node.left_or_receiver, PROP_ROLE_VALUE)
+                            },
+                            4u32 -> {
+                                // Match: left_or_receiver = subject, span = arms
+                                let len1: u64 = push_match_arms(match_arms, match_patterns, node.span_start as u64, node.span_count as u64, worklist, top_idx);
+                                push_prop_item(worklist, len1, node.left_or_receiver, PROP_ROLE_VALUE)
+                            },
+                            5u32 -> {
+                                // Member
+                                push_prop_item(worklist, top_idx, node.left_or_receiver, PROP_ROLE_VALUE)
+                            },
+                            6u32 -> {
+                                // StructLiteral
+                                push_expr_span_items(child_handles, node.span_start, node.span_count, PROP_ROLE_VALUE, worklist, top_idx)
+                            },
+                            7u32 -> {
+                                // Foundation static application (Box / Squash): resolve head and enqueue nested formula arguments
+                                let free_row: FreeTargetRow = lookup_free_target(free_targets, node.name_hash);
+                                let is_foundation: bool = free_row.symbol_kind == PROP_SYM_FOUNDATION_BOX || free_row.symbol_kind == PROP_SYM_FOUNDATION_SQUASH;
+                                match is_foundation {
+                                    true -> {
+                                        nodes[expr_idx] = PropExprNode {
+                                            kind: node.kind,
+                                            name_hash: node.name_hash,
+                                            is_single_segment: node.is_single_segment,
+                                            has_reserved_result: node.has_reserved_result,
+                                            left_or_receiver: node.left_or_receiver,
+                                            right_or_secondary: node.right_or_secondary,
+                                            span_start: node.span_start,
+                                            span_count: node.span_count,
+                                            resolved_symbol: free_row.symbol,
+                                            resolved_head_symbol: free_row.symbol,
+                                            normalized_case_value: false,
+                                            unresolved_marked: false
+                                        };
+                                        push_expr_span_items(child_handles, node.span_start, node.span_count, PROP_ROLE_VALUE, worklist, top_idx)
+                                    },
+                                    false -> top_idx
+                                }
+                            },
+                            _ -> top_idx
+                        }
+                    },
+                    false -> top_idx
+                };
+                drain(
+                    owner_is_trait,
+                    local_binders,
+                    local_binder_len,
+                    owner_children,
+                    free_targets,
+                    child_handles,
+                    match_arms,
+                    match_patterns,
+                    nodes,
+                    worklist,
+                    next_work,
+                    visited +% 1u64,
+                    budget - 1u64
+                )
+            }
+        }
+    }
+}
+
+// Resolve a mathematical type tree in place with Enter/Leave arrow-binder scoping
+// (domain resolved before entering binder; codomain resolved inside binder; Leave pops).
+// Ordinary references fall back to MathematicalDefinition symbols when unresolved in scope.
+public machine resolve_mathematical_type_scope(
+    root_type: u32,
+    free_targets: @[FreeTargetRow],
+    type_nodes: @mutable [MathScopeTypeNode],
+    scope: @mutable [BinderEntry],
+    initial_scope_len: u64,
+    worklist: @mutable [MathWorkStep],
+    step_budget: u64
+) -> u64
+    requires initial_scope_len <= scope.length
+{
+    let seeded: u64 = match worklist.length > 0u64 {
+        true -> {
+            worklist[0u64] = MathWorkStep {
+                step_kind: MATH_STEP_TYPE,
+                type_index: root_type,
+                binder_name_hash: 0u64,
+                binder_symbol: PROP_ABSENT
+            };
+            1u64
+        },
+        false -> 0u64
+    };
+    drain_math(free_targets, type_nodes, scope, initial_scope_len, worklist, seeded, 0u64, step_budget)
+
+    machine push_step(
+        worklist: @mutable [MathWorkStep],
+        work_len: u64,
+        step: MathWorkStep
+    ) -> u64
+        requires work_len <= worklist.length
+        ensures result <= worklist.length
+    {
+        match work_len < worklist.length {
+            true -> {
+                worklist[work_len] = step;
+                work_len + 1u64
+            },
+            false -> work_len
+        }
+    }
+
+    machine drain_math(
+        free_targets: @[FreeTargetRow],
+        type_nodes: @mutable [MathScopeTypeNode],
+        scope: @mutable [BinderEntry],
+        scope_len: u64,
+        worklist: @mutable [MathWorkStep],
+        work_len: u64,
+        resolved_count: u64,
+        budget: u64
+    ) -> u64
+        requires scope_len <= scope.length && work_len <= worklist.length
+        terminates by budget
+    {
+        match work_len == 0u64 || budget == 0u64 {
+            true -> resolved_count,
+            false -> {
+                let top_idx: u64 = work_len - 1u64;
+                let step: MathWorkStep = worklist[top_idx];
+                match step.step_kind {
+                    1u32 -> {
+                        // Enter arrow binder into lexical scope
+                        let next_scope_len: u64 = match scope_len < scope.length {
+                            true -> {
+                                scope[scope_len] = BinderEntry {
+                                    name_hash: step.binder_name_hash,
+                                    symbol: step.binder_symbol,
+                                    symbol_kind: PROP_SYM_TYPE_PARAMETER
+                                };
+                                scope_len + 1u64
+                            },
+                            false -> scope_len
+                        };
+                        drain_math(free_targets, type_nodes, scope, next_scope_len, worklist, top_idx, resolved_count, budget - 1u64)
+                    },
+                    2u32 -> {
+                        // Leave arrow binder scope
+                        let next_scope_len: u64 = match scope_len > 0u64 {
+                            true -> scope_len - 1u64,
+                            false -> 0u64
+                        };
+                        drain_math(free_targets, type_nodes, scope, next_scope_len, worklist, top_idx, resolved_count, budget - 1u64)
+                    },
+                    _ -> {
+                        let type_idx: u64 = step.type_index as u64;
+                        match type_idx < type_nodes.length {
+                            true -> {
+                                let node: MathScopeTypeNode = type_nodes[type_idx];
+                                match node.kind {
+                                    0u32 -> {
+                                        // Ordinary: innermost scope binder first, then MathematicalDefinition fallback
+                                        let in_scope: u32 = lookup_innermost_any_binder(scope, scope_len, node.name_hash);
+                                        let final_sym: u32 = match in_scope != PROP_ABSENT {
+                                            true -> in_scope,
+                                            false -> {
+                                                let free_row: FreeTargetRow = lookup_free_target(free_targets, node.name_hash);
+                                                match free_row.symbol != PROP_ABSENT && free_row.symbol_kind == PROP_SYM_MATH_DEF {
+                                                    true -> free_row.symbol,
+                                                    false -> PROP_ABSENT
+                                                }
+                                            }
+                                        };
+                                        type_nodes[type_idx] = MathScopeTypeNode {
+                                            kind: node.kind,
+                                            name_hash: node.name_hash,
+                                            has_binder: node.has_binder,
+                                            binder_name_hash: node.binder_name_hash,
+                                            binder_symbol: node.binder_symbol,
+                                            domain_type: node.domain_type,
+                                            codomain_type: node.codomain_type,
+                                            callee_type: node.callee_type,
+                                            arg_expr_start: node.arg_expr_start,
+                                            arg_expr_count: node.arg_expr_count,
+                                            resolved_symbol: final_sym
+                                        };
+                                        let next_resolved: u64 = match final_sym != PROP_ABSENT {
+                                            true -> resolved_count +% 1u64,
+                                            false -> resolved_count
+                                        };
+                                        drain_math(free_targets, type_nodes, scope, scope_len, worklist, top_idx, next_resolved, budget - 1u64)
+                                    },
+                                    1u32 -> {
+                                        // Arrow: push Leave, Codomain, Enter (if binder), then Domain on top so Domain runs first!
+                                        let len_after_codomain: u64 = match node.has_binder {
+                                            true -> {
+                                                let l1: u64 = push_step(
+                                                    worklist,
+                                                    top_idx,
+                                                    MathWorkStep {
+                                                        step_kind: MATH_STEP_LEAVE,
+                                                        type_index: PROP_ABSENT,
+                                                        binder_name_hash: 0u64,
+                                                        binder_symbol: PROP_ABSENT
+                                                    }
+                                                );
+                                                let l2: u64 = push_step(
+                                                    worklist,
+                                                    l1,
+                                                    MathWorkStep {
+                                                        step_kind: MATH_STEP_TYPE,
+                                                        type_index: node.codomain_type,
+                                                        binder_name_hash: 0u64,
+                                                        binder_symbol: PROP_ABSENT
+                                                    }
+                                                );
+                                                push_step(
+                                                    worklist,
+                                                    l2,
+                                                    MathWorkStep {
+                                                        step_kind: MATH_STEP_ENTER,
+                                                        type_index: PROP_ABSENT,
+                                                        binder_name_hash: node.binder_name_hash,
+                                                        binder_symbol: node.binder_symbol
+                                                    }
+                                                )
+                                            },
+                                            false ->
+                                                push_step(
+                                                    worklist,
+                                                    top_idx,
+                                                    MathWorkStep {
+                                                        step_kind: MATH_STEP_TYPE,
+                                                        type_index: node.codomain_type,
+                                                        binder_name_hash: 0u64,
+                                                        binder_symbol: PROP_ABSENT
+                                                    }
+                                                )
+                                        };
+                                        let next_len: u64 = push_step(
+                                            worklist,
+                                            len_after_codomain,
+                                            MathWorkStep {
+                                                step_kind: MATH_STEP_TYPE,
+                                                type_index: node.domain_type,
+                                                binder_name_hash: 0u64,
+                                                binder_symbol: PROP_ABSENT
+                                            }
+                                        );
+                                        drain_math(free_targets, type_nodes, scope, scope_len, worklist, next_len, resolved_count, budget - 1u64)
+                                    },
+                                    2u32 -> {
+                                        // Application: visit callee
+                                        let next_len: u64 = push_step(
+                                            worklist,
+                                            top_idx,
+                                            MathWorkStep {
+                                                step_kind: MATH_STEP_TYPE,
+                                                type_index: node.callee_type,
+                                                binder_name_hash: 0u64,
+                                                binder_symbol: PROP_ABSENT
+                                            }
+                                        );
+                                        drain_math(free_targets, type_nodes, scope, scope_len, worklist, next_len, resolved_count, budget - 1u64)
+                                    },
+                                    _ -> drain_math(free_targets, type_nodes, scope, scope_len, worklist, top_idx, resolved_count, budget - 1u64)
+                                }
+                            },
+                            false -> drain_math(free_targets, type_nodes, scope, scope_len, worklist, top_idx, resolved_count, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
