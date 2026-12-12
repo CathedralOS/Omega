@@ -62,16 +62,7 @@ pub(in crate::planning::package_review) fn project(
         let (symbol, schema) = semantic_bindings::checked_service(input, selected, binding)?;
         let receiver = input.schema_effect_scope(symbol, &schema)?;
         let service = input.effect_identity(&receiver)?;
-        let lookup = match services.last() {
-            Some((last_service, _, _)) => match last_service.cmp(&service) {
-                std::cmp::Ordering::Less => Err(services.len()),
-                std::cmp::Ordering::Equal => Ok(services.len() - 1),
-                std::cmp::Ordering::Greater => {
-                    services.binary_search_by(|entry| entry.0.cmp(&service))
-                }
-            },
-            None => Err(0),
-        };
+        let lookup = lookup_terminal_service(&services, &service);
         let slot = match lookup {
             Ok(slot) => slot,
             Err(slot) => {
@@ -83,7 +74,11 @@ pub(in crate::planning::package_review) fn project(
                     &schema,
                     opaque_selections,
                 )?;
-                services.insert(slot, (service, schema.clone(), declared));
+                if slot == services.len() {
+                    services.push((service, schema.clone(), declared));
+                } else {
+                    services.insert(slot, (service, schema.clone(), declared));
+                }
                 slot
             }
         };
@@ -140,6 +135,61 @@ pub(in crate::planning::package_review) fn project(
     Ok(policy)
 }
 
+fn lookup_terminal_service<A, B>(
+    services: &[(review_evidence::record::PackageReviewServiceIdentity, A, B)],
+    target: &review_evidence::record::PackageReviewServiceIdentity,
+) -> Result<usize, usize> {
+    let Some((last_service, _, _)) = services.last() else {
+        return Err(0);
+    };
+    let last_index = services.len() - 1;
+    match last_service.cmp(target) {
+        std::cmp::Ordering::Less => return Err(services.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match services[0].0.cmp(target) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match services[1..last_index].binary_search_by(|entry| entry.0.cmp(target)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
+fn lookup_signature_index<T>(signatures: &[(String, T)], identity: &str) -> Option<usize> {
+    let first = signatures.first()?;
+    match first.0.as_str().cmp(identity) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = signatures.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match signatures[last_index].0.as_str().cmp(identity) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    signatures[1..last_index]
+        .binary_search_by(|entry| entry.0.as_str().cmp(identity))
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 fn project_service<'a>(
     input: &PolicySource<'a>,
     selected: &SelectedProviderResult,
@@ -194,9 +244,7 @@ fn project_service<'a>(
     let mut methods = Vec::with_capacity(signatures.len());
     for method in &schema.declaration.methods {
         let identity = schema.identity_text(method.requirement_identity);
-        let sig_index = signatures
-            .binary_search_by(|entry| entry.0.as_str().cmp(identity))
-            .ok()
+        let sig_index = lookup_signature_index(&signatures, identity)
             .filter(|&idx| !used_signatures[idx])
             .ok_or_else(|| {
                 unavailable("the original declaration of every permission-service method")

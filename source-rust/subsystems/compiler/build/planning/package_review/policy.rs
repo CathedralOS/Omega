@@ -328,12 +328,7 @@ fn check_declaration_inventory(
     }
     for declaration in typed.traits() {
         if declaration.is_boundary
-            && reviewed_boundary_slots
-                .binary_search_by_key(
-                    &super::providers::symbol_key(declaration.symbol),
-                    |symbol| super::providers::symbol_key(*symbol),
-                )
-                .is_err()
+            && !contains_sorted_symbol_key(reviewed_boundary_slots, declaration.symbol)
             && owned(declaration.symbol)?
         {
             return Err(unavailable("trait and boundary declaration contracts"));
@@ -459,6 +454,36 @@ fn is_retained_native_callback_application(
                     if module.boundary_machine(boundary).is_some()
             )
     })
+}
+
+fn contains_sorted_symbol_key(
+    sorted_symbols: &[symbols::SymbolHandle],
+    target: symbols::SymbolHandle,
+) -> bool {
+    let Some(&first) = sorted_symbols.first() else {
+        return false;
+    };
+    let target_key = super::providers::symbol_key(target);
+    match super::providers::symbol_key(first).cmp(&target_key) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = sorted_symbols.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match super::providers::symbol_key(sorted_symbols[last_index]).cmp(&target_key) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    sorted_symbols[1..last_index]
+        .binary_search_by_key(&target_key, |symbol| super::providers::symbol_key(*symbol))
+        .is_ok()
 }
 
 #[cfg(test)]

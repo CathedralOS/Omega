@@ -63,6 +63,29 @@ pub(super) fn paths(
     Ok(result)
 }
 
+fn first_callable_path_index(
+    paths: &[(Callable, ReviewedUnsafePath)],
+    callable: Callable,
+) -> usize {
+    let Some((first_origin, _)) = paths.first() else {
+        return 0;
+    };
+    if *first_origin >= callable {
+        return 0;
+    }
+    let last_index = paths.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if paths[last_index].0 < callable {
+        return paths.len();
+    }
+    if last_index == 1 || paths[last_index - 1].0 < callable {
+        return last_index;
+    }
+    1 + paths[1..last_index].partition_point(|(origin, _)| *origin < callable)
+}
+
 pub(super) fn for_callable(
     paths: &[(Callable, ReviewedUnsafePath)],
     callable: Callable,
@@ -70,7 +93,7 @@ pub(super) fn for_callable(
     if paths.is_empty() {
         return Vec::new();
     }
-    let start = paths.partition_point(|(origin, _)| *origin < callable);
+    let start = first_callable_path_index(paths, callable);
     paths[start..]
         .iter()
         .take_while(|(origin, _)| *origin == callable)

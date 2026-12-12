@@ -54,8 +54,8 @@ pub(in crate::planning::package_review) fn critical_services(
         .iter()
         .flat_map(|row| row.exposed_services())
     {
-        if let Ok(slot) =
-            classified_declarations.binary_search_by(|entry| entry.0.cmp(&service.declaration))
+        if let Some(slot) =
+            lookup_classified_declaration(&classified_declarations, &service.declaration)
         {
             classes.push((service.clone(), classified_declarations[slot].1));
         }
@@ -81,6 +81,31 @@ pub(in crate::planning::package_review) fn critical_services(
         classes.dedup();
     }
     Ok(classes)
+}
+
+fn lookup_classified_declaration<K: Ord, V>(entries: &[(K, V)], target: &K) -> Option<usize> {
+    let first = entries.first()?;
+    match first.0.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match entries[last_index].0.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by(|entry| entry.0.cmp(target))
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 /// Stable-sort `(key, value)` pairs by key and keep the last value for each

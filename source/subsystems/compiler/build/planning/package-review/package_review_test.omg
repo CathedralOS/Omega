@@ -1383,6 +1383,73 @@ public machine test_terminal_permissions_and_contract_expression_review(
     let methods_dup: [|tp|::SchemaMethodRow; 2] = [methods_ok[0u64], methods_ok[0u64]];
     require_true(|tp|::validate_service_method_inventory(@sigs[..], @methods_dup[..], @mutable used_flags[..]) == |tp|::TP_ERR_MISSING_OR_DUP_METHOD_SIG);
 
+    // 4-element sorted inventory exercises head, interior, and tail hits plus out-of-range/gap misses.
+    let wide_sigs: [|tp|::ServiceSignatureRow; 4] = [
+        sigs[0u64],
+        sigs[1u64],
+        |tp|::ServiceSignatureRow {
+            callable_id_key: 30u64,
+            formal_param_count: 1u32,
+            has_result: false,
+            suspends: true,
+            blocks: false,
+            admitted_same_stack_bytes: 0u64,
+            promises_termination: false,
+            termination_premise_count: 0u32
+        },
+        |tp|::ServiceSignatureRow {
+            callable_id_key: 40u64,
+            formal_param_count: 2u32,
+            has_result: true,
+            suspends: false,
+            blocks: true,
+            admitted_same_stack_bytes: 64u64,
+            promises_termination: true,
+            termination_premise_count: 0u32
+        }
+    ];
+    let wide_methods: [|tp|::SchemaMethodRow; 4] = [
+        |tp|::SchemaMethodRow {
+            requirement_id_key: 30u64,
+            parameter_count: 1u32,
+            has_result: false,
+            may_suspend: true,
+            may_block: false,
+            admitted_same_stack_bytes: 0u64,
+            terminates_guarantee: false,
+            termination_premise_count: 0u32
+        },
+        methods_ok[1u64],
+        |tp|::SchemaMethodRow {
+            requirement_id_key: 40u64,
+            parameter_count: 2u32,
+            has_result: true,
+            may_suspend: false,
+            may_block: true,
+            admitted_same_stack_bytes: 64u64,
+            terminates_guarantee: true,
+            termination_premise_count: 0u32
+        },
+        methods_ok[0u64]
+    ];
+    require_true(|tp|::validate_service_method_inventory(@wide_sigs[..], @wide_methods[..], @mutable used_flags[..]) == |tp|::TP_OK);
+    let wide_gap_miss: [|tp|::SchemaMethodRow; 4] = [
+        wide_methods[0u64],
+        wide_methods[1u64],
+        wide_methods[2u64],
+        |tp|::SchemaMethodRow {
+            requirement_id_key: 25u64,
+            parameter_count: 1u32,
+            has_result: false,
+            may_suspend: true,
+            may_block: false,
+            admitted_same_stack_bytes: 0u64,
+            terminates_guarantee: false,
+            termination_premise_count: 0u32
+        }
+    ];
+    require_true(|tp|::validate_service_method_inventory(@wide_sigs[..], @wide_gap_miss[..], @mutable used_flags[..]) == |tp|::TP_ERR_MISSING_OR_DUP_METHOD_SIG);
+
     // Premised termination rejected by progress check.
     require_true(|tp|::validate_service_method_progress(true, 1u32, true, 0u32) == |tp|::TP_ERR_PROGRESS_CONTRACT);
 
