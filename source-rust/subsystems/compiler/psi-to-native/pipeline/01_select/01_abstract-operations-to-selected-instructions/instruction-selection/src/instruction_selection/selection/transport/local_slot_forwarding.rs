@@ -370,31 +370,33 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
             }
         }
     }
-    loop {
-        let mut changed = false;
-        for &(src, dst, delta) in &addr_edges {
-            let dst_idx = dst.0 as usize;
-            if dst_idx < vreg_count
-                && local_addr[dst_idx].is_none()
-                && let Some((slot, off)) = local_addr.get(src.0 as usize).copied().flatten()
-                && let Some(new_off) = off.checked_add(delta)
-            {
-                local_addr[dst_idx] = Some((slot, new_off));
-                changed = true;
+    if !addr_edges.is_empty() || !param_edges.is_empty() {
+        loop {
+            let mut changed = false;
+            for &(src, dst, delta) in &addr_edges {
+                let dst_idx = dst.0 as usize;
+                if dst_idx < vreg_count
+                    && local_addr[dst_idx].is_none()
+                    && let Some((slot, off)) = local_addr.get(src.0 as usize).copied().flatten()
+                    && let Some(new_off) = off.checked_add(delta)
+                {
+                    local_addr[dst_idx] = Some((slot, new_off));
+                    changed = true;
+                }
             }
-        }
-        for &(src, dst) in &param_edges {
-            let dst_idx = dst.0 as usize;
-            if dst_idx < vreg_count
-                && !param_ptr[dst_idx]
-                && param_ptr.get(src.0 as usize).copied().unwrap_or(false)
-            {
-                param_ptr[dst_idx] = true;
-                changed = true;
+            for &(src, dst) in &param_edges {
+                let dst_idx = dst.0 as usize;
+                if dst_idx < vreg_count
+                    && !param_ptr[dst_idx]
+                    && param_ptr.get(src.0 as usize).copied().unwrap_or(false)
+                {
+                    param_ptr[dst_idx] = true;
+                    changed = true;
+                }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -583,10 +585,6 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                             .unwrap_or(true);
                     let needs_return_fixed = dst_return_fixed_uses > 0;
                     if can_forward
-                        && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
-                            ctx.function,
-                            inst,
-                        )
                         && let Some(entry) = stored.iter().copied().find(|entry| {
                             entry.slot == slot
                                 && entry.offset == total_off
@@ -608,6 +606,10 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                                             .copied()
                                             .unwrap_or(true)))
                         })
+                        && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
+                            ctx.function,
+                            inst,
+                        )
                     {
                         if needs_return_fixed
                             && let Some(flag) =
@@ -751,8 +753,9 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
             Vec::new()
         };
         let entry_idx = ctx.cfg.entry_idx;
-        let children = ctx.cfg.dom_children[block_idx].clone();
-        for child_idx in children {
+        let child_count = ctx.cfg.dom_children[block_idx].len();
+        for child_pos in 0..child_count {
+            let child_idx = ctx.cfg.dom_children[block_idx][child_pos];
             let child_block_id = ctx.function.blocks[child_idx].id;
             let child_stored = if can_propagate
                 && !stored.is_empty()
@@ -760,7 +763,11 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                 && ctx.edge_pred_counts[child_idx] == 1
                 && let Some(succ) = succs.iter().find(|s| s.block == child_block_id)
             {
-                let mut next = stored.clone();
+                let mut next = if child_pos + 1 == child_count {
+                    std::mem::take(&mut stored)
+                } else {
+                    stored.clone()
+                };
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
                         next.retain(|entry| entry.register != parameter);
@@ -840,22 +847,40 @@ fn is_range_covered(
     if start >= end {
         return false;
     }
-    let mut intervals: Vec<(u32, u32)> = written
-        .iter()
-        .filter_map(|&(s, w_start, w_end)| {
-            if s != slot || w_end <= start || w_start >= end {
-                None
-            } else {
-                Some((w_start.max(start), w_end.min(end)))
+    let mut stack_intervals = [(0u32, 0u32); 16];
+    let mut stack_count = 0usize;
+    let mut overflow_intervals: Vec<(u32, u32)> = Vec::new();
+    for &(s, w_start, w_end) in written {
+        if s != slot || w_end <= start || w_start >= end {
+            continue;
+        }
+        let clipped_start = w_start.max(start);
+        let clipped_end = w_end.min(end);
+        if clipped_start == start && clipped_end == end {
+            return true;
+        }
+        if overflow_intervals.is_empty() && stack_count < stack_intervals.len() {
+            stack_intervals[stack_count] = (clipped_start, clipped_end);
+            stack_count += 1;
+        } else {
+            if overflow_intervals.is_empty() {
+                overflow_intervals.reserve(stack_count + 4);
+                overflow_intervals.extend_from_slice(&stack_intervals[..stack_count]);
             }
-        })
-        .collect();
+            overflow_intervals.push((clipped_start, clipped_end));
+        }
+    }
+    let intervals: &mut [(u32, u32)] = if !overflow_intervals.is_empty() {
+        &mut overflow_intervals
+    } else {
+        &mut stack_intervals[..stack_count]
+    };
     if intervals.is_empty() {
         return false;
     }
     intervals.sort_unstable();
     let mut covered = start;
-    for (lo, hi) in intervals {
+    for &(lo, hi) in intervals.iter() {
         if lo > covered {
             return false;
         }
@@ -961,6 +986,7 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
     let vreg_count = function.virtual_registers.len();
     let mut const_u64 = vec![None; vreg_count];
     let mut copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut any_const = false;
     for block in &function.blocks {
         for inst in &block.instructions {
             match inst.kind {
@@ -979,6 +1005,7 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
                         }
                     {
                         const_u64[dst.0 as usize] = Some(c);
+                        any_const = true;
                     }
                 }
                 SelectedInstructionKind::CopyI64
@@ -1003,18 +1030,20 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
             }
         }
     }
-    loop {
-        let mut changed = false;
-        for &(src, dst) in &copy_edges {
-            if let Some(val) = const_u64.get(src.0 as usize).copied().flatten()
-                && const_u64[dst.0 as usize].is_none()
-            {
-                const_u64[dst.0 as usize] = Some(val);
-                changed = true;
+    if any_const && !copy_edges.is_empty() {
+        loop {
+            let mut changed = false;
+            for &(src, dst) in &copy_edges {
+                if let Some(val) = const_u64.get(src.0 as usize).copied().flatten()
+                    && const_u64[dst.0 as usize].is_none()
+                {
+                    const_u64[dst.0 as usize] = Some(val);
+                    changed = true;
+                }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
     const_u64
