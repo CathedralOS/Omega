@@ -362,6 +362,9 @@ impl ServiceSurface {
         requirement: &str,
         receiving: Option<&str>,
     ) -> bool {
+        if matches!(receiving, Some("")) {
+            return false;
+        }
         let Some(method) = self
             .methods
             .iter()
@@ -369,20 +372,24 @@ impl ServiceSurface {
         else {
             return false;
         };
-        let views = || self.declaring_receivers(method);
-        if !self.receiver_applications.is_empty() && views().next().is_none() {
-            return false;
+        let mut views = self.declaring_receivers(method);
+        match receiving {
+            None => {
+                let mut saw_any = false;
+                for application in views {
+                    saw_any = true;
+                    if !application.argument_identities.is_empty()
+                        || !application.lifetime_argument_identities.is_empty()
+                    {
+                        return false;
+                    }
+                }
+                self.receiver_applications.is_empty() || saw_any
+            }
+            Some(receiving) => {
+                views.any(|application| self.identity_text(application.application) == receiving)
+            }
         }
-        let Some(receiving) = receiving else {
-            return views().all(|application| {
-                application.argument_identities.is_empty()
-                    && application.lifetime_argument_identities.is_empty()
-            });
-        };
-        if receiving.is_empty() {
-            return false;
-        }
-        views().any(|application| self.identity_text(application.application) == receiving)
     }
 
     pub fn selection_slot_identity(
@@ -414,15 +421,75 @@ impl ServiceSurface {
         {
             return Err("receiver roster root differs from its whole schema owner");
         }
-        if root.requirement_identities.len() != self.methods.len()
-            || self.methods.iter().any(|method| {
-                !root
-                    .requirement_identities
-                    .contains(&method.requirement_identity)
-            })
-        {
+        if root.requirement_identities.len() != self.methods.len() {
             return Err("receiver roster root omits or adds an original schema requirement");
         }
+        let use_method_index = self.methods.len() > 8;
+        if use_method_index {
+            let mut root_requirements = root.requirement_identities.clone();
+            if !root_requirements.is_sorted() {
+                root_requirements.sort_unstable();
+            }
+            if self.methods.iter().any(|method| {
+                root_requirements
+                    .binary_search(&method.requirement_identity)
+                    .is_err()
+            }) {
+                return Err("receiver roster root omits or adds an original schema requirement");
+            }
+        } else if self.methods.iter().any(|method| {
+            !root
+                .requirement_identities
+                .contains(&method.requirement_identity)
+        }) {
+            return Err("receiver roster root omits or adds an original schema requirement");
+        }
+        let sorted_method_requirements = use_method_index.then(|| {
+            let mut requirements: Vec<_> = self
+                .methods
+                .iter()
+                .map(|method| method.requirement_identity)
+                .collect();
+            if !requirements.is_sorted() {
+                requirements.sort_unstable();
+            }
+            requirements
+        });
+        let earliest_duplicate_application = if self.receiver_applications.len() > 8 {
+            fn receiver_key(
+                app: &ServiceReceiverApplication,
+            ) -> (
+                Option<semantic_vocabulary::PackageKeyIdentity>,
+                ProviderIdentityId,
+                &[ProviderIdentityId],
+                &[ProviderIdentityId],
+            ) {
+                (
+                    app.trait_package_identity,
+                    app.trait_name,
+                    app.argument_identities.as_slice(),
+                    app.lifetime_argument_identities.as_slice(),
+                )
+            }
+            let mut ordered: Vec<usize> = (0..self.receiver_applications.len()).collect();
+            ordered.sort_unstable_by(|&a, &b| {
+                receiver_key(&self.receiver_applications[a])
+                    .cmp(&receiver_key(&self.receiver_applications[b]))
+                    .then_with(|| a.cmp(&b))
+            });
+            let mut earliest: Option<usize> = None;
+            for pair in ordered.windows(2) {
+                if receiver_key(&self.receiver_applications[pair[0]])
+                    == receiver_key(&self.receiver_applications[pair[1]])
+                {
+                    let duplicate = pair[1];
+                    earliest = Some(earliest.map_or(duplicate, |prev| prev.min(duplicate)));
+                }
+            }
+            Some(earliest)
+        } else {
+            None
+        };
         for (application_index, application) in self.receiver_applications.iter().enumerate() {
             if self.identity_text(application.trait_name).is_empty()
                 || application
@@ -435,10 +502,13 @@ impl ServiceSurface {
             }
             if application.requirement_identities.iter().any(|identity| {
                 self.identity_text(*identity).is_empty()
-                    || !self
-                        .methods
-                        .iter()
-                        .any(|method| method.requirement_identity == *identity)
+                    || match &sorted_method_requirements {
+                        Some(requirements) => requirements.binary_search(identity).is_err(),
+                        None => !self
+                            .methods
+                            .iter()
+                            .any(|method| method.requirement_identity == *identity),
+                    }
             }) {
                 return Err("receiver application names a requirement outside its whole schema");
             }
@@ -449,16 +519,19 @@ impl ServiceSurface {
             {
                 return Err("receiver requirement roster is duplicated or not canonical");
             }
-            if self.receiver_applications[..application_index]
-                .iter()
-                .any(|previous| {
-                    previous.trait_package_identity == application.trait_package_identity
-                        && previous.trait_name == application.trait_name
-                        && previous.argument_identities == application.argument_identities
-                        && previous.lifetime_argument_identities
-                            == application.lifetime_argument_identities
-                })
-            {
+            let repeated = match earliest_duplicate_application {
+                Some(earliest) => earliest == Some(application_index),
+                None => self.receiver_applications[..application_index]
+                    .iter()
+                    .any(|previous| {
+                        previous.trait_package_identity == application.trait_package_identity
+                            && previous.trait_name == application.trait_name
+                            && previous.argument_identities == application.argument_identities
+                            && previous.lifetime_argument_identities
+                                == application.lifetime_argument_identities
+                    }),
+            };
+            if repeated {
                 return Err("receiver application is repeated within one whole schema");
             }
         }
@@ -637,3 +710,95 @@ pub use commitment::{ServiceContractSink, declared_type_signature};
 
 #[cfg(test)]
 mod segment_tests;
+
+#[cfg(test)]
+mod receiver_validation_tests {
+    use super::*;
+
+    fn build_large_surface(method_count: usize, app_count: usize) -> ServiceSurface {
+        let mut identities = ProviderIdentityTable::default();
+        let trait_name = identities.intern("BigService");
+        let mut methods = Vec::with_capacity(method_count);
+        let mut req_ids = Vec::with_capacity(method_count);
+        for idx in 0..method_count {
+            let req_name = format!("BigService::m_{idx:02}");
+            let req_id = identities.intern(&req_name);
+            req_ids.push(req_id);
+            methods.push(ServiceMethod {
+                name: format!("m_{idx:02}"),
+                requirement_owner: "BigService".into(),
+                requirement_identity: req_id,
+                terminates_guarantee: true,
+                ..ServiceMethod::default()
+            });
+        }
+        let mut receiver_applications = Vec::with_capacity(app_count);
+        for idx in 0..app_count {
+            let app_id = identities.intern(&format!("BigService<T{idx:02}>"));
+            let arg_ids = if idx == 0 {
+                Vec::new()
+            } else {
+                vec![identities.intern(&format!("T{idx:02}"))]
+            };
+            receiver_applications.push(ServiceReceiverApplication {
+                application: app_id,
+                trait_name,
+                trait_package_identity: None,
+                argument_identities: arg_ids,
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: req_ids.clone(),
+            });
+        }
+        ServiceSurface {
+            trait_name,
+            identities,
+            trait_package_identity: None,
+            receiver_applications,
+            methods,
+        }
+    }
+
+    #[test]
+    fn indexed_receiver_validation_preserves_checks_and_error_precedence() {
+        let surface = build_large_surface(12, 11);
+        assert_eq!(surface.validate_receiver_applications(), Ok(()));
+        assert!(surface.matches_receiving_application("BigService::m_00", Some("BigService<T05>")));
+        assert!(!surface.matches_receiving_application("BigService::m_00", Some("")));
+        assert!(!surface.matches_receiving_application("BigService::m_00", None));
+        assert!(
+            !surface.matches_receiving_application("BigService::missing", Some("BigService<T05>"))
+        );
+
+        // Duplicate application at index 4 must fire before an absent identity at index 9.
+        let mut dup_before_bad = surface.clone();
+        dup_before_bad.receiver_applications[4].argument_identities = dup_before_bad
+            .receiver_applications[2]
+            .argument_identities
+            .clone();
+        dup_before_bad.receiver_applications[9].trait_name = ProviderIdentityId::default();
+        assert_eq!(
+            dup_before_bad.validate_receiver_applications(),
+            Err("receiver application is repeated within one whole schema")
+        );
+
+        // Foreign requirement in non-root application is rejected via indexed method lookup.
+        let mut extra_req = surface.clone();
+        let foreign = extra_req.identities.intern("BigService::zz_foreign");
+        extra_req.receiver_applications[5]
+            .requirement_identities
+            .push(foreign);
+        assert_eq!(
+            extra_req.validate_receiver_applications(),
+            Err("receiver application names a requirement outside its whole schema")
+        );
+
+        // Root missing one method requirement (replaced by duplicate) is rejected.
+        let mut bad_root = surface;
+        bad_root.receiver_applications[0].requirement_identities[1] =
+            bad_root.receiver_applications[0].requirement_identities[0];
+        assert_eq!(
+            bad_root.validate_receiver_applications(),
+            Err("receiver roster root omits or adds an original schema requirement")
+        );
+    }
+}
