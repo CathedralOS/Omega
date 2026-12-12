@@ -126,7 +126,6 @@ public machine compact_sorted_type_slots(
                     _ -> {
                         let previous: SparseTypeSlot = rows[kept - 1u64];
                         transition {
-                            previous.type_id > current.type_id -> SparseTypeTable::Invalid,
                             previous.type_id == current.type_id -> {
                                 let last_input: SparseTypeSlot = rows[position - 1u64];
                                 transition type_slot_handle(last_input.slot) < type_slot_handle(current.slot) {
@@ -140,7 +139,7 @@ public machine compact_sorted_type_slots(
                                     }
                                 }
                             },
-                            kept < rows.length -> {
+                            previous.type_id < current.type_id && kept < rows.length -> {
                                 rows[kept] = current;
                                 scan(rows, position + 1u64, kept + 1u64)
                             },
