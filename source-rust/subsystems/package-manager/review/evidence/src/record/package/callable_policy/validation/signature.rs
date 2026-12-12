@@ -247,7 +247,7 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
     }
     let mut first_seen = [0u32; 32];
     let mut overflow_first_seen: Vec<u32> = Vec::new();
-    let mut seen_args: Option<Vec<u32>> = None;
+    let mut seen_args: Option<FlatU32Set> = None;
     let mut next_fresh = 0usize;
     for (&arg, &part) in arguments.iter().zip(partition.iter()) {
         let class = part as usize;
@@ -258,21 +258,10 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
                 }
                 first_seen[next_fresh] = arg;
             } else {
-                let seen = seen_args.get_or_insert_with(|| {
-                    let mut sorted = Vec::with_capacity(arguments.len());
-                    sorted.extend_from_slice(&first_seen);
-                    if !sorted.is_sorted() {
-                        sorted.sort_unstable();
-                    }
-                    sorted
-                });
-                if seen.last().is_none_or(|&last| last < arg) {
-                    seen.push(arg);
-                } else {
-                    match seen.binary_search(&arg) {
-                        Ok(_) => return false,
-                        Err(insert_index) => seen.insert(insert_index, arg),
-                    }
+                let seen = seen_args
+                    .get_or_insert_with(|| FlatU32Set::from_slice(&first_seen, arguments.len()));
+                if !seen.insert(arg) {
+                    return false;
                 }
                 overflow_first_seen.push(arg);
             }
@@ -291,6 +280,69 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
         }
     }
     true
+}
+
+struct FlatU32Set {
+    entries: Vec<u32>,
+    buckets: Vec<usize>,
+}
+
+impl FlatU32Set {
+    const EMPTY: usize = usize::MAX;
+
+    fn hash_u32(value: u32) -> usize {
+        let mut mixed = u64::from(value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    fn from_slice(prefix: &[u32], total_len: usize) -> Self {
+        let mut set = Self {
+            entries: Vec::with_capacity(total_len),
+            buckets: Vec::new(),
+        };
+        set.rebuild_buckets(total_len.saturating_mul(2));
+        for &value in prefix {
+            let _ = set.insert(value);
+        }
+        set
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(64);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &value) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_u32(value) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, value: u32) -> bool {
+        if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_u32(value) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(value);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == value {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
 }
 
 #[cfg(test)]

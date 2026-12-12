@@ -1,0 +1,137 @@
+use review_evidence_calling_and_signatures.omg as recas;
+
+public trait ReviewEvidenceCallingAndSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lifetime_partition_and_unique_key_scan()
+    satisfies ReviewEvidenceCallingAndSignaturesTests::run
+    crashes? Trap
+{
+    // Valid normalized lifetime partition: [10, 20, 10, 30, 20] -> [0, 1, 0, 2, 1]
+    let args: [u32; 5] = [10u32, 20u32, 10u32, 30u32, 20u32];
+    let good_part: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
+    assert_true(|recas|::matches_normalized_lifetime_partition(@args[..], @good_part[..]));
+
+    // Fresh class reusing an already seen argument fails closed
+    let dup_fresh_part: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 1u32];
+    assert_true(!|recas|::matches_normalized_lifetime_partition(@args[..], @dup_fresh_part[..]));
+
+    // Skipping class index fails closed
+    let skipped_part: [u32; 5] = [0u32, 2u32, 0u32, 1u32, 2u32];
+    assert_true(!|recas|::matches_normalized_lifetime_partition(@args[..], @skipped_part[..]));
+
+    // Strictly ascending keys report unique + strictly_ascending
+    let asc: [u64; 4] = [1u64, 3u64, 7u64, 12u64];
+    let asc_res: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@asc[..]);
+    assert_true(asc_res.unique && asc_res.strictly_ascending);
+
+    // Unsorted unique keys report unique + !strictly_ascending
+    let unsorted: [u64; 4] = [7u64, 1u64, 12u64, 3u64];
+    let unsorted_res: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@unsorted[..]);
+    assert_true(unsorted_res.unique && !unsorted_res.strictly_ascending);
+
+    // Unsorted duplicate fails closed
+    let dup: [u64; 4] = [7u64, 1u64, 12u64, 1u64];
+    assert_true(!|recas|::keys_are_unique_u64(@dup[..]).unique);
+
+    // Lifetime telescope overflow fails closed
+    let scope_ok: |recas|::LifetimeScopeResult = |recas|::compute_calling_lifetime_scope(2u32, 3u32, 1u32);
+    assert_true(scope_ok.ok && scope_ok.application_scope == 5u32 && scope_ok.lifetime_count == 6u32);
+    assert_true(!|recas|::compute_calling_lifetime_scope(4294967295u32, 1u32, 0u32).ok);
+}
+
+public machine test_calling_telescopes_and_native_parameter_validation()
+    satisfies ReviewEvidenceCallingAndSignaturesTests::run
+    crashes? Trap
+{
+    let shapes: [|recas|::CallingShapeRow; 2] = [
+        |recas|::CallingShapeRow { byte_size: 8u32, alignment: 8u32 },
+        |recas|::CallingShapeRow { byte_size: 4u32, alignment: 4u32 }
+    ];
+    let formals: [|recas|::CallingSemanticFormalRow; 2] = [
+        |recas|::CallingSemanticFormalRow { name_id: 100u64, shape_root: 0u64 },
+        |recas|::CallingSemanticFormalRow { name_id: 200u64, shape_root: 1u64 }
+    ];
+    let shape_roots: [u64; 2] = [0u64, 1u64];
+    // Formal 0 is dispatch-only; formal 1 + 1 private callback binder form the 2 native parameters
+    let native_params: [|recas|::CallingNativeParameterRow; 2] = [
+        |recas|::CallingNativeParameterRow {
+            name_id: 200u64,
+            name_is_empty: false,
+            origin_kind: |recas|::ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 1u64,
+            shape_root: 1u64,
+            callback_binder_index: 0u64,
+            callback_byte_size: 0u32,
+            callback_alignment: 0u32,
+            placement_byte_size: 4u32,
+            placement_alignment: 4u32
+        },
+        |recas|::CallingNativeParameterRow {
+            name_id: 300u64,
+            name_is_empty: false,
+            origin_kind: |recas|::ORIGIN_PRIVATE_CALLBACK,
+            formal_ordinal: 0u64,
+            shape_root: 0u64,
+            callback_binder_index: 0u64,
+            callback_byte_size: 8u32,
+            callback_alignment: 8u32,
+            placement_byte_size: 8u32,
+            placement_alignment: 8u32
+        }
+    ];
+    let header: |recas|::CallingPlanHeaderCheck = |recas|::CallingPlanHeaderCheck {
+        semantic_parameter_count: 2u64,
+        shape_graph_parameter_count: 2u64,
+        native_parameter_count: 2u64,
+        physical_parameter_count: 2u64,
+        has_semantic_result: true,
+        has_shape_graph_result: true,
+        has_physical_result: true,
+        shape_result_root: 0u64,
+        physical_result_byte_size: 8u32,
+        physical_result_alignment: 8u32,
+        target_pointer_size: 8u32,
+        target_pointer_alignment: 8u32,
+        callback_binder_count: 1u64,
+        has_dispatch_only_formal: true,
+        dispatch_only_formal: 0u64
+    };
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(header, @formals[..], @shape_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_OK);
+
+    // Removing dispatch_only_formal makes formal 0 lack a native placement
+    let missing_dispatch: |recas|::CallingPlanHeaderCheck = |recas|::CallingPlanHeaderCheck {
+        semantic_parameter_count: 2u64,
+        shape_graph_parameter_count: 2u64,
+        native_parameter_count: 2u64,
+        physical_parameter_count: 2u64,
+        has_semantic_result: true,
+        has_shape_graph_result: true,
+        has_physical_result: true,
+        shape_result_root: 0u64,
+        physical_result_byte_size: 8u32,
+        physical_result_alignment: 8u32,
+        target_pointer_size: 8u32,
+        target_pointer_alignment: 8u32,
+        callback_binder_count: 1u64,
+        has_dispatch_only_formal: false,
+        dispatch_only_formal: 0u64
+    };
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(missing_dispatch, @formals[..], @shape_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_SEMANTIC_PLACEMENT_MISSING);
+}
