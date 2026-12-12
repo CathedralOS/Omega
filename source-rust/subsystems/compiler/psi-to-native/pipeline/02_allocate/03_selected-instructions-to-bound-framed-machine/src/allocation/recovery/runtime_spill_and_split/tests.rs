@@ -7829,4 +7829,142 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
         );
         assign(&env, &spilled).expect("home assignment succeeds after preheader hoist");
     }
+
+    // Case 3: Leaf function (no calls) with multi-predecessor loop entry diamond:
+    // `B0 (def v0; branch B1/B2) -> {B1, B2} -> B3 (loop using v0) -> B4 (ret)`.
+    // Must hoist 1 Load64Frame into `idom(B3) == B0` and emit 0 reloads inside B3!
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def_id = body.push(
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
+            keys.add_i64_immediate,
+            &[1, 0],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            &[1],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: def_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
+        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+        let ret_term = std::mem::replace(
+            &mut function.blocks[0].terminator,
+            SelectedTerminator::ConditionalBranchZero {
+                instruction: make_inst(
+                    100,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    keys.conditional_branch,
+                    &[],
+                ),
+                when_nonzero: succ(1, 2),
+                when_zero: succ(2, 3),
+            },
+        );
+        let b1 = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Jump {
+                instruction: make_inst(101, SelectedInstructionKind::Jump, keys.jump, &[]),
+                successor: succ(3, 4),
+            },
+        };
+        let b2 = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Jump {
+                instruction: make_inst(102, SelectedInstructionKind::Jump, keys.jump, &[]),
+                successor: succ(3, 5),
+            },
+        };
+        let b3_loop = SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: vec![
+                make_inst(
+                    103,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                    keys.add_i64_immediate,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
+                make_inst(
+                    104,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    &[VirtualRegisterId(2)],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: make_inst(
+                    105,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    keys.conditional_branch,
+                    &[],
+                ),
+                when_nonzero: succ(3, 6),
+                when_zero: succ(4, 7),
+            },
+        };
+        let b4_exit = SelectedBlock {
+            id: SelectedBlockId(4),
+            origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term,
+        };
+        function.blocks.push(b1);
+        function.blocks.push(b2);
+        function.blocks.push(b3_loop);
+        function.blocks.push(b4_exit);
+
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("leaf multi-predecessor loop idom hoist spill succeeds");
+        let f = &spilled.selected_plan().functions[0];
+        assert_eq!(
+            count_frame_loads(&f.blocks[0]),
+            1,
+            "idom(B3)==B0 must hoist exactly 1 Load64Frame"
+        );
+        assert_eq!(
+            count_frame_loads(&f.blocks[3]),
+            0,
+            "multi-predecessor loop B3 must have ZERO stack reloads"
+        );
+        assign(&env, &spilled).expect("home assignment succeeds after idom hoist");
+    }
 }
